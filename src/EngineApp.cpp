@@ -4437,7 +4437,7 @@ float4 main(PSInput input) : SV_Target
                 UndoLastEditorChange();
             }
 
-            if (!io.WantTextInput && !io.WantCaptureKeyboard && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+            if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
             {
                 DeleteSelectedSceneNodes();
             }
