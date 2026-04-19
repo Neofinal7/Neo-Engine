@@ -2,10 +2,24 @@
 
 #include "neo/core/Platform.h"
 
-#include <algorithm>
+#include <chrono>
+#include <limits>
 
 namespace Neo::Core
 {
+    namespace
+    {
+        constexpr std::uint32_t kInvalidWorkerIndex = std::numeric_limits<std::uint32_t>::max();
+
+        thread_local std::uint32_t g_workerIndex = kInvalidWorkerIndex;
+    }
+
+    struct JobSystem::WorkerQueue
+    {
+        std::mutex mutex;
+        std::deque<std::function<void()>> jobs;
+    };
+
     JobSystem::JobSystem(std::uint32_t workerCount)
     {
         Start(workerCount);
@@ -23,7 +37,7 @@ namespace Neo::Core
             return;
         }
 
-        stopping_ = false;
+        stopping_.store(false, std::memory_order_release);
 
         if (workerCount == 0)
         {
@@ -32,24 +46,44 @@ namespace Neo::Core
         }
 
         workerCount_ = workerCount;
+        workerQueues_.clear();
+        workerQueues_.reserve(workerCount_);
+        for (std::uint32_t i = 0; i < workerCount_; ++i)
+        {
+            workerQueues_.push_back(std::make_unique<WorkerQueue>());
+        }
+
+        workerExecutedJobs_ = std::make_unique<std::atomic<std::uint64_t>[]>(workerCount_);
+        workerStolenJobs_ = std::make_unique<std::atomic<std::uint64_t>[]>(workerCount_);
+        for (std::uint32_t i = 0; i < workerCount_; ++i)
+        {
+            workerExecutedJobs_[i].store(0, std::memory_order_release);
+            workerStolenJobs_[i].store(0, std::memory_order_release);
+        }
+
+        totalEnqueuedJobs_.store(0, std::memory_order_release);
+        totalCompletedJobs_.store(0, std::memory_order_release);
+        totalStolenJobs_.store(0, std::memory_order_release);
+        externalJobs_.store(0, std::memory_order_release);
+
         workers_.reserve(workerCount_);
         for (std::uint32_t i = 0; i < workerCount_; ++i)
         {
-            workers_.emplace_back([this]()
+            workers_.emplace_back([this, i]()
             {
-                WorkerLoop();
+                WorkerLoop(i);
             });
         }
     }
 
     void JobSystem::Shutdown()
     {
+        const bool wasStopping = stopping_.exchange(true, std::memory_order_acq_rel);
+        if (!wasStopping)
         {
-            std::lock_guard<std::mutex> lock(mutex_);
-            stopping_ = true;
+            cv_.notify_all();
         }
 
-        cv_.notify_all();
         for (std::thread& worker : workers_)
         {
             if (worker.joinable())
@@ -58,16 +92,34 @@ namespace Neo::Core
             }
         }
         workers_.clear();
+
+        {
+            std::lock_guard<std::mutex> lock(globalMutex_);
+            globalJobs_.clear();
+        }
+
+        workerQueues_.clear();
         workerCount_ = 0;
+        pendingJobs_.store(0, std::memory_order_release);
+        workerExecutedJobs_.reset();
+        workerStolenJobs_.reset();
     }
 
     void JobSystem::WaitIdle()
     {
-        std::unique_lock<std::mutex> lock(mutex_);
-        idleCv_.wait(lock, [this]()
+        while (pendingJobs_.load(std::memory_order_acquire) > 0)
         {
-            return jobs_.empty() && pendingJobs_ == 0;
-        });
+            if (TryExecuteOneJob())
+            {
+                continue;
+            }
+
+            std::unique_lock<std::mutex> lock(idleMutex_);
+            idleCv_.wait_for(lock, std::chrono::milliseconds(1), [this]()
+            {
+                return pendingJobs_.load(std::memory_order_acquire) == 0;
+            });
+        }
     }
 
     std::uint32_t JobSystem::WorkerCount() const noexcept
@@ -77,50 +129,177 @@ namespace Neo::Core
 
     std::uint64_t JobSystem::PendingJobs() const noexcept
     {
-        std::lock_guard<std::mutex> lock(mutex_);
-        return pendingJobs_;
+        return pendingJobs_.load(std::memory_order_acquire);
+    }
+
+    JobSystem::Statistics JobSystem::Stats() const noexcept
+    {
+        Statistics stats{};
+        stats.workerCount = workerCount_;
+        stats.pendingJobs = pendingJobs_.load(std::memory_order_acquire);
+        stats.totalEnqueuedJobs = totalEnqueuedJobs_.load(std::memory_order_acquire);
+        stats.totalCompletedJobs = totalCompletedJobs_.load(std::memory_order_acquire);
+        stats.totalStolenJobs = totalStolenJobs_.load(std::memory_order_acquire);
+        stats.externalJobs = externalJobs_.load(std::memory_order_acquire);
+        stats.workers.resize(workerQueues_.size());
+
+        for (std::size_t i = 0; i < workerQueues_.size(); ++i)
+        {
+            stats.workers[i].executedJobs = workerExecutedJobs_[i].load(std::memory_order_acquire);
+            stats.workers[i].stolenJobs = workerStolenJobs_[i].load(std::memory_order_acquire);
+        }
+
+        return stats;
+    }
+
+    bool JobSystem::TryExecuteOneJob()
+    {
+        std::function<void()> job;
+        const std::uint32_t currentWorker = g_workerIndex;
+        const bool hasWorkerQueue = currentWorker < workerQueues_.size();
+        const std::uint32_t searchStart = hasWorkerQueue ? currentWorker : 0;
+        bool stoleJob = false;
+
+        if (hasWorkerQueue)
+        {
+            WorkerQueue& workerQueue = *workerQueues_[currentWorker];
+            {
+                std::lock_guard<std::mutex> lock(workerQueue.mutex);
+                if (!workerQueue.jobs.empty())
+                {
+                    job = std::move(workerQueue.jobs.back());
+                    workerQueue.jobs.pop_back();
+                }
+            }
+        }
+
+        if (!job)
+        {
+            {
+                std::lock_guard<std::mutex> lock(globalMutex_);
+                if (!globalJobs_.empty())
+                {
+                    job = std::move(globalJobs_.front());
+                    globalJobs_.pop_front();
+                }
+            }
+        }
+
+        if (!job)
+        {
+            const std::uint32_t queueCount = static_cast<std::uint32_t>(workerQueues_.size());
+            if (queueCount == 0)
+            {
+                return false;
+            }
+
+            for (std::uint32_t offset = 0; offset < queueCount; ++offset)
+            {
+                const std::uint32_t victimIndex = (searchStart + offset + 1) % queueCount;
+                if (hasWorkerQueue && victimIndex == currentWorker)
+                {
+                    continue;
+                }
+
+                WorkerQueue& victim = *workerQueues_[victimIndex];
+                std::lock_guard<std::mutex> lock(victim.mutex);
+                if (!victim.jobs.empty())
+                {
+                    job = std::move(victim.jobs.front());
+                    victim.jobs.pop_front();
+                    stoleJob = true;
+                    break;
+                }
+            }
+        }
+
+        if (!job)
+        {
+            return false;
+        }
+
+        try
+        {
+            job();
+        }
+        catch (...)
+        {
+            Platform::DebugPrint("JobSystem job threw an exception.\n");
+        }
+
+        totalCompletedJobs_.fetch_add(1, std::memory_order_acq_rel);
+        if (hasWorkerQueue)
+        {
+            workerExecutedJobs_[currentWorker].fetch_add(1, std::memory_order_acq_rel);
+            if (stoleJob)
+            {
+                workerStolenJobs_[currentWorker].fetch_add(1, std::memory_order_acq_rel);
+                totalStolenJobs_.fetch_add(1, std::memory_order_acq_rel);
+            }
+        }
+        else
+        {
+            externalJobs_.fetch_add(1, std::memory_order_acq_rel);
+        }
+
+        const std::uint64_t remaining = pendingJobs_.fetch_sub(1, std::memory_order_acq_rel) - 1;
+        if (remaining == 0)
+        {
+            std::lock_guard<std::mutex> lock(idleMutex_);
+            idleCv_.notify_all();
+        }
+
+        return true;
     }
 
     void JobSystem::EnqueueJob(std::function<void()> job)
     {
+        if (stopping_.load(std::memory_order_acquire))
         {
-            std::lock_guard<std::mutex> lock(mutex_);
-            jobs_.push_back(std::move(job));
-            ++pendingJobs_;
+            return;
         }
 
+        const std::uint32_t currentWorker = g_workerIndex;
+        if (currentWorker < workerQueues_.size())
+        {
+            WorkerQueue& workerQueue = *workerQueues_[currentWorker];
+            std::lock_guard<std::mutex> lock(workerQueue.mutex);
+            workerQueue.jobs.push_back(std::move(job));
+        }
+        else
+        {
+            std::lock_guard<std::mutex> lock(globalMutex_);
+            globalJobs_.push_back(std::move(job));
+        }
+
+        totalEnqueuedJobs_.fetch_add(1, std::memory_order_acq_rel);
+        pendingJobs_.fetch_add(1, std::memory_order_acq_rel);
         cv_.notify_one();
     }
 
-    void JobSystem::WorkerLoop()
+    void JobSystem::WorkerLoop(std::uint32_t workerIndex)
     {
+        g_workerIndex = workerIndex;
+
         for (;;)
         {
-            std::function<void()> job;
+            if (TryExecuteOneJob())
             {
-                std::unique_lock<std::mutex> lock(mutex_);
-                cv_.wait(lock, [this]()
-                {
-                    return stopping_ || !jobs_.empty();
-                });
-
-                if (stopping_ && jobs_.empty())
-                {
-                    return;
-                }
-
-                job = std::move(jobs_.front());
-                jobs_.pop_front();
+                continue;
             }
 
-            job();
-
-            std::lock_guard<std::mutex> lock(mutex_);
-            --pendingJobs_;
-            if (pendingJobs_ == 0 && jobs_.empty())
+            if (stopping_.load(std::memory_order_acquire) && pendingJobs_.load(std::memory_order_acquire) == 0)
             {
-                idleCv_.notify_all();
+                break;
             }
+
+            std::unique_lock<std::mutex> lock(wakeMutex_);
+            cv_.wait(lock, [this]()
+            {
+                return stopping_.load(std::memory_order_acquire) || pendingJobs_.load(std::memory_order_acquire) > 0;
+            });
         }
+
+        g_workerIndex = kInvalidWorkerIndex;
     }
 }

@@ -41,10 +41,65 @@ namespace Neo::Core
         void Reserve(std::size_t capacity);
         void Reset();
         void* Allocate(std::size_t size, std::size_t alignment = alignof(std::max_align_t));
+        std::size_t Capacity() const noexcept;
+        std::size_t Used() const noexcept;
 
     private:
-        SpinLock lock_;
+        mutable SpinLock lock_;
         LinearArena arena_;
+    };
+
+    class FixedBlockPool
+    {
+    public:
+        explicit FixedBlockPool(std::size_t blockSize = 0, std::size_t initialBlockCount = 0);
+
+        void Reserve(std::size_t blockCount);
+        void Reset();
+        void* Allocate();
+        void Free(void* block) noexcept;
+
+        std::size_t BlockSize() const noexcept;
+        std::size_t Capacity() const noexcept;
+        std::size_t Available() const noexcept;
+        std::size_t Used() const noexcept;
+
+    private:
+        struct Chunk
+        {
+            std::unique_ptr<std::byte[]> memory;
+            std::size_t blockCount = 0;
+        };
+
+        static std::size_t AlignUp(std::size_t value, std::size_t alignment) noexcept;
+        void AddChunk(std::size_t blockCount);
+
+        std::vector<Chunk> chunks_;
+        void* freeList_ = nullptr;
+        std::size_t blockSize_ = 0;
+        std::size_t defaultChunkBlockCount_ = 64;
+        std::size_t capacity_ = 0;
+        std::size_t available_ = 0;
+    };
+
+    class ConcurrentFixedBlockPool
+    {
+    public:
+        explicit ConcurrentFixedBlockPool(std::size_t blockSize = 0, std::size_t initialBlockCount = 0);
+
+        void Reserve(std::size_t blockCount);
+        void Reset();
+        void* Allocate();
+        void Free(void* block) noexcept;
+
+        std::size_t BlockSize() const noexcept;
+        std::size_t Capacity() const noexcept;
+        std::size_t Available() const noexcept;
+        std::size_t Used() const noexcept;
+
+    private:
+        mutable SpinLock lock_;
+        FixedBlockPool pool_;
     };
 
     class FrameArena
@@ -55,9 +110,16 @@ namespace Neo::Core
         void BeginFrame();
         LinearArena& Current();
         const LinearArena& Current() const;
+        std::size_t CurrentUsed() const noexcept;
+        std::size_t CurrentCapacity() const noexcept;
+        std::size_t PreviousUsed() const noexcept;
+        std::size_t PreviousCapacity() const noexcept;
+        std::size_t CurrentIndex() const noexcept;
 
     private:
         std::array<LinearArena, 2> arenas_;
         std::size_t currentIndex_ = 0;
+        std::size_t lastUsed_ = 0;
+        std::size_t lastCapacity_ = 0;
     };
 }

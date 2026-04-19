@@ -1,9 +1,11 @@
 #include "neo/core/Assets.h"
+#include "neo/core/TaskGraph.h"
 
 #include <algorithm>
 #include <cctype>
 #include <system_error>
 #include <thread>
+#include <utility>
 
 namespace Neo::Core
 {
@@ -99,10 +101,52 @@ namespace Neo::Core
 
         pendingLoads_.store(discoveredFiles.size(), std::memory_order_release);
         outstandingJobs_.fetch_add(discoveredFiles.size(), std::memory_order_acq_rel);
+        TaskGraph taskGraph(discoveredFiles.size());
+        taskGraph.Reserve(discoveredFiles.size());
         for (std::size_t index = 0; index < discoveredFiles.size(); ++index)
         {
-            QueueEntryLoad(index, discoveredFiles[index], scanGeneration);
+            taskGraph.AddTask(discoveredFiles[index].filename().generic_string(), [this, index, path = discoveredFiles[index], root = root_, generation = scanGeneration]()
+            {
+                AssetRecord loadedRecord{};
+                loadedRecord.path = path;
+                loadedRecord.relativePath = root.empty() ? path.generic_string() : path.lexically_relative(root).generic_string();
+                loadedRecord.fileName = path.filename().generic_string();
+                loadedRecord.type = GuessAssetType(path);
+
+                std::error_code ec;
+                const std::uintmax_t fileSize = std::filesystem::file_size(path, ec);
+                if (!ec)
+                {
+                    loadedRecord.sizeBytes = fileSize;
+                    loadedRecord.loaded = true;
+                    loadedRecord.status = "Loaded";
+                }
+                else
+                {
+                    loadedRecord.failed = true;
+                    loadedRecord.status = "Failed";
+                }
+
+                if (generation != activeGeneration_.load(std::memory_order_acquire))
+                {
+                    outstandingJobs_.fetch_sub(1, std::memory_order_acq_rel);
+                    return;
+                }
+
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (index < entries_.size() && entries_[index].path == path)
+                    {
+                        entries_[index] = std::move(loadedRecord);
+                    }
+                }
+
+                pendingLoads_.fetch_sub(1, std::memory_order_acq_rel);
+                outstandingJobs_.fetch_sub(1, std::memory_order_acq_rel);
+            });
         }
+
+        taskGraph.Dispatch(*jobSystem_);
     }
 
     std::size_t AssetDatabase::EntryCount() const noexcept

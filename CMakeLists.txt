@@ -72,6 +72,7 @@ add_executable(NeoEngine WIN32
     src/core/Profiler.cpp
     src/core/FramePipeline.cpp
     src/core/Assets.cpp
+    src/core/TaskGraph.cpp
     src/core/Project.cpp
 )
 

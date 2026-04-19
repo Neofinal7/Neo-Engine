@@ -16,6 +16,12 @@ namespace Neo::Core
         double smoothedDeltaSeconds = 0.0;
     };
 
+    struct FrameReport
+    {
+        FrameInfo frame{};
+        FrameProfileSummary profile{};
+    };
+
     class FrameClock
     {
     public:
@@ -38,6 +44,7 @@ namespace Neo::Core
 
         FrameInfo BeginFrame();
         void EndFrame();
+        FrameReport Report() const noexcept;
 
         template <typename Fn>
         void RunStage(std::string_view name, Fn&& fn)

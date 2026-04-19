@@ -17,6 +17,8 @@ Launcher-first engine bootstrap with DX12, ImGui, and Jolt wired in locally.
 - Includes transform controls for position, rotation, and scale in the Inspector.
 - Includes a compact `Stats` button in the viewport header to choose `FPS`, `ms`, or `FPS + ms`.
 - Supports content import into the project `Content` folder from the drawer context menu.
+- Includes a performance core with a work-stealing job system, task graph, frame pipeline, frame profiler, and pooled memory helpers.
+- Uses async asset refresh jobs so the editor can keep the main thread responsive while scanning content.
 
 ## Local dependencies
 
@@ -42,4 +44,5 @@ Hotkeys:
 ## Notes
 
 - This is still a Windows-first shell around a platform-neutral core.
-- The next major work is deeper engine modularization and better asset/import pipelines.
+- The next major work is a real world renderer and viewport object system for meshes, transforms, and play-in-editor flow.
+- GPU work so far is the DX12 bootstrap, swap chain, render targets, and ImGui integration. The engine does not yet have a full mesh/material/light renderer.

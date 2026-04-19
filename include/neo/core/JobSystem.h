@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +21,23 @@ namespace Neo::Core
     class JobSystem
     {
     public:
+        struct WorkerStatistics
+        {
+            std::uint64_t executedJobs = 0;
+            std::uint64_t stolenJobs = 0;
+        };
+
+        struct Statistics
+        {
+            std::uint32_t workerCount = 0;
+            std::uint64_t pendingJobs = 0;
+            std::uint64_t totalEnqueuedJobs = 0;
+            std::uint64_t totalCompletedJobs = 0;
+            std::uint64_t totalStolenJobs = 0;
+            std::uint64_t externalJobs = 0;
+            std::vector<WorkerStatistics> workers;
+        };
+
         explicit JobSystem(std::uint32_t workerCount = 0);
         ~JobSystem();
 
@@ -42,19 +60,31 @@ namespace Neo::Core
 
         std::uint32_t WorkerCount() const noexcept;
         std::uint64_t PendingJobs() const noexcept;
+        Statistics Stats() const noexcept;
+        bool TryExecuteOneJob();
 
     private:
         void EnqueueJob(std::function<void()> job);
-        void WorkerLoop();
+        void WorkerLoop(std::uint32_t workerIndex);
 
+        struct WorkerQueue;
         std::vector<std::thread> workers_;
-        std::deque<std::function<void()>> jobs_;
-        mutable std::mutex mutex_;
+        std::vector<std::unique_ptr<WorkerQueue>> workerQueues_;
+        std::unique_ptr<std::atomic<std::uint64_t>[]> workerExecutedJobs_;
+        std::unique_ptr<std::atomic<std::uint64_t>[]> workerStolenJobs_;
+        std::deque<std::function<void()>> globalJobs_;
+        mutable std::mutex globalMutex_;
+        mutable std::mutex wakeMutex_;
+        mutable std::mutex idleMutex_;
         std::condition_variable cv_;
         std::condition_variable idleCv_;
-        bool stopping_ = false;
+        std::atomic<bool> stopping_ = false;
         std::uint32_t workerCount_ = 0;
-        std::uint64_t pendingJobs_ = 0;
+        std::atomic<std::uint64_t> pendingJobs_ = 0;
+        std::atomic<std::uint64_t> totalEnqueuedJobs_ = 0;
+        std::atomic<std::uint64_t> totalCompletedJobs_ = 0;
+        std::atomic<std::uint64_t> totalStolenJobs_ = 0;
+        std::atomic<std::uint64_t> externalJobs_ = 0;
     };
 
     template <typename Fn>
@@ -98,6 +128,12 @@ namespace Neo::Core
             });
         }
 
-        completion->wait();
+        while (!completion->try_wait())
+        {
+            if (!TryExecuteOneJob())
+            {
+                std::this_thread::yield();
+            }
+        }
     }
 }

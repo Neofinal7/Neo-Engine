@@ -52,6 +52,14 @@ namespace Neo::Core
         profiler_.EndFrame();
     }
 
+    FrameReport FramePipeline::Report() const noexcept
+    {
+        FrameReport report{};
+        report.frame = info_;
+        report.profile = profiler_.Summary();
+        return report;
+    }
+
     FrameProfiler& FramePipeline::Profiler() noexcept
     {
         return profiler_;
