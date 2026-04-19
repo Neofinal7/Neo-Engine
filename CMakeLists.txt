@@ -74,10 +74,12 @@ add_executable(NeoEngine WIN32
     src/core/Assets.cpp
     src/core/TaskGraph.cpp
     src/core/Project.cpp
+    third_party/ImGuizmo/ImGuizmo.cpp
 )
 
 target_include_directories(NeoEngine PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ImGuizmo
 )
 
 target_compile_definitions(NeoEngine PRIVATE
