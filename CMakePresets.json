@@ -1,0 +1,18 @@
+{
+  "version": 7,
+  "configurePresets": [
+    {
+      "name": "vs2026-debug",
+      "displayName": "Visual Studio 2026 Debug",
+      "generator": "Visual Studio 18 2026",
+      "binaryDir": "${sourceDir}/out/build/vs2026-debug",
+      "architecture": "x64"
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "vs2026-debug",
+      "configurePreset": "vs2026-debug"
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+#pragma once
+
+#include <filesystem>
+#include <string>
+#include <string_view>
+
+namespace Neo::Core
+{
+    struct ProjectInfo
+    {
+        std::string name;
+        std::filesystem::path rootPath;
+        std::filesystem::path projectFilePath;
+        std::filesystem::path contentPath;
+        std::filesystem::path scenesPath;
+        std::filesystem::path savedPath;
+    };
+
+    class Project
+    {
+    public:
+        bool Create(const std::filesystem::path& projectRoot, std::string_view name, std::string* errorMessage = nullptr);
+        bool Open(const std::filesystem::path& projectPath, std::string* errorMessage = nullptr);
+        bool SaveManifest(std::string* errorMessage = nullptr) const;
+
+        bool IsValid() const noexcept;
+        const ProjectInfo& Info() const noexcept;
+
+        const std::filesystem::path& RootPath() const noexcept;
+        const std::filesystem::path& ProjectFilePath() const noexcept;
+        const std::filesystem::path& ContentPath() const noexcept;
+        const std::filesystem::path& ScenesPath() const noexcept;
+        const std::filesystem::path& SavedPath() const noexcept;
+
+        std::filesystem::path EditorStatePath() const;
+
+    private:
+        static std::string SanitizeProjectName(std::string_view name);
+        static bool WriteManifest(const ProjectInfo& info, std::string* errorMessage);
+        static bool ReadManifest(const std::filesystem::path& manifestPath, ProjectInfo& info, std::string* errorMessage);
+        static void UpdateDerivedPaths(ProjectInfo& info);
+
+        ProjectInfo info_{};
+    };
+}

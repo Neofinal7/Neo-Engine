@@ -1,0 +1,25 @@
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <string_view>
+
+namespace Neo::Core
+{
+    struct SystemInfo
+    {
+        std::uint32_t hardwareThreads = 1;
+        bool is64Bit = sizeof(void*) == 8;
+        bool isWindows = false;
+    };
+
+    class Platform
+    {
+    public:
+        static SystemInfo QuerySystemInfo();
+        static void DebugPrint(std::string_view text);
+        static void YieldThread();
+        static void SleepFor(std::chrono::milliseconds duration);
+        static bool EnableHighDpiAwareness();
+    };
+}
