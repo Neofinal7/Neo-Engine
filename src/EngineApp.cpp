@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <system_error>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include <thread>
@@ -106,28 +107,14 @@ namespace
         OutputDebugStringA("\n");
     }
 
-    std::string FormatBytes(std::uintmax_t bytes)
+    std::string ToLowerAsciiCopy(std::string_view text)
     {
-        constexpr std::array<const char*, 4> units{ "B", "KB", "MB", "GB" };
-        double value = static_cast<double>(bytes);
-        std::size_t unitIndex = 0;
-        while (value >= 1024.0 && unitIndex + 1 < units.size())
+        std::string lowered(text);
+        std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char ch)
         {
-            value /= 1024.0;
-            ++unitIndex;
-        }
-
-        char buffer[64];
-        if (unitIndex == 0)
-        {
-            std::snprintf(buffer, sizeof(buffer), "%.0f %s", value, units[unitIndex]);
-        }
-        else
-        {
-            std::snprintf(buffer, sizeof(buffer), "%.1f %s", value, units[unitIndex]);
-        }
-
-        return buffer;
+            return static_cast<char>(std::tolower(ch));
+        });
+        return lowered;
     }
 
     bool PickFolderDialog(HWND owner, std::filesystem::path& outPath)
@@ -717,30 +704,58 @@ namespace
         AppendVertex(output, TransformPoint(end, viewProj), Vec3f{}, color);
     }
 
+    void AppendLine(std::vector<SceneVertex>& output, const Vec4f& start, const Vec4f& end, const std::array<float, 4>& color)
+    {
+        AppendVertex(output, start, Vec3f{}, color);
+        AppendVertex(output, end, Vec3f{}, color);
+    }
+
     void AppendCube(std::vector<SceneVertex>& output, const Mat4f& model, const Mat4f& viewProj, const std::array<float, 4>& color)
     {
         const Mat4f mvp = Multiply(viewProj, model);
+        std::array<Vec4f, kUnitCubeCorners.size()> transformedCorners{};
+        for (std::size_t cornerIndex = 0; cornerIndex < kUnitCubeCorners.size(); ++cornerIndex)
+        {
+            transformedCorners[cornerIndex] = TransformPoint(kUnitCubeCorners[cornerIndex], mvp);
+        }
+
+        std::array<Vec3f, kCubeFaceNormals.size()> transformedNormals{};
+        for (std::size_t faceIndex = 0; faceIndex < kCubeFaceNormals.size(); ++faceIndex)
+        {
+            transformedNormals[faceIndex] = Normalize(TransformVector(kCubeFaceNormals[faceIndex], model));
+        }
+
         for (std::size_t faceIndex = 0; faceIndex < kCubeFaces.size(); ++faceIndex)
         {
             const auto& face = kCubeFaces[faceIndex];
-            const Vec3f faceNormal = Normalize(TransformVector(kCubeFaceNormals[faceIndex], model));
+            const Vec3f& faceNormal = transformedNormals[faceIndex];
 
-            AppendVertex(output, TransformPoint(kUnitCubeCorners[static_cast<std::size_t>(face[0])], mvp), faceNormal, color);
-            AppendVertex(output, TransformPoint(kUnitCubeCorners[static_cast<std::size_t>(face[1])], mvp), faceNormal, color);
-            AppendVertex(output, TransformPoint(kUnitCubeCorners[static_cast<std::size_t>(face[2])], mvp), faceNormal, color);
+            AppendVertex(output, transformedCorners[static_cast<std::size_t>(face[0])], faceNormal, color);
+            AppendVertex(output, transformedCorners[static_cast<std::size_t>(face[1])], faceNormal, color);
+            AppendVertex(output, transformedCorners[static_cast<std::size_t>(face[2])], faceNormal, color);
 
-            AppendVertex(output, TransformPoint(kUnitCubeCorners[static_cast<std::size_t>(face[0])], mvp), faceNormal, color);
-            AppendVertex(output, TransformPoint(kUnitCubeCorners[static_cast<std::size_t>(face[2])], mvp), faceNormal, color);
-            AppendVertex(output, TransformPoint(kUnitCubeCorners[static_cast<std::size_t>(face[3])], mvp), faceNormal, color);
+            AppendVertex(output, transformedCorners[static_cast<std::size_t>(face[0])], faceNormal, color);
+            AppendVertex(output, transformedCorners[static_cast<std::size_t>(face[2])], faceNormal, color);
+            AppendVertex(output, transformedCorners[static_cast<std::size_t>(face[3])], faceNormal, color);
         }
     }
 
     void AppendWireCube(std::vector<SceneVertex>& output, const Mat4f& model, const Mat4f& viewProj, const std::array<float, 4>& color)
     {
         const Mat4f mvp = Multiply(viewProj, model);
+        std::array<Vec4f, kUnitCubeCorners.size()> transformedCorners{};
+        for (std::size_t cornerIndex = 0; cornerIndex < kUnitCubeCorners.size(); ++cornerIndex)
+        {
+            transformedCorners[cornerIndex] = TransformPoint(kUnitCubeCorners[cornerIndex], mvp);
+        }
+
         for (const auto& edge : kCubeEdges)
         {
-            AppendLine(output, kUnitCubeCorners[static_cast<std::size_t>(edge[0])], kUnitCubeCorners[static_cast<std::size_t>(edge[1])], mvp, color);
+            AppendLine(
+                output,
+                transformedCorners[static_cast<std::size_t>(edge[0])],
+                transformedCorners[static_cast<std::size_t>(edge[1])],
+                color);
         }
     }
 
@@ -857,22 +872,22 @@ namespace
 
     void AppendCameraGlyph(std::vector<SceneVertex>& output, const TransformState& transform, const Mat4f& viewProj, const std::array<float, 4>& color)
     {
-        const Mat4f model = ComposeTransform(transform);
-        std::array<Vec3f, 5> worldPoints{};
+        const Mat4f mvp = Multiply(viewProj, ComposeTransform(transform));
+        std::array<Vec4f, 5> transformedPoints{};
         for (std::size_t i = 0; i < kCameraGlyphLocalPoints.size(); ++i)
         {
-            worldPoints[i] = ExtractPoint3(TransformPoint(kCameraGlyphLocalPoints[i], model));
+            transformedPoints[i] = TransformPoint(kCameraGlyphLocalPoints[i], mvp);
         }
 
-        AppendLine(output, worldPoints[0], worldPoints[1], viewProj, color);
-        AppendLine(output, worldPoints[0], worldPoints[2], viewProj, color);
-        AppendLine(output, worldPoints[0], worldPoints[3], viewProj, color);
-        AppendLine(output, worldPoints[0], worldPoints[4], viewProj, color);
+        AppendLine(output, transformedPoints[0], transformedPoints[1], color);
+        AppendLine(output, transformedPoints[0], transformedPoints[2], color);
+        AppendLine(output, transformedPoints[0], transformedPoints[3], color);
+        AppendLine(output, transformedPoints[0], transformedPoints[4], color);
 
-        AppendLine(output, worldPoints[1], worldPoints[2], viewProj, color);
-        AppendLine(output, worldPoints[2], worldPoints[3], viewProj, color);
-        AppendLine(output, worldPoints[3], worldPoints[4], viewProj, color);
-        AppendLine(output, worldPoints[4], worldPoints[1], viewProj, color);
+        AppendLine(output, transformedPoints[1], transformedPoints[2], color);
+        AppendLine(output, transformedPoints[2], transformedPoints[3], color);
+        AppendLine(output, transformedPoints[3], transformedPoints[4], color);
+        AppendLine(output, transformedPoints[4], transformedPoints[1], color);
     }
 
     enum class SceneNodeKind
@@ -1462,6 +1477,9 @@ namespace
                 renderTarget.Reset();
             }
 
+            cachedSceneNodes_.clear();
+            cachedSelection_.clear();
+            scenePassValid_ = false;
             initialized_ = false;
         }
 
@@ -1583,11 +1601,17 @@ namespace
         {
             (void)viewportPos;
             (void)gizmoMode;
+            (void)selectedSceneNode;
             (void)gizmoAxisHighlight;
 
             EnsureSceneResources(std::max(1u, static_cast<UINT>(viewportSize.x)), std::max(1u, static_cast<UINT>(viewportSize.y)));
 
             if (sceneWidth_ == 0 || sceneHeight_ == 0 || sceneColorTexture_ == nullptr || sceneDepthTexture_ == nullptr)
+            {
+                return;
+            }
+
+            if (ScenePassMatches(sceneNodes, selectedSceneNodes, camera, viewportMode))
             {
                 return;
             }
@@ -1602,9 +1626,6 @@ namespace
             sceneTriangleScratch_.clear();
             sceneLineScratch_.clear();
             sceneOverlayLineScratch_.clear();
-            sceneTriangleScratch_.reserve(2048);
-            sceneLineScratch_.reserve(4096);
-            sceneOverlayLineScratch_.reserve(1536);
 
             const std::array<float, 4> gridColor = MakeColor(0.18f, 0.24f, 0.30f, 0.95f);
             const std::array<float, 4> gridMajorColor = MakeColor(0.34f, 0.44f, 0.56f, 1.0f);
@@ -1795,6 +1816,7 @@ namespace
                 D3D12_RESOURCE_STATE_RENDER_TARGET,
                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             commandList_->ResourceBarrier(1, &toShaderResource);
+            UpdateScenePassCache(sceneNodes, selectedSceneNodes, camera, viewportMode);
         }
 
     private:
@@ -2209,6 +2231,9 @@ float4 main(PSInput input) : SV_Target
             ResizeSceneVertexBuffer(sceneTriangleVertexBuffer_, sceneTriangleMapped_, sceneTriangleVertexCapacity_, kSceneVertexCapacity);
             ResizeSceneVertexBuffer(sceneLineVertexBuffer_, sceneLineMapped_, sceneLineVertexCapacity_, kSceneVertexCapacity);
             ResizeSceneVertexBuffer(sceneOverlayLineVertexBuffer_, sceneOverlayLineMapped_, sceneOverlayLineVertexCapacity_, kSceneVertexCapacity);
+            sceneTriangleScratch_.reserve(2048);
+            sceneLineScratch_.reserve(4096);
+            sceneOverlayLineScratch_.reserve(1536);
         }
 
         void EnsureSceneResources(UINT width, UINT height)
@@ -2322,6 +2347,7 @@ float4 main(PSInput input) : SV_Target
             device_->CreateShaderResourceView(sceneColorTexture_.Get(), &srvDesc, sceneSrvCpu_);
             sceneTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
             sceneSrvAllocated_ = true;
+            scenePassValid_ = false;
         }
 
         void ResizeSceneVertexBuffer(
@@ -2369,6 +2395,66 @@ float4 main(PSInput input) : SV_Target
             ThrowIfFailed(resource->Map(0, nullptr, &mapped), "Failed to map scene upload buffer.");
             mappedVertices = static_cast<SceneVertex*>(mapped);
             capacity = newCapacity;
+        }
+
+        bool ScenePassMatches(
+            const std::vector<SceneNodeState>& sceneNodes,
+            const std::vector<bool>& selectedSceneNodes,
+            const CameraState& camera,
+            ViewportMode viewportMode) const
+        {
+            if (!scenePassValid_ || cachedViewportMode_ != viewportMode)
+            {
+                return false;
+            }
+
+            if (cachedCameraPosition_ != camera.position
+                || cachedCameraYawDegrees_ != camera.yawDegrees
+                || cachedCameraPitchDegrees_ != camera.pitchDegrees)
+            {
+                return false;
+            }
+
+            if (cachedSelection_ != selectedSceneNodes || cachedSceneNodes_.size() != sceneNodes.size())
+            {
+                return false;
+            }
+
+            for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+            {
+                const CachedSceneNodeState& cachedNode = cachedSceneNodes_[index];
+                const SceneNodeState& currentNode = sceneNodes[index];
+                if (cachedNode.kind != currentNode.kind
+                    || cachedNode.transform.position != currentNode.transform.position
+                    || cachedNode.transform.rotation != currentNode.transform.rotation
+                    || cachedNode.transform.scale != currentNode.transform.scale)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        void UpdateScenePassCache(
+            const std::vector<SceneNodeState>& sceneNodes,
+            const std::vector<bool>& selectedSceneNodes,
+            const CameraState& camera,
+            ViewportMode viewportMode)
+        {
+            cachedSceneNodes_.resize(sceneNodes.size());
+            for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+            {
+                cachedSceneNodes_[index].kind = sceneNodes[index].kind;
+                cachedSceneNodes_[index].transform = sceneNodes[index].transform;
+            }
+
+            cachedSelection_ = selectedSceneNodes;
+            cachedCameraPosition_ = camera.position;
+            cachedCameraYawDegrees_ = camera.yawDegrees;
+            cachedCameraPitchDegrees_ = camera.pitchDegrees;
+            cachedViewportMode_ = viewportMode;
+            scenePassValid_ = true;
         }
 
         static void AllocateImGuiDescriptor(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE* outCpuHandle, D3D12_GPU_DESCRIPTOR_HANDLE* outGpuHandle)
@@ -2474,6 +2560,12 @@ float4 main(PSInput input) : SV_Target
             WaitForSingleObject(fenceEvent_, INFINITE);
         }
 
+        struct CachedSceneNodeState
+        {
+            SceneNodeKind kind = SceneNodeKind::EditorCamera;
+            TransformState transform{};
+        };
+
         HWND hwnd_ = nullptr;
         UINT width_ = 0;
         UINT height_ = 0;
@@ -2531,6 +2623,13 @@ float4 main(PSInput input) : SV_Target
         std::vector<SceneVertex> sceneTriangleScratch_{};
         std::vector<SceneVertex> sceneLineScratch_{};
         std::vector<SceneVertex> sceneOverlayLineScratch_{};
+        std::vector<CachedSceneNodeState> cachedSceneNodes_{};
+        std::vector<bool> cachedSelection_{};
+        std::array<float, 3> cachedCameraPosition_{ 0.0f, 0.0f, 0.0f };
+        float cachedCameraYawDegrees_ = 0.0f;
+        float cachedCameraPitchDegrees_ = 0.0f;
+        ViewportMode cachedViewportMode_ = ViewportMode::Edit;
+        bool scenePassValid_ = false;
     };
 
     class EngineAppImpl
@@ -4998,12 +5097,6 @@ float4 main(PSInput input) : SV_Target
             drawList->AddText(ImVec2(controlsPos.x + 12.0f, controlsPos.y + 48.0f), subtle, "Shift fast | Alt slow");
             drawList->AddText(ImVec2(controlsPos.x + 12.0f, controlsPos.y + 64.0f), subtle, "W/R/S tool | Ctrl toggle | Shift add");
 
-            const Vec3f cameraPosition{ camera_.position[0], camera_.position[1], camera_.position[2] };
-            const Vec3f cameraForward = GetCameraForward(camera_.yawDegrees, camera_.pitchDegrees);
-            const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraPosition + cameraForward, Vec3f{ 0.0f, 1.0f, 0.0f });
-            const Mat4f projectionMatrix = PerspectiveFovLH(65.0f, std::max(0.001f, canvasSize.x) / std::max(0.001f, canvasSize.y), 0.1f, 500.0f);
-            const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
-
             const std::string footerText = std::string(SimulationStatusLabel()) + " | " + GizmoModeLabel(gizmoMode_);
             drawList->AddText(ImVec2(canvasPos.x + 16.0f, canvasMax.y - 24.0f), subtle, footerText.c_str());
 
@@ -5307,8 +5400,9 @@ float4 main(PSInput input) : SV_Target
                 }
                 ImGui::PopItemWidth();
 
-                const bool hasSelection = selectedContentItem_ < static_cast<int>(assetDatabase_.EntryCount());
-                if (!hasSelection && assetDatabase_.EntryCount() > 0)
+                const std::size_t entryCount = assetDatabase_.EntryCount();
+                const bool hasSelection = selectedContentItem_ < static_cast<int>(entryCount);
+                if (!hasSelection && entryCount > 0)
                 {
                     selectedContentItem_ = 0;
                 }
@@ -5335,7 +5429,7 @@ float4 main(PSInput input) : SV_Target
                         ImportFilesIntoProject();
                     }
                     ImGui::SameLine();
-                    ImGui::TextDisabled("Assets: %zu", assetDatabase_.EntryCount());
+                    ImGui::TextDisabled("Assets: %zu", entryCount);
                     ImGui::SameLine();
                     ImGui::TextDisabled("|");
                     ImGui::SameLine();
@@ -5347,33 +5441,9 @@ float4 main(PSInput input) : SV_Target
 
                     ImGui::Spacing();
 
-                    auto containsCaseInsensitive = [](const char* text, const char* query)
-                    {
-                        if (query[0] == '\0')
-                        {
-                            return true;
-                        }
-
-                        const char* textBegin = text;
-                        const char* textEnd = text + std::strlen(text);
-                        const char* queryBegin = query;
-                        const char* queryEnd = query + std::strlen(query);
-
-                        auto toLower = [](char ch)
-                        {
-                            return static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                        };
-
-                        const auto found = std::search(textBegin, textEnd, queryBegin, queryEnd,
-                            [toLower](char lhs, char rhs)
-                            {
-                                return toLower(lhs) == toLower(rhs);
-                            });
-                        return found != textEnd;
-                    };
-
-                    std::vector<std::pair<std::size_t, Neo::Core::AssetRecord>> visibleAssets;
-                    const std::string queryText = contentSearch_.data();
+                    visibleContentAssets_.clear();
+                    visibleContentAssets_.reserve(entryCount);
+                    const std::string queryTextLower = ToLowerAsciiCopy(contentSearch_.data());
                     assetDatabase_.VisitEntries([&](const Neo::Core::AssetRecord& asset, std::size_t index)
                     {
                         if (!MatchesContentCategory(asset, contentCategory_))
@@ -5381,16 +5451,12 @@ float4 main(PSInput input) : SV_Target
                             return;
                         }
 
-                        const bool matches =
-                            containsCaseInsensitive(asset.fileName.c_str(), queryText.c_str()) ||
-                            containsCaseInsensitive(asset.relativePath.c_str(), queryText.c_str()) ||
-                            containsCaseInsensitive(asset.type.c_str(), queryText.c_str());
-                        if (!matches)
+                        if (!queryTextLower.empty() && asset.searchKeyLower.find(queryTextLower) == std::string::npos)
                         {
                             return;
                         }
 
-                        visibleAssets.emplace_back(index, asset);
+                        visibleContentAssets_.emplace_back(index, asset);
                     });
 
                     ImGui::BeginChild("##ContentSplit", ImVec2(0.0f, 0.0f), false);
@@ -5427,7 +5493,7 @@ float4 main(PSInput input) : SV_Target
                     ImGui::BeginChild("##ContentGrid", ImVec2(0.0f, 0.0f), true);
                     ImGui::TextDisabled("Assets");
                     ImGui::SameLine();
-                    ImGui::TextDisabled("(%zu visible)", visibleAssets.size());
+                    ImGui::TextDisabled("(%zu visible)", visibleContentAssets_.size());
                     ImGui::Separator();
 
                     const float cardWidth = 220.0f;
@@ -5449,7 +5515,7 @@ float4 main(PSInput input) : SV_Target
                         ImGui::EndPopup();
                     }
 
-                    if (visibleAssets.empty())
+                    if (visibleContentAssets_.empty())
                     {
                         ImGui::Spacing();
                         ImGui::TextDisabled("No assets found in this category.");
@@ -5466,10 +5532,10 @@ float4 main(PSInput input) : SV_Target
                         const ImU32 text = IM_COL32(230, 236, 242, 255);
                         const ImU32 subtle = IM_COL32(144, 159, 170, 255);
 
-                        for (std::size_t i = 0; i < visibleAssets.size(); ++i)
+                        for (std::size_t i = 0; i < visibleContentAssets_.size(); ++i)
                         {
-                            const std::size_t index = visibleAssets[i].first;
-                            const Neo::Core::AssetRecord& asset = visibleAssets[i].second;
+                            const std::size_t index = visibleContentAssets_[i].first;
+                            const Neo::Core::AssetRecord& asset = visibleContentAssets_[i].second;
 
                             if (i % static_cast<std::size_t>(columns) != 0)
                             {
@@ -5493,8 +5559,7 @@ float4 main(PSInput input) : SV_Target
                             std::snprintf(detailsBuffer, sizeof(detailsBuffer), "%s | %s", asset.type.c_str(), asset.status.c_str());
                             drawList->AddText(ImVec2(min.x + 10.0f, min.y + 34.0f), text, detailsBuffer);
 
-                            const std::string sizeText = FormatBytes(asset.sizeBytes);
-                            drawList->AddText(ImVec2(min.x + 10.0f, min.y + 52.0f), subtle, sizeText.c_str());
+                            drawList->AddText(ImVec2(min.x + 10.0f, min.y + 52.0f), subtle, asset.sizeLabel.c_str());
                             drawList->AddText(ImVec2(min.x + 10.0f, min.y + 70.0f), subtle, asset.relativePath.c_str());
 
                             if (hovered)
@@ -5626,6 +5691,7 @@ float4 main(PSInput input) : SV_Target
         int selectionPivotSceneNode_ = -1;
         int selectedContentItem_ = 0;
         std::array<char, 128> contentSearch_{};
+        std::vector<std::pair<std::size_t, Neo::Core::AssetRecord>> visibleContentAssets_{};
         std::vector<bool> selectedSceneNodes_{ false, false, false };
         std::vector<SceneNodeState> sceneNodes_{
             SceneNodeState{ SceneNodeKind::EditorCamera, "Editor Camera", TransformState{ { 0.0f, 2.5f, -8.0f }, { -2.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } },

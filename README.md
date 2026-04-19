@@ -15,6 +15,7 @@ Launcher-first engine bootstrap with DX12, ImGui, and Jolt wired in locally, now
 - Uses a UE-style editor layout with a viewport, outliner, inspector, and bottom content drawer.
 - Renders the editor viewport through an offscreen DX12 render target that is presented inside ImGui.
 - Draws a simple 3D scene with a sky gradient, floor, boxes, camera glyphs, selection highlighting, and editor overlays.
+- Reuses the cached editor scene pass when the viewport state is unchanged, reducing redundant CPU and GPU work in the editor.
 - Supports Unreal-style viewport camera controls: hold `RMB` to look, then use `WASD` to fly.
 - Includes translate, rotate, and scale gizmo modes with toolbar buttons and `W`, `R`, `S` hotkeys.
 - Supports viewport and outliner selection, including multi-select and selection highlighting.
@@ -27,6 +28,7 @@ Launcher-first engine bootstrap with DX12, ImGui, and Jolt wired in locally, now
 - Supports content import into the project `Content` folder from the drawer context menu.
 - Includes a performance core with a work-stealing job system, task graph, frame pipeline, frame profiler, and pooled memory helpers.
 - Uses async asset refresh jobs so the editor can keep the main thread responsive while scanning content.
+- Precomputes asset search keys and size labels during refresh so the content drawer scales better as projects grow.
 
 ## Local dependencies
 
@@ -38,10 +40,16 @@ Launcher-first engine bootstrap with DX12, ImGui, and Jolt wired in locally, now
 
 Open the folder in Visual Studio and build the `NeoEngine` target.
 
+Available presets:
+
+- `vs2026-debug`
+- `vs2026-release`
+
 Launchables:
 
 - `NeoEngine.exe` in the repo root after every build.
 - `out/build/vs2026-debug/bin/Debug/NeoEngine.exe`
+- `out/build/vs2026-release/bin/Release/NeoEngine.exe`
 
 Hotkeys:
 
@@ -59,4 +67,5 @@ Hotkeys:
 
 - This is still a Windows-first shell around a platform-neutral core.
 - The renderer is still intentionally early-stage. It has a real 3D editor viewport path, but it is not yet a full production mesh/material/light pipeline.
+- The current optimization pass is focused on editor FPS and future feature headroom without changing the engine's behavior or rewriting major systems.
 - The next major work is real mesh rendering, stronger picking, and deeper play-in-editor/runtime separation.

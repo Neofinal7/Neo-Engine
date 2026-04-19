@@ -2,7 +2,10 @@
 #include "neo/core/TaskGraph.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <cstdio>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -11,13 +14,50 @@ namespace Neo::Core
 {
     namespace
     {
-        std::string ToLowerCopy(std::string text)
+        std::string ToLowerCopy(std::string_view text)
         {
-            std::transform(text.begin(), text.end(), text.begin(), [](unsigned char ch)
+            std::string lowered(text);
+            std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char ch)
             {
                 return static_cast<char>(std::tolower(ch));
             });
-            return text;
+            return lowered;
+        }
+
+        std::string FormatAssetSize(std::uintmax_t bytes)
+        {
+            constexpr std::array<const char*, 4> units{ "B", "KB", "MB", "GB" };
+            double value = static_cast<double>(bytes);
+            std::size_t unitIndex = 0;
+            while (value >= 1024.0 && unitIndex + 1 < units.size())
+            {
+                value /= 1024.0;
+                ++unitIndex;
+            }
+
+            char buffer[64];
+            if (unitIndex == 0)
+            {
+                std::snprintf(buffer, sizeof(buffer), "%.0f %s", value, units[unitIndex]);
+            }
+            else
+            {
+                std::snprintf(buffer, sizeof(buffer), "%.1f %s", value, units[unitIndex]);
+            }
+
+            return buffer;
+        }
+
+        std::string BuildSearchKey(const AssetRecord& record)
+        {
+            std::string key;
+            key.reserve(record.fileName.size() + record.relativePath.size() + record.type.size() + 2);
+            key += record.fileName;
+            key.push_back('\n');
+            key += record.relativePath;
+            key.push_back('\n');
+            key += record.type;
+            return ToLowerCopy(key);
         }
     }
 
@@ -51,7 +91,7 @@ namespace Neo::Core
             return;
         }
 
-        std::vector<std::filesystem::path> discoveredFiles;
+        std::vector<AssetRecord> discoveredEntries;
         if (!root_.empty() && std::filesystem::exists(root_))
         {
             std::error_code ec;
@@ -73,7 +113,16 @@ namespace Neo::Core
                         continue;
                     }
 
-                    discoveredFiles.push_back(entry.path());
+                    AssetRecord record{};
+                    record.path = entry.path();
+                    record.relativePath = root_.empty() ? record.path.generic_string() : record.path.lexically_relative(root_).generic_string();
+                    record.fileName = record.path.filename().generic_string();
+                    record.type = GuessAssetType(record.path);
+                    record.status = "Queued";
+                    record.sizeLabel = FormatAssetSize(0);
+                    record.searchKeyLower = BuildSearchKey(record);
+                    record.queued = true;
+                    discoveredEntries.push_back(std::move(record));
                 }
             }
         }
@@ -83,49 +132,19 @@ namespace Neo::Core
 
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            entries_.clear();
-            entries_.reserve(discoveredFiles.size());
-
-            for (const std::filesystem::path& filePath : discoveredFiles)
-            {
-                AssetRecord record{};
-                record.path = filePath;
-                record.relativePath = root_.empty() ? filePath.generic_string() : filePath.lexically_relative(root_).generic_string();
-                record.fileName = filePath.filename().generic_string();
-                record.type = GuessAssetType(filePath);
-                record.status = "Queued";
-                record.queued = true;
-                entries_.push_back(std::move(record));
-            }
+            entries_ = discoveredEntries;
         }
 
-        pendingLoads_.store(discoveredFiles.size(), std::memory_order_release);
-        outstandingJobs_.fetch_add(discoveredFiles.size(), std::memory_order_acq_rel);
-        TaskGraph taskGraph(discoveredFiles.size());
-        taskGraph.Reserve(discoveredFiles.size());
-        for (std::size_t index = 0; index < discoveredFiles.size(); ++index)
+        pendingLoads_.store(discoveredEntries.size(), std::memory_order_release);
+        outstandingJobs_.fetch_add(discoveredEntries.size(), std::memory_order_acq_rel);
+        TaskGraph taskGraph(discoveredEntries.size());
+        taskGraph.Reserve(discoveredEntries.size());
+        for (std::size_t index = 0; index < discoveredEntries.size(); ++index)
         {
-            taskGraph.AddTask(discoveredFiles[index].filename().generic_string(), [this, index, path = discoveredFiles[index], root = root_, generation = scanGeneration]()
+            taskGraph.AddTask([this, index, path = discoveredEntries[index].path, generation = scanGeneration]()
             {
-                AssetRecord loadedRecord{};
-                loadedRecord.path = path;
-                loadedRecord.relativePath = root.empty() ? path.generic_string() : path.lexically_relative(root).generic_string();
-                loadedRecord.fileName = path.filename().generic_string();
-                loadedRecord.type = GuessAssetType(path);
-
                 std::error_code ec;
                 const std::uintmax_t fileSize = std::filesystem::file_size(path, ec);
-                if (!ec)
-                {
-                    loadedRecord.sizeBytes = fileSize;
-                    loadedRecord.loaded = true;
-                    loadedRecord.status = "Loaded";
-                }
-                else
-                {
-                    loadedRecord.failed = true;
-                    loadedRecord.status = "Failed";
-                }
 
                 if (generation != activeGeneration_.load(std::memory_order_acquire))
                 {
@@ -137,7 +156,13 @@ namespace Neo::Core
                     std::lock_guard<std::mutex> lock(mutex_);
                     if (index < entries_.size() && entries_[index].path == path)
                     {
-                        entries_[index] = std::move(loadedRecord);
+                        AssetRecord& loadedRecord = entries_[index];
+                        loadedRecord.sizeBytes = ec ? 0 : fileSize;
+                        loadedRecord.sizeLabel = !ec ? FormatAssetSize(fileSize) : FormatAssetSize(0);
+                        loadedRecord.loaded = !ec;
+                        loadedRecord.failed = static_cast<bool>(ec);
+                        loadedRecord.queued = false;
+                        loadedRecord.status = !ec ? "Loaded" : "Failed";
                     }
                 }
 
@@ -185,49 +210,5 @@ namespace Neo::Core
         }
 
         return "File";
-    }
-
-    void AssetDatabase::QueueEntryLoad(std::size_t index, std::filesystem::path path, std::uint64_t generation)
-    {
-        const std::filesystem::path root = root_;
-        jobSystem_->Enqueue([this, index, path = std::move(path), root, generation]()
-        {
-            AssetRecord loadedRecord{};
-            loadedRecord.path = path;
-            loadedRecord.relativePath = root.empty() ? path.generic_string() : path.lexically_relative(root).generic_string();
-            loadedRecord.fileName = path.filename().generic_string();
-            loadedRecord.type = GuessAssetType(path);
-
-            std::error_code ec;
-            const std::uintmax_t fileSize = std::filesystem::file_size(path, ec);
-            if (!ec)
-            {
-                loadedRecord.sizeBytes = fileSize;
-                loadedRecord.loaded = true;
-                loadedRecord.status = "Loaded";
-            }
-            else
-            {
-                loadedRecord.failed = true;
-                loadedRecord.status = "Failed";
-            }
-
-            if (generation != activeGeneration_.load(std::memory_order_acquire))
-            {
-                outstandingJobs_.fetch_sub(1, std::memory_order_acq_rel);
-                return;
-            }
-
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                if (index < entries_.size() && entries_[index].path == path)
-                {
-                    entries_[index] = std::move(loadedRecord);
-                }
-            }
-
-            pendingLoads_.fetch_sub(1, std::memory_order_acq_rel);
-            outstandingJobs_.fetch_sub(1, std::memory_order_acq_rel);
-        });
     }
 }

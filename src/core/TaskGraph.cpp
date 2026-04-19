@@ -12,6 +12,17 @@ namespace Neo::Core
         Reserve(reserveTasks);
     }
 
+    TaskGraph::TaskId TaskGraph::AddTask(TaskFn fn)
+    {
+        if (execution_ != nullptr && !execution_->complete.load(std::memory_order_acquire))
+        {
+            return definitions_.size();
+        }
+
+        definitions_.push_back(TaskDefinition{ std::move(fn), {}, 0 });
+        return definitions_.size() - 1;
+    }
+
     void TaskGraph::NodeDeleter::operator()(TaskNode* node) const noexcept
     {
         if (node == nullptr)
@@ -34,13 +45,8 @@ namespace Neo::Core
 
     TaskGraph::TaskId TaskGraph::AddTask(std::string name, TaskFn fn)
     {
-        if (execution_ != nullptr && !execution_->complete.load(std::memory_order_acquire))
-        {
-            return definitions_.size();
-        }
-
-        definitions_.push_back(TaskDefinition{ std::move(name), std::move(fn), {}, 0 });
-        return definitions_.size() - 1;
+        (void)name;
+        return AddTask(std::move(fn));
     }
 
     void TaskGraph::AddDependency(TaskId task, TaskId prerequisite)
@@ -81,7 +87,6 @@ namespace Neo::Core
         {
             void* storage = state->nodePool.Allocate();
             auto* node = new (storage) TaskNode();
-            node->name = std::move(definition.name);
             node->fn = std::move(definition.fn);
             node->dependents = std::move(definition.dependents);
             node->remainingPrerequisites.store(definition.remainingPrerequisites, std::memory_order_release);

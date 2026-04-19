@@ -22,6 +22,7 @@ namespace Neo::Core
 
         explicit TaskGraph(std::size_t reserveTasks = 0);
 
+        TaskId AddTask(TaskFn fn);
         TaskId AddTask(std::string name, TaskFn fn);
         void AddDependency(TaskId task, TaskId prerequisite);
 
@@ -38,7 +39,6 @@ namespace Neo::Core
     private:
         struct TaskNode
         {
-            std::string name;
             TaskFn fn;
             std::vector<TaskId> dependents;
             std::atomic<std::uint32_t> remainingPrerequisites{ 0 };
@@ -65,7 +65,6 @@ namespace Neo::Core
 
         struct TaskDefinition
         {
-            std::string name;
             TaskFn fn;
             std::vector<TaskId> dependents;
             std::uint32_t remainingPrerequisites = 0;

@@ -19,6 +19,8 @@ namespace Neo::Core
         std::string fileName;
         std::string type;
         std::string status;
+        std::string sizeLabel;
+        std::string searchKeyLower;
         std::uintmax_t sizeBytes = 0;
         bool loaded = false;
         bool failed = false;
@@ -51,8 +53,6 @@ namespace Neo::Core
 
     private:
         static std::string GuessAssetType(const std::filesystem::path& path);
-
-        void QueueEntryLoad(std::size_t index, std::filesystem::path path, std::uint64_t generation);
 
         JobSystem* jobSystem_ = nullptr;
         std::filesystem::path root_;
