@@ -40,16 +40,15 @@ Launcher-first engine bootstrap with DX12, ImGui, and Jolt wired in locally, now
 
 Open the folder in Visual Studio and build the `NeoEngine` target.
 
-Available presets:
+Preferred preset:
 
-- `vs2026-debug`
 - `vs2026-release`
 
 Launchables:
 
 - `NeoEngine.exe` in the repo root after every build.
-- `out/build/vs2026-debug/bin/Debug/NeoEngine.exe`
-- `out/build/vs2026-release/bin/Release/NeoEngine.exe`
+
+Build files live under the hidden `.build` folder so the repo root stays clean.
 
 Hotkeys:
 

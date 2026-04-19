@@ -1,6 +1,7 @@
 .vs/
 .idea/
 .cache/
+.build/
 out/
 build/
 bin/
