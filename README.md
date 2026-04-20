@@ -1,6 +1,6 @@
 # Neo Engine
 
-Launcher-first engine bootstrap with DX12, ImGui, and Jolt wired in locally, now with a real editor viewport path instead of a placeholder UI mock.
+Launcher-first 3D game engine bootstrap with DX12, ImGui, Jolt, a deferred PBR editor viewport, HLSL shader assets, model import, and a performance-first editor loop.
 
 ## What it does now
 
@@ -14,7 +14,15 @@ Launcher-first engine bootstrap with DX12, ImGui, and Jolt wired in locally, now
 - Boots a small Jolt physics world with a falling dynamic body.
 - Uses a UE-style editor layout with a viewport, outliner, inspector, and bottom content drawer.
 - Renders the editor viewport through an offscreen DX12 render target that is presented inside ImGui.
-- Draws a simple 3D scene with a sky gradient, floor, boxes, camera glyphs, selection highlighting, and editor overlays.
+- Uses a deferred PBR renderer with G-buffer targets for base color, normal, roughness, metallic, specular, and depth.
+- Runs lighting in a full-screen deferred pass instead of baking hidden ambient or sky lighting into the default scene.
+- Keeps an empty viewport physically empty by default; sky and ambient contribution only exist when explicit scene nodes are added.
+- Supports directional lights and point lights from the outliner `+` menu, with inspector controls for color, intensity, direction, position, and range.
+- Supports Sky Atmosphere and Sky Light scene nodes from the outliner `+` menu for explicit PBR-compatible sky background and ambient environment lighting.
+- Supports static mesh scene nodes with transform, material factor, shader, and asset controls.
+- Supports importing and loading `.obj`, `.fbx`, `.gltf`, and `.glb` meshes into the project `Content` folder.
+- Supports authoring material shaders as `.hlsl` assets in Content instead of requiring a material editor.
+- Precompiles material shaders during project load with a dedicated shader compilation loading stage to reduce first-frame viewport hitches.
 - Reuses the cached editor scene pass when the viewport state is unchanged, reducing redundant CPU and GPU work in the editor.
 - Supports Unreal-style viewport camera controls: hold `RMB` to look, then use `WASD` to fly.
 - Includes translate, rotate, and scale gizmo modes with toolbar buttons and `W`, `R`, `S` hotkeys.
@@ -29,12 +37,45 @@ Launcher-first engine bootstrap with DX12, ImGui, and Jolt wired in locally, now
 - Includes a performance core with a work-stealing job system, task graph, frame pipeline, frame profiler, and pooled memory helpers.
 - Uses async asset refresh jobs so the editor can keep the main thread responsive while scanning content.
 - Precomputes asset search keys and size labels during refresh so the content drawer scales better as projects grow.
+- Caches mesh buffers, textures, shader pipelines, asset metadata, and scene pass state to preserve FPS headroom as engine features grow.
+
+## Shader assets
+
+Shader assets are plain `.hlsl` files stored in the project `Content` folder. Create one from the content drawer context menu, assign it to a static mesh in the Inspector, and the renderer compiles it into the material pipeline.
+
+Material shaders provide an `EvaluateMaterial` function:
+
+```hlsl
+MaterialSurface EvaluateMaterial(MaterialInput input)
+{
+    MaterialSurface surface;
+    surface.BaseColor = input.BaseColor;
+    surface.Roughness = input.Roughness;
+    surface.Metallic = input.Metallic;
+    surface.Specular = input.Specular;
+    surface.Normal = input.Normal;
+    return surface;
+}
+```
+
+The engine warms material shaders while the project loading screen is visible. Shader compile failures fall back to a safe pipeline so the editor stays usable while the shader is fixed.
+
+## Rendering model
+
+Neo Engine currently uses an explicit deferred PBR scene model:
+
+- Static meshes write material data into the G-buffer.
+- Directional and point lights are evaluated in the deferred lighting pass.
+- Sky Atmosphere draws and contributes only when a Sky Atmosphere node exists.
+- Sky Light contributes ambient environment lighting only when a Sky Light node exists.
+- Play mode bypasses the cached editor scene pass so runtime motion still updates correctly.
 
 ## Local dependencies
 
 - `third_party/imgui` is cloned from the ImGui repository.
 - `third_party/JoltPhysics` is cloned from the official Jolt Physics repository.
 - `third_party/ImGuizmo` is included for viewport transform gizmos.
+- Assimp is fetched by CMake for mesh import support.
 
 ## Build
 
@@ -65,6 +106,6 @@ Hotkeys:
 ## Notes
 
 - This is still a Windows-first shell around a platform-neutral core.
-- The renderer is still intentionally early-stage. It has a real 3D editor viewport path, but it is not yet a full production mesh/material/light pipeline.
-- The current optimization pass is focused on editor FPS and future feature headroom without changing the engine's behavior or rewriting major systems.
-- The next major work is real mesh rendering, stronger picking, and deeper play-in-editor/runtime separation.
+- The renderer now has a real deferred PBR foundation, but it is still intentionally engine-side and code/shader-authored rather than a full material-editor workflow.
+- The current rendering work prioritizes high FPS, shader compilation speed, cache-friendly editor behavior, and future feature headroom.
+- The next major work is deeper runtime/editor separation, richer material tooling, stronger render diagnostics, and broader asset pipeline polish.

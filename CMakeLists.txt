@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.24)
 
 project(NeoEngine VERSION 0.1.0 LANGUAGES CXX)
 
+include(FetchContent)
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -25,6 +27,23 @@ set(JPH_USE_DX12 OFF CACHE BOOL "" FORCE)
 set(JPH_USE_VK OFF CACHE BOOL "" FORCE)
 set(JPH_USE_MTL OFF CACHE BOOL "" FORCE)
 set(JPH_USE_CPU_COMPUTE OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ASSIMP_TOOLS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_INSTALL OFF CACHE BOOL "" FORCE)
+set(ASSIMP_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_NO_EXPORT ON CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ALL_IMPORTERS_BY_DEFAULT OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_OBJ_IMPORTER ON CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_GLTF_IMPORTER ON CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_FBX_IMPORTER ON CACHE BOOL "" FORCE)
+
+FetchContent_Declare(
+    assimp
+    GIT_REPOSITORY https://github.com/assimp/assimp.git
+    GIT_TAG v6.0.4
+)
+FetchContent_MakeAvailable(assimp)
 
 add_library(imgui STATIC
     third_party/imgui/imgui.cpp
@@ -68,6 +87,7 @@ add_subdirectory(third_party/JoltPhysics/Build EXCLUDE_FROM_ALL)
 add_executable(NeoEngine WIN32
     src/EngineApp.cpp
     src/main.cpp
+    src/assets/MeshImporter.cpp
     src/core/Platform.cpp
     src/core/Memory.cpp
     src/core/JobSystem.cpp
@@ -108,6 +128,7 @@ set_property(TARGET NeoEngine PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBIN
 target_link_libraries(NeoEngine PRIVATE
     imgui
     Jolt
+    assimp
     d3d12
     dxgi
     d3dcompiler
@@ -116,6 +137,7 @@ target_link_libraries(NeoEngine PRIVATE
     gdi32
     shell32
     ole32
+    windowscodecs
 )
 
 set(CMAKE_VS_STARTUP_PROJECT NeoEngine)

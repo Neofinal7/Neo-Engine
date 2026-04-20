@@ -200,7 +200,11 @@ namespace Neo::Core
         {
             return "Audio";
         }
-        if (extension == ".json" || extension == ".ini" || extension == ".txt" || extension == ".lua" || extension == ".hlsl")
+        if (extension == ".hlsl")
+        {
+            return "Shader";
+        }
+        if (extension == ".json" || extension == ".ini" || extension == ".txt" || extension == ".lua")
         {
             return "Data";
         }

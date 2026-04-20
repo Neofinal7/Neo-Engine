@@ -9,10 +9,13 @@
 #include <cstring>
 #include <cmath>
 #include <chrono>
+#include <cstdint>
 #include <fstream>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <stdexcept>
+#include <unordered_map>
 #include <system_error>
 #include <string>
 #include <string_view>
@@ -21,11 +24,13 @@
 #include <thread>
 
 #include <Windows.h>
+#include <DirectXMath.h>
 #include <d3d12.h>
 #include <d3dcompiler.h>
 #include <dxgi.h>
 #include <dxgi1_6.h>
 #include <shobjidl.h>
+#include <wincodec.h>
 #include <wrl/client.h>
 
 #include <imgui.h>
@@ -41,6 +46,7 @@
 #include <neo/core/Project.h>
 #include <neo/core/Platform.h>
 #include <neo/core/Profiler.h>
+#include <neo/assets/MeshImporter.h>
 
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
@@ -64,9 +70,13 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 namespace
 {
     constexpr UINT kFrameCount = 2;
-    constexpr UINT kRtvDescriptorCount = kFrameCount + 1;
+    constexpr UINT kRtvDescriptorCount = kFrameCount;
     constexpr UINT kImGuiDescriptorCount = 32;
+    constexpr UINT kSceneSrvDescriptorCount = 2048;
+    constexpr UINT kSceneRtvDescriptorCount = 4;
     constexpr UINT kSceneVertexCapacity = 8192;
+    constexpr UINT kMaxDirectionalLights = 4;
+    constexpr UINT kMaxPointLights = 64;
     constexpr float kSidebarSplitterWidth = 6.0f;
     constexpr float kPhysicsFixedDelta = 1.0f / 60.0f;
     constexpr int kPhysicsMaxSubsteps = 8;
@@ -296,6 +306,25 @@ namespace
         return directory / (stem.string() + "_copy" + extension.string());
     }
 
+    bool IsMeshAssetPath(const std::filesystem::path& path)
+    {
+        const std::string extension = ToLowerAsciiCopy(path.extension().generic_string());
+        return extension == ".obj"
+            || extension == ".fbx"
+            || extension == ".gltf"
+            || extension == ".glb";
+    }
+
+    const char* DefaultPbrShaderTemplate()
+    {
+        return R"(MaterialSurface EvaluateMaterial(MaterialInput input)
+{
+    MaterialSurface surface = DefaultMaterialSurface(input);
+    return surface;
+}
+)";
+    }
+
     enum class ContentCategory : int
     {
         All,
@@ -320,7 +349,7 @@ namespace
         case ContentCategory::Audio:
             return asset.type == "Audio";
         case ContentCategory::Data:
-            return asset.type == "Data";
+            return asset.type == "Data" || asset.type == "Shader";
         case ContentCategory::Materials:
             return asset.type == "Material";
         case ContentCategory::Other:
@@ -390,6 +419,14 @@ namespace
         return lhs;
     }
 
+    Vec3f operator/(Vec3f lhs, float scalar)
+    {
+        lhs.x /= scalar;
+        lhs.y /= scalar;
+        lhs.z /= scalar;
+        return lhs;
+    }
+
     Vec3f& operator+=(Vec3f& lhs, const Vec3f& rhs)
     {
         lhs = lhs + rhs;
@@ -436,6 +473,16 @@ namespace
             value.x * inverseLength,
             value.y * inverseLength,
             value.z * inverseLength
+        };
+    }
+
+    Vec3f ComponentWiseMultiply(const Vec3f& lhs, const Vec3f& rhs)
+    {
+        return Vec3f
+        {
+            lhs.x * rhs.x,
+            lhs.y * rhs.y,
+            lhs.z * rhs.z
         };
     }
 
@@ -787,13 +834,30 @@ namespace
         std::array<float, 3> scale{ 1.0f, 1.0f, 1.0f };
     };
 
+    Mat4f ComposeRotationMatrix(const std::array<float, 3>& rotation)
+    {
+        return Multiply(Multiply(RotationZ(rotation[2]), RotationY(rotation[1])), RotationX(rotation[0]));
+    }
+
     Mat4f ComposeTransform(const TransformState& transform)
     {
         const Vec3f position{ transform.position[0], transform.position[1], transform.position[2] };
         const Vec3f scale{ transform.scale[0], transform.scale[1], transform.scale[2] };
         const Mat4f scaleMatrix = Scale(scale);
-        const Mat4f rotationMatrix = Multiply(Multiply(RotationZ(transform.rotation[2]), RotationY(transform.rotation[1])), RotationX(transform.rotation[0]));
+        const Mat4f rotationMatrix = ComposeRotationMatrix(transform.rotation);
         return Multiply(Translation(position), Multiply(rotationMatrix, scaleMatrix));
+    }
+
+    Mat4f ComposeNormalTransform(const TransformState& transform)
+    {
+        const Vec3f inverseScale
+        {
+            std::fabs(transform.scale[0]) > 0.00001f ? 1.0f / transform.scale[0] : 0.0f,
+            std::fabs(transform.scale[1]) > 0.00001f ? 1.0f / transform.scale[1] : 0.0f,
+            std::fabs(transform.scale[2]) > 0.00001f ? 1.0f / transform.scale[2] : 0.0f
+        };
+
+        return Multiply(ComposeRotationMatrix(transform.rotation), Scale(inverseScale));
     }
 
     void ToColumnMajorMatrix(const Mat4f& matrix, float out[16])
@@ -818,6 +882,33 @@ namespace
             }
         }
         return matrix;
+    }
+
+    Mat4f InverseMatrix(const Mat4f& matrix)
+    {
+        DirectX::XMFLOAT4X4 directXMatrix{};
+        for (int row = 0; row < 4; ++row)
+        {
+            for (int col = 0; col < 4; ++col)
+            {
+                directXMatrix.m[row][col] = matrix.m[row][col];
+            }
+        }
+
+        const DirectX::XMMATRIX loaded = DirectX::XMLoadFloat4x4(&directXMatrix);
+        DirectX::XMVECTOR determinant{};
+        const DirectX::XMMATRIX inverse = DirectX::XMMatrixInverse(&determinant, loaded);
+        DirectX::XMStoreFloat4x4(&directXMatrix, inverse);
+
+        Mat4f result{};
+        for (int row = 0; row < 4; ++row)
+        {
+            for (int col = 0; col < 4; ++col)
+            {
+                result.m[row][col] = directXMatrix.m[row][col];
+            }
+        }
+        return result;
     }
 
     TransformState TransformFromColumnMajorMatrix(const float values[16])
@@ -861,6 +952,92 @@ namespace
             color[3]);
     }
 
+    std::array<float, 4> MultiplyColors(const std::array<float, 4>& lhs, const std::array<float, 4>& rhs)
+    {
+        return
+        {
+            lhs[0] * rhs[0],
+            lhs[1] * rhs[1],
+            lhs[2] * rhs[2],
+            lhs[3] * rhs[3]
+        };
+    }
+
+    struct Bounds3f
+    {
+        Vec3f min
+        {
+            std::numeric_limits<float>::max(),
+            std::numeric_limits<float>::max(),
+            std::numeric_limits<float>::max()
+        };
+        Vec3f max
+        {
+            -std::numeric_limits<float>::max(),
+            -std::numeric_limits<float>::max(),
+            -std::numeric_limits<float>::max()
+        };
+        bool valid = false;
+    };
+
+    void ExpandBounds(Bounds3f& bounds, const Vec3f& point)
+    {
+        if (!bounds.valid)
+        {
+            bounds.min = point;
+            bounds.max = point;
+            bounds.valid = true;
+            return;
+        }
+
+        bounds.min.x = std::min(bounds.min.x, point.x);
+        bounds.min.y = std::min(bounds.min.y, point.y);
+        bounds.min.z = std::min(bounds.min.z, point.z);
+        bounds.max.x = std::max(bounds.max.x, point.x);
+        bounds.max.y = std::max(bounds.max.y, point.y);
+        bounds.max.z = std::max(bounds.max.z, point.z);
+    }
+
+    std::array<Vec3f, 8> BoundsCorners(const Bounds3f& bounds)
+    {
+        return
+        {
+            Vec3f{ bounds.min.x, bounds.min.y, bounds.min.z },
+            Vec3f{ bounds.min.x, bounds.max.y, bounds.min.z },
+            Vec3f{ bounds.max.x, bounds.max.y, bounds.min.z },
+            Vec3f{ bounds.max.x, bounds.min.y, bounds.min.z },
+            Vec3f{ bounds.min.x, bounds.min.y, bounds.max.z },
+            Vec3f{ bounds.min.x, bounds.max.y, bounds.max.z },
+            Vec3f{ bounds.max.x, bounds.max.y, bounds.max.z },
+            Vec3f{ bounds.max.x, bounds.min.y, bounds.max.z }
+        };
+    }
+
+    void AppendWireBounds(std::vector<SceneVertex>& output, const Bounds3f& bounds, const Mat4f& model, const Mat4f& viewProj, const std::array<float, 4>& color)
+    {
+        if (!bounds.valid)
+        {
+            return;
+        }
+
+        const Mat4f mvp = Multiply(viewProj, model);
+        const std::array<Vec3f, 8> corners = BoundsCorners(bounds);
+        std::array<Vec4f, 8> transformedCorners{};
+        for (std::size_t cornerIndex = 0; cornerIndex < corners.size(); ++cornerIndex)
+        {
+            transformedCorners[cornerIndex] = TransformPoint(corners[cornerIndex], mvp);
+        }
+
+        for (const auto& edge : kCubeEdges)
+        {
+            AppendLine(
+                output,
+                transformedCorners[static_cast<std::size_t>(edge[0])],
+                transformedCorners[static_cast<std::size_t>(edge[1])],
+                color);
+        }
+    }
+
     const std::array<Vec3f, 5> kCameraGlyphLocalPoints
     {
         Vec3f{ 0.0f, 0.0f, 0.0f },
@@ -890,13 +1067,93 @@ namespace
         AppendLine(output, transformedPoints[4], transformedPoints[1], color);
     }
 
+    void AppendDirectionalLightGlyph(std::vector<SceneVertex>& output, const TransformState& transform, const Mat4f& viewProj, const std::array<float, 4>& color)
+    {
+        const Mat4f mvp = Multiply(viewProj, ComposeTransform(transform));
+        const std::array<Vec3f, 7> localPoints
+        {
+            Vec3f{ 0.0f, 0.0f, 0.0f },
+            Vec3f{ 0.0f, 0.0f, 1.35f },
+            Vec3f{ -0.24f, 0.18f, 0.88f },
+            Vec3f{ 0.24f, 0.18f, 0.88f },
+            Vec3f{ 0.24f, -0.18f, 0.88f },
+            Vec3f{ -0.24f, -0.18f, 0.88f },
+            Vec3f{ 0.0f, 0.0f, 1.8f }
+        };
+
+        std::array<Vec4f, 7> transformed{};
+        for (std::size_t i = 0; i < localPoints.size(); ++i)
+        {
+            transformed[i] = TransformPoint(localPoints[i], mvp);
+        }
+
+        AppendLine(output, transformed[0], transformed[1], color);
+        AppendLine(output, transformed[1], transformed[2], color);
+        AppendLine(output, transformed[1], transformed[3], color);
+        AppendLine(output, transformed[1], transformed[4], color);
+        AppendLine(output, transformed[1], transformed[5], color);
+        AppendLine(output, transformed[1], transformed[6], color);
+    }
+
+    void AppendPointLightGlyph(std::vector<SceneVertex>& output, const TransformState& transform, float range, const Mat4f& viewProj, const std::array<float, 4>& color)
+    {
+        const float radius = std::clamp(range * 0.08f, 0.25f, 1.4f);
+        const Mat4f model = Multiply(Translation(Vec3f{ transform.position[0], transform.position[1], transform.position[2] }), Scale(Vec3f{ radius, radius, radius }));
+        const Mat4f mvp = Multiply(viewProj, model);
+        const std::array<Vec3f, 6> localPoints
+        {
+            Vec3f{ -1.0f, 0.0f, 0.0f },
+            Vec3f{ 1.0f, 0.0f, 0.0f },
+            Vec3f{ 0.0f, -1.0f, 0.0f },
+            Vec3f{ 0.0f, 1.0f, 0.0f },
+            Vec3f{ 0.0f, 0.0f, -1.0f },
+            Vec3f{ 0.0f, 0.0f, 1.0f }
+        };
+
+        std::array<Vec4f, 6> transformed{};
+        for (std::size_t i = 0; i < localPoints.size(); ++i)
+        {
+            transformed[i] = TransformPoint(localPoints[i], mvp);
+        }
+
+        AppendLine(output, transformed[0], transformed[1], color);
+        AppendLine(output, transformed[2], transformed[3], color);
+        AppendLine(output, transformed[4], transformed[5], color);
+    }
+
+    struct MaterialState
+    {
+        std::string shaderPath{};
+        std::array<float, 4> baseColorFactor{ 1.0f, 1.0f, 1.0f, 1.0f };
+        float roughnessFactor = 1.0f;
+        float metallicFactor = 0.0f;
+        float specularFactor = 0.5f;
+    };
+
+    struct LightState
+    {
+        std::array<float, 3> color{ 1.0f, 1.0f, 1.0f };
+        float intensity = 4.0f;
+        float range = 8.0f;
+    };
+
+    struct SkyState
+    {
+        std::array<float, 3> horizonColor{ 0.28f, 0.34f, 0.39f };
+    };
+
     enum class SceneNodeKind
     {
         EditorCamera = 0,
         SceneCamera = 1,
         PhysicsFloor = 2,
         DynamicBox = 3,
-        StaticBox = 4
+        StaticBox = 4,
+        StaticMesh = 5,
+        DirectionalLight = 6,
+        PointLight = 7,
+        SkyAtmosphere = 8,
+        SkyLight = 9
     };
 
     struct SceneNodeState
@@ -904,6 +1161,10 @@ namespace
         SceneNodeKind kind = SceneNodeKind::EditorCamera;
         std::string name{};
         TransformState transform{};
+        std::string assetPath{};
+        MaterialState material{};
+        LightState light{};
+        SkyState sky{};
     };
 
     struct CameraState
@@ -1008,6 +1269,16 @@ namespace
             return "Dynamic Body";
         case SceneNodeKind::StaticBox:
             return "Static Box";
+        case SceneNodeKind::StaticMesh:
+            return "Static Mesh";
+        case SceneNodeKind::DirectionalLight:
+            return "Directional Light";
+        case SceneNodeKind::PointLight:
+            return "Point Light";
+        case SceneNodeKind::SkyAtmosphere:
+            return "Sky Atmosphere";
+        case SceneNodeKind::SkyLight:
+            return "Sky Light";
         default:
             return "Runtime Object";
         }
@@ -1347,18 +1618,18 @@ namespace
     class Dx12Renderer
     {
     public:
-        struct ImGuiDescriptorAllocator
+        struct DescriptorAllocator
         {
-            void Initialize(ID3D12DescriptorHeap* heap, UINT descriptorSize)
+            void Initialize(ID3D12DescriptorHeap* heap, UINT descriptorSize, UINT capacity)
             {
                 heap_ = heap;
                 descriptorSize_ = descriptorSize;
-                used_.fill(false);
+                used_.assign(capacity, false);
             }
 
             void Allocate(D3D12_CPU_DESCRIPTOR_HANDLE* outCpu, D3D12_GPU_DESCRIPTOR_HANDLE* outGpu)
             {
-                for (UINT index = 0; index < kImGuiDescriptorCount; ++index)
+                for (UINT index = 0; index < used_.size(); ++index)
                 {
                     if (used_[index])
                     {
@@ -1391,7 +1662,7 @@ namespace
 
                 const SIZE_T offset = cpuHandle.ptr - heapStart.ptr;
                 const UINT index = static_cast<UINT>(offset / descriptorSize_);
-                if (index < kImGuiDescriptorCount)
+                if (index < used_.size())
                 {
                     used_[index] = false;
                 }
@@ -1400,7 +1671,139 @@ namespace
         private:
             ID3D12DescriptorHeap* heap_ = nullptr;
             UINT descriptorSize_ = 0;
-            std::array<bool, kImGuiDescriptorCount> used_{};
+            std::vector<bool> used_{};
+        };
+
+        enum class TextureSemantic : std::uint8_t
+        {
+            BaseColor = 0,
+            Normal = 1,
+            Metallic = 2,
+            Roughness = 3,
+            Specular = 4
+        };
+
+        struct TextureView
+        {
+            D3D12_GPU_DESCRIPTOR_HANDLE handle{};
+        };
+
+        struct GpuMeshVertex
+        {
+            std::array<float, 3> position{};
+            std::array<float, 3> normal{};
+            std::array<float, 4> tangent{};
+            std::array<float, 2> uv{};
+        };
+
+        struct GpuSubmesh
+        {
+            ComPtr<ID3D12Resource> vertexBuffer;
+            ComPtr<ID3D12Resource> indexBuffer;
+            D3D12_VERTEX_BUFFER_VIEW vertexBufferView{};
+            D3D12_INDEX_BUFFER_VIEW indexBufferView{};
+            UINT indexCount = 0;
+            std::size_t materialIndex = 0;
+            Bounds3f localBounds{};
+        };
+
+        struct CachedMeshMaterial
+        {
+            std::array<float, 4> baseColorFactor{ 1.0f, 1.0f, 1.0f, 1.0f };
+            float roughnessFactor = 1.0f;
+            float metallicFactor = 0.0f;
+            float specularFactor = 0.5f;
+            std::filesystem::path baseColorTexture{};
+            std::filesystem::path normalTexture{};
+            std::filesystem::path metallicTexture{};
+            std::filesystem::path roughnessTexture{};
+            std::filesystem::path specularTexture{};
+        };
+
+        struct MeshCacheEntry
+        {
+            std::filesystem::path absolutePath{};
+            std::filesystem::file_time_type lastWriteTime{};
+            std::vector<CachedMeshMaterial> materials{};
+            std::vector<GpuSubmesh> submeshes{};
+            Bounds3f localBounds{};
+            std::string error{};
+            bool loaded = false;
+            bool hasTimestamp = false;
+        };
+
+        struct TextureCacheEntry
+        {
+            std::filesystem::path absolutePath{};
+            std::filesystem::file_time_type lastWriteTime{};
+            ComPtr<ID3D12Resource> resource;
+            D3D12_CPU_DESCRIPTOR_HANDLE srvCpu{};
+            D3D12_GPU_DESCRIPTOR_HANDLE srvGpu{};
+            bool descriptorAllocated = false;
+            bool loaded = false;
+            bool hasTimestamp = false;
+            bool srgb = false;
+            std::string error{};
+        };
+
+        struct ShaderCacheEntry
+        {
+            std::filesystem::path absolutePath{};
+            std::filesystem::file_time_type lastWriteTime{};
+            ComPtr<ID3D12PipelineState> pipelineState;
+            std::string error{};
+            bool compiled = false;
+            bool hasTimestamp = false;
+        };
+
+        struct SceneFrameConstants
+        {
+            float viewProj[16]{};
+            float cameraPosition[4]{};
+        };
+
+        struct ObjectConstants
+        {
+            float model[16]{};
+            float normalMatrix[16]{};
+            float baseColorFactor[4]{};
+            float materialFactors[4]{};
+        };
+
+        struct DirectionalLightGpu
+        {
+            float direction[4]{};
+            float colorIntensity[4]{};
+        };
+
+        struct PointLightGpu
+        {
+            float positionRange[4]{};
+            float colorIntensity[4]{};
+        };
+
+        struct LightingConstants
+        {
+            float inverseViewProj[16]{};
+            float cameraPosition[4]{};
+            float skyZenith[4]{};
+            float skyHorizon[4]{};
+            float skyLight[4]{};
+            DirectionalLightGpu directionalLights[kMaxDirectionalLights]{};
+            PointLightGpu pointLights[kMaxPointLights]{};
+            float lightCounts[4]{};
+        };
+
+        struct GeometryDrawItem
+        {
+            ID3D12PipelineState* pipelineState = nullptr;
+            const GpuSubmesh* submesh = nullptr;
+            D3D12_GPU_DESCRIPTOR_HANDLE baseColorSrv{};
+            D3D12_GPU_DESCRIPTOR_HANDLE normalSrv{};
+            D3D12_GPU_DESCRIPTOR_HANDLE metallicSrv{};
+            D3D12_GPU_DESCRIPTOR_HANDLE roughnessSrv{};
+            D3D12_GPU_DESCRIPTOR_HANDLE specularSrv{};
+            ObjectConstants constants{};
         };
 
         void Initialize(HWND hwnd, UINT width, UINT height)
@@ -1477,6 +1880,30 @@ namespace
                 renderTarget.Reset();
             }
 
+            for (auto& uploads : frameUploadGarbage_)
+            {
+                uploads.clear();
+            }
+            meshCache_.clear();
+            textureCache_.clear();
+            shaderCache_.clear();
+            cubeMesh_ = GpuSubmesh{};
+            defaultWhiteTexture_.Reset();
+            defaultBlackTexture_.Reset();
+            defaultNormalTexture_.Reset();
+            sceneGBufferAlbedoTexture_.Reset();
+            sceneGBufferNormalTexture_.Reset();
+            sceneGBufferMaterialTexture_.Reset();
+            sceneFrameConstantBuffer_.Reset();
+            sceneObjectConstantBuffer_.Reset();
+            sceneLightingConstantBuffer_.Reset();
+            wicFactory_.Reset();
+            if (rendererComInitialized_)
+            {
+                CoUninitialize();
+                rendererComInitialized_ = false;
+            }
+
             cachedSceneNodes_.clear();
             cachedSelection_.clear();
             scenePassValid_ = false;
@@ -1531,6 +1958,7 @@ namespace
         void BeginFrame()
         {
             WaitForCurrentFrame();
+            frameUploadGarbage_[frameIndex_].clear();
 
             ThrowIfFailed(commandAllocators_[frameIndex_]->Reset(), "Failed to reset command allocator.");
             ThrowIfFailed(commandList_->Reset(commandAllocators_[frameIndex_].Get(), nullptr), "Failed to reset command list.");
@@ -1587,11 +2015,86 @@ namespace
             return sceneTextureId_;
         }
 
+        bool TryGetMeshLocalBounds(const std::filesystem::path& contentRoot, const std::string& assetPath, Bounds3f& outBounds) const
+        {
+            const std::filesystem::path resolvedPath = ResolveProjectAssetPath(contentRoot, assetPath);
+            if (resolvedPath.empty())
+            {
+                return false;
+            }
+
+            const auto it = meshCache_.find(NormalizeAssetKey(resolvedPath));
+            if (it == meshCache_.end() || !it->second.loaded || !it->second.localBounds.valid)
+            {
+                return false;
+            }
+
+            outBounds = it->second.localBounds;
+            return true;
+        }
+
+        std::size_t PrecompileMaterialShaders(const std::filesystem::path& contentRoot, const std::vector<SceneNodeState>& sceneNodes)
+        {
+            std::vector<std::filesystem::path> shaderPaths;
+
+            for (const SceneNodeState& node : sceneNodes)
+            {
+                if (node.kind == SceneNodeKind::StaticMesh && !node.material.shaderPath.empty())
+                {
+                    shaderPaths.push_back(ResolveProjectAssetPath(contentRoot, node.material.shaderPath));
+                }
+            }
+
+            std::error_code ec;
+            if (!contentRoot.empty() && std::filesystem::exists(contentRoot, ec) && !ec)
+            {
+                for (std::filesystem::recursive_directory_iterator it(contentRoot, std::filesystem::directory_options::skip_permission_denied, ec), end;
+                     it != end && !ec;
+                     it.increment(ec))
+                {
+                    if (ec)
+                    {
+                        break;
+                    }
+
+                    const std::filesystem::directory_entry& entry = *it;
+                    if (!entry.is_regular_file(ec) || ec)
+                    {
+                        ec.clear();
+                        continue;
+                    }
+
+                    if (ToLowerAsciiCopy(entry.path().extension().generic_string()) == ".hlsl")
+                    {
+                        shaderPaths.push_back(entry.path().lexically_normal());
+                    }
+                }
+            }
+
+            std::sort(shaderPaths.begin(), shaderPaths.end());
+            shaderPaths.erase(std::unique(shaderPaths.begin(), shaderPaths.end()), shaderPaths.end());
+
+            std::size_t compiledCount = 0;
+            for (const std::filesystem::path& shaderPath : shaderPaths)
+            {
+                if (shaderPath.empty())
+                {
+                    continue;
+                }
+
+                ResolveGeometryPipeline(contentRoot, shaderPath.generic_string());
+                ++compiledCount;
+            }
+
+            return compiledCount;
+        }
+
         void RenderScene(
             const std::vector<SceneNodeState>& sceneNodes,
             const std::vector<bool>& selectedSceneNodes,
             const CameraState& camera,
             const PhysicsWorld& physics,
+            const std::filesystem::path& contentRoot,
             ViewportMode viewportMode,
             GizmoMode gizmoMode,
             int selectedSceneNode,
@@ -1605,8 +2108,17 @@ namespace
             (void)gizmoAxisHighlight;
 
             EnsureSceneResources(std::max(1u, static_cast<UINT>(viewportSize.x)), std::max(1u, static_cast<UINT>(viewportSize.y)));
+            EnsureDefaultTextures();
+            EnsureBuiltInMeshes();
+            EnsureSceneAssets(sceneNodes, contentRoot);
 
-            if (sceneWidth_ == 0 || sceneHeight_ == 0 || sceneColorTexture_ == nullptr || sceneDepthTexture_ == nullptr)
+            if (sceneWidth_ == 0
+                || sceneHeight_ == 0
+                || sceneColorTexture_ == nullptr
+                || sceneDepthTexture_ == nullptr
+                || sceneGBufferAlbedoTexture_ == nullptr
+                || sceneGBufferNormalTexture_ == nullptr
+                || sceneGBufferMaterialTexture_ == nullptr)
             {
                 return;
             }
@@ -1622,8 +2134,8 @@ namespace
             const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraTarget, Vec3f{ 0.0f, 1.0f, 0.0f });
             const Mat4f projectionMatrix = PerspectiveFovLH(65.0f, static_cast<float>(sceneWidth_) / static_cast<float>(sceneHeight_), 0.1f, 500.0f);
             const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
+            const Mat4f inverseViewProj = InverseMatrix(viewProj);
 
-            sceneTriangleScratch_.clear();
             sceneLineScratch_.clear();
             sceneOverlayLineScratch_.clear();
 
@@ -1638,6 +2150,8 @@ namespace
             const std::array<float, 4> boxSelectedColor = MakeColor(0.32f, 0.74f, 0.94f, 1.0f);
             const std::array<float, 4> cameraColor = MakeColor(0.68f, 0.82f, 1.0f, 1.0f);
             const std::array<float, 4> selectionColor = MakeColor(0.46f, 0.86f, 1.0f, 1.0f);
+            const std::array<float, 4> directionalLightColor = MakeColor(1.0f, 0.95f, 0.72f, 1.0f);
+            const std::array<float, 4> pointLightColor = MakeColor(1.0f, 0.78f, 0.42f, 1.0f);
 
             auto nodeDisplayTransform = [&](const SceneNodeState& node) -> TransformState
             {
@@ -1653,6 +2167,79 @@ namespace
                     };
                 }
                 return transform;
+            };
+
+            std::vector<GeometryDrawItem> geometryDrawItems;
+            geometryDrawItems.reserve(sceneNodes.size() * 4);
+
+            LightingConstants lightingConstants{};
+            ToColumnMajorMatrix(inverseViewProj, lightingConstants.inverseViewProj);
+            lightingConstants.cameraPosition[0] = cameraPosition.x;
+            lightingConstants.cameraPosition[1] = cameraPosition.y;
+            lightingConstants.cameraPosition[2] = cameraPosition.z;
+            lightingConstants.cameraPosition[3] = 1.0f;
+            lightingConstants.skyZenith[0] = 0.06f;
+            lightingConstants.skyZenith[1] = 0.10f;
+            lightingConstants.skyZenith[2] = 0.18f;
+            lightingConstants.skyZenith[3] = 0.0f;
+            lightingConstants.skyHorizon[0] = 0.28f;
+            lightingConstants.skyHorizon[1] = 0.34f;
+            lightingConstants.skyHorizon[2] = 0.39f;
+            lightingConstants.skyHorizon[3] = 1.0f;
+            lightingConstants.skyLight[3] = 0.0f;
+
+            UINT directionalLightCount = 0;
+            UINT pointLightCount = 0;
+            bool hasSkyAtmosphere = false;
+
+            auto addDirectionalLight = [&](const SceneNodeState& node, const TransformState& transform)
+            {
+                if (directionalLightCount >= kMaxDirectionalLights)
+                {
+                    return;
+                }
+
+                const Vec3f direction = Normalize(TransformVector(Vec3f{ 0.0f, 0.0f, 1.0f }, ComposeRotationMatrix(transform.rotation)));
+                DirectionalLightGpu& light = lightingConstants.directionalLights[directionalLightCount++];
+                light.direction[0] = -direction.x;
+                light.direction[1] = -direction.y;
+                light.direction[2] = -direction.z;
+                light.direction[3] = 0.0f;
+                light.colorIntensity[0] = node.light.color[0];
+                light.colorIntensity[1] = node.light.color[1];
+                light.colorIntensity[2] = node.light.color[2];
+                light.colorIntensity[3] = node.light.intensity;
+            };
+
+            auto addPointLight = [&](const SceneNodeState& node, const TransformState& transform)
+            {
+                if (pointLightCount >= kMaxPointLights)
+                {
+                    return;
+                }
+
+                PointLightGpu& light = lightingConstants.pointLights[pointLightCount++];
+                light.positionRange[0] = transform.position[0];
+                light.positionRange[1] = transform.position[1];
+                light.positionRange[2] = transform.position[2];
+                light.positionRange[3] = std::max(node.light.range, 0.1f);
+                light.colorIntensity[0] = node.light.color[0];
+                light.colorIntensity[1] = node.light.color[1];
+                light.colorIntensity[2] = node.light.color[2];
+                light.colorIntensity[3] = node.light.intensity;
+            };
+
+            auto makeObjectConstants = [&](const TransformState& transform, const std::array<float, 4>& baseColorFactor, float roughness, float metallic, float specular)
+            {
+                ObjectConstants constants{};
+                ToColumnMajorMatrix(ComposeTransform(transform), constants.model);
+                ToColumnMajorMatrix(ComposeNormalTransform(transform), constants.normalMatrix);
+                std::copy(baseColorFactor.begin(), baseColorFactor.end(), constants.baseColorFactor);
+                constants.materialFactors[0] = roughness;
+                constants.materialFactors[1] = metallic;
+                constants.materialFactors[2] = specular;
+                constants.materialFactors[3] = 0.0f;
+                return constants;
             };
 
             constexpr int kGridExtent = 48;
@@ -1678,48 +2265,160 @@ namespace
                 const SceneNodeState& node = sceneNodes[i];
                 const TransformState renderTransform = nodeDisplayTransform(node);
                 const Mat4f modelMatrix = ComposeTransform(renderTransform);
-                const bool selected = selectedSceneNodes[i];
+                const bool selected = i < selectedSceneNodes.size() ? selectedSceneNodes[i] : false;
 
                 switch (node.kind)
                 {
                 case SceneNodeKind::PhysicsFloor:
-                    AppendCube(sceneTriangleScratch_, modelMatrix, viewProj, selected ? floorSelectedColor : floorColor);
+                {
+                    GeometryDrawItem drawItem{};
+                    drawItem.pipelineState = defaultGeometryPso_.Get();
+                    drawItem.submesh = &cubeMesh_;
+                    drawItem.baseColorSrv = defaultWhiteTextureSrv_;
+                    drawItem.normalSrv = defaultNormalTextureSrv_;
+                    drawItem.metallicSrv = defaultBlackTextureSrv_;
+                    drawItem.roughnessSrv = defaultWhiteTextureSrv_;
+                    drawItem.specularSrv = defaultWhiteTextureSrv_;
+                    drawItem.constants = makeObjectConstants(renderTransform, selected ? floorSelectedColor : floorColor, 0.96f, 0.0f, 0.4f);
+                    geometryDrawItems.push_back(drawItem);
                     if (selected)
                     {
-                        AppendWireCube(sceneLineScratch_, modelMatrix, viewProj, selectionColor);
+                        AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, modelMatrix, viewProj, selectionColor);
                     }
                     break;
+                }
 
                 case SceneNodeKind::DynamicBox:
-                    AppendCube(sceneTriangleScratch_, modelMatrix, viewProj, selected ? boxSelectedColor : boxColor);
+                {
+                    GeometryDrawItem drawItem{};
+                    drawItem.pipelineState = defaultGeometryPso_.Get();
+                    drawItem.submesh = &cubeMesh_;
+                    drawItem.baseColorSrv = defaultWhiteTextureSrv_;
+                    drawItem.normalSrv = defaultNormalTextureSrv_;
+                    drawItem.metallicSrv = defaultBlackTextureSrv_;
+                    drawItem.roughnessSrv = defaultWhiteTextureSrv_;
+                    drawItem.specularSrv = defaultWhiteTextureSrv_;
+                    drawItem.constants = makeObjectConstants(renderTransform, selected ? boxSelectedColor : boxColor, 0.52f, 0.0f, 0.5f);
+                    geometryDrawItems.push_back(drawItem);
                     if (selected)
                     {
-                        AppendWireCube(sceneLineScratch_, modelMatrix, viewProj, BrightenColor(boxSelectedColor, 1.15f));
+                        AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, modelMatrix, viewProj, BrightenColor(boxSelectedColor, 1.15f));
                     }
                     break;
+                }
 
                 case SceneNodeKind::StaticBox:
-                    AppendCube(sceneTriangleScratch_, modelMatrix, viewProj, selected ? boxSelectedColor : floorColor);
+                {
+                    GeometryDrawItem drawItem{};
+                    drawItem.pipelineState = defaultGeometryPso_.Get();
+                    drawItem.submesh = &cubeMesh_;
+                    drawItem.baseColorSrv = defaultWhiteTextureSrv_;
+                    drawItem.normalSrv = defaultNormalTextureSrv_;
+                    drawItem.metallicSrv = defaultBlackTextureSrv_;
+                    drawItem.roughnessSrv = defaultWhiteTextureSrv_;
+                    drawItem.specularSrv = defaultWhiteTextureSrv_;
+                    drawItem.constants = makeObjectConstants(renderTransform, selected ? boxSelectedColor : floorColor, 0.88f, 0.0f, 0.45f);
+                    geometryDrawItems.push_back(drawItem);
                     if (selected)
                     {
-                        AppendWireCube(sceneLineScratch_, modelMatrix, viewProj, selectionColor);
+                        AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, modelMatrix, viewProj, selectionColor);
                     }
                     break;
+                }
+
+                case SceneNodeKind::StaticMesh:
+                {
+                    const std::filesystem::path meshPath = ResolveProjectAssetPath(contentRoot, node.assetPath);
+                    MeshCacheEntry* meshEntry = FindMeshCacheEntry(meshPath);
+                    if (meshEntry != nullptr && meshEntry->loaded)
+                    {
+                        ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
+                        if (geometryPipeline == nullptr)
+                        {
+                            geometryPipeline = defaultGeometryPso_.Get();
+                        }
+
+                        for (const GpuSubmesh& submesh : meshEntry->submeshes)
+                        {
+                            const CachedMeshMaterial* meshMaterial = nullptr;
+                            if (submesh.materialIndex < meshEntry->materials.size())
+                            {
+                                meshMaterial = &meshEntry->materials[submesh.materialIndex];
+                            }
+
+                            GeometryDrawItem drawItem{};
+                            drawItem.pipelineState = geometryPipeline;
+                            drawItem.submesh = &submesh;
+                            drawItem.baseColorSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::BaseColor, true);
+                            drawItem.normalSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::Normal, false);
+                            drawItem.metallicSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::Metallic, false);
+                            drawItem.roughnessSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::Roughness, false);
+                            drawItem.specularSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::Specular, false);
+
+                            const std::array<float, 4> importedBaseColor = meshMaterial != nullptr ? meshMaterial->baseColorFactor : MakeColor(1.0f, 1.0f, 1.0f, 1.0f);
+                            const float importedRoughness = meshMaterial != nullptr ? meshMaterial->roughnessFactor : 1.0f;
+                            const float importedMetallic = meshMaterial != nullptr ? meshMaterial->metallicFactor : 0.0f;
+                            const float importedSpecular = meshMaterial != nullptr ? meshMaterial->specularFactor : 0.5f;
+                            drawItem.constants = makeObjectConstants(
+                                renderTransform,
+                                MultiplyColors(importedBaseColor, node.material.baseColorFactor),
+                                std::clamp(importedRoughness * node.material.roughnessFactor, 0.04f, 1.0f),
+                                std::clamp(importedMetallic * node.material.metallicFactor, 0.0f, 1.0f),
+                                std::clamp(importedSpecular * node.material.specularFactor, 0.0f, 1.0f));
+                            geometryDrawItems.push_back(drawItem);
+                        }
+
+                        if (selected)
+                        {
+                            AppendWireBounds(sceneLineScratch_, meshEntry->localBounds.valid ? meshEntry->localBounds : cubeMeshBounds_, modelMatrix, viewProj, selectionColor);
+                        }
+                    }
+                    break;
+                }
 
                 case SceneNodeKind::SceneCamera:
                     AppendCameraGlyph(sceneLineScratch_, renderTransform, viewProj, selected ? selectionColor : cameraColor);
                     break;
+
+                case SceneNodeKind::DirectionalLight:
+                    addDirectionalLight(node, renderTransform);
+                    AppendDirectionalLightGlyph(sceneLineScratch_, renderTransform, viewProj, selected ? selectionColor : directionalLightColor);
+                    break;
+
+                case SceneNodeKind::PointLight:
+                    addPointLight(node, renderTransform);
+                    AppendPointLightGlyph(sceneLineScratch_, renderTransform, node.light.range, viewProj, selected ? selectionColor : pointLightColor);
+                    break;
+
+                case SceneNodeKind::SkyAtmosphere:
+                    lightingConstants.skyZenith[0] = node.light.color[0];
+                    lightingConstants.skyZenith[1] = node.light.color[1];
+                    lightingConstants.skyZenith[2] = node.light.color[2];
+                    lightingConstants.skyZenith[3] = std::max(node.light.intensity, 0.0f);
+                    lightingConstants.skyHorizon[0] = node.sky.horizonColor[0];
+                    lightingConstants.skyHorizon[1] = node.sky.horizonColor[1];
+                    lightingConstants.skyHorizon[2] = node.sky.horizonColor[2];
+                    lightingConstants.skyHorizon[3] = 1.0f;
+                    hasSkyAtmosphere = lightingConstants.skyZenith[3] > 0.0f;
+                    AppendDirectionalLightGlyph(sceneLineScratch_, renderTransform, viewProj, selected ? selectionColor : MakeColor(0.40f, 0.66f, 1.0f, 1.0f));
+                    break;
+
+                case SceneNodeKind::SkyLight:
+                    lightingConstants.skyLight[0] = node.light.color[0];
+                    lightingConstants.skyLight[1] = node.light.color[1];
+                    lightingConstants.skyLight[2] = node.light.color[2];
+                    lightingConstants.skyLight[3] = std::max(node.light.intensity, 0.0f);
+                    AppendPointLightGlyph(sceneLineScratch_, renderTransform, 8.0f, viewProj, selected ? selectionColor : MakeColor(0.55f, 0.78f, 1.0f, 1.0f));
+                    break;
+
+                default:
+                    break;
                 }
             }
 
-            const UINT triangleVertexCount = static_cast<UINT>(sceneTriangleScratch_.size());
             const UINT lineVertexCount = static_cast<UINT>(sceneLineScratch_.size());
             const UINT overlayLineVertexCount = static_cast<UINT>(sceneOverlayLineScratch_.size());
 
-            if (triangleVertexCount > sceneTriangleVertexCapacity_)
-            {
-                ResizeSceneVertexBuffer(sceneTriangleVertexBuffer_, sceneTriangleMapped_, sceneTriangleVertexCapacity_, triangleVertexCount);
-            }
             if (lineVertexCount > sceneLineVertexCapacity_)
             {
                 ResizeSceneVertexBuffer(sceneLineVertexBuffer_, sceneLineMapped_, sceneLineVertexCapacity_, lineVertexCount);
@@ -1729,10 +2428,6 @@ namespace
                 ResizeSceneVertexBuffer(sceneOverlayLineVertexBuffer_, sceneOverlayLineMapped_, sceneOverlayLineVertexCapacity_, overlayLineVertexCount);
             }
 
-            if (triangleVertexCount > 0)
-            {
-                std::memcpy(sceneTriangleMapped_, sceneTriangleScratch_.data(), static_cast<std::size_t>(triangleVertexCount) * sizeof(SceneVertex));
-            }
             if (lineVertexCount > 0)
             {
                 std::memcpy(sceneLineMapped_, sceneLineScratch_.data(), static_cast<std::size_t>(lineVertexCount) * sizeof(SceneVertex));
@@ -1742,10 +2437,6 @@ namespace
                 std::memcpy(sceneOverlayLineMapped_, sceneOverlayLineScratch_.data(), static_cast<std::size_t>(overlayLineVertexCount) * sizeof(SceneVertex));
             }
 
-            sceneTriangleVbv_.BufferLocation = sceneTriangleVertexBuffer_->GetGPUVirtualAddress();
-            sceneTriangleVbv_.StrideInBytes = sizeof(SceneVertex);
-            sceneTriangleVbv_.SizeInBytes = triangleVertexCount * static_cast<UINT>(sizeof(SceneVertex));
-
             sceneLineVbv_.BufferLocation = sceneLineVertexBuffer_->GetGPUVirtualAddress();
             sceneLineVbv_.StrideInBytes = sizeof(SceneVertex);
             sceneLineVbv_.SizeInBytes = lineVertexCount * static_cast<UINT>(sizeof(SceneVertex));
@@ -1754,11 +2445,34 @@ namespace
             sceneOverlayLineVbv_.StrideInBytes = sizeof(SceneVertex);
             sceneOverlayLineVbv_.SizeInBytes = overlayLineVertexCount * static_cast<UINT>(sizeof(SceneVertex));
 
-            const D3D12_RESOURCE_BARRIER toRenderTarget = TransitionBarrier(
-                sceneColorTexture_.Get(),
-                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                D3D12_RESOURCE_STATE_RENDER_TARGET);
-            commandList_->ResourceBarrier(1, &toRenderTarget);
+            lightingConstants.lightCounts[0] = static_cast<float>(directionalLightCount);
+            lightingConstants.lightCounts[1] = static_cast<float>(pointLightCount);
+            lightingConstants.lightCounts[2] = hasSkyAtmosphere ? 1.0f : 0.0f;
+
+            SceneFrameConstants sceneFrameConstants{};
+            ToColumnMajorMatrix(viewProj, sceneFrameConstants.viewProj);
+            sceneFrameConstants.cameraPosition[0] = cameraPosition.x;
+            sceneFrameConstants.cameraPosition[1] = cameraPosition.y;
+            sceneFrameConstants.cameraPosition[2] = cameraPosition.z;
+            sceneFrameConstants.cameraPosition[3] = 1.0f;
+
+            EnsureConstantBufferCapacity(sceneFrameConstantBuffer_, sceneFrameConstantBufferMapped_, sceneFrameConstantBufferCapacity_, AlignConstantBufferSize(sizeof(SceneFrameConstants)));
+            EnsureConstantBufferCapacity(sceneLightingConstantBuffer_, sceneLightingConstantBufferMapped_, sceneLightingConstantBufferCapacity_, AlignConstantBufferSize(sizeof(LightingConstants)));
+            const UINT objectStride = AlignConstantBufferSize(sizeof(ObjectConstants));
+            const UINT objectCapacityBytes = std::max<UINT>(1u, static_cast<UINT>(geometryDrawItems.size())) * objectStride;
+            EnsureConstantBufferCapacity(sceneObjectConstantBuffer_, sceneObjectConstantBufferMapped_, sceneObjectConstantBufferCapacity_, objectCapacityBytes);
+
+            std::memcpy(sceneFrameConstantBufferMapped_, &sceneFrameConstants, sizeof(sceneFrameConstants));
+            std::memcpy(sceneLightingConstantBufferMapped_, &lightingConstants, sizeof(lightingConstants));
+
+            const D3D12_GPU_VIRTUAL_ADDRESS objectBufferBaseAddress = sceneObjectConstantBuffer_->GetGPUVirtualAddress();
+            for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
+            {
+                std::memcpy(
+                    sceneObjectConstantBufferMapped_ + static_cast<std::size_t>(drawIndex) * objectStride,
+                    &geometryDrawItems[drawIndex].constants,
+                    sizeof(ObjectConstants));
+            }
 
             D3D12_VIEWPORT viewport{};
             viewport.TopLeftX = 0.0f;
@@ -1776,25 +2490,82 @@ namespace
             scissor.bottom = static_cast<LONG>(sceneHeight_);
             commandList_->RSSetScissorRects(1, &scissor);
 
-            const D3D12_CPU_DESCRIPTOR_HANDLE sceneRtv = sceneRtvHandle_;
-            const D3D12_CPU_DESCRIPTOR_HANDLE sceneDsv = sceneDsvHandle_;
-            commandList_->OMSetRenderTargets(1, &sceneRtv, FALSE, &sceneDsv);
-            commandList_->ClearRenderTargetView(sceneRtv, clearColor_.data(), 0, nullptr);
-            commandList_->ClearDepthStencilView(sceneDsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+            const D3D12_RESOURCE_BARRIER geometryBarriers[] =
+            {
+                TransitionBarrier(sceneGBufferAlbedoTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                TransitionBarrier(sceneGBufferNormalTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                TransitionBarrier(sceneGBufferMaterialTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE)
+            };
+            commandList_->ResourceBarrier(static_cast<UINT>(std::size(geometryBarriers)), geometryBarriers);
 
-            commandList_->SetGraphicsRootSignature(sceneRootSignature_.Get());
-            commandList_->SetPipelineState(sceneSkyPso_.Get());
+            const D3D12_CPU_DESCRIPTOR_HANDLE geometryRtvs[] =
+            {
+                sceneGBufferAlbedoRtv_,
+                sceneGBufferNormalRtv_,
+                sceneGBufferMaterialRtv_
+            };
+            commandList_->OMSetRenderTargets(static_cast<UINT>(std::size(geometryRtvs)), geometryRtvs, FALSE, &sceneDsvHandle_);
+            commandList_->ClearRenderTargetView(sceneGBufferAlbedoRtv_, clearColor_.data(), 0, nullptr);
+            commandList_->ClearRenderTargetView(sceneGBufferNormalRtv_, kClearNormal_.data(), 0, nullptr);
+            commandList_->ClearRenderTargetView(sceneGBufferMaterialRtv_, kClearMaterial_.data(), 0, nullptr);
+            commandList_->ClearDepthStencilView(sceneDsvHandle_, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+
+            ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
+            commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+            commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
+            commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
+
+            for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
+            {
+                const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
+                if (drawItem.pipelineState == nullptr || drawItem.submesh == nullptr)
+                {
+                    continue;
+                }
+
+                commandList_->SetPipelineState(drawItem.pipelineState);
+                commandList_->SetGraphicsRootConstantBufferView(1, objectBufferBaseAddress + static_cast<UINT64>(drawIndex) * objectStride);
+                commandList_->SetGraphicsRootDescriptorTable(2, drawItem.baseColorSrv);
+                commandList_->SetGraphicsRootDescriptorTable(3, drawItem.normalSrv);
+                commandList_->SetGraphicsRootDescriptorTable(4, drawItem.metallicSrv);
+                commandList_->SetGraphicsRootDescriptorTable(5, drawItem.roughnessSrv);
+                commandList_->SetGraphicsRootDescriptorTable(6, drawItem.specularSrv);
+                commandList_->IASetVertexBuffers(0, 1, &drawItem.submesh->vertexBufferView);
+                commandList_->IASetIndexBuffer(&drawItem.submesh->indexBufferView);
+                commandList_->DrawIndexedInstanced(drawItem.submesh->indexCount, 1, 0, 0, 0);
+            }
+
+            const D3D12_RESOURCE_BARRIER lightingBarriers[] =
+            {
+                TransitionBarrier(sceneGBufferAlbedoTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                TransitionBarrier(sceneGBufferNormalTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                TransitionBarrier(sceneGBufferMaterialTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)
+            };
+            commandList_->ResourceBarrier(static_cast<UINT>(std::size(lightingBarriers)), lightingBarriers);
+
+            commandList_->OMSetRenderTargets(1, &sceneColorRtv_, FALSE, nullptr);
+            commandList_->SetGraphicsRootSignature(sceneLightingRootSignature_.Get());
+            commandList_->SetPipelineState(sceneLightingPso_.Get());
+            commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBuffer_->GetGPUVirtualAddress());
+            commandList_->SetGraphicsRootDescriptorTable(1, sceneGBufferAlbedoSrvGpu_);
+            commandList_->SetGraphicsRootDescriptorTable(2, sceneGBufferNormalSrvGpu_);
+            commandList_->SetGraphicsRootDescriptorTable(3, sceneGBufferMaterialSrvGpu_);
+            commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             commandList_->DrawInstanced(3, 1, 0, 0);
 
-            if (triangleVertexCount > 0)
-            {
-                commandList_->SetPipelineState(sceneTrianglePso_.Get());
-                commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                commandList_->IASetVertexBuffers(0, 1, &sceneTriangleVbv_);
-                commandList_->DrawInstanced(triangleVertexCount, 1, 0, 0);
-            }
+            const D3D12_RESOURCE_BARRIER depthRestoreBarrier = TransitionBarrier(
+                sceneDepthTexture_.Get(),
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_DEPTH_WRITE);
+            commandList_->ResourceBarrier(1, &depthRestoreBarrier);
 
+            commandList_->OMSetRenderTargets(1, &sceneColorRtv_, FALSE, &sceneDsvHandle_);
+            commandList_->SetGraphicsRootSignature(sceneLineRootSignature_.Get());
             if (lineVertexCount > 0)
             {
                 commandList_->SetPipelineState(sceneLinePso_.Get());
@@ -1811,11 +2582,16 @@ namespace
                 commandList_->DrawInstanced(overlayLineVertexCount, 1, 0, 0);
             }
 
-            const D3D12_RESOURCE_BARRIER toShaderResource = TransitionBarrier(
+            const D3D12_RESOURCE_BARRIER sceneToShaderResource = TransitionBarrier(
                 sceneColorTexture_.Get(),
                 D3D12_RESOURCE_STATE_RENDER_TARGET,
                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-            commandList_->ResourceBarrier(1, &toShaderResource);
+            const D3D12_RESOURCE_BARRIER depthToShaderResource = TransitionBarrier(
+                sceneDepthTexture_.Get(),
+                D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            const D3D12_RESOURCE_BARRIER finalBarriers[] = { sceneToShaderResource, depthToShaderResource };
+            commandList_->ResourceBarrier(static_cast<UINT>(std::size(finalBarriers)), finalBarriers);
             UpdateScenePassCache(sceneNodes, selectedSceneNodes, camera, viewportMode);
         }
 
@@ -1895,7 +2671,22 @@ namespace
             srvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
             ThrowIfFailed(device_->CreateDescriptorHeap(&srvHeapDesc, IID_PPV_ARGS(&srvHeap_)),
                           "Failed to create ImGui SRV descriptor heap.");
-            descriptorAllocator_.Initialize(srvHeap_.Get(), device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV));
+            descriptorAllocator_.Initialize(srvHeap_.Get(), device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV), kImGuiDescriptorCount);
+
+            D3D12_DESCRIPTOR_HEAP_DESC sceneSrvHeapDesc{};
+            sceneSrvHeapDesc.NumDescriptors = kSceneSrvDescriptorCount;
+            sceneSrvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+            sceneSrvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+            ThrowIfFailed(device_->CreateDescriptorHeap(&sceneSrvHeapDesc, IID_PPV_ARGS(&sceneSrvHeap_)),
+                          "Failed to create scene SRV descriptor heap.");
+            sceneDescriptorAllocator_.Initialize(sceneSrvHeap_.Get(), device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV), kSceneSrvDescriptorCount);
+
+            D3D12_DESCRIPTOR_HEAP_DESC sceneRtvHeapDesc{};
+            sceneRtvHeapDesc.NumDescriptors = kSceneRtvDescriptorCount;
+            sceneRtvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+            ThrowIfFailed(device_->CreateDescriptorHeap(&sceneRtvHeapDesc, IID_PPV_ARGS(&sceneRtvHeap_)),
+                          "Failed to create scene RTV descriptor heap.");
+            sceneRtvDescriptorSize_ = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
 
             ThrowIfFailed(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_)),
                           "Failed to create fence.");
@@ -2009,50 +2800,6 @@ namespace
 
         void CreateScenePipelines()
         {
-            static constexpr const char* kSolidVertexShaderSource = R"(
-struct VSInput
-{
-    float4 position : POSITION;
-    float4 normal : NORMAL;
-    float4 color : COLOR;
-};
-
-struct VSOutput
-{
-    float4 position : SV_Position;
-    float3 normal : NORMAL;
-    float4 color : COLOR;
-};
-
-VSOutput main(VSInput input)
-{
-    VSOutput output;
-    output.position = input.position;
-    output.normal = input.normal.xyz;
-    output.color = input.color;
-    return output;
-}
-)";
-
-            static constexpr const char* kSolidPixelShaderSource = R"(
-struct PSInput
-{
-    float4 position : SV_Position;
-    float3 normal : NORMAL;
-    float4 color : COLOR;
-};
-
-float4 main(PSInput input) : SV_Target
-{
-    float3 normal = normalize(input.normal);
-    float3 lightDir = normalize(float3(-0.45, 0.84, -0.30));
-    float direct = saturate(dot(normal, lightDir));
-    float hemi = saturate(normal.y * 0.5 + 0.5);
-    float lighting = 0.18 + direct * 0.56 + hemi * 0.26;
-    return float4(input.color.rgb * lighting, input.color.a);
-}
-)";
-
             static constexpr const char* kLineVertexShaderSource = R"(
 struct VSInput
 {
@@ -2083,13 +2830,58 @@ struct PSInput
     float4 color : COLOR;
 };
 
-float4 main(PSInput input) : SV_Target
+    float4 main(PSInput input) : SV_Target
 {
     return input.color;
 }
 )";
 
-            static constexpr const char* kSkyVertexShaderSource = R"(
+            static constexpr const char* kGeometryVertexShaderSource = R"(
+cbuffer SceneFrameConstants : register(b0)
+{
+    float4x4 viewProj;
+    float4 cameraPosition;
+};
+
+cbuffer ObjectConstants : register(b1)
+{
+    float4x4 model;
+    float4x4 normalMatrix;
+    float4 baseColorFactor;
+    float4 materialFactors;
+};
+
+struct VSInput
+{
+    float3 position : POSITION;
+    float3 normal : NORMAL;
+    float4 tangent : TANGENT;
+    float2 uv : TEXCOORD0;
+};
+
+struct VSOutput
+{
+    float4 position : SV_Position;
+    float3 worldPosition : TEXCOORD0;
+    float3 worldNormal : TEXCOORD1;
+    float4 worldTangent : TEXCOORD2;
+    float2 uv : TEXCOORD3;
+};
+
+VSOutput main(VSInput input)
+{
+    VSOutput output;
+    float4 worldPosition = mul(model, float4(input.position, 1.0));
+    output.position = mul(viewProj, worldPosition);
+    output.worldPosition = worldPosition.xyz;
+    output.worldNormal = normalize(mul((float3x3)normalMatrix, input.normal));
+    output.worldTangent = float4(normalize(mul((float3x3)normalMatrix, input.tangent.xyz)), input.tangent.w);
+    output.uv = input.uv;
+    return output;
+}
+)";
+
+            static constexpr const char* kLightingVertexShaderSource = R"(
 struct VSOutput
 {
     float4 position : SV_Position;
@@ -2119,119 +2911,374 @@ VSOutput main(uint vertexId : SV_VertexID)
 }
 )";
 
-            static constexpr const char* kSkyPixelShaderSource = R"(
+            static constexpr const char* kLightingPixelShaderSource = R"(
+struct DirectionalLightData
+{
+    float4 direction;
+    float4 colorIntensity;
+};
+
+struct PointLightData
+{
+    float4 positionRange;
+    float4 colorIntensity;
+};
+
+cbuffer LightingConstants : register(b0)
+{
+    float4x4 inverseViewProj;
+    float4 cameraPosition;
+    float4 skyZenith;
+    float4 skyHorizon;
+    float4 skyLight;
+    DirectionalLightData directionalLights[4];
+    PointLightData pointLights[64];
+    float4 lightCounts;
+};
+
+Texture2D gbufferAlbedo : register(t0);
+Texture2D gbufferNormal : register(t1);
+Texture2D gbufferMaterial : register(t2);
+Texture2D depthTexture : register(t3);
+SamplerState sceneSampler : register(s0);
+
 struct PSInput
 {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
 };
 
+float3 SkyColor(float2 uv)
+{
+    float horizon = saturate(uv.y);
+    float3 upper = lerp(skyZenith.rgb, float3(0.12, 0.21, 0.35), saturate(horizon * 0.85));
+    return lerp(skyHorizon.rgb, upper, smoothstep(0.08, 0.52, horizon));
+}
+
+float DistributionGGX(float3 n, float3 h, float roughness)
+{
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float ndoth = saturate(dot(n, h));
+    float ndoth2 = ndoth * ndoth;
+    float denom = ndoth2 * (a2 - 1.0) + 1.0;
+    return a2 / max(3.14159265 * denom * denom, 0.0001);
+}
+
+float GeometrySchlickGGX(float ndotv, float roughness)
+{
+    float r = roughness + 1.0;
+    float k = (r * r) / 8.0;
+    return ndotv / max(ndotv * (1.0 - k) + k, 0.0001);
+}
+
+float GeometrySmith(float3 n, float3 v, float3 l, float roughness)
+{
+    return GeometrySchlickGGX(saturate(dot(n, v)), roughness) * GeometrySchlickGGX(saturate(dot(n, l)), roughness);
+}
+
+float3 FresnelSchlick(float cosTheta, float3 f0)
+{
+    return f0 + (1.0 - f0) * pow(1.0 - cosTheta, 5.0);
+}
+
+float3 EvaluateDirectional(float3 albedo, float3 n, float3 v, float roughness, float metallic, float specular, float3 worldPos, float3 lightDirection, float3 lightColor, float intensity)
+{
+    float3 l = normalize(lightDirection);
+    float3 h = normalize(v + l);
+    float ndotl = saturate(dot(n, l));
+    if (ndotl <= 0.0)
+    {
+        return float3(0.0, 0.0, 0.0);
+    }
+
+    float3 f0 = lerp(0.04.xxx * max(specular, 0.01), albedo, metallic);
+    float3 f = FresnelSchlick(saturate(dot(h, v)), f0);
+    float ndf = DistributionGGX(n, h, roughness);
+    float g = GeometrySmith(n, v, l, roughness);
+    float3 numerator = ndf * g * f;
+    float denominator = max(4.0 * saturate(dot(n, v)) * ndotl, 0.0001);
+    float3 specularTerm = numerator / denominator;
+    float3 kd = (1.0 - f) * (1.0 - metallic);
+    float3 diffuse = kd * albedo / 3.14159265;
+    return (diffuse + specularTerm) * lightColor * intensity * ndotl;
+}
+
+float3 ReconstructWorldPosition(float2 uv, float depth)
+{
+    float2 ndc = float2(uv.x * 2.0 - 1.0, (1.0 - uv.y) * 2.0 - 1.0);
+    float4 clip = float4(ndc, depth, 1.0);
+    float4 world = mul(inverseViewProj, clip);
+    return world.xyz / max(world.w, 0.0001);
+}
+
 float4 main(PSInput input) : SV_Target
 {
-    float horizon = saturate(input.uv.y);
-    float3 zenith = float3(0.06, 0.10, 0.18);
-    float3 upper = float3(0.12, 0.21, 0.35);
-    float3 horizonGlow = float3(0.28, 0.34, 0.39);
-    float3 sky = lerp(zenith, upper, saturate(horizon * 0.85));
-    sky = lerp(horizonGlow, sky, smoothstep(0.08, 0.52, horizon));
-    return float4(sky, 1.0);
+    float depth = depthTexture.Sample(sceneSampler, input.uv).r;
+    if (depth >= 0.99999)
+    {
+        if (lightCounts.z <= 0.0)
+        {
+            return float4(0.0, 0.0, 0.0, 1.0);
+        }
+        return float4(SkyColor(input.uv) * skyZenith.w, 1.0);
+    }
+
+    float4 albedoData = gbufferAlbedo.Sample(sceneSampler, input.uv);
+    float4 normalData = gbufferNormal.Sample(sceneSampler, input.uv);
+    float4 materialData = gbufferMaterial.Sample(sceneSampler, input.uv);
+
+    float3 albedo = albedoData.rgb;
+    float3 n = normalize(normalData.xyz * 2.0 - 1.0);
+    float roughness = saturate(normalData.w);
+    float metallic = saturate(materialData.x);
+    float specular = saturate(materialData.y);
+
+    float3 worldPos = ReconstructWorldPosition(input.uv, depth);
+    float3 v = normalize(cameraPosition.xyz - worldPos);
+
+    float3 lighting = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (int i = 0; i < (int)lightCounts.x; ++i)
+    {
+        lighting += EvaluateDirectional(
+            albedo,
+            n,
+            v,
+            roughness,
+            metallic,
+            specular,
+            worldPos,
+            directionalLights[i].direction.xyz,
+            directionalLights[i].colorIntensity.rgb,
+            directionalLights[i].colorIntensity.w);
+    }
+
+    [loop]
+    for (int i = 0; i < (int)lightCounts.y; ++i)
+    {
+        float3 lightOffset = pointLights[i].positionRange.xyz - worldPos;
+        float distance = length(lightOffset);
+        float range = max(pointLights[i].positionRange.w, 0.001);
+        float attenuation = saturate(1.0 - distance / range);
+        attenuation *= attenuation;
+        attenuation /= max(distance * distance, 1.0);
+        lighting += EvaluateDirectional(
+            albedo,
+            n,
+            v,
+            roughness,
+            metallic,
+            specular,
+            worldPos,
+            normalize(lightOffset),
+            pointLights[i].colorIntensity.rgb,
+            pointLights[i].colorIntensity.w * attenuation * range * range);
+    }
+
+    float3 ambient = skyLight.rgb * skyLight.w * albedo * lerp(0.35, 0.08, metallic);
+    float3 color = ambient + lighting;
+    color = color / (1.0 + color);
+    return float4(color, 1.0);
 }
 )";
 
-            auto compileShader = [](const char* source, const char* entryPoint, const char* target) -> ComPtr<ID3DBlob>
+            auto compileShader = [&](std::string_view source, const char* sourceName, const char* entryPoint, const char* target) -> ComPtr<ID3DBlob>
             {
-                ComPtr<ID3DBlob> blob;
-                ComPtr<ID3DBlob> errorBlob;
-                const UINT compileFlags = D3DCOMPILE_ENABLE_STRICTNESS;
-                HRESULT hr = D3DCompile(source, std::strlen(source), nullptr, nullptr, nullptr, entryPoint, target, compileFlags, 0, &blob, &errorBlob);
-                if (FAILED(hr))
+                std::string errorMessage;
+                const ComPtr<ID3DBlob> blob = CompileShaderBlob(source, sourceName, entryPoint, target, &errorMessage);
+                if (blob == nullptr)
                 {
-                    std::string message = "Failed to compile scene shader.";
-                    if (errorBlob != nullptr && errorBlob->GetBufferPointer() != nullptr)
-                    {
-                        message += " ";
-                        message += static_cast<const char*>(errorBlob->GetBufferPointer());
-                    }
-                    throw std::runtime_error(message);
+                    throw std::runtime_error(errorMessage.empty() ? "Failed to compile scene shader." : errorMessage);
                 }
                 return blob;
             };
 
-            const ComPtr<ID3DBlob> solidVertexShader = compileShader(kSolidVertexShaderSource, "main", "vs_5_0");
-            const ComPtr<ID3DBlob> solidPixelShader = compileShader(kSolidPixelShaderSource, "main", "ps_5_0");
-            const ComPtr<ID3DBlob> lineVertexShader = compileShader(kLineVertexShaderSource, "main", "vs_5_0");
-            const ComPtr<ID3DBlob> linePixelShader = compileShader(kLinePixelShaderSource, "main", "ps_5_0");
-            const ComPtr<ID3DBlob> skyVertexShader = compileShader(kSkyVertexShaderSource, "main", "vs_5_0");
-            const ComPtr<ID3DBlob> skyPixelShader = compileShader(kSkyPixelShaderSource, "main", "ps_5_0");
+            const ComPtr<ID3DBlob> geometryVertexShader = compileShader(kGeometryVertexShaderSource, "EmbeddedGeometryVS", "main", "vs_5_0");
+            const ComPtr<ID3DBlob> defaultGeometryPixelShader = compileShader(BuildMaterialPixelShaderSource(DefaultPbrShaderTemplate()), "EmbeddedDefaultMaterialPS", "main", "ps_5_0");
+            const ComPtr<ID3DBlob> lineVertexShader = compileShader(kLineVertexShaderSource, "EmbeddedLineVS", "main", "vs_5_0");
+            const ComPtr<ID3DBlob> linePixelShader = compileShader(kLinePixelShaderSource, "EmbeddedLinePS", "main", "ps_5_0");
+            const ComPtr<ID3DBlob> lightingVertexShader = compileShader(kLightingVertexShaderSource, "EmbeddedLightingVS", "main", "vs_5_0");
+            const ComPtr<ID3DBlob> lightingPixelShader = compileShader(kLightingPixelShaderSource, "EmbeddedLightingPS", "main", "ps_5_0");
 
-            D3D12_ROOT_SIGNATURE_DESC rootSignatureDesc{};
-            rootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+            D3D12_DESCRIPTOR_RANGE geometryTextureRanges[5]{};
+            for (UINT index = 0; index < 5; ++index)
+            {
+                geometryTextureRanges[index].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+                geometryTextureRanges[index].NumDescriptors = 1;
+                geometryTextureRanges[index].BaseShaderRegister = index;
+                geometryTextureRanges[index].OffsetInDescriptorsFromTableStart = 0;
+            }
 
-            ComPtr<ID3DBlob> rootSignatureBlob;
-            ComPtr<ID3DBlob> rootSignatureErrorBlob;
+            D3D12_ROOT_PARAMETER geometryRootParameters[7]{};
+            geometryRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+            geometryRootParameters[0].Descriptor.ShaderRegister = 0;
+            geometryRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+            geometryRootParameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+            geometryRootParameters[1].Descriptor.ShaderRegister = 1;
+            geometryRootParameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+            for (UINT index = 0; index < 5; ++index)
+            {
+                geometryRootParameters[index + 2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+                geometryRootParameters[index + 2].DescriptorTable.NumDescriptorRanges = 1;
+                geometryRootParameters[index + 2].DescriptorTable.pDescriptorRanges = &geometryTextureRanges[index];
+                geometryRootParameters[index + 2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+            }
+
+            D3D12_STATIC_SAMPLER_DESC geometrySampler{};
+            geometrySampler.Filter = D3D12_FILTER_ANISOTROPIC;
+            geometrySampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+            geometrySampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+            geometrySampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+            geometrySampler.ShaderRegister = 0;
+            geometrySampler.RegisterSpace = 0;
+            geometrySampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+            geometrySampler.MaxAnisotropy = 8;
+            geometrySampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+            geometrySampler.MinLOD = 0.0f;
+            geometrySampler.MaxLOD = D3D12_FLOAT32_MAX;
+
+            D3D12_ROOT_SIGNATURE_DESC geometryRootSignatureDesc{};
+            geometryRootSignatureDesc.NumParameters = static_cast<UINT>(std::size(geometryRootParameters));
+            geometryRootSignatureDesc.pParameters = geometryRootParameters;
+            geometryRootSignatureDesc.NumStaticSamplers = 1;
+            geometryRootSignatureDesc.pStaticSamplers = &geometrySampler;
+            geometryRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+
+            ComPtr<ID3DBlob> geometryRootSignatureBlob;
+            ComPtr<ID3DBlob> geometryRootSignatureError;
             ThrowIfFailed(
-                D3D12SerializeRootSignature(&rootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &rootSignatureBlob, &rootSignatureErrorBlob),
-                "Failed to serialize scene root signature.");
+                D3D12SerializeRootSignature(&geometryRootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &geometryRootSignatureBlob, &geometryRootSignatureError),
+                "Failed to serialize geometry root signature.");
             ThrowIfFailed(
-                device_->CreateRootSignature(0, rootSignatureBlob->GetBufferPointer(), rootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneRootSignature_)),
-                "Failed to create scene root signature.");
+                device_->CreateRootSignature(0, geometryRootSignatureBlob->GetBufferPointer(), geometryRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneGeometryRootSignature_)),
+                "Failed to create geometry root signature.");
 
-            const D3D12_INPUT_ELEMENT_DESC inputLayout[] =
+            D3D12_DESCRIPTOR_RANGE lightingRanges[4]{};
+            for (UINT index = 0; index < 4; ++index)
+            {
+                lightingRanges[index].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+                lightingRanges[index].NumDescriptors = 1;
+                lightingRanges[index].BaseShaderRegister = index;
+                lightingRanges[index].OffsetInDescriptorsFromTableStart = 0;
+            }
+
+            D3D12_ROOT_PARAMETER lightingRootParameters[5]{};
+            lightingRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+            lightingRootParameters[0].Descriptor.ShaderRegister = 0;
+            lightingRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+            for (UINT index = 0; index < 4; ++index)
+            {
+                lightingRootParameters[index + 1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+                lightingRootParameters[index + 1].DescriptorTable.NumDescriptorRanges = 1;
+                lightingRootParameters[index + 1].DescriptorTable.pDescriptorRanges = &lightingRanges[index];
+                lightingRootParameters[index + 1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+            }
+
+            D3D12_STATIC_SAMPLER_DESC lightingSampler{};
+            lightingSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+            lightingSampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            lightingSampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            lightingSampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            lightingSampler.ShaderRegister = 0;
+            lightingSampler.RegisterSpace = 0;
+            lightingSampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+            lightingSampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+            lightingSampler.MinLOD = 0.0f;
+            lightingSampler.MaxLOD = D3D12_FLOAT32_MAX;
+
+            D3D12_ROOT_SIGNATURE_DESC lightingRootSignatureDesc{};
+            lightingRootSignatureDesc.NumParameters = static_cast<UINT>(std::size(lightingRootParameters));
+            lightingRootSignatureDesc.pParameters = lightingRootParameters;
+            lightingRootSignatureDesc.NumStaticSamplers = 1;
+            lightingRootSignatureDesc.pStaticSamplers = &lightingSampler;
+            lightingRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+
+            ComPtr<ID3DBlob> lightingRootSignatureBlob;
+            ComPtr<ID3DBlob> lightingRootSignatureError;
+            ThrowIfFailed(
+                D3D12SerializeRootSignature(&lightingRootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &lightingRootSignatureBlob, &lightingRootSignatureError),
+                "Failed to serialize lighting root signature.");
+            ThrowIfFailed(
+                device_->CreateRootSignature(0, lightingRootSignatureBlob->GetBufferPointer(), lightingRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneLightingRootSignature_)),
+                "Failed to create lighting root signature.");
+
+            D3D12_ROOT_SIGNATURE_DESC lineRootSignatureDesc{};
+            lineRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+            ComPtr<ID3DBlob> lineRootSignatureBlob;
+            ComPtr<ID3DBlob> lineRootSignatureError;
+            ThrowIfFailed(
+                D3D12SerializeRootSignature(&lineRootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &lineRootSignatureBlob, &lineRootSignatureError),
+                "Failed to serialize line root signature.");
+            ThrowIfFailed(
+                device_->CreateRootSignature(0, lineRootSignatureBlob->GetBufferPointer(), lineRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneLineRootSignature_)),
+                "Failed to create line root signature.");
+
+            const D3D12_INPUT_ELEMENT_DESC lineInputLayout[] =
             {
                 { "POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
                 { "NORMAL", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, sizeof(float) * 4, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
                 { "COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, sizeof(float) * 8, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
             };
 
-            auto createPso = [&](const ComPtr<ID3DBlob>& vertexShader,
-                                 const ComPtr<ID3DBlob>& pixelShader,
-                                 D3D12_PRIMITIVE_TOPOLOGY_TYPE topology,
-                                 bool enableDepth,
-                                 bool useInputLayout,
-                                 ComPtr<ID3D12PipelineState>& outPso)
+            sceneGeometryVertexShader_ = geometryVertexShader;
+            defaultGeometryPso_ = CreateGeometryPipelineState(defaultGeometryPixelShader.Get());
+
+            {
+                D3D12_GRAPHICS_PIPELINE_STATE_DESC lightingPsoDesc{};
+                lightingPsoDesc.pRootSignature = sceneLightingRootSignature_.Get();
+                lightingPsoDesc.VS = { lightingVertexShader->GetBufferPointer(), lightingVertexShader->GetBufferSize() };
+                lightingPsoDesc.PS = { lightingPixelShader->GetBufferPointer(), lightingPixelShader->GetBufferSize() };
+                lightingPsoDesc.BlendState = {};
+                lightingPsoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+                lightingPsoDesc.SampleMask = UINT_MAX;
+                lightingPsoDesc.RasterizerState = {};
+                lightingPsoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+                lightingPsoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+                lightingPsoDesc.RasterizerState.DepthClipEnable = TRUE;
+                lightingPsoDesc.DepthStencilState = {};
+                lightingPsoDesc.DepthStencilState.DepthEnable = FALSE;
+                lightingPsoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+                lightingPsoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+                lightingPsoDesc.NumRenderTargets = 1;
+                lightingPsoDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+                lightingPsoDesc.SampleDesc.Count = 1;
+                ThrowIfFailed(device_->CreateGraphicsPipelineState(&lightingPsoDesc, IID_PPV_ARGS(&sceneLightingPso_)),
+                              "Failed to create lighting pipeline state.");
+            }
+
+            auto createLinePso = [&](bool enableDepth, ComPtr<ID3D12PipelineState>& outPso)
             {
                 D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc{};
-                psoDesc.pRootSignature = sceneRootSignature_.Get();
-                psoDesc.VS = { vertexShader->GetBufferPointer(), vertexShader->GetBufferSize() };
-                psoDesc.PS = { pixelShader->GetBufferPointer(), pixelShader->GetBufferSize() };
+                psoDesc.pRootSignature = sceneLineRootSignature_.Get();
+                psoDesc.VS = { lineVertexShader->GetBufferPointer(), lineVertexShader->GetBufferSize() };
+                psoDesc.PS = { linePixelShader->GetBufferPointer(), linePixelShader->GetBufferSize() };
                 psoDesc.BlendState = {};
+                psoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
                 psoDesc.SampleMask = UINT_MAX;
                 psoDesc.RasterizerState = {};
                 psoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
                 psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-                psoDesc.RasterizerState.FrontCounterClockwise = FALSE;
                 psoDesc.RasterizerState.DepthClipEnable = TRUE;
                 psoDesc.DepthStencilState = {};
                 psoDesc.DepthStencilState.DepthEnable = enableDepth ? TRUE : FALSE;
                 psoDesc.DepthStencilState.DepthWriteMask = enableDepth ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
                 psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
-                if (useInputLayout)
-                {
-                    psoDesc.InputLayout = { inputLayout, static_cast<UINT>(sizeof(inputLayout) / sizeof(inputLayout[0])) };
-                }
-                psoDesc.PrimitiveTopologyType = topology;
+                psoDesc.InputLayout = { lineInputLayout, static_cast<UINT>(std::size(lineInputLayout)) };
+                psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
                 psoDesc.NumRenderTargets = 1;
                 psoDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
                 psoDesc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
                 psoDesc.SampleDesc.Count = 1;
-
-                D3D12_RENDER_TARGET_BLEND_DESC& rtBlend = psoDesc.BlendState.RenderTarget[0];
-                rtBlend.BlendEnable = FALSE;
-                rtBlend.LogicOpEnable = FALSE;
-                rtBlend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-
-                ThrowIfFailed(device_->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&outPso)), "Failed to create scene pipeline state.");
+                ThrowIfFailed(device_->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&outPso)),
+                              "Failed to create line pipeline state.");
             };
 
-            createPso(skyVertexShader, skyPixelShader, D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE, false, false, sceneSkyPso_);
-            createPso(solidVertexShader, solidPixelShader, D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE, true, true, sceneTrianglePso_);
-            createPso(lineVertexShader, linePixelShader, D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE, true, true, sceneLinePso_);
-            createPso(lineVertexShader, linePixelShader, D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE, false, true, sceneOverlayLinePso_);
+            createLinePso(true, sceneLinePso_);
+            createLinePso(false, sceneOverlayLinePso_);
 
-            ResizeSceneVertexBuffer(sceneTriangleVertexBuffer_, sceneTriangleMapped_, sceneTriangleVertexCapacity_, kSceneVertexCapacity);
             ResizeSceneVertexBuffer(sceneLineVertexBuffer_, sceneLineMapped_, sceneLineVertexCapacity_, kSceneVertexCapacity);
             ResizeSceneVertexBuffer(sceneOverlayLineVertexBuffer_, sceneOverlayLineMapped_, sceneOverlayLineVertexCapacity_, kSceneVertexCapacity);
-            sceneTriangleScratch_.reserve(2048);
             sceneLineScratch_.reserve(4096);
             sceneOverlayLineScratch_.reserve(1536);
         }
@@ -2241,7 +3288,13 @@ float4 main(PSInput input) : SV_Target
             width = std::max<UINT>(width, 1u);
             height = std::max<UINT>(height, 1u);
 
-            if (sceneColorTexture_ != nullptr && sceneWidth_ == width && sceneHeight_ == height)
+            if (sceneColorTexture_ != nullptr
+                && sceneDepthTexture_ != nullptr
+                && sceneGBufferAlbedoTexture_ != nullptr
+                && sceneGBufferNormalTexture_ != nullptr
+                && sceneGBufferMaterialTexture_ != nullptr
+                && sceneWidth_ == width
+                && sceneHeight_ == height)
             {
                 return;
             }
@@ -2257,6 +3310,34 @@ float4 main(PSInput input) : SV_Target
             sceneTextureId_ = 0;
             sceneColorTexture_.Reset();
             sceneDepthTexture_.Reset();
+            sceneGBufferAlbedoTexture_.Reset();
+            sceneGBufferNormalTexture_.Reset();
+            sceneGBufferMaterialTexture_.Reset();
+
+            if (sceneGBufferAlbedoSrvCpu_.ptr != 0)
+            {
+                sceneDescriptorAllocator_.Free(sceneGBufferAlbedoSrvCpu_);
+                sceneGBufferAlbedoSrvCpu_ = {};
+                sceneGBufferAlbedoSrvGpu_ = {};
+            }
+            if (sceneGBufferNormalSrvCpu_.ptr != 0)
+            {
+                sceneDescriptorAllocator_.Free(sceneGBufferNormalSrvCpu_);
+                sceneGBufferNormalSrvCpu_ = {};
+                sceneGBufferNormalSrvGpu_ = {};
+            }
+            if (sceneGBufferMaterialSrvCpu_.ptr != 0)
+            {
+                sceneDescriptorAllocator_.Free(sceneGBufferMaterialSrvCpu_);
+                sceneGBufferMaterialSrvCpu_ = {};
+                sceneGBufferMaterialSrvGpu_ = {};
+            }
+            if (sceneDepthSrvCpu_.ptr != 0)
+            {
+                sceneDescriptorAllocator_.Free(sceneDepthSrvCpu_);
+                sceneDepthSrvCpu_ = {};
+                sceneDepthSrvGpu_ = {};
+            }
 
             if (sceneDsvHeap_ == nullptr)
             {
@@ -2300,10 +3381,49 @@ float4 main(PSInput input) : SV_Target
                     IID_PPV_ARGS(&sceneColorTexture_)),
                 "Failed to create scene color texture.");
 
-            D3D12_CPU_DESCRIPTOR_HANDLE sceneRtvHandle = rtvHeap_->GetCPUDescriptorHandleForHeapStart();
-            sceneRtvHandle.ptr += static_cast<SIZE_T>(kFrameCount) * static_cast<SIZE_T>(rtvDescriptorSize_);
-            sceneRtvHandle_ = sceneRtvHandle;
-            device_->CreateRenderTargetView(sceneColorTexture_.Get(), nullptr, sceneRtvHandle_);
+            D3D12_CPU_DESCRIPTOR_HANDLE sceneRtvHandle = sceneRtvHeap_->GetCPUDescriptorHandleForHeapStart();
+            sceneColorRtv_ = sceneRtvHandle;
+            device_->CreateRenderTargetView(sceneColorTexture_.Get(), nullptr, sceneColorRtv_);
+
+            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
+            sceneGBufferAlbedoRtv_ = sceneRtvHandle;
+            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
+            sceneGBufferNormalRtv_ = sceneRtvHandle;
+            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
+            sceneGBufferMaterialRtv_ = sceneRtvHandle;
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &colorDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &colorClear,
+                    IID_PPV_ARGS(&sceneGBufferAlbedoTexture_)),
+                "Failed to create scene albedo texture.");
+            device_->CreateRenderTargetView(sceneGBufferAlbedoTexture_.Get(), nullptr, sceneGBufferAlbedoRtv_);
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &colorDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &colorClear,
+                    IID_PPV_ARGS(&sceneGBufferNormalTexture_)),
+                "Failed to create scene normal texture.");
+            device_->CreateRenderTargetView(sceneGBufferNormalTexture_.Get(), nullptr, sceneGBufferNormalRtv_);
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &colorDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &colorClear,
+                    IID_PPV_ARGS(&sceneGBufferMaterialTexture_)),
+                "Failed to create scene material texture.");
+            device_->CreateRenderTargetView(sceneGBufferMaterialTexture_.Get(), nullptr, sceneGBufferMaterialRtv_);
 
             D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
             dsvDesc.Format = DXGI_FORMAT_D32_FLOAT;
@@ -2315,7 +3435,7 @@ float4 main(PSInput input) : SV_Target
             depthDesc.Height = sceneHeight_;
             depthDesc.DepthOrArraySize = 1;
             depthDesc.MipLevels = 1;
-            depthDesc.Format = DXGI_FORMAT_D32_FLOAT;
+            depthDesc.Format = DXGI_FORMAT_R32_TYPELESS;
             depthDesc.SampleDesc.Count = 1;
             depthDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
             depthDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
@@ -2330,7 +3450,7 @@ float4 main(PSInput input) : SV_Target
                     &heapProps,
                     D3D12_HEAP_FLAG_NONE,
                     &depthDesc,
-                    D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                     &depthClear,
                     IID_PPV_ARGS(&sceneDepthTexture_)),
                 "Failed to create scene depth texture.");
@@ -2347,7 +3467,1034 @@ float4 main(PSInput input) : SV_Target
             device_->CreateShaderResourceView(sceneColorTexture_.Get(), &srvDesc, sceneSrvCpu_);
             sceneTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
             sceneSrvAllocated_ = true;
+
+            sceneDescriptorAllocator_.Allocate(&sceneGBufferAlbedoSrvCpu_, &sceneGBufferAlbedoSrvGpu_);
+            device_->CreateShaderResourceView(sceneGBufferAlbedoTexture_.Get(), &srvDesc, sceneGBufferAlbedoSrvCpu_);
+
+            sceneDescriptorAllocator_.Allocate(&sceneGBufferNormalSrvCpu_, &sceneGBufferNormalSrvGpu_);
+            device_->CreateShaderResourceView(sceneGBufferNormalTexture_.Get(), &srvDesc, sceneGBufferNormalSrvCpu_);
+
+            sceneDescriptorAllocator_.Allocate(&sceneGBufferMaterialSrvCpu_, &sceneGBufferMaterialSrvGpu_);
+            device_->CreateShaderResourceView(sceneGBufferMaterialTexture_.Get(), &srvDesc, sceneGBufferMaterialSrvCpu_);
+
+            sceneDescriptorAllocator_.Allocate(&sceneDepthSrvCpu_, &sceneDepthSrvGpu_);
+            D3D12_SHADER_RESOURCE_VIEW_DESC depthSrvDesc{};
+            depthSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+            depthSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            depthSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            depthSrvDesc.Texture2D.MipLevels = 1;
+            device_->CreateShaderResourceView(sceneDepthTexture_.Get(), &depthSrvDesc, sceneDepthSrvCpu_);
             scenePassValid_ = false;
+            ++sceneDependencyEpoch_;
+        }
+
+        static UINT AlignConstantBufferSize(UINT size)
+        {
+            return (size + 255u) & ~255u;
+        }
+
+        void EnsureConstantBufferCapacity(
+            ComPtr<ID3D12Resource>& resource,
+            std::uint8_t*& mappedBytes,
+            UINT& capacityBytes,
+            UINT requiredBytes)
+        {
+            if (requiredBytes <= capacityBytes && resource != nullptr && mappedBytes != nullptr)
+            {
+                return;
+            }
+
+            const UINT newCapacity = std::max(requiredBytes, capacityBytes == 0 ? 256u : capacityBytes * 2u);
+
+            resource.Reset();
+            mappedBytes = nullptr;
+
+            D3D12_HEAP_PROPERTIES heapProps{};
+            heapProps.Type = D3D12_HEAP_TYPE_UPLOAD;
+
+            D3D12_RESOURCE_DESC resourceDesc{};
+            resourceDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            resourceDesc.Width = newCapacity;
+            resourceDesc.Height = 1;
+            resourceDesc.DepthOrArraySize = 1;
+            resourceDesc.MipLevels = 1;
+            resourceDesc.SampleDesc.Count = 1;
+            resourceDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &resourceDesc,
+                    D3D12_RESOURCE_STATE_GENERIC_READ,
+                    nullptr,
+                    IID_PPV_ARGS(&resource)),
+                "Failed to create scene constant buffer.");
+
+            void* mapped = nullptr;
+            ThrowIfFailed(resource->Map(0, nullptr, &mapped), "Failed to map scene constant buffer.");
+            mappedBytes = static_cast<std::uint8_t*>(mapped);
+            capacityBytes = newCapacity;
+        }
+
+        std::string NormalizeAssetKey(const std::filesystem::path& path) const
+        {
+            return ToLowerAsciiCopy(path.lexically_normal().generic_string());
+        }
+
+        std::filesystem::path ResolveProjectAssetPath(const std::filesystem::path& contentRoot, const std::string& assetPath) const
+        {
+            if (assetPath.empty())
+            {
+                return {};
+            }
+
+            std::filesystem::path path = std::filesystem::path(assetPath);
+            if (path.is_absolute())
+            {
+                return path.lexically_normal();
+            }
+
+            if (contentRoot.empty())
+            {
+                return path.lexically_normal();
+            }
+
+            return (contentRoot / path).lexically_normal();
+        }
+
+        MeshCacheEntry* FindMeshCacheEntry(const std::filesystem::path& absolutePath)
+        {
+            if (absolutePath.empty())
+            {
+                return nullptr;
+            }
+
+            const auto it = meshCache_.find(NormalizeAssetKey(absolutePath));
+            return it != meshCache_.end() ? &it->second : nullptr;
+        }
+
+        const MeshCacheEntry* FindMeshCacheEntry(const std::filesystem::path& absolutePath) const
+        {
+            if (absolutePath.empty())
+            {
+                return nullptr;
+            }
+
+            const auto it = meshCache_.find(NormalizeAssetKey(absolutePath));
+            return it != meshCache_.end() ? &it->second : nullptr;
+        }
+
+        void RegisterSceneDependencyChange()
+        {
+            ++sceneDependencyEpoch_;
+            scenePassValid_ = false;
+        }
+
+        bool EnsureWicFactory()
+        {
+            if (wicFactory_ != nullptr)
+            {
+                return true;
+            }
+
+            const HRESULT initHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            if (SUCCEEDED(initHr))
+            {
+                rendererComInitialized_ = true;
+            }
+            else if (initHr != RPC_E_CHANGED_MODE)
+            {
+                return false;
+            }
+
+            return SUCCEEDED(CoCreateInstance(
+                CLSID_WICImagingFactory,
+                nullptr,
+                CLSCTX_INPROC_SERVER,
+                IID_PPV_ARGS(&wicFactory_)));
+        }
+
+        bool LoadImageRgba8(
+            const std::filesystem::path& texturePath,
+            std::vector<std::uint8_t>& outPixels,
+            UINT& outWidth,
+            UINT& outHeight,
+            std::string& outError)
+        {
+            if (!EnsureWicFactory())
+            {
+                outError = "Failed to initialize WIC.";
+                return false;
+            }
+
+            ComPtr<IWICBitmapDecoder> decoder;
+            HRESULT hr = wicFactory_->CreateDecoderFromFilename(texturePath.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &decoder);
+            if (FAILED(hr))
+            {
+                outError = "Failed to open texture: " + texturePath.generic_string();
+                return false;
+            }
+
+            ComPtr<IWICBitmapFrameDecode> frame;
+            hr = decoder->GetFrame(0, &frame);
+            if (FAILED(hr))
+            {
+                outError = "Failed to decode texture frame: " + texturePath.generic_string();
+                return false;
+            }
+
+            hr = frame->GetSize(&outWidth, &outHeight);
+            if (FAILED(hr) || outWidth == 0 || outHeight == 0)
+            {
+                outError = "Invalid texture dimensions: " + texturePath.generic_string();
+                return false;
+            }
+
+            ComPtr<IWICFormatConverter> converter;
+            hr = wicFactory_->CreateFormatConverter(&converter);
+            if (FAILED(hr))
+            {
+                outError = "Failed to create texture converter.";
+                return false;
+            }
+
+            hr = converter->Initialize(
+                frame.Get(),
+                GUID_WICPixelFormat32bppRGBA,
+                WICBitmapDitherTypeNone,
+                nullptr,
+                0.0,
+                WICBitmapPaletteTypeCustom);
+            if (FAILED(hr))
+            {
+                outError = "Failed to convert texture to RGBA8: " + texturePath.generic_string();
+                return false;
+            }
+
+            outPixels.resize(static_cast<std::size_t>(outWidth) * static_cast<std::size_t>(outHeight) * 4u);
+            hr = converter->CopyPixels(nullptr, outWidth * 4u, static_cast<UINT>(outPixels.size()), outPixels.data());
+            if (FAILED(hr))
+            {
+                outError = "Failed to read texture pixels: " + texturePath.generic_string();
+                return false;
+            }
+
+            return true;
+        }
+
+        bool CreateTextureFromPixels(
+            const std::uint8_t* pixels,
+            UINT width,
+            UINT height,
+            bool srgb,
+            ComPtr<ID3D12Resource>& outTexture,
+            D3D12_CPU_DESCRIPTOR_HANDLE srvCpu,
+            std::string& outError)
+        {
+            if (pixels == nullptr || width == 0 || height == 0)
+            {
+                outError = "Invalid texture upload payload.";
+                return false;
+            }
+
+            D3D12_HEAP_PROPERTIES defaultHeap{};
+            defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
+
+            D3D12_RESOURCE_DESC textureDesc{};
+            textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            textureDesc.Width = width;
+            textureDesc.Height = height;
+            textureDesc.DepthOrArraySize = 1;
+            textureDesc.MipLevels = 1;
+            textureDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            textureDesc.SampleDesc.Count = 1;
+            textureDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &defaultHeap,
+                    D3D12_HEAP_FLAG_NONE,
+                    &textureDesc,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                    nullptr,
+                    IID_PPV_ARGS(&outTexture)),
+                "Failed to create texture resource.");
+
+            UINT64 uploadBytes = 0;
+            D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+            UINT numRows = 0;
+            UINT64 rowBytes = 0;
+            device_->GetCopyableFootprints(&textureDesc, 0, 1, 0, &footprint, &numRows, &rowBytes, &uploadBytes);
+
+            D3D12_HEAP_PROPERTIES uploadHeap{};
+            uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
+
+            D3D12_RESOURCE_DESC uploadDesc{};
+            uploadDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            uploadDesc.Width = uploadBytes;
+            uploadDesc.Height = 1;
+            uploadDesc.DepthOrArraySize = 1;
+            uploadDesc.MipLevels = 1;
+            uploadDesc.SampleDesc.Count = 1;
+            uploadDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+            ComPtr<ID3D12Resource> uploadResource;
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &uploadHeap,
+                    D3D12_HEAP_FLAG_NONE,
+                    &uploadDesc,
+                    D3D12_RESOURCE_STATE_GENERIC_READ,
+                    nullptr,
+                    IID_PPV_ARGS(&uploadResource)),
+                "Failed to create texture upload buffer.");
+
+            std::uint8_t* mapped = nullptr;
+            ThrowIfFailed(uploadResource->Map(0, nullptr, reinterpret_cast<void**>(&mapped)), "Failed to map texture upload buffer.");
+            for (UINT row = 0; row < height; ++row)
+            {
+                const std::uint8_t* sourceRow = pixels + static_cast<std::size_t>(row) * static_cast<std::size_t>(width) * 4u;
+                std::uint8_t* destinationRow = mapped + footprint.Offset + static_cast<std::size_t>(row) * footprint.Footprint.RowPitch;
+                std::memcpy(destinationRow, sourceRow, static_cast<std::size_t>(width) * 4u);
+            }
+            uploadResource->Unmap(0, nullptr);
+
+            D3D12_TEXTURE_COPY_LOCATION destination{};
+            destination.pResource = outTexture.Get();
+            destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            destination.SubresourceIndex = 0;
+
+            D3D12_TEXTURE_COPY_LOCATION source{};
+            source.pResource = uploadResource.Get();
+            source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            source.PlacedFootprint = footprint;
+
+            commandList_->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+            const D3D12_RESOURCE_BARRIER toShaderResource = TransitionBarrier(outTexture.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            commandList_->ResourceBarrier(1, &toShaderResource);
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+            srvDesc.Format = srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
+            srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            srvDesc.Texture2D.MipLevels = 1;
+            device_->CreateShaderResourceView(outTexture.Get(), &srvDesc, srvCpu);
+
+            frameUploadGarbage_[frameIndex_].push_back(uploadResource);
+            return true;
+        }
+
+        void CreateSolidColorTexture(
+            const std::array<std::uint8_t, 4>& color,
+            ComPtr<ID3D12Resource>& outTexture,
+            D3D12_CPU_DESCRIPTOR_HANDLE& outCpu,
+            D3D12_GPU_DESCRIPTOR_HANDLE& outGpu,
+            bool srgb)
+        {
+            if (outCpu.ptr == 0)
+            {
+                sceneDescriptorAllocator_.Allocate(&outCpu, &outGpu);
+            }
+
+            std::string errorMessage;
+            if (!CreateTextureFromPixels(color.data(), 1, 1, srgb, outTexture, outCpu, errorMessage))
+            {
+                throw std::runtime_error(errorMessage.empty() ? "Failed to create fallback texture." : errorMessage);
+            }
+        }
+
+        void EnsureDefaultTextures()
+        {
+            if (defaultWhiteTexture_.Get() != nullptr
+                && defaultBlackTexture_.Get() != nullptr
+                && defaultNormalTexture_.Get() != nullptr)
+            {
+                return;
+            }
+
+            CreateSolidColorTexture({ 255, 255, 255, 255 }, defaultWhiteTexture_, defaultWhiteTextureSrvCpu_, defaultWhiteTextureSrv_, true);
+            CreateSolidColorTexture({ 0, 0, 0, 255 }, defaultBlackTexture_, defaultBlackTextureSrvCpu_, defaultBlackTextureSrv_, false);
+            CreateSolidColorTexture({ 128, 128, 255, 255 }, defaultNormalTexture_, defaultNormalTextureSrvCpu_, defaultNormalTextureSrv_, false);
+            RegisterSceneDependencyChange();
+        }
+
+        bool CreateBufferResource(
+            const void* sourceData,
+            UINT64 sizeBytes,
+            D3D12_RESOURCE_STATES finalState,
+            ComPtr<ID3D12Resource>& outResource)
+        {
+            if (sourceData == nullptr || sizeBytes == 0)
+            {
+                return false;
+            }
+
+            D3D12_HEAP_PROPERTIES defaultHeap{};
+            defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
+
+            D3D12_RESOURCE_DESC defaultDesc{};
+            defaultDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            defaultDesc.Width = sizeBytes;
+            defaultDesc.Height = 1;
+            defaultDesc.DepthOrArraySize = 1;
+            defaultDesc.MipLevels = 1;
+            defaultDesc.SampleDesc.Count = 1;
+            defaultDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &defaultHeap,
+                    D3D12_HEAP_FLAG_NONE,
+                    &defaultDesc,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                    nullptr,
+                    IID_PPV_ARGS(&outResource)),
+                "Failed to create GPU buffer.");
+
+            D3D12_HEAP_PROPERTIES uploadHeap{};
+            uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
+
+            ComPtr<ID3D12Resource> uploadResource;
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &uploadHeap,
+                    D3D12_HEAP_FLAG_NONE,
+                    &defaultDesc,
+                    D3D12_RESOURCE_STATE_GENERIC_READ,
+                    nullptr,
+                    IID_PPV_ARGS(&uploadResource)),
+                "Failed to create upload buffer.");
+
+            std::uint8_t* mapped = nullptr;
+            ThrowIfFailed(uploadResource->Map(0, nullptr, reinterpret_cast<void**>(&mapped)), "Failed to map upload buffer.");
+            std::memcpy(mapped, sourceData, static_cast<std::size_t>(sizeBytes));
+            uploadResource->Unmap(0, nullptr);
+
+            commandList_->CopyBufferRegion(outResource.Get(), 0, uploadResource.Get(), 0, sizeBytes);
+            const D3D12_RESOURCE_BARRIER barrier = TransitionBarrier(outResource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, finalState);
+            commandList_->ResourceBarrier(1, &barrier);
+            frameUploadGarbage_[frameIndex_].push_back(uploadResource);
+            return true;
+        }
+
+        void EnsureBuiltInMeshes()
+        {
+            if (cubeMesh_.indexCount > 0)
+            {
+                return;
+            }
+
+            static constexpr std::array<std::array<float, 2>, 4> faceUvs
+            {
+                std::array<float, 2>{ 0.0f, 1.0f },
+                std::array<float, 2>{ 0.0f, 0.0f },
+                std::array<float, 2>{ 1.0f, 0.0f },
+                std::array<float, 2>{ 1.0f, 1.0f }
+            };
+
+            static constexpr std::array<Vec3f, 6> faceTangents
+            {
+                Vec3f{ 1.0f, 0.0f, 0.0f },
+                Vec3f{ -1.0f, 0.0f, 0.0f },
+                Vec3f{ 0.0f, 0.0f, 1.0f },
+                Vec3f{ 0.0f, 0.0f, -1.0f },
+                Vec3f{ 1.0f, 0.0f, 0.0f },
+                Vec3f{ 1.0f, 0.0f, 0.0f }
+            };
+
+            std::vector<GpuMeshVertex> vertices;
+            std::vector<std::uint32_t> indices;
+            vertices.reserve(24);
+            indices.reserve(36);
+
+            cubeMeshBounds_ = Bounds3f{};
+            for (std::size_t faceIndex = 0; faceIndex < kCubeFaces.size(); ++faceIndex)
+            {
+                const auto& face = kCubeFaces[faceIndex];
+                const Vec3f faceNormal = kCubeFaceNormals[faceIndex];
+                const Vec3f faceTangent = faceTangents[faceIndex];
+                const std::uint32_t baseVertex = static_cast<std::uint32_t>(vertices.size());
+
+                for (std::size_t cornerIndex = 0; cornerIndex < face.size(); ++cornerIndex)
+                {
+                    const Vec3f position = kUnitCubeCorners[static_cast<std::size_t>(face[cornerIndex])];
+                    ExpandBounds(cubeMeshBounds_, position);
+
+                    GpuMeshVertex vertex{};
+                    vertex.position = { position.x, position.y, position.z };
+                    vertex.normal = { faceNormal.x, faceNormal.y, faceNormal.z };
+                    vertex.tangent = { faceTangent.x, faceTangent.y, faceTangent.z, 1.0f };
+                    vertex.uv = faceUvs[cornerIndex];
+                    vertices.push_back(vertex);
+                }
+
+                indices.push_back(baseVertex + 0);
+                indices.push_back(baseVertex + 1);
+                indices.push_back(baseVertex + 2);
+                indices.push_back(baseVertex + 0);
+                indices.push_back(baseVertex + 2);
+                indices.push_back(baseVertex + 3);
+            }
+
+            CreateBufferResource(vertices.data(), static_cast<UINT64>(vertices.size()) * sizeof(GpuMeshVertex), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, cubeMesh_.vertexBuffer);
+            CreateBufferResource(indices.data(), static_cast<UINT64>(indices.size()) * sizeof(std::uint32_t), D3D12_RESOURCE_STATE_INDEX_BUFFER, cubeMesh_.indexBuffer);
+            cubeMesh_.vertexBufferView.BufferLocation = cubeMesh_.vertexBuffer->GetGPUVirtualAddress();
+            cubeMesh_.vertexBufferView.StrideInBytes = sizeof(GpuMeshVertex);
+            cubeMesh_.vertexBufferView.SizeInBytes = static_cast<UINT>(vertices.size() * sizeof(GpuMeshVertex));
+            cubeMesh_.indexBufferView.BufferLocation = cubeMesh_.indexBuffer->GetGPUVirtualAddress();
+            cubeMesh_.indexBufferView.Format = DXGI_FORMAT_R32_UINT;
+            cubeMesh_.indexBufferView.SizeInBytes = static_cast<UINT>(indices.size() * sizeof(std::uint32_t));
+            cubeMesh_.indexCount = static_cast<UINT>(indices.size());
+            cubeMesh_.materialIndex = 0;
+            cubeMesh_.localBounds = cubeMeshBounds_;
+            RegisterSceneDependencyChange();
+        }
+
+        std::filesystem::path ResolveImportedTexturePath(
+            const std::filesystem::path& contentRoot,
+            const std::filesystem::path& meshPath,
+            const std::filesystem::path& candidate) const
+        {
+            if (candidate.empty())
+            {
+                return {};
+            }
+
+            std::error_code ec;
+            if (std::filesystem::exists(candidate, ec) && !ec)
+            {
+                return candidate.lexically_normal();
+            }
+
+            const std::filesystem::path meshSibling = meshPath.parent_path() / candidate;
+            ec.clear();
+            if (std::filesystem::exists(meshSibling, ec) && !ec)
+            {
+                return meshSibling.lexically_normal();
+            }
+
+            const std::filesystem::path meshSiblingByFileName = meshPath.parent_path() / candidate.filename();
+            ec.clear();
+            if (std::filesystem::exists(meshSiblingByFileName, ec) && !ec)
+            {
+                return meshSiblingByFileName.lexically_normal();
+            }
+
+            const std::filesystem::path contentCandidate = contentRoot / candidate.filename();
+            ec.clear();
+            if (!contentRoot.empty() && std::filesystem::exists(contentCandidate, ec) && !ec)
+            {
+                return contentCandidate.lexically_normal();
+            }
+
+            return {};
+        }
+
+        bool EnsureTextureLoaded(const std::filesystem::path& texturePath, bool srgb)
+        {
+            if (texturePath.empty())
+            {
+                return false;
+            }
+
+            std::error_code ec;
+            const std::filesystem::file_time_type lastWriteTime = std::filesystem::last_write_time(texturePath, ec);
+            if (ec)
+            {
+                return false;
+            }
+
+            const std::string key = NormalizeAssetKey(texturePath) + (srgb ? "|srgb" : "|linear");
+            TextureCacheEntry& entry = textureCache_[key];
+            if (entry.loaded && entry.hasTimestamp && entry.lastWriteTime == lastWriteTime)
+            {
+                return true;
+            }
+
+            std::vector<std::uint8_t> pixels;
+            UINT width = 0;
+            UINT height = 0;
+            std::string errorMessage;
+            if (!LoadImageRgba8(texturePath, pixels, width, height, errorMessage))
+            {
+                entry.loaded = false;
+                entry.error = errorMessage;
+                return false;
+            }
+
+            if (!entry.descriptorAllocated)
+            {
+                sceneDescriptorAllocator_.Allocate(&entry.srvCpu, &entry.srvGpu);
+                entry.descriptorAllocated = true;
+            }
+
+            if (!CreateTextureFromPixels(pixels.data(), width, height, srgb, entry.resource, entry.srvCpu, errorMessage))
+            {
+                entry.loaded = false;
+                entry.error = errorMessage;
+                return false;
+            }
+
+            entry.absolutePath = texturePath;
+            entry.lastWriteTime = lastWriteTime;
+            entry.hasTimestamp = true;
+            entry.loaded = true;
+            entry.srgb = srgb;
+            entry.error.clear();
+            RegisterSceneDependencyChange();
+            return true;
+        }
+
+        D3D12_GPU_DESCRIPTOR_HANDLE DefaultTextureForSemantic(TextureSemantic semantic) const
+        {
+            switch (semantic)
+            {
+            case TextureSemantic::BaseColor:
+            case TextureSemantic::Roughness:
+            case TextureSemantic::Specular:
+                return defaultWhiteTextureSrv_;
+            case TextureSemantic::Normal:
+                return defaultNormalTextureSrv_;
+            case TextureSemantic::Metallic:
+            default:
+                return defaultBlackTextureSrv_;
+            }
+        }
+
+        D3D12_GPU_DESCRIPTOR_HANDLE ResolveMaterialTexture(
+            const std::filesystem::path& contentRoot,
+            const std::filesystem::path& meshPath,
+            const CachedMeshMaterial* material,
+            TextureSemantic semantic,
+            bool srgb)
+        {
+            if (material == nullptr)
+            {
+                return DefaultTextureForSemantic(semantic);
+            }
+
+            std::filesystem::path candidate;
+            switch (semantic)
+            {
+            case TextureSemantic::BaseColor:
+                candidate = material->baseColorTexture;
+                break;
+            case TextureSemantic::Normal:
+                candidate = material->normalTexture;
+                break;
+            case TextureSemantic::Metallic:
+                candidate = material->metallicTexture;
+                break;
+            case TextureSemantic::Roughness:
+                candidate = material->roughnessTexture;
+                break;
+            case TextureSemantic::Specular:
+                candidate = material->specularTexture;
+                break;
+            }
+
+            const std::filesystem::path resolvedPath = ResolveImportedTexturePath(contentRoot, meshPath, candidate);
+            if (resolvedPath.empty() || !EnsureTextureLoaded(resolvedPath, srgb))
+            {
+                return DefaultTextureForSemantic(semantic);
+            }
+
+            const std::string key = NormalizeAssetKey(resolvedPath) + (srgb ? "|srgb" : "|linear");
+            const auto it = textureCache_.find(key);
+            if (it == textureCache_.end())
+            {
+                return DefaultTextureForSemantic(semantic);
+            }
+
+            return it->second.srvGpu;
+        }
+
+        bool EnsureMeshLoaded(const std::filesystem::path& meshPath)
+        {
+            if (meshPath.empty())
+            {
+                return false;
+            }
+
+            std::error_code ec;
+            const std::filesystem::file_time_type lastWriteTime = std::filesystem::last_write_time(meshPath, ec);
+            if (ec)
+            {
+                return false;
+            }
+
+            MeshCacheEntry& entry = meshCache_[NormalizeAssetKey(meshPath)];
+            if (entry.loaded && entry.hasTimestamp && entry.lastWriteTime == lastWriteTime)
+            {
+                return true;
+            }
+
+            Neo::Assets::ImportedModel importedModel;
+            std::string errorMessage;
+            if (!Neo::Assets::LoadModel(meshPath, importedModel, errorMessage))
+            {
+                entry.loaded = false;
+                entry.error = errorMessage;
+                return false;
+            }
+
+            entry.absolutePath = meshPath;
+            entry.lastWriteTime = lastWriteTime;
+            entry.hasTimestamp = true;
+            entry.error.clear();
+            entry.loaded = true;
+            entry.localBounds = Bounds3f{};
+            entry.materials.clear();
+            entry.submeshes.clear();
+            entry.materials.reserve(importedModel.materials.size());
+            entry.submeshes.reserve(importedModel.submeshes.size());
+
+            for (const Neo::Assets::ImportedMaterial& importedMaterial : importedModel.materials)
+            {
+                CachedMeshMaterial material{};
+                material.baseColorFactor = importedMaterial.baseColorFactor;
+                material.roughnessFactor = importedMaterial.roughnessFactor;
+                material.metallicFactor = importedMaterial.metallicFactor;
+                material.specularFactor = importedMaterial.specularFactor;
+                material.baseColorTexture = importedMaterial.textures.baseColor;
+                material.normalTexture = importedMaterial.textures.normal;
+                material.metallicTexture = importedMaterial.textures.metallic;
+                material.roughnessTexture = importedMaterial.textures.roughness;
+                material.specularTexture = importedMaterial.textures.specular;
+                entry.materials.push_back(std::move(material));
+            }
+
+            for (const Neo::Assets::ImportedSubmesh& importedSubmesh : importedModel.submeshes)
+            {
+                if (importedSubmesh.vertices.empty() || importedSubmesh.indices.empty())
+                {
+                    continue;
+                }
+
+                std::vector<GpuMeshVertex> vertices;
+                vertices.reserve(importedSubmesh.vertices.size());
+                std::vector<std::uint32_t> indices = importedSubmesh.indices;
+
+                GpuSubmesh gpuSubmesh{};
+                gpuSubmesh.materialIndex = importedSubmesh.materialIndex;
+                gpuSubmesh.localBounds = Bounds3f{};
+
+                for (const Neo::Assets::ImportedVertex& importedVertex : importedSubmesh.vertices)
+                {
+                    GpuMeshVertex vertex{};
+                    vertex.position = importedVertex.position;
+                    vertex.normal = importedVertex.normal;
+                    vertex.tangent = importedVertex.tangent;
+                    vertex.uv = importedVertex.uv;
+                    vertices.push_back(vertex);
+                    ExpandBounds(gpuSubmesh.localBounds, Vec3f{ vertex.position[0], vertex.position[1], vertex.position[2] });
+                    ExpandBounds(entry.localBounds, Vec3f{ vertex.position[0], vertex.position[1], vertex.position[2] });
+                }
+
+                CreateBufferResource(vertices.data(), static_cast<UINT64>(vertices.size()) * sizeof(GpuMeshVertex), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, gpuSubmesh.vertexBuffer);
+                CreateBufferResource(indices.data(), static_cast<UINT64>(indices.size()) * sizeof(std::uint32_t), D3D12_RESOURCE_STATE_INDEX_BUFFER, gpuSubmesh.indexBuffer);
+                gpuSubmesh.vertexBufferView.BufferLocation = gpuSubmesh.vertexBuffer->GetGPUVirtualAddress();
+                gpuSubmesh.vertexBufferView.StrideInBytes = sizeof(GpuMeshVertex);
+                gpuSubmesh.vertexBufferView.SizeInBytes = static_cast<UINT>(vertices.size() * sizeof(GpuMeshVertex));
+                gpuSubmesh.indexBufferView.BufferLocation = gpuSubmesh.indexBuffer->GetGPUVirtualAddress();
+                gpuSubmesh.indexBufferView.Format = DXGI_FORMAT_R32_UINT;
+                gpuSubmesh.indexBufferView.SizeInBytes = static_cast<UINT>(indices.size() * sizeof(std::uint32_t));
+                gpuSubmesh.indexCount = static_cast<UINT>(indices.size());
+                entry.submeshes.push_back(std::move(gpuSubmesh));
+            }
+
+            RegisterSceneDependencyChange();
+            return !entry.submeshes.empty();
+        }
+
+        std::string BuildMaterialPixelShaderSource(std::string_view userShaderSource) const
+        {
+            std::string source = R"(
+cbuffer SceneFrameConstants : register(b0)
+{
+    float4x4 viewProj;
+    float4 cameraPosition;
+};
+
+cbuffer ObjectConstants : register(b1)
+{
+    float4x4 model;
+    float4x4 normalMatrix;
+    float4 baseColorFactor;
+    float4 materialFactors;
+};
+
+Texture2D baseColorTexture : register(t0);
+Texture2D normalTexture : register(t1);
+Texture2D metallicTexture : register(t2);
+Texture2D roughnessTexture : register(t3);
+Texture2D specularTexture : register(t4);
+SamplerState materialSampler : register(s0);
+
+struct VSOutput
+{
+    float4 position : SV_Position;
+    float3 worldPosition : TEXCOORD0;
+    float3 worldNormal : TEXCOORD1;
+    float4 worldTangent : TEXCOORD2;
+    float2 uv : TEXCOORD3;
+};
+
+struct MaterialInput
+{
+    float3 worldPosition;
+    float3 worldNormal;
+    float3 worldTangent;
+    float tangentSign;
+    float2 uv;
+    float4 baseColorFactor;
+    float roughnessFactor;
+    float metallicFactor;
+    float specularFactor;
+};
+
+struct MaterialSurface
+{
+    float3 baseColor;
+    float3 normal;
+    float roughness;
+    float metallic;
+    float specular;
+};
+
+float3x3 BuildTangentBasis(float3 normal, float3 tangent, float tangentSign)
+{
+    float3 safeTangent = normalize(tangent - normal * dot(normal, tangent));
+    float3 bitangent = normalize(cross(normal, safeTangent)) * tangentSign;
+    return float3x3(safeTangent, bitangent, normal);
+}
+
+MaterialSurface DefaultMaterialSurface(MaterialInput input)
+{
+    MaterialSurface surface;
+    float4 baseColorSample = baseColorTexture.Sample(materialSampler, input.uv);
+    float3 normalSample = normalTexture.Sample(materialSampler, input.uv).xyz * 2.0 - 1.0;
+    float metallicSample = metallicTexture.Sample(materialSampler, input.uv).r;
+    float roughnessSample = roughnessTexture.Sample(materialSampler, input.uv).r;
+    float specularSample = specularTexture.Sample(materialSampler, input.uv).r;
+
+    float3x3 tangentBasis = BuildTangentBasis(normalize(input.worldNormal), normalize(input.worldTangent), input.tangentSign);
+    surface.baseColor = baseColorSample.rgb * input.baseColorFactor.rgb;
+    surface.normal = normalize(mul(normalSample, tangentBasis));
+    surface.roughness = roughnessSample * input.roughnessFactor;
+    surface.metallic = metallicSample * input.metallicFactor;
+    surface.specular = specularSample * input.specularFactor;
+    return surface;
+}
+
+)";
+            source += userShaderSource;
+            source += R"(
+
+struct PSOutput
+{
+    float4 albedo : SV_Target0;
+    float4 normalRoughness : SV_Target1;
+    float4 material : SV_Target2;
+};
+
+PSOutput main(VSOutput input)
+{
+    MaterialInput materialInput;
+    materialInput.worldPosition = input.worldPosition;
+    materialInput.worldNormal = normalize(input.worldNormal);
+    materialInput.worldTangent = normalize(input.worldTangent.xyz);
+    materialInput.tangentSign = input.worldTangent.w;
+    materialInput.uv = input.uv;
+    materialInput.baseColorFactor = baseColorFactor;
+    materialInput.roughnessFactor = materialFactors.x;
+    materialInput.metallicFactor = materialFactors.y;
+    materialInput.specularFactor = materialFactors.z;
+
+    MaterialSurface surface = EvaluateMaterial(materialInput);
+    surface.baseColor = saturate(surface.baseColor);
+    surface.normal = normalize(surface.normal);
+    surface.roughness = clamp(surface.roughness, 0.04, 1.0);
+    surface.metallic = saturate(surface.metallic);
+    surface.specular = saturate(surface.specular);
+
+    PSOutput output;
+    output.albedo = float4(surface.baseColor, 1.0);
+    output.normalRoughness = float4(surface.normal * 0.5 + 0.5, surface.roughness);
+    output.material = float4(surface.metallic, surface.specular, 0.0, 1.0);
+    return output;
+}
+)";
+            return source;
+        }
+
+        ComPtr<ID3DBlob> CompileShaderBlob(
+            std::string_view source,
+            const char* sourceName,
+            const char* entryPoint,
+            const char* target,
+            std::string* outError) const
+        {
+            ComPtr<ID3DBlob> shaderBlob;
+            ComPtr<ID3DBlob> errorBlob;
+            const UINT compileFlags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+            const HRESULT hr = D3DCompile(
+                source.data(),
+                source.size(),
+                sourceName,
+                nullptr,
+                D3D_COMPILE_STANDARD_FILE_INCLUDE,
+                entryPoint,
+                target,
+                compileFlags,
+                0,
+                &shaderBlob,
+                &errorBlob);
+            if (FAILED(hr))
+            {
+                if (outError != nullptr)
+                {
+                    *outError = "Shader compilation failed.";
+                    if (errorBlob != nullptr && errorBlob->GetBufferPointer() != nullptr)
+                    {
+                        *outError += " ";
+                        *outError += static_cast<const char*>(errorBlob->GetBufferPointer());
+                    }
+                }
+                return nullptr;
+            }
+
+            if (outError != nullptr)
+            {
+                outError->clear();
+            }
+            return shaderBlob;
+        }
+
+        ComPtr<ID3D12PipelineState> CreateGeometryPipelineState(ID3DBlob* pixelShaderBlob)
+        {
+            static constexpr D3D12_INPUT_ELEMENT_DESC kGeometryInputLayout[] =
+            {
+                { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, sizeof(float) * 3, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                { "TANGENT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, sizeof(float) * 6, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, sizeof(float) * 10, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+            };
+
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc{};
+            psoDesc.pRootSignature = sceneGeometryRootSignature_.Get();
+            psoDesc.VS = { sceneGeometryVertexShader_->GetBufferPointer(), sceneGeometryVertexShader_->GetBufferSize() };
+            psoDesc.PS = { pixelShaderBlob->GetBufferPointer(), pixelShaderBlob->GetBufferSize() };
+            psoDesc.BlendState = {};
+            for (UINT index = 0; index < 3; ++index)
+            {
+                psoDesc.BlendState.RenderTarget[index].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+            }
+            psoDesc.SampleMask = UINT_MAX;
+            psoDesc.RasterizerState = {};
+            psoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+            psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+            psoDesc.RasterizerState.DepthClipEnable = TRUE;
+            psoDesc.DepthStencilState = {};
+            psoDesc.DepthStencilState.DepthEnable = TRUE;
+            psoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+            psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+            psoDesc.InputLayout = { kGeometryInputLayout, static_cast<UINT>(std::size(kGeometryInputLayout)) };
+            psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+            psoDesc.NumRenderTargets = 3;
+            psoDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+            psoDesc.RTVFormats[1] = DXGI_FORMAT_R8G8B8A8_UNORM;
+            psoDesc.RTVFormats[2] = DXGI_FORMAT_R8G8B8A8_UNORM;
+            psoDesc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+            psoDesc.SampleDesc.Count = 1;
+
+            ComPtr<ID3D12PipelineState> pipelineState;
+            ThrowIfFailed(device_->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&pipelineState)),
+                          "Failed to create geometry pipeline state.");
+            return pipelineState;
+        }
+
+        ID3D12PipelineState* ResolveGeometryPipeline(const std::filesystem::path& contentRoot, const std::string& shaderPath)
+        {
+            const std::filesystem::path resolvedShaderPath = ResolveProjectAssetPath(contentRoot, shaderPath);
+            if (resolvedShaderPath.empty())
+            {
+                return defaultGeometryPso_.Get();
+            }
+
+            std::error_code ec;
+            const std::filesystem::file_time_type lastWriteTime = std::filesystem::last_write_time(resolvedShaderPath, ec);
+            if (ec)
+            {
+                return defaultGeometryPso_.Get();
+            }
+
+            ShaderCacheEntry& entry = shaderCache_[NormalizeAssetKey(resolvedShaderPath)];
+            if (entry.compiled && entry.hasTimestamp && entry.lastWriteTime == lastWriteTime && entry.pipelineState != nullptr)
+            {
+                return entry.pipelineState.Get();
+            }
+
+            std::ifstream file(resolvedShaderPath, std::ios::binary);
+            if (!file)
+            {
+                return defaultGeometryPso_.Get();
+            }
+
+            std::string userShaderSource((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            const std::string fullShaderSource = BuildMaterialPixelShaderSource(userShaderSource);
+
+            std::string errorMessage;
+            const ComPtr<ID3DBlob> pixelShaderBlob = CompileShaderBlob(fullShaderSource, resolvedShaderPath.string().c_str(), "main", "ps_5_0", &errorMessage);
+            if (pixelShaderBlob == nullptr)
+            {
+                entry.error = errorMessage;
+                return entry.pipelineState != nullptr ? entry.pipelineState.Get() : defaultGeometryPso_.Get();
+            }
+
+            entry.absolutePath = resolvedShaderPath;
+            entry.lastWriteTime = lastWriteTime;
+            entry.hasTimestamp = true;
+            entry.compiled = true;
+            entry.error.clear();
+            entry.pipelineState = CreateGeometryPipelineState(pixelShaderBlob.Get());
+            RegisterSceneDependencyChange();
+            return entry.pipelineState.Get();
+        }
+
+        void EnsureSceneAssets(const std::vector<SceneNodeState>& sceneNodes, const std::filesystem::path& contentRoot)
+        {
+            for (const SceneNodeState& node : sceneNodes)
+            {
+                if (node.kind != SceneNodeKind::StaticMesh)
+                {
+                    continue;
+                }
+
+                const std::filesystem::path meshPath = ResolveProjectAssetPath(contentRoot, node.assetPath);
+                if (!EnsureMeshLoaded(meshPath))
+                {
+                    continue;
+                }
+
+                ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
+
+                MeshCacheEntry* meshEntry = FindMeshCacheEntry(meshPath);
+                if (meshEntry == nullptr || !meshEntry->loaded)
+                {
+                    continue;
+                }
+
+                for (const CachedMeshMaterial& material : meshEntry->materials)
+                {
+                    ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::BaseColor, true);
+                    ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Normal, false);
+                    ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Metallic, false);
+                    ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Roughness, false);
+                    ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Specular, false);
+                }
+            }
         }
 
         void ResizeSceneVertexBuffer(
@@ -2403,7 +4550,7 @@ float4 main(PSInput input) : SV_Target
             const CameraState& camera,
             ViewportMode viewportMode) const
         {
-            if (!scenePassValid_ || cachedViewportMode_ != viewportMode)
+            if (!scenePassValid_ || cachedViewportMode_ != viewportMode || viewportMode == ViewportMode::Play)
             {
                 return false;
             }
@@ -2411,6 +4558,11 @@ float4 main(PSInput input) : SV_Target
             if (cachedCameraPosition_ != camera.position
                 || cachedCameraYawDegrees_ != camera.yawDegrees
                 || cachedCameraPitchDegrees_ != camera.pitchDegrees)
+            {
+                return false;
+            }
+
+            if (cachedSceneDependencyEpoch_ != sceneDependencyEpoch_)
             {
                 return false;
             }
@@ -2427,7 +4579,17 @@ float4 main(PSInput input) : SV_Target
                 if (cachedNode.kind != currentNode.kind
                     || cachedNode.transform.position != currentNode.transform.position
                     || cachedNode.transform.rotation != currentNode.transform.rotation
-                    || cachedNode.transform.scale != currentNode.transform.scale)
+                    || cachedNode.transform.scale != currentNode.transform.scale
+                    || cachedNode.assetPath != currentNode.assetPath
+                    || cachedNode.shaderPath != currentNode.material.shaderPath
+                    || cachedNode.baseColorFactor != currentNode.material.baseColorFactor
+                    || cachedNode.roughnessFactor != currentNode.material.roughnessFactor
+                    || cachedNode.metallicFactor != currentNode.material.metallicFactor
+                    || cachedNode.specularFactor != currentNode.material.specularFactor
+                    || cachedNode.lightColor != currentNode.light.color
+                    || cachedNode.lightIntensity != currentNode.light.intensity
+                    || cachedNode.lightRange != currentNode.light.range
+                    || cachedNode.skyHorizonColor != currentNode.sky.horizonColor)
                 {
                     return false;
                 }
@@ -2447,6 +4609,16 @@ float4 main(PSInput input) : SV_Target
             {
                 cachedSceneNodes_[index].kind = sceneNodes[index].kind;
                 cachedSceneNodes_[index].transform = sceneNodes[index].transform;
+                cachedSceneNodes_[index].assetPath = sceneNodes[index].assetPath;
+                cachedSceneNodes_[index].shaderPath = sceneNodes[index].material.shaderPath;
+                cachedSceneNodes_[index].baseColorFactor = sceneNodes[index].material.baseColorFactor;
+                cachedSceneNodes_[index].roughnessFactor = sceneNodes[index].material.roughnessFactor;
+                cachedSceneNodes_[index].metallicFactor = sceneNodes[index].material.metallicFactor;
+                cachedSceneNodes_[index].specularFactor = sceneNodes[index].material.specularFactor;
+                cachedSceneNodes_[index].lightColor = sceneNodes[index].light.color;
+                cachedSceneNodes_[index].lightIntensity = sceneNodes[index].light.intensity;
+                cachedSceneNodes_[index].lightRange = sceneNodes[index].light.range;
+                cachedSceneNodes_[index].skyHorizonColor = sceneNodes[index].sky.horizonColor;
             }
 
             cachedSelection_ = selectedSceneNodes;
@@ -2454,18 +4626,19 @@ float4 main(PSInput input) : SV_Target
             cachedCameraYawDegrees_ = camera.yawDegrees;
             cachedCameraPitchDegrees_ = camera.pitchDegrees;
             cachedViewportMode_ = viewportMode;
+            cachedSceneDependencyEpoch_ = sceneDependencyEpoch_;
             scenePassValid_ = true;
         }
 
         static void AllocateImGuiDescriptor(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE* outCpuHandle, D3D12_GPU_DESCRIPTOR_HANDLE* outGpuHandle)
         {
-            auto* allocator = static_cast<ImGuiDescriptorAllocator*>(info->UserData);
+            auto* allocator = static_cast<DescriptorAllocator*>(info->UserData);
             allocator->Allocate(outCpuHandle, outGpuHandle);
         }
 
         static void FreeImGuiDescriptor(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE cpuHandle, D3D12_GPU_DESCRIPTOR_HANDLE)
         {
-            auto* allocator = static_cast<ImGuiDescriptorAllocator*>(info->UserData);
+            auto* allocator = static_cast<DescriptorAllocator*>(info->UserData);
             allocator->Free(cpuHandle);
         }
 
@@ -2564,6 +4737,16 @@ float4 main(PSInput input) : SV_Target
         {
             SceneNodeKind kind = SceneNodeKind::EditorCamera;
             TransformState transform{};
+            std::string assetPath{};
+            std::string shaderPath{};
+            std::array<float, 4> baseColorFactor{ 1.0f, 1.0f, 1.0f, 1.0f };
+            float roughnessFactor = 1.0f;
+            float metallicFactor = 0.0f;
+            float specularFactor = 0.5f;
+            std::array<float, 3> lightColor{ 1.0f, 1.0f, 1.0f };
+            float lightIntensity = 0.0f;
+            float lightRange = 0.0f;
+            std::array<float, 3> skyHorizonColor{ 0.28f, 0.34f, 0.39f };
         };
 
         HWND hwnd_ = nullptr;
@@ -2587,48 +4770,94 @@ float4 main(PSInput input) : SV_Target
         UINT64 nextFenceValue_ = 1;
         std::array<UINT64, kFrameCount> fenceValues_{};
         std::array<float, 4> clearColor_{ 0.03f, 0.07f, 0.12f, 1.0f };
-        ImGuiDescriptorAllocator descriptorAllocator_{};
+        std::array<float, 4> kClearNormal_{ 0.5f, 0.5f, 1.0f, 1.0f };
+        std::array<float, 4> kClearMaterial_{ 0.0f, 0.5f, 0.0f, 1.0f };
+        DescriptorAllocator descriptorAllocator_{};
+        DescriptorAllocator sceneDescriptorAllocator_{};
         bool imguiContextCreated_ = false;
         bool imguiWin32Initialized_ = false;
         bool imguiDx12Initialized_ = false;
         bool allowTearing_ = false;
-        ComPtr<ID3D12RootSignature> sceneRootSignature_;
-        ComPtr<ID3D12PipelineState> sceneTrianglePso_;
+        ComPtr<ID3D12RootSignature> sceneGeometryRootSignature_;
+        ComPtr<ID3D12RootSignature> sceneLightingRootSignature_;
+        ComPtr<ID3D12RootSignature> sceneLineRootSignature_;
+        ComPtr<ID3D12PipelineState> defaultGeometryPso_;
+        ComPtr<ID3D12PipelineState> sceneLightingPso_;
         ComPtr<ID3D12PipelineState> sceneLinePso_;
         ComPtr<ID3D12PipelineState> sceneOverlayLinePso_;
-        ComPtr<ID3D12PipelineState> sceneSkyPso_;
+        ComPtr<ID3DBlob> sceneGeometryVertexShader_;
+        ComPtr<ID3D12DescriptorHeap> sceneSrvHeap_;
+        ComPtr<ID3D12DescriptorHeap> sceneRtvHeap_;
         ComPtr<ID3D12DescriptorHeap> sceneDsvHeap_;
         ComPtr<ID3D12Resource> sceneColorTexture_;
         ComPtr<ID3D12Resource> sceneDepthTexture_;
-        ComPtr<ID3D12Resource> sceneTriangleVertexBuffer_;
+        ComPtr<ID3D12Resource> sceneGBufferAlbedoTexture_;
+        ComPtr<ID3D12Resource> sceneGBufferNormalTexture_;
+        ComPtr<ID3D12Resource> sceneGBufferMaterialTexture_;
+        ComPtr<ID3D12Resource> sceneFrameConstantBuffer_;
+        ComPtr<ID3D12Resource> sceneObjectConstantBuffer_;
+        ComPtr<ID3D12Resource> sceneLightingConstantBuffer_;
+        ComPtr<ID3D12Resource> defaultWhiteTexture_;
+        ComPtr<ID3D12Resource> defaultBlackTexture_;
+        ComPtr<ID3D12Resource> defaultNormalTexture_;
         ComPtr<ID3D12Resource> sceneLineVertexBuffer_;
         ComPtr<ID3D12Resource> sceneOverlayLineVertexBuffer_;
-        SceneVertex* sceneTriangleMapped_ = nullptr;
+        std::uint8_t* sceneFrameConstantBufferMapped_ = nullptr;
+        std::uint8_t* sceneObjectConstantBufferMapped_ = nullptr;
+        std::uint8_t* sceneLightingConstantBufferMapped_ = nullptr;
         SceneVertex* sceneLineMapped_ = nullptr;
         SceneVertex* sceneOverlayLineMapped_ = nullptr;
-        UINT sceneTriangleVertexCapacity_ = 0;
+        UINT sceneRtvDescriptorSize_ = 0;
+        UINT sceneFrameConstantBufferCapacity_ = 0;
+        UINT sceneObjectConstantBufferCapacity_ = 0;
+        UINT sceneLightingConstantBufferCapacity_ = 0;
         UINT sceneLineVertexCapacity_ = 0;
         UINT sceneOverlayLineVertexCapacity_ = 0;
-        D3D12_VERTEX_BUFFER_VIEW sceneTriangleVbv_{};
         D3D12_VERTEX_BUFFER_VIEW sceneLineVbv_{};
         D3D12_VERTEX_BUFFER_VIEW sceneOverlayLineVbv_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneRtvHandle_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneColorRtv_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferAlbedoRtv_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferNormalRtv_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferMaterialRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDsvHandle_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferAlbedoSrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferNormalSrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferMaterialSrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthSrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE defaultWhiteTextureSrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE defaultBlackTextureSrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE defaultNormalTextureSrvCpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSrvGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneGBufferAlbedoSrvGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneGBufferNormalSrvGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneGBufferMaterialSrvGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneDepthSrvGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE defaultWhiteTextureSrv_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE defaultBlackTextureSrv_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE defaultNormalTextureSrv_{};
         bool sceneSrvAllocated_ = false;
         ImTextureID sceneTextureId_ = 0;
         UINT sceneWidth_ = 0;
         UINT sceneHeight_ = 0;
-        std::vector<SceneVertex> sceneTriangleScratch_{};
         std::vector<SceneVertex> sceneLineScratch_{};
         std::vector<SceneVertex> sceneOverlayLineScratch_{};
+        GpuSubmesh cubeMesh_{};
+        Bounds3f cubeMeshBounds_{};
+        std::array<std::vector<ComPtr<ID3D12Resource>>, kFrameCount> frameUploadGarbage_{};
+        std::unordered_map<std::string, MeshCacheEntry> meshCache_{};
+        std::unordered_map<std::string, TextureCacheEntry> textureCache_{};
+        std::unordered_map<std::string, ShaderCacheEntry> shaderCache_{};
+        ComPtr<IWICImagingFactory> wicFactory_;
+        bool rendererComInitialized_ = false;
         std::vector<CachedSceneNodeState> cachedSceneNodes_{};
         std::vector<bool> cachedSelection_{};
         std::array<float, 3> cachedCameraPosition_{ 0.0f, 0.0f, 0.0f };
         float cachedCameraYawDegrees_ = 0.0f;
         float cachedCameraPitchDegrees_ = 0.0f;
         ViewportMode cachedViewportMode_ = ViewportMode::Edit;
+        std::uint64_t sceneDependencyEpoch_ = 1;
+        std::uint64_t cachedSceneDependencyEpoch_ = 0;
         bool scenePassValid_ = false;
     };
 
@@ -2963,6 +5192,7 @@ float4 main(PSInput input) : SV_Target
             projectLoadElapsed_ = 0.0f;
             projectLoadProgress_ = 0.0f;
             projectLoadMessage_ = "Starting project load";
+            projectLoadShaderCompileCount_ = 0;
             mode_ = AppMode::Loading;
             viewportMode_ = ViewportMode::Edit;
             gizmoMode_ = GizmoMode::Translate;
@@ -2980,12 +5210,13 @@ float4 main(PSInput input) : SV_Target
                 return;
             }
 
-            constexpr std::array<float, 4> kStageDurations{ 0.18f, 0.22f, 0.20f, 0.18f };
-            constexpr std::array<const char*, 4> kStageLabels
+            constexpr std::array<float, 5> kStageDurations{ 0.18f, 0.22f, 0.20f, 0.22f, 0.18f };
+            constexpr std::array<const char*, 5> kStageLabels
             {
                 "Loading content database",
                 "Refreshing asset index",
                 "Loading editor state",
+                "Compiling shaders",
                 "Preparing viewport and UI"
             };
 
@@ -3000,6 +5231,7 @@ float4 main(PSInput input) : SV_Target
                 {
                 case 0:
                     assetDatabase_.SetRoot(currentProject_.ContentPath());
+                    EnsureDefaultShaderAsset();
                     projectLoadMessage_ = "Loading content database";
                     break;
                 case 1:
@@ -3011,6 +5243,10 @@ float4 main(PSInput input) : SV_Target
                     projectLoadMessage_ = "Loading editor state";
                     break;
                 case 3:
+                    projectLoadShaderCompileCount_ = renderer_.PrecompileMaterialShaders(currentProject_.ContentPath(), sceneNodes_);
+                    projectLoadMessage_ = projectLoadShaderCompileCount_ > 0 ? "Compiling shaders" : "Shader cache ready";
+                    break;
+                case 4:
                     dockLayoutInitialized_ = false;
                     projectLoadMessage_ = "Preparing viewport and UI";
                     break;
@@ -3115,6 +5351,13 @@ float4 main(PSInput input) : SV_Target
                 file << "scene." << i << ".pos=" << node.transform.position[0] << ',' << node.transform.position[1] << ',' << node.transform.position[2] << '\n';
                 file << "scene." << i << ".rot=" << node.transform.rotation[0] << ',' << node.transform.rotation[1] << ',' << node.transform.rotation[2] << '\n';
                 file << "scene." << i << ".scl=" << node.transform.scale[0] << ',' << node.transform.scale[1] << ',' << node.transform.scale[2] << '\n';
+                file << "scene." << i << ".asset=" << node.assetPath << '\n';
+                file << "scene." << i << ".shader=" << node.material.shaderPath << '\n';
+                file << "scene." << i << ".baseColor=" << node.material.baseColorFactor[0] << ',' << node.material.baseColorFactor[1] << ',' << node.material.baseColorFactor[2] << ',' << node.material.baseColorFactor[3] << '\n';
+                file << "scene." << i << ".materialFactors=" << node.material.roughnessFactor << ',' << node.material.metallicFactor << ',' << node.material.specularFactor << '\n';
+                file << "scene." << i << ".lightColor=" << node.light.color[0] << ',' << node.light.color[1] << ',' << node.light.color[2] << '\n';
+                file << "scene." << i << ".lightParams=" << node.light.intensity << ',' << node.light.range << '\n';
+                file << "scene." << i << ".skyHorizon=" << node.sky.horizonColor[0] << ',' << node.sky.horizonColor[1] << ',' << node.sky.horizonColor[2] << '\n';
             }
 
             return static_cast<bool>(file);
@@ -3224,7 +5467,7 @@ float4 main(PSInput input) : SV_Target
                         {
                             if (index >= 3)
                             {
-                                node.kind = static_cast<SceneNodeKind>(std::clamp(std::stoi(value), 0, 4));
+                                node.kind = static_cast<SceneNodeKind>(std::clamp(std::stoi(value), 0, 9));
                             }
                         }
                         else if (field == "name")
@@ -3245,6 +5488,49 @@ float4 main(PSInput input) : SV_Target
                         else if (field == "scl")
                         {
                             std::sscanf(value.c_str(), "%f,%f,%f", &node.transform.scale[0], &node.transform.scale[1], &node.transform.scale[2]);
+                        }
+                        else if (field == "asset")
+                        {
+                            node.assetPath = value;
+                        }
+                        else if (field == "shader")
+                        {
+                            node.material.shaderPath = value;
+                        }
+                        else if (field == "baseColor")
+                        {
+                            std::sscanf(value.c_str(), "%f,%f,%f,%f",
+                                &node.material.baseColorFactor[0],
+                                &node.material.baseColorFactor[1],
+                                &node.material.baseColorFactor[2],
+                                &node.material.baseColorFactor[3]);
+                        }
+                        else if (field == "materialFactors")
+                        {
+                            std::sscanf(value.c_str(), "%f,%f,%f",
+                                &node.material.roughnessFactor,
+                                &node.material.metallicFactor,
+                                &node.material.specularFactor);
+                        }
+                        else if (field == "lightColor")
+                        {
+                            std::sscanf(value.c_str(), "%f,%f,%f",
+                                &node.light.color[0],
+                                &node.light.color[1],
+                                &node.light.color[2]);
+                        }
+                        else if (field == "lightParams")
+                        {
+                            std::sscanf(value.c_str(), "%f,%f",
+                                &node.light.intensity,
+                                &node.light.range);
+                        }
+                        else if (field == "skyHorizon")
+                        {
+                            std::sscanf(value.c_str(), "%f,%f,%f",
+                                &node.sky.horizonColor[0],
+                                &node.sky.horizonColor[1],
+                                &node.sky.horizonColor[2]);
                         }
                     }
                 }
@@ -3515,6 +5801,21 @@ float4 main(PSInput input) : SV_Target
             case SceneNodeKind::StaticBox:
                 baseName = "Static Box";
                 break;
+            case SceneNodeKind::StaticMesh:
+                baseName = "Static Mesh";
+                break;
+            case SceneNodeKind::DirectionalLight:
+                baseName = "Directional Light";
+                break;
+            case SceneNodeKind::PointLight:
+                baseName = "Point Light";
+                break;
+            case SceneNodeKind::SkyAtmosphere:
+                baseName = "Sky Atmosphere";
+                break;
+            case SceneNodeKind::SkyLight:
+                baseName = "Sky Light";
+                break;
             default:
                 break;
             }
@@ -3550,8 +5851,67 @@ float4 main(PSInput input) : SV_Target
             {
                 transform.position[1] = std::max(0.5f, transform.position[1]);
             }
+            else if (kind == SceneNodeKind::DirectionalLight)
+            {
+                transform.position = { 0.0f, 6.0f, 0.0f };
+                transform.rotation = { -45.0f, 35.0f, 0.0f };
+            }
+            else if (kind == SceneNodeKind::PointLight)
+            {
+                transform.position[1] = std::max(1.5f, transform.position[1]);
+            }
+            else if (kind == SceneNodeKind::SkyAtmosphere || kind == SceneNodeKind::SkyLight)
+            {
+                transform.position = { 0.0f, 3.0f, 0.0f };
+                transform.scale = { 1.0f, 1.0f, 1.0f };
+            }
 
             return transform;
+        }
+
+        std::filesystem::path DefaultShaderAbsolutePath() const
+        {
+            return currentProject_.ContentPath() / "Shaders" / "DefaultPbr.hlsl";
+        }
+
+        std::string DefaultShaderRelativePath() const
+        {
+            return "Shaders/DefaultPbr.hlsl";
+        }
+
+        MaterialState DefaultMaterialState() const
+        {
+            MaterialState material{};
+            material.shaderPath = DefaultShaderRelativePath();
+            return material;
+        }
+
+        LightState DefaultLightState(SceneNodeKind kind) const
+        {
+            LightState light{};
+            if (kind == SceneNodeKind::DirectionalLight)
+            {
+                light.intensity = 6.0f;
+                light.range = 0.0f;
+            }
+            else if (kind == SceneNodeKind::PointLight)
+            {
+                light.intensity = 18.0f;
+                light.range = 10.0f;
+            }
+            else if (kind == SceneNodeKind::SkyAtmosphere)
+            {
+                light.color = { 0.06f, 0.10f, 0.18f };
+                light.intensity = 1.0f;
+                light.range = 0.0f;
+            }
+            else if (kind == SceneNodeKind::SkyLight)
+            {
+                light.color = { 0.72f, 0.82f, 1.0f };
+                light.intensity = 0.35f;
+                light.range = 0.0f;
+            }
+            return light;
         }
 
         void PushUndoSnapshot()
@@ -3629,7 +5989,33 @@ float4 main(PSInput input) : SV_Target
             }
 
             PushUndoSnapshot();
-            sceneNodes_.push_back(SceneNodeState{ kind, NextSceneNodeName(kind), DefaultAddedNodeTransform(kind) });
+            SceneNodeState node{};
+            node.kind = kind;
+            node.name = NextSceneNodeName(kind);
+            node.transform = DefaultAddedNodeTransform(kind);
+            node.material = DefaultMaterialState();
+            node.light = DefaultLightState(kind);
+            sceneNodes_.push_back(std::move(node));
+            selectedSceneNodes_.push_back(false);
+            SetSingleSceneSelection(static_cast<int>(sceneNodes_.size()) - 1, false);
+            MarkProjectDirty();
+        }
+
+        void AddStaticMeshNode(const std::string& assetPath)
+        {
+            if (viewportMode_ == ViewportMode::Play || assetPath.empty())
+            {
+                return;
+            }
+
+            PushUndoSnapshot();
+            SceneNodeState node{};
+            node.kind = SceneNodeKind::StaticMesh;
+            node.name = NextSceneNodeName(SceneNodeKind::StaticMesh);
+            node.transform = DefaultAddedNodeTransform(SceneNodeKind::StaticMesh);
+            node.assetPath = assetPath;
+            node.material = DefaultMaterialState();
+            sceneNodes_.push_back(std::move(node));
             selectedSceneNodes_.push_back(false);
             SetSingleSceneSelection(static_cast<int>(sceneNodes_.size()) - 1, false);
             MarkProjectDirty();
@@ -3733,7 +6119,10 @@ float4 main(PSInput input) : SV_Target
             return node.kind == SceneNodeKind::EditorCamera
                 || node.kind == SceneNodeKind::SceneCamera
                 || node.kind == SceneNodeKind::DynamicBox
-                || node.kind == SceneNodeKind::StaticBox;
+                || node.kind == SceneNodeKind::StaticBox
+                || node.kind == SceneNodeKind::StaticMesh
+                || node.kind == SceneNodeKind::DirectionalLight
+                || node.kind == SceneNodeKind::PointLight;
         }
 
         bool SupportsRotationEditing(const SceneNodeState& node) const
@@ -3742,12 +6131,17 @@ float4 main(PSInput input) : SV_Target
                 && (node.kind == SceneNodeKind::EditorCamera
                     || node.kind == SceneNodeKind::SceneCamera
                     || node.kind == SceneNodeKind::DynamicBox
-                    || node.kind == SceneNodeKind::StaticBox);
+                    || node.kind == SceneNodeKind::StaticBox
+                    || node.kind == SceneNodeKind::StaticMesh
+                    || node.kind == SceneNodeKind::DirectionalLight);
         }
 
         bool SupportsScaleEditing(const SceneNodeState& node) const
         {
-            return viewportMode_ == ViewportMode::Edit && (node.kind == SceneNodeKind::DynamicBox || node.kind == SceneNodeKind::StaticBox);
+            return viewportMode_ == ViewportMode::Edit && (
+                node.kind == SceneNodeKind::DynamicBox
+                || node.kind == SceneNodeKind::StaticBox
+                || node.kind == SceneNodeKind::StaticMesh);
         }
 
         Vec3f SceneNodeWorldPosition(const SceneNodeState& node) const
@@ -3808,11 +6202,54 @@ float4 main(PSInput input) : SV_Target
                     projectPoint(corner);
                 }
                 break;
+            case SceneNodeKind::StaticMesh:
+            {
+                Bounds3f meshBounds{};
+                if (renderer_.TryGetMeshLocalBounds(currentProject_.ContentPath(), node.assetPath, meshBounds) && meshBounds.valid)
+                {
+                    for (const Vec3f& corner : BoundsCorners(meshBounds))
+                    {
+                        projectPoint(corner);
+                    }
+                }
+                else
+                {
+                    for (const Vec3f& corner : kUnitCubeCorners)
+                    {
+                        projectPoint(corner);
+                    }
+                }
+                break;
+            }
             case SceneNodeKind::SceneCamera:
                 for (const Vec3f& point : kCameraGlyphLocalPoints)
                 {
                     projectPoint(point);
                 }
+                break;
+            case SceneNodeKind::DirectionalLight:
+                projectPoint(Vec3f{ 0.0f, 0.0f, 0.0f });
+                projectPoint(Vec3f{ 0.0f, 0.0f, 1.8f });
+                break;
+            case SceneNodeKind::PointLight:
+            {
+                const float radius = std::clamp(node.light.range * 0.08f, 0.25f, 1.4f);
+                projectPoint(Vec3f{ -radius, 0.0f, 0.0f });
+                projectPoint(Vec3f{ radius, 0.0f, 0.0f });
+                projectPoint(Vec3f{ 0.0f, -radius, 0.0f });
+                projectPoint(Vec3f{ 0.0f, radius, 0.0f });
+                projectPoint(Vec3f{ 0.0f, 0.0f, -radius });
+                projectPoint(Vec3f{ 0.0f, 0.0f, radius });
+                break;
+            }
+            case SceneNodeKind::SkyAtmosphere:
+            case SceneNodeKind::SkyLight:
+                projectPoint(Vec3f{ -0.8f, 0.0f, 0.0f });
+                projectPoint(Vec3f{ 0.8f, 0.0f, 0.0f });
+                projectPoint(Vec3f{ 0.0f, -0.8f, 0.0f });
+                projectPoint(Vec3f{ 0.0f, 0.8f, 0.0f });
+                break;
+            default:
                 break;
             }
 
@@ -3831,7 +6268,14 @@ float4 main(PSInput input) : SV_Target
                 padding = 14.0f;
                 break;
             case SceneNodeKind::StaticBox:
+            case SceneNodeKind::StaticMesh:
                 padding = 16.0f;
+                break;
+            case SceneNodeKind::DirectionalLight:
+            case SceneNodeKind::PointLight:
+            case SceneNodeKind::SkyAtmosphere:
+            case SceneNodeKind::SkyLight:
+                padding = 18.0f;
                 break;
             case SceneNodeKind::PhysicsFloor:
                 padding = 10.0f;
@@ -4094,6 +6538,18 @@ float4 main(PSInput input) : SV_Target
                 {
                     threshold = 40.0f;
                 }
+                else if (node.kind == SceneNodeKind::StaticMesh)
+                {
+                    threshold = 42.0f;
+                }
+                else if (node.kind == SceneNodeKind::DirectionalLight || node.kind == SceneNodeKind::PointLight)
+                {
+                    threshold = 34.0f;
+                }
+                else if (node.kind == SceneNodeKind::SkyAtmosphere || node.kind == SceneNodeKind::SkyLight)
+                {
+                    threshold = 34.0f;
+                }
 
                 const float dx = clickPosition.x - screenCenter.x;
                 const float dy = clickPosition.y - screenCenter.y;
@@ -4247,6 +6703,81 @@ float4 main(PSInput input) : SV_Target
             return ImGuizmo::IsUsing();
         }
 
+        bool EnsureDefaultShaderAsset()
+        {
+            if (!currentProject_.IsValid())
+            {
+                return false;
+            }
+
+            std::error_code ec;
+            const std::filesystem::path shaderDirectory = currentProject_.ContentPath() / "Shaders";
+            std::filesystem::create_directories(shaderDirectory, ec);
+            if (ec)
+            {
+                return false;
+            }
+
+            const std::filesystem::path shaderPath = DefaultShaderAbsolutePath();
+            if (std::filesystem::exists(shaderPath))
+            {
+                return true;
+            }
+
+            std::ofstream file(shaderPath, std::ios::trunc);
+            if (!file)
+            {
+                return false;
+            }
+
+            file << DefaultPbrShaderTemplate();
+            return static_cast<bool>(file);
+        }
+
+        bool CreateShaderAsset(const std::string& shaderName)
+        {
+            if (!currentProject_.IsValid() || shaderName.empty())
+            {
+                return false;
+            }
+
+            std::string sanitizedName = shaderName;
+            for (char& ch : sanitizedName)
+            {
+                if (!(std::isalnum(static_cast<unsigned char>(ch)) != 0 || ch == '_' || ch == '-'))
+                {
+                    ch = '_';
+                }
+            }
+
+            std::error_code ec;
+            const std::filesystem::path shaderDirectory = currentProject_.ContentPath() / "Shaders";
+            std::filesystem::create_directories(shaderDirectory, ec);
+            if (ec)
+            {
+                return false;
+            }
+
+            const std::filesystem::path fileName = sanitizedName + ".hlsl";
+            const std::filesystem::path shaderPath = MakeUniquePath(shaderDirectory, fileName);
+            std::ofstream file(shaderPath, std::ios::trunc);
+            if (!file)
+            {
+                return false;
+            }
+
+            file << DefaultPbrShaderTemplate();
+            const bool success = static_cast<bool>(file);
+            if (success)
+            {
+                assetDatabase_.Refresh();
+                saveStatusMessage_ = "Created shader";
+                saveStatusTimer_ = 2.0f;
+                MarkProjectDirty();
+            }
+            return success;
+        }
+
         bool ImportFilesIntoProject()
         {
             if (!currentProject_.IsValid())
@@ -4282,6 +6813,27 @@ float4 main(PSInput input) : SV_Target
                 if (!ec)
                 {
                     ++importedCount;
+
+                    if (IsMeshAssetPath(sourcePath))
+                    {
+                        std::string dependencyError;
+                        const std::vector<std::filesystem::path> dependencies = Neo::Assets::CollectReferencedTexturePaths(sourcePath, dependencyError);
+                        for (const std::filesystem::path& dependencyPath : dependencies)
+                        {
+                            if (!std::filesystem::is_regular_file(dependencyPath))
+                            {
+                                continue;
+                            }
+
+                            const std::filesystem::path dependencyDestination = MakeUniquePath(currentProject_.ContentPath(), dependencyPath.filename());
+                            std::error_code dependencyEc;
+                            std::filesystem::copy_file(dependencyPath, dependencyDestination, std::filesystem::copy_options::overwrite_existing, dependencyEc);
+                            if (!dependencyEc)
+                            {
+                                ++importedCount;
+                            }
+                        }
+                    }
                 }
             }
 
@@ -4643,7 +7195,16 @@ float4 main(PSInput input) : SV_Target
             ImGui::SetCursorScreenPos(ImVec2(panelPos.x + 24.0f, panelPos.y + 126.0f));
             ImGui::TextDisabled("Current step: %s", projectLoadMessage_.c_str());
             ImGui::SetCursorScreenPos(ImVec2(panelPos.x + 24.0f, panelPos.y + 150.0f));
-            ImGui::TextDisabled("Please wait while the editor prepares the project.");
+            if (projectLoadMessage_ == "Compiling shaders" && projectLoadShaderCompileCount_ > 0)
+            {
+                ImGui::TextDisabled("Warming %zu material shader%s for smooth viewport playback.",
+                    projectLoadShaderCompileCount_,
+                    projectLoadShaderCompileCount_ == 1 ? "" : "s");
+            }
+            else
+            {
+                ImGui::TextDisabled("Please wait while the editor prepares the project.");
+            }
 
             ImGui::End();
         }
@@ -4864,6 +7425,154 @@ float4 main(PSInput input) : SV_Target
                     }
                     break;
                 }
+                case SceneNodeKind::StaticMesh:
+                {
+                    ImGui::TextDisabled("Static Mesh");
+                    ImGui::Separator();
+                    ImGui::Text("Asset: %s", node.assetPath.empty() ? "<unset>" : node.assetPath.c_str());
+                    ImGui::Text("Shader: %s", node.material.shaderPath.empty() ? "<unset>" : node.material.shaderPath.c_str());
+                    ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
+                    ImGui::TextUnformatted("Position");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat3("##StaticMeshPosition", node.transform.position.data(), 0.05f, -10000.0f, 10000.0f, "%.2f"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Rotation");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat3("##StaticMeshRotation", node.transform.rotation.data(), 0.25f, -360.0f, 360.0f, "%.1f deg"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Scale");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat3("##StaticMeshScale", node.transform.scale.data(), 0.02f, 0.05f, 100.0f, "%.2f"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    char shaderBuffer[512];
+                    std::snprintf(shaderBuffer, sizeof(shaderBuffer), "%s", node.material.shaderPath.c_str());
+                    ImGui::TextUnformatted("Shader Asset");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::InputText("##StaticMeshShader", shaderBuffer, sizeof(shaderBuffer)))
+                    {
+                        BeginSceneEditTransaction();
+                        node.material.shaderPath = shaderBuffer;
+                        MarkProjectDirty();
+                    }
+                    if (ImGui::ColorEdit4("Base Color", node.material.baseColorFactor.data()))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    if (ImGui::DragFloat("Roughness", &node.material.roughnessFactor, 0.01f, 0.02f, 1.0f, "%.2f"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    if (ImGui::DragFloat("Metallic", &node.material.metallicFactor, 0.01f, 0.0f, 1.0f, "%.2f"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    if (ImGui::DragFloat("Specular", &node.material.specularFactor, 0.01f, 0.0f, 1.0f, "%.2f"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::EndDisabled();
+                    break;
+                }
+                case SceneNodeKind::DirectionalLight:
+                case SceneNodeKind::PointLight:
+                {
+                    ImGui::TextDisabled(node.kind == SceneNodeKind::DirectionalLight ? "Directional Light" : "Point Light");
+                    ImGui::Separator();
+                    ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
+                    if (node.kind == SceneNodeKind::DirectionalLight)
+                    {
+                        ImGui::TextUnformatted("Rotation");
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::DragFloat3("##DirectionalLightRotation", node.transform.rotation.data(), 0.25f, -360.0f, 360.0f, "%.1f deg"))
+                        {
+                            BeginSceneEditTransaction();
+                            MarkProjectDirty();
+                        }
+                    }
+                    else
+                    {
+                        ImGui::TextUnformatted("Position");
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::DragFloat3("##PointLightPosition", node.transform.position.data(), 0.05f, -10000.0f, 10000.0f, "%.2f"))
+                        {
+                            BeginSceneEditTransaction();
+                            MarkProjectDirty();
+                        }
+                        if (ImGui::DragFloat("Range", &node.light.range, 0.1f, 0.1f, 1000.0f, "%.2f"))
+                        {
+                            BeginSceneEditTransaction();
+                            MarkProjectDirty();
+                        }
+                    }
+                    if (ImGui::ColorEdit3("Color", node.light.color.data()))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    if (ImGui::DragFloat("Intensity", &node.light.intensity, 0.1f, 0.0f, 200.0f, "%.2f"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::EndDisabled();
+                    break;
+                }
+                case SceneNodeKind::SkyAtmosphere:
+                {
+                    ImGui::TextDisabled("Sky Atmosphere");
+                    ImGui::Separator();
+                    ImGui::TextWrapped("Adds a visible environment background only when this node exists. Without it, empty pixels are left as no environment.");
+                    ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
+                    if (ImGui::ColorEdit3("Zenith", node.light.color.data()))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    if (ImGui::ColorEdit3("Horizon", node.sky.horizonColor.data()))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    if (ImGui::DragFloat("Intensity", &node.light.intensity, 0.01f, 0.0f, 10.0f, "%.2f"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::EndDisabled();
+                    break;
+                }
+                case SceneNodeKind::SkyLight:
+                {
+                    ImGui::TextDisabled("Sky Light");
+                    ImGui::Separator();
+                    ImGui::TextWrapped("Adds low-cost ambient environment light for PBR materials. It does not draw a sky by itself.");
+                    ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
+                    if (ImGui::ColorEdit3("Color", node.light.color.data()))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    if (ImGui::DragFloat("Intensity", &node.light.intensity, 0.01f, 0.0f, 10.0f, "%.2f"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::EndDisabled();
+                    break;
+                }
                 }
 
                 ImGui::Spacing();
@@ -5045,6 +7754,7 @@ float4 main(PSInput input) : SV_Target
                 selectedSceneNodes_,
                 camera_,
                 physics_,
+                currentProject_.ContentPath(),
                 viewportMode_,
                 gizmoMode_,
                 PrimarySelectedSceneNodeIndex(),
@@ -5177,6 +7887,22 @@ float4 main(PSInput input) : SV_Target
                 {
                     AddSceneNode(SceneNodeKind::StaticBox);
                 }
+                if (ImGui::Selectable("Directional Light"))
+                {
+                    AddSceneNode(SceneNodeKind::DirectionalLight);
+                }
+                if (ImGui::Selectable("Point Light"))
+                {
+                    AddSceneNode(SceneNodeKind::PointLight);
+                }
+                if (ImGui::Selectable("Sky Atmosphere"))
+                {
+                    AddSceneNode(SceneNodeKind::SkyAtmosphere);
+                }
+                if (ImGui::Selectable("Sky Light"))
+                {
+                    AddSceneNode(SceneNodeKind::SkyLight);
+                }
                 ImGui::EndPopup();
             }
             ImGui::Separator();
@@ -5242,6 +7968,26 @@ float4 main(PSInput input) : SV_Target
                     else if (node->kind == SceneNodeKind::StaticBox)
                     {
                         ImGui::Text("Editor static box.");
+                    }
+                    else if (node->kind == SceneNodeKind::StaticMesh)
+                    {
+                        ImGui::Text("Imported mesh instance.");
+                    }
+                    else if (node->kind == SceneNodeKind::DirectionalLight)
+                    {
+                        ImGui::Text("Directional light.");
+                    }
+                    else if (node->kind == SceneNodeKind::PointLight)
+                    {
+                        ImGui::Text("Point light.");
+                    }
+                    else if (node->kind == SceneNodeKind::SkyAtmosphere)
+                    {
+                        ImGui::Text("Optional sky atmosphere.");
+                    }
+                    else if (node->kind == SceneNodeKind::SkyLight)
+                    {
+                        ImGui::Text("Ambient sky light.");
                     }
                 }
             }
@@ -5429,6 +8175,30 @@ float4 main(PSInput input) : SV_Target
                         ImportFilesIntoProject();
                     }
                     ImGui::SameLine();
+                    if (ImGui::Button("Create Shader"))
+                    {
+                        std::snprintf(createShaderName_.data(), createShaderName_.size(), "%s", "NewShader");
+                        ImGui::OpenPopup("##CreateShaderPopup");
+                    }
+                    if (ImGui::BeginPopup("##CreateShaderPopup"))
+                    {
+                        ImGui::TextDisabled("Create HLSL Material Shader");
+                        ImGui::Separator();
+                        ImGui::SetNextItemWidth(260.0f);
+                        ImGui::InputText("Name", createShaderName_.data(), createShaderName_.size());
+                        if (ImGui::Button("Create", ImVec2(120.0f, 0.0f)))
+                        {
+                            CreateShaderAsset(createShaderName_.data());
+                            ImGui::CloseCurrentPopup();
+                        }
+                        ImGui::SameLine();
+                        if (ImGui::Button("Cancel", ImVec2(120.0f, 0.0f)))
+                        {
+                            ImGui::CloseCurrentPopup();
+                        }
+                        ImGui::EndPopup();
+                    }
+                    ImGui::SameLine();
                     ImGui::TextDisabled("Assets: %zu", entryCount);
                     ImGui::SameLine();
                     ImGui::TextDisabled("|");
@@ -5508,6 +8278,11 @@ float4 main(PSInput input) : SV_Target
                         {
                             ImportFilesIntoProject();
                         }
+                        if (ImGui::MenuItem("Create Shader"))
+                        {
+                            std::snprintf(createShaderName_.data(), createShaderName_.size(), "%s", "NewShader");
+                            ImGui::OpenPopup("##CreateShaderPopup");
+                        }
                         if (ImGui::MenuItem("Refresh"))
                         {
                             assetDatabase_.Refresh();
@@ -5546,6 +8321,7 @@ float4 main(PSInput input) : SV_Target
                             ImGui::InvisibleButton("##AssetCard", ImVec2(cardWidth, cardHeight));
                             const bool hovered = ImGui::IsItemHovered();
                             const bool clicked = ImGui::IsItemClicked();
+                            const bool doubleClicked = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hovered;
                             const bool selected = selectedContentItem_ == static_cast<int>(index);
                             const ImVec2 min = ImGui::GetItemRectMin();
                             const ImVec2 max = ImGui::GetItemRectMax();
@@ -5570,6 +8346,10 @@ float4 main(PSInput input) : SV_Target
                             {
                                 selectedContentItem_ = static_cast<int>(index);
                                 MarkProjectDirty();
+                            }
+                            if (doubleClicked && asset.type == "Mesh")
+                            {
+                                AddStaticMeshNode(asset.relativePath);
                             }
 
                             ImGui::PopID();
@@ -5663,6 +8443,7 @@ float4 main(PSInput input) : SV_Target
         float projectLoadProgress_ = 0.0f;
         std::string projectLoadMessage_ = {};
         std::size_t projectLoadStage_ = 0;
+        std::size_t projectLoadShaderCompileCount_ = 0;
         bool contentDrawerOpen_ = false;
         bool projectDirty_ = false;
         ViewportMode viewportMode_ = ViewportMode::Edit;
@@ -5684,6 +8465,7 @@ float4 main(PSInput input) : SV_Target
         std::array<char, 128> launcherProjectName_{};
         std::array<char, 512> launcherProjectLocation_{};
         std::array<char, 512> openProjectPath_{};
+        std::array<char, 128> createShaderName_{};
         std::filesystem::path recentProjectsFile_{};
         std::vector<std::filesystem::path> recentProjects_{};
         Neo::Core::Project currentProject_{};
