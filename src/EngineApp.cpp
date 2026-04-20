@@ -3022,10 +3022,12 @@ float3 SkyColor(float3 viewDirection)
         float sunDot = saturate(dot(viewDirection, sunDirection));
         float sunSize = clamp(directionalLights[0].sun.y, 0.001, 0.18);
         float sunIntensity = directionalLights[0].sun.x;
-        float3 sunTint = directionalLights[0].colorIntensity.rgb;
         float sunDisc = smoothstep(1.0 - sunSize, 1.0, sunDot);
         float sunGlow = pow(sunDot, lerp(96.0, 8.0, saturate(sunSize)));
-        sky += sunTint * sunIntensity * (sunDisc + sunGlow * 0.18) * saturate(1.0 - downMask);
+        // Keep the visible sun close to solar-white so atmosphere colors do not tint the disc blue.
+        float sunMask = saturate(sunDisc + sunGlow * 0.18) * saturate(1.0 - downMask);
+        float3 sunTint = float3(1.0, 0.98, 0.92) * (sunIntensity * 4.0);
+        sky = lerp(sky, sunTint, sunMask);
     }
 
     return sky;
