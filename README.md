@@ -17,8 +17,10 @@ Launcher-first 3D game engine bootstrap with DX12, ImGui, Jolt, a deferred PBR e
 - Uses a deferred PBR renderer with G-buffer targets for base color, normal, roughness, metallic, specular, and depth.
 - Runs lighting in a full-screen deferred pass instead of baking hidden ambient or sky lighting into the default scene.
 - Keeps an empty viewport physically empty by default; sky and ambient contribution only exist when explicit scene nodes are added.
-- Supports directional lights and point lights from the outliner `+` menu, with inspector controls for color, intensity, direction, position, and range.
+- Supports directional lights and point lights from the outliner `+` menu, with inspector controls for color, intensity, diffuse/specular strength, softness, position, range, source radius, and falloff.
+- Keeps point light range and brightness separate: `Range` controls reach while `Intensity` controls brightness.
 - Supports Sky Atmosphere and Sky Light scene nodes from the outliner `+` menu for explicit PBR-compatible sky background and ambient environment lighting.
+- Supports sky and atmosphere tuning for zenith, horizon, ground, sun color, density, haze, sun intensity, and sun size.
 - Supports static mesh scene nodes with transform, material factor, shader, and asset controls.
 - Supports importing and loading `.obj`, `.fbx`, `.gltf`, and `.glb` meshes into the project `Content` folder.
 - Supports authoring material shaders as `.hlsl` assets in Content instead of requiring a material editor.
@@ -66,6 +68,7 @@ Neo Engine currently uses an explicit deferred PBR scene model:
 
 - Static meshes write material data into the G-buffer.
 - Directional and point lights are evaluated in the deferred lighting pass.
+- Point light attenuation is range-bounded without multiplying brightness by range, so close-light blowout is tuned through intensity and source radius instead of shrinking the light's reach.
 - Sky Atmosphere draws and contributes only when a Sky Atmosphere node exists.
 - Sky Light contributes ambient environment lighting only when a Sky Light node exists.
 - Play mode bypasses the cached editor scene pass so runtime motion still updates correctly.
