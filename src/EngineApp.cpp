@@ -73,9 +73,12 @@ namespace
     constexpr UINT kFrameCount = 2;
     constexpr UINT kRtvDescriptorCount = kFrameCount;
     constexpr UINT kImGuiDescriptorCount = 32;
-    constexpr UINT kSceneSrvDescriptorCount = 2048;
+    constexpr UINT kSceneSrvDescriptorCount = 8192;
+    constexpr UINT kBindlessTextureDescriptorCount = kSceneSrvDescriptorCount;
     constexpr UINT kSceneRtvDescriptorCount = 4;
     constexpr UINT kSceneVertexCapacity = 8192;
+    constexpr UINT kTextureArrayBatchTargetBytes = 64u * 1024u * 1024u;
+    constexpr UINT kTextureArrayBatchMaxSlices = 256;
     constexpr UINT kMaxDirectionalLights = 4;
     constexpr UINT kMaxPointLights = 64;
     constexpr float kSidebarSplitterWidth = 6.0f;
@@ -105,6 +108,11 @@ namespace
         barrier.Transition.StateAfter = after;
         barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
         return barrier;
+    }
+
+    constexpr UINT CalcSubresourceIndex(UINT mipSlice, UINT arraySlice, UINT planeSlice, UINT mipLevels, UINT arraySize)
+    {
+        return mipSlice + (arraySlice * mipLevels) + (planeSlice * mipLevels * arraySize);
     }
 
     void TraceImpl(const char* fmt, ...)
@@ -360,7 +368,8 @@ namespace
         return extension == ".png"
             || extension == ".jpg"
             || extension == ".jpeg"
-            || extension == ".tga";
+            || extension == ".tga"
+            || extension == ".dds";
     }
 
     std::filesystem::path OptimizedTexturePathForSource(const std::filesystem::path& sourcePath)
@@ -492,6 +501,44 @@ namespace
         height = newHeight;
     }
 
+    std::vector<std::uint8_t> DownsampleHalfRgba8(const std::vector<std::uint8_t>& pixels, UINT width, UINT height, UINT& outWidth, UINT& outHeight)
+    {
+        outWidth = std::max(1u, width / 2u);
+        outHeight = std::max(1u, height / 2u);
+        std::vector<std::uint8_t> resized(static_cast<std::size_t>(outWidth) * static_cast<std::size_t>(outHeight) * 4u);
+
+        for (UINT y = 0; y < outHeight; ++y)
+        {
+            for (UINT x = 0; x < outWidth; ++x)
+            {
+                std::uint32_t rgba[4]{};
+                std::uint32_t sampleCount = 0;
+                for (UINT offsetY = 0; offsetY < 2; ++offsetY)
+                {
+                    const UINT sourceY = std::min(height - 1u, y * 2u + offsetY);
+                    for (UINT offsetX = 0; offsetX < 2; ++offsetX)
+                    {
+                        const UINT sourceX = std::min(width - 1u, x * 2u + offsetX);
+                        const std::size_t sourceOffset = (static_cast<std::size_t>(sourceY) * width + sourceX) * 4u;
+                        rgba[0] += pixels[sourceOffset + 0];
+                        rgba[1] += pixels[sourceOffset + 1];
+                        rgba[2] += pixels[sourceOffset + 2];
+                        rgba[3] += pixels[sourceOffset + 3];
+                        ++sampleCount;
+                    }
+                }
+
+                const std::size_t destinationOffset = (static_cast<std::size_t>(y) * outWidth + x) * 4u;
+                resized[destinationOffset + 0] = static_cast<std::uint8_t>(rgba[0] / sampleCount);
+                resized[destinationOffset + 1] = static_cast<std::uint8_t>(rgba[1] / sampleCount);
+                resized[destinationOffset + 2] = static_cast<std::uint8_t>(rgba[2] / sampleCount);
+                resized[destinationOffset + 3] = static_cast<std::uint8_t>(rgba[3] / sampleCount);
+            }
+        }
+
+        return resized;
+    }
+
     std::vector<std::uint8_t> EncodeBc1Blocks(const std::vector<std::uint8_t>& pixels, UINT width, UINT height)
     {
         const UINT blockColumns = (width + 3u) / 4u;
@@ -571,7 +618,165 @@ namespace
         return output;
     }
 
-    bool WriteDdsDxt1(const std::filesystem::path& outputPath, UINT width, UINT height, const std::vector<std::uint8_t>& bc1Blocks, std::string& outError)
+    struct EncodedBc1Mip
+    {
+        UINT width = 0;
+        UINT height = 0;
+        std::vector<std::uint8_t> blocks{};
+    };
+
+    UINT ExpectedMipCount(UINT width, UINT height)
+    {
+        UINT count = 1;
+        while (width > 1u || height > 1u)
+        {
+            width = std::max(1u, width / 2u);
+            height = std::max(1u, height / 2u);
+            ++count;
+        }
+        return count;
+    }
+
+    bool ReadDdsDxt1Header(const std::filesystem::path& texturePath, UINT& outWidth, UINT& outHeight, UINT& outMipCount)
+    {
+        std::ifstream file(texturePath, std::ios::binary);
+        if (!file)
+        {
+            return false;
+        }
+
+        auto readU32 = [&]() -> std::uint32_t
+        {
+            std::uint32_t value = 0;
+            file.read(reinterpret_cast<char*>(&value), sizeof(value));
+            return value;
+        };
+
+        char magic[4]{};
+        file.read(magic, sizeof(magic));
+        if (std::strncmp(magic, "DDS ", 4) != 0 || readU32() != 124u)
+        {
+            return false;
+        }
+
+        (void)readU32();
+        outHeight = readU32();
+        outWidth = readU32();
+        (void)readU32();
+        (void)readU32();
+        outMipCount = std::max(1u, readU32());
+        for (int i = 0; i < 11; ++i) { (void)readU32(); }
+        const std::uint32_t pixelFormatSize = readU32();
+        const std::uint32_t pixelFlags = readU32();
+        const std::uint32_t fourCc = readU32();
+        return file.good()
+            && outWidth > 0
+            && outHeight > 0
+            && pixelFormatSize == 32u
+            && (pixelFlags & 0x4u) != 0
+            && fourCc == 0x31545844u;
+    }
+
+    bool LoadDdsDxt1TopMipRgba8ForProcessing(
+        const std::filesystem::path& texturePath,
+        std::vector<std::uint8_t>& outPixels,
+        UINT& outWidth,
+        UINT& outHeight,
+        std::string& outError)
+    {
+        UINT mipCount = 0;
+        if (!ReadDdsDxt1Header(texturePath, outWidth, outHeight, mipCount))
+        {
+            outError = "Only DXT1/BC1 DDS textures can be rebuilt right now: " + texturePath.generic_string();
+            return false;
+        }
+
+        std::ifstream file(texturePath, std::ios::binary);
+        if (!file)
+        {
+            outError = "Failed to open DDS texture: " + texturePath.generic_string();
+            return false;
+        }
+
+        file.seekg(128, std::ios::beg);
+        const std::size_t blockColumns = (static_cast<std::size_t>(outWidth) + 3u) / 4u;
+        const std::size_t blockRows = (static_cast<std::size_t>(outHeight) + 3u) / 4u;
+        std::vector<std::uint8_t> blocks(blockColumns * blockRows * 8u);
+        file.read(reinterpret_cast<char*>(blocks.data()), static_cast<std::streamsize>(blocks.size()));
+        if (!file)
+        {
+            outError = "Failed to read DDS top mip: " + texturePath.generic_string();
+            return false;
+        }
+
+        outPixels.assign(static_cast<std::size_t>(outWidth) * static_cast<std::size_t>(outHeight) * 4u, 255u);
+        for (std::size_t blockY = 0; blockY < blockRows; ++blockY)
+        {
+            for (std::size_t blockX = 0; blockX < blockColumns; ++blockX)
+            {
+                const std::size_t blockOffset = (blockY * blockColumns + blockX) * 8u;
+                const std::uint16_t color0 = static_cast<std::uint16_t>(blocks[blockOffset + 0] | (static_cast<std::uint16_t>(blocks[blockOffset + 1]) << 8u));
+                const std::uint16_t color1 = static_cast<std::uint16_t>(blocks[blockOffset + 2] | (static_cast<std::uint16_t>(blocks[blockOffset + 3]) << 8u));
+                std::uint32_t selectors = 0;
+                std::memcpy(&selectors, blocks.data() + blockOffset + 4u, sizeof(selectors));
+
+                std::array<std::array<std::uint8_t, 4>, 4> palette{};
+                const std::array<std::uint8_t, 3> rgb0 = UnpackRgb565(color0);
+                const std::array<std::uint8_t, 3> rgb1 = UnpackRgb565(color1);
+                for (std::size_t channel = 0; channel < 3u; ++channel)
+                {
+                    palette[0][channel] = rgb0[channel];
+                    palette[1][channel] = rgb1[channel];
+                }
+                palette[0][3] = 255u;
+                palette[1][3] = 255u;
+                if (color0 > color1)
+                {
+                    for (std::size_t channel = 0; channel < 3u; ++channel)
+                    {
+                        palette[2][channel] = static_cast<std::uint8_t>((2u * palette[0][channel] + palette[1][channel]) / 3u);
+                        palette[3][channel] = static_cast<std::uint8_t>((palette[0][channel] + 2u * palette[1][channel]) / 3u);
+                    }
+                    palette[2][3] = 255u;
+                    palette[3][3] = 255u;
+                }
+                else
+                {
+                    for (std::size_t channel = 0; channel < 3u; ++channel)
+                    {
+                        palette[2][channel] = static_cast<std::uint8_t>((palette[0][channel] + palette[1][channel]) / 2u);
+                        palette[3][channel] = 0u;
+                    }
+                    palette[2][3] = 255u;
+                    palette[3][3] = 0u;
+                }
+
+                for (std::size_t y = 0; y < 4u; ++y)
+                {
+                    for (std::size_t x = 0; x < 4u; ++x)
+                    {
+                        const std::size_t pixelX = blockX * 4u + x;
+                        const std::size_t pixelY = blockY * 4u + y;
+                        if (pixelX >= outWidth || pixelY >= outHeight)
+                        {
+                            continue;
+                        }
+
+                        const std::uint32_t selector = (selectors >> ((y * 4u + x) * 2u)) & 0x3u;
+                        const std::size_t pixelOffset = (pixelY * static_cast<std::size_t>(outWidth) + pixelX) * 4u;
+                        outPixels[pixelOffset + 0] = palette[selector][0];
+                        outPixels[pixelOffset + 1] = palette[selector][1];
+                        outPixels[pixelOffset + 2] = palette[selector][2];
+                        outPixels[pixelOffset + 3] = palette[selector][3];
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+
+    bool WriteDdsDxt1(const std::filesystem::path& outputPath, UINT width, UINT height, const std::vector<EncodedBc1Mip>& mips, std::string& outError)
     {
         std::ofstream file(outputPath, std::ios::binary | std::ios::trunc);
         if (!file)
@@ -580,14 +785,15 @@ namespace
             return false;
         }
 
+        std::size_t topMipBytes = mips.empty() ? 0 : mips.front().blocks.size();
         file.write("DDS ", 4);
         WriteU32(file, 124u);
-        WriteU32(file, 0x0002100Fu);
+        WriteU32(file, 0x000A100Fu);
         WriteU32(file, height);
         WriteU32(file, width);
-        WriteU32(file, static_cast<std::uint32_t>(bc1Blocks.size()));
+        WriteU32(file, static_cast<std::uint32_t>(topMipBytes));
         WriteU32(file, 0u);
-        WriteU32(file, 1u);
+        WriteU32(file, static_cast<std::uint32_t>(std::max<std::size_t>(1u, mips.size())));
         for (int i = 0; i < 11; ++i) { WriteU32(file, 0u); }
         WriteU32(file, 32u);
         WriteU32(file, 0x00000004u);
@@ -597,12 +803,15 @@ namespace
         WriteU32(file, 0u);
         WriteU32(file, 0u);
         WriteU32(file, 0u);
-        WriteU32(file, 0x00001000u);
+        WriteU32(file, 0x00401008u);
+        WriteU32(file, 0x00000008u);
         WriteU32(file, 0u);
         WriteU32(file, 0u);
         WriteU32(file, 0u);
-        WriteU32(file, 0u);
-        file.write(reinterpret_cast<const char*>(bc1Blocks.data()), static_cast<std::streamsize>(bc1Blocks.size()));
+        for (const EncodedBc1Mip& mip : mips)
+        {
+            file.write(reinterpret_cast<const char*>(mip.blocks.data()), static_cast<std::streamsize>(mip.blocks.size()));
+        }
         return static_cast<bool>(file);
     }
 
@@ -616,15 +825,46 @@ namespace
         std::vector<std::uint8_t> pixels;
         UINT width = 0;
         UINT height = 0;
-        if (!LoadImageRgba8ForProcessing(sourcePath, pixels, width, height, outError))
+        const std::string extension = ToLowerAsciiCopy(sourcePath.extension().generic_string());
+        if (extension == ".dds")
+        {
+            if (!LoadDdsDxt1TopMipRgba8ForProcessing(sourcePath, pixels, width, height, outError))
+            {
+                return false;
+            }
+        }
+        else if (!LoadImageRgba8ForProcessing(sourcePath, pixels, width, height, outError))
         {
             return false;
         }
 
         DownsampleToMaxDimension(pixels, width, height, 2048u);
-        const std::vector<std::uint8_t> bc1Blocks = EncodeBc1Blocks(pixels, width, height);
+        std::vector<EncodedBc1Mip> mips;
+        std::vector<std::uint8_t> mipPixels = pixels;
+        UINT mipWidth = width;
+        UINT mipHeight = height;
+        while (true)
+        {
+            EncodedBc1Mip mip{};
+            mip.width = mipWidth;
+            mip.height = mipHeight;
+            mip.blocks = EncodeBc1Blocks(mipPixels, mipWidth, mipHeight);
+            mips.push_back(std::move(mip));
+
+            if (mipWidth == 1u && mipHeight == 1u)
+            {
+                break;
+            }
+
+            UINT nextWidth = 1;
+            UINT nextHeight = 1;
+            mipPixels = DownsampleHalfRgba8(mipPixels, mipWidth, mipHeight, nextWidth, nextHeight);
+            mipWidth = nextWidth;
+            mipHeight = nextHeight;
+        }
+
         outOptimizedPath = OptimizedTexturePathForSource(sourcePath);
-        return WriteDdsDxt1(outOptimizedPath, width, height, bc1Blocks, outError);
+        return WriteDdsDxt1(outOptimizedPath, width, height, mips, outError);
     }
 
     const char* DefaultPbrShaderTemplate()
@@ -1436,6 +1676,20 @@ namespace
     struct MaterialState
     {
         std::string shaderPath{};
+        std::string baseColorTexture{};
+        std::string normalTexture{};
+        std::string metallicTexture{};
+        std::string roughnessTexture{};
+        std::string specularTexture{};
+    };
+
+    enum class TextureSemantic : std::uint8_t
+    {
+        BaseColor = 0,
+        Normal = 1,
+        Metallic = 2,
+        Roughness = 3,
+        Specular = 4
     };
 
     struct LightState
@@ -2164,27 +2418,29 @@ namespace
             {
                 heap_ = heap;
                 descriptorSize_ = descriptorSize;
-                used_.assign(capacity, false);
+                allocated_.assign(capacity, false);
+                freeList_.clear();
+                freeList_.reserve(capacity);
+                for (UINT index = capacity; index > 0; --index)
+                {
+                    freeList_.push_back(index - 1);
+                }
             }
 
             void Allocate(D3D12_CPU_DESCRIPTOR_HANDLE* outCpu, D3D12_GPU_DESCRIPTOR_HANDLE* outGpu)
             {
-                for (UINT index = 0; index < used_.size(); ++index)
+                if (freeList_.empty())
                 {
-                    if (used_[index])
-                    {
-                        continue;
-                    }
-
-                    used_[index] = true;
-                    *outCpu = heap_->GetCPUDescriptorHandleForHeapStart();
-                    *outGpu = heap_->GetGPUDescriptorHandleForHeapStart();
-                    outCpu->ptr += static_cast<SIZE_T>(index) * static_cast<SIZE_T>(descriptorSize_);
-                    outGpu->ptr += static_cast<UINT64>(index) * static_cast<UINT64>(descriptorSize_);
-                    return;
+                    throw std::runtime_error("SRV descriptor heap is full.");
                 }
 
-                throw std::runtime_error("ImGui SRV descriptor heap is full.");
+                const UINT index = freeList_.back();
+                freeList_.pop_back();
+                allocated_[index] = true;
+                *outCpu = heap_->GetCPUDescriptorHandleForHeapStart();
+                *outGpu = heap_->GetGPUDescriptorHandleForHeapStart();
+                outCpu->ptr += static_cast<SIZE_T>(index) * static_cast<SIZE_T>(descriptorSize_);
+                outGpu->ptr += static_cast<UINT64>(index) * static_cast<UINT64>(descriptorSize_);
             }
 
             void Free(D3D12_CPU_DESCRIPTOR_HANDLE cpuHandle)
@@ -2202,25 +2458,23 @@ namespace
 
                 const SIZE_T offset = cpuHandle.ptr - heapStart.ptr;
                 const UINT index = static_cast<UINT>(offset / descriptorSize_);
-                if (index < used_.size())
+                if (index < allocated_.size() && allocated_[index])
                 {
-                    used_[index] = false;
+                    allocated_[index] = false;
+                    freeList_.push_back(index);
                 }
+            }
+
+            UINT DescriptorSize() const
+            {
+                return descriptorSize_;
             }
 
         private:
             ID3D12DescriptorHeap* heap_ = nullptr;
             UINT descriptorSize_ = 0;
-            std::vector<bool> used_{};
-        };
-
-        enum class TextureSemantic : std::uint8_t
-        {
-            BaseColor = 0,
-            Normal = 1,
-            Metallic = 2,
-            Roughness = 3,
-            Specular = 4
+            std::vector<bool> allocated_{};
+            std::vector<UINT> freeList_{};
         };
 
         struct TextureView
@@ -2230,7 +2484,14 @@ namespace
 
         struct DdsTextureData
         {
-            std::vector<std::uint8_t> blocks{};
+            struct Mip
+            {
+                std::vector<std::uint8_t> blocks{};
+                UINT width = 0;
+                UINT height = 0;
+            };
+
+            std::vector<Mip> mips{};
             UINT width = 0;
             UINT height = 0;
             DXGI_FORMAT format = DXGI_FORMAT_BC1_UNORM;
@@ -2285,13 +2546,40 @@ namespace
             D3D12_GPU_DESCRIPTOR_HANDLE srvGpu{};
             UINT width = 0;
             UINT height = 0;
+            UINT mipCount = 0;
+            DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+            UINT arraySlice = 0;
+            std::size_t arrayBatchIndex = std::numeric_limits<std::size_t>::max();
             std::uint64_t estimatedBytes = 0;
             std::uint64_t lastUsedFrame = 0;
+            std::uint64_t lastValidatedFrame = 0;
             bool descriptorAllocated = false;
+            bool arrayAllocated = false;
             bool loaded = false;
             bool hasTimestamp = false;
             bool srgb = false;
             std::string error{};
+        };
+
+        struct TextureArrayBatch
+        {
+            UINT width = 0;
+            UINT height = 0;
+            UINT mipCount = 0;
+            UINT capacity = 0;
+            DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+            std::string key{};
+            ComPtr<ID3D12Resource> resource;
+            std::vector<UINT> freeSlices{};
+            UINT liveSliceCount = 0;
+        };
+
+        struct ShaderTextureOverrideCacheEntry
+        {
+            std::filesystem::path resolvedPath{};
+            std::filesystem::file_time_type directoryWriteTime{};
+            bool hasDirectoryTimestamp = false;
+            bool found = false;
         };
 
         struct ShaderCacheEntry
@@ -2314,6 +2602,7 @@ namespace
         {
             float model[16]{};
             float normalMatrix[16]{};
+            std::array<std::uint32_t, 8> textureDescriptorIndices{};
         };
 
         struct DirectionalLightGpu
@@ -2438,6 +2727,9 @@ namespace
             }
             meshCache_.clear();
             textureCache_.clear();
+            textureArrayBatches_.clear();
+            textureArrayBatchLookup_.clear();
+            shaderTextureOverrideCache_.clear();
             shaderCache_.clear();
             cubeMesh_ = GpuSubmesh{};
             defaultWhiteTexture_.Reset();
@@ -2846,11 +3138,11 @@ namespace
                     GeometryDrawItem drawItem{};
                     drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
                     drawItem.submesh = &cubeMesh_;
-                    drawItem.baseColorSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::BaseColor, true);
-                    drawItem.normalSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Normal, false);
-                    drawItem.metallicSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Metallic, false);
-                    drawItem.roughnessSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Roughness, false);
-                    drawItem.specularSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Specular, false);
+                    drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::BaseColor, true);
+                    drawItem.normalSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Normal, false);
+                    drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
+                    drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Roughness, false);
+                    drawItem.specularSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Specular, false);
                     if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
                     if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
                     if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
@@ -2871,11 +3163,11 @@ namespace
                     GeometryDrawItem drawItem{};
                     drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
                     drawItem.submesh = &cubeMesh_;
-                    drawItem.baseColorSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::BaseColor, true);
-                    drawItem.normalSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Normal, false);
-                    drawItem.metallicSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Metallic, false);
-                    drawItem.roughnessSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Roughness, false);
-                    drawItem.specularSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Specular, false);
+                    drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::BaseColor, true);
+                    drawItem.normalSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Normal, false);
+                    drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
+                    drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Roughness, false);
+                    drawItem.specularSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Specular, false);
                     if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
                     if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
                     if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
@@ -2896,11 +3188,11 @@ namespace
                     GeometryDrawItem drawItem{};
                     drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
                     drawItem.submesh = &cubeMesh_;
-                    drawItem.baseColorSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::BaseColor, true);
-                    drawItem.normalSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Normal, false);
-                    drawItem.metallicSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Metallic, false);
-                    drawItem.roughnessSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Roughness, false);
-                    drawItem.specularSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Specular, false);
+                    drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::BaseColor, true);
+                    drawItem.normalSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Normal, false);
+                    drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
+                    drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Roughness, false);
+                    drawItem.specularSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Specular, false);
                     if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
                     if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
                     if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
@@ -2938,16 +3230,11 @@ namespace
                             GeometryDrawItem drawItem{};
                             drawItem.pipelineState = geometryPipeline;
                             drawItem.submesh = &submesh;
-                            drawItem.baseColorSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::BaseColor, true);
-                            drawItem.normalSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Normal, false);
-                            drawItem.metallicSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Metallic, false);
-                            drawItem.roughnessSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Roughness, false);
-                            drawItem.specularSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Specular, false);
-                            if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::BaseColor, true); }
-                            if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::Normal, false); }
-                            if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::Metallic, false); }
-                            if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::Roughness, false); }
-                            if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::Specular, false); }
+                            drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::BaseColor, true);
+                            drawItem.normalSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Normal, false);
+                            drawItem.metallicSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Metallic, false);
+                            drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Roughness, false);
+                            drawItem.specularSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Specular, false);
 
                             drawItem.constants = makeObjectConstants(renderTransform);
                             geometryDrawItems.push_back(drawItem);
@@ -3063,11 +3350,20 @@ namespace
             std::memcpy(sceneLightingConstantBufferMapped_, &lightingConstants, sizeof(lightingConstants));
 
             const D3D12_GPU_VIRTUAL_ADDRESS objectBufferBaseAddress = sceneObjectConstantBuffer_->GetGPUVirtualAddress();
+            const UINT defaultWhiteIndex = SceneSrvDescriptorIndex(defaultWhiteTextureSrv_);
+            const UINT defaultBlackIndex = SceneSrvDescriptorIndex(defaultBlackTextureSrv_);
+            const UINT defaultNormalIndex = SceneSrvDescriptorIndex(defaultNormalTextureSrv_);
             for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
             {
+                GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
+                drawItem.constants.textureDescriptorIndices[0] = drawItem.baseColorSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.baseColorSrv) : defaultWhiteIndex;
+                drawItem.constants.textureDescriptorIndices[1] = drawItem.normalSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.normalSrv) : defaultNormalIndex;
+                drawItem.constants.textureDescriptorIndices[2] = drawItem.metallicSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.metallicSrv) : defaultBlackIndex;
+                drawItem.constants.textureDescriptorIndices[3] = drawItem.roughnessSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.roughnessSrv) : defaultWhiteIndex;
+                drawItem.constants.textureDescriptorIndices[4] = drawItem.specularSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.specularSrv) : defaultWhiteIndex;
                 std::memcpy(
                     sceneObjectConstantBufferMapped_ + static_cast<std::size_t>(drawIndex) * objectStride,
-                    &geometryDrawItems[drawIndex].constants,
+                    &drawItem.constants,
                     sizeof(ObjectConstants));
             }
 
@@ -3113,6 +3409,7 @@ namespace
             commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
+            commandList_->SetGraphicsRootDescriptorTable(2, sceneSrvHeap_->GetGPUDescriptorHandleForHeapStart());
 
             for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
             {
@@ -3124,11 +3421,6 @@ namespace
 
                 commandList_->SetPipelineState(drawItem.pipelineState);
                 commandList_->SetGraphicsRootConstantBufferView(1, objectBufferBaseAddress + static_cast<UINT64>(drawIndex) * objectStride);
-                commandList_->SetGraphicsRootDescriptorTable(2, drawItem.baseColorSrv);
-                commandList_->SetGraphicsRootDescriptorTable(3, drawItem.normalSrv);
-                commandList_->SetGraphicsRootDescriptorTable(4, drawItem.metallicSrv);
-                commandList_->SetGraphicsRootDescriptorTable(5, drawItem.roughnessSrv);
-                commandList_->SetGraphicsRootDescriptorTable(6, drawItem.specularSrv);
                 commandList_->IASetVertexBuffers(0, 1, &drawItem.submesh->vertexBufferView);
                 commandList_->IASetIndexBuffer(&drawItem.submesh->indexBufferView);
                 commandList_->DrawIndexedInstanced(drawItem.submesh->indexCount, 1, 0, 0, 0);
@@ -3191,6 +3483,36 @@ namespace
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(finalBarriers)), finalBarriers);
             UpdateScenePassCache(sceneNodes, selectedSceneNodes, camera, viewportMode);
             EnforceTextureStreamingBudget();
+        }
+
+        void InvalidateTexture(const std::filesystem::path& texturePath)
+        {
+            if (texturePath.empty())
+            {
+                return;
+            }
+
+            const std::filesystem::path normalizedPath = texturePath.lexically_normal();
+            const std::string normalizedKey = NormalizeAssetKey(normalizedPath);
+            bool invalidated = false;
+            for (auto& [key, entry] : textureCache_)
+            {
+                if (key != normalizedKey + "|srgb" && key != normalizedKey + "|linear")
+                {
+                    continue;
+                }
+
+                ReleaseTextureCacheEntryAllocation(entry);
+                entry.hasTimestamp = false;
+                entry.error.clear();
+                invalidated = true;
+            }
+
+            shaderTextureOverrideCache_.clear();
+            if (invalidated)
+            {
+                RegisterSceneDependencyChange();
+            }
         }
 
     private:
@@ -3328,7 +3650,8 @@ namespace
             sceneSrvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
             ThrowIfFailed(device_->CreateDescriptorHeap(&sceneSrvHeapDesc, IID_PPV_ARGS(&sceneSrvHeap_)),
                           "Failed to create scene SRV descriptor heap.");
-            sceneDescriptorAllocator_.Initialize(sceneSrvHeap_.Get(), device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV), kSceneSrvDescriptorCount);
+            sceneSrvDescriptorSize_ = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            sceneDescriptorAllocator_.Initialize(sceneSrvHeap_.Get(), sceneSrvDescriptorSize_, kSceneSrvDescriptorCount);
 
             D3D12_DESCRIPTOR_HEAP_DESC sceneRtvHeapDesc{};
             sceneRtvHeapDesc.NumDescriptors = kSceneRtvDescriptorCount;
@@ -3787,35 +4110,29 @@ float4 main(PSInput input) : SV_Target
             };
 
             const ComPtr<ID3DBlob> geometryVertexShader = compileShader(kGeometryVertexShaderSource, "EmbeddedGeometryVS", "main", "vs_5_0");
-            const ComPtr<ID3DBlob> defaultGeometryPixelShader = compileShader(BuildMaterialPixelShaderSource(DefaultPbrShaderTemplate()), "EmbeddedDefaultMaterialPS", "main", "ps_5_0");
+            const ComPtr<ID3DBlob> defaultGeometryPixelShader = compileShader(BuildMaterialPixelShaderSource(DefaultPbrShaderTemplate()), "EmbeddedDefaultMaterialPS", "main", "ps_5_1");
             const ComPtr<ID3DBlob> lineVertexShader = compileShader(kLineVertexShaderSource, "EmbeddedLineVS", "main", "vs_5_0");
             const ComPtr<ID3DBlob> linePixelShader = compileShader(kLinePixelShaderSource, "EmbeddedLinePS", "main", "ps_5_0");
             const ComPtr<ID3DBlob> lightingVertexShader = compileShader(kLightingVertexShaderSource, "EmbeddedLightingVS", "main", "vs_5_0");
             const ComPtr<ID3DBlob> lightingPixelShader = compileShader(kLightingPixelShaderSource, "EmbeddedLightingPS", "main", "ps_5_0");
 
-            D3D12_DESCRIPTOR_RANGE geometryTextureRanges[5]{};
-            for (UINT index = 0; index < 5; ++index)
-            {
-                geometryTextureRanges[index].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-                geometryTextureRanges[index].NumDescriptors = 1;
-                geometryTextureRanges[index].BaseShaderRegister = index;
-                geometryTextureRanges[index].OffsetInDescriptorsFromTableStart = 0;
-            }
+            D3D12_DESCRIPTOR_RANGE geometryTextureRange{};
+            geometryTextureRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+            geometryTextureRange.NumDescriptors = kBindlessTextureDescriptorCount;
+            geometryTextureRange.BaseShaderRegister = 0;
+            geometryTextureRange.OffsetInDescriptorsFromTableStart = 0;
 
-            D3D12_ROOT_PARAMETER geometryRootParameters[7]{};
+            D3D12_ROOT_PARAMETER geometryRootParameters[3]{};
             geometryRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
             geometryRootParameters[0].Descriptor.ShaderRegister = 0;
             geometryRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
             geometryRootParameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
             geometryRootParameters[1].Descriptor.ShaderRegister = 1;
             geometryRootParameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-            for (UINT index = 0; index < 5; ++index)
-            {
-                geometryRootParameters[index + 2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-                geometryRootParameters[index + 2].DescriptorTable.NumDescriptorRanges = 1;
-                geometryRootParameters[index + 2].DescriptorTable.pDescriptorRanges = &geometryTextureRanges[index];
-                geometryRootParameters[index + 2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-            }
+            geometryRootParameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+            geometryRootParameters[2].DescriptorTable.NumDescriptorRanges = 1;
+            geometryRootParameters[2].DescriptorTable.pDescriptorRanges = &geometryTextureRange;
+            geometryRootParameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
             D3D12_STATIC_SAMPLER_DESC geometrySampler{};
             geometrySampler.Filter = D3D12_FILTER_ANISOTROPIC;
@@ -3825,6 +4142,7 @@ float4 main(PSInput input) : SV_Target
             geometrySampler.ShaderRegister = 0;
             geometrySampler.RegisterSpace = 0;
             geometrySampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+            geometrySampler.MipLODBias = 0.0f;
             geometrySampler.MaxAnisotropy = 8;
             geometrySampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
             geometrySampler.MinLOD = 0.0f;
@@ -4234,6 +4552,351 @@ float4 main(PSInput input) : SV_Target
             return ToLowerAsciiCopy(path.lexically_normal().generic_string());
         }
 
+        UINT SceneSrvDescriptorIndex(D3D12_GPU_DESCRIPTOR_HANDLE handle) const
+        {
+            if (sceneSrvHeap_ == nullptr || sceneSrvDescriptorSize_ == 0 || handle.ptr == 0)
+            {
+                return 0;
+            }
+
+            const D3D12_GPU_DESCRIPTOR_HANDLE heapStart = sceneSrvHeap_->GetGPUDescriptorHandleForHeapStart();
+            if (handle.ptr < heapStart.ptr)
+            {
+                return 0;
+            }
+
+            const UINT64 offset = handle.ptr - heapStart.ptr;
+            return static_cast<UINT>(offset / static_cast<UINT64>(sceneSrvDescriptorSize_));
+        }
+
+        std::string BuildTextureArrayBatchKey(UINT width, UINT height, UINT mipCount, DXGI_FORMAT format) const
+        {
+            return std::to_string(width)
+                + "x"
+                + std::to_string(height)
+                + "|m"
+                + std::to_string(mipCount)
+                + "|f"
+                + std::to_string(static_cast<UINT>(format));
+        }
+
+        UINT EstimateTextureArrayBatchCapacity(std::uint64_t estimatedBytesPerTexture) const
+        {
+            const std::uint64_t safeBytes = std::max<std::uint64_t>(estimatedBytesPerTexture, 1ull);
+            const std::uint64_t targetBytes = static_cast<std::uint64_t>(kTextureArrayBatchTargetBytes);
+            const std::uint64_t dynamicCapacity = std::max<std::uint64_t>(1ull, targetBytes / safeBytes);
+            return static_cast<UINT>(std::clamp<std::uint64_t>(dynamicCapacity, 1ull, static_cast<std::uint64_t>(kTextureArrayBatchMaxSlices)));
+        }
+
+        bool EnsureTextureArrayBatchResource(TextureArrayBatch& batch, std::string& outError)
+        {
+            if (batch.resource != nullptr)
+            {
+                return true;
+            }
+
+            if (batch.width == 0 || batch.height == 0 || batch.mipCount == 0 || batch.capacity == 0 || batch.format == DXGI_FORMAT_UNKNOWN)
+            {
+                outError = "Invalid texture array batch description.";
+                return false;
+            }
+
+            D3D12_HEAP_PROPERTIES defaultHeap{};
+            defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
+
+            D3D12_RESOURCE_DESC textureDesc{};
+            textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            textureDesc.Width = batch.width;
+            textureDesc.Height = batch.height;
+            textureDesc.DepthOrArraySize = static_cast<UINT16>(std::min<UINT>(batch.capacity, std::numeric_limits<UINT16>::max()));
+            textureDesc.MipLevels = static_cast<UINT16>(std::min<UINT>(batch.mipCount, std::numeric_limits<UINT16>::max()));
+            textureDesc.Format = batch.format;
+            textureDesc.SampleDesc.Count = 1;
+            textureDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+
+            const HRESULT hr = device_->CreateCommittedResource(
+                &defaultHeap,
+                D3D12_HEAP_FLAG_NONE,
+                &textureDesc,
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                nullptr,
+                IID_PPV_ARGS(&batch.resource));
+            if (FAILED(hr))
+            {
+                outError = "Failed to create texture array batch resource.";
+                return false;
+            }
+
+            return true;
+        }
+
+        bool AcquireTextureArraySlice(
+            UINT width,
+            UINT height,
+            UINT mipCount,
+            DXGI_FORMAT format,
+            std::uint64_t estimatedBytesPerTexture,
+            std::size_t& outBatchIndex,
+            UINT& outSlice,
+            std::string& outError)
+        {
+            if (width == 0 || height == 0 || mipCount == 0 || format == DXGI_FORMAT_UNKNOWN)
+            {
+                outError = "Invalid texture array slice request.";
+                return false;
+            }
+
+            const std::string key = BuildTextureArrayBatchKey(width, height, mipCount, format);
+            auto& candidateBatches = textureArrayBatchLookup_[key];
+            for (const std::size_t batchIndex : candidateBatches)
+            {
+                if (batchIndex >= textureArrayBatches_.size())
+                {
+                    continue;
+                }
+
+                TextureArrayBatch& batch = textureArrayBatches_[batchIndex];
+                if (batch.freeSlices.empty())
+                {
+                    continue;
+                }
+
+                if (!EnsureTextureArrayBatchResource(batch, outError))
+                {
+                    return false;
+                }
+
+                outSlice = batch.freeSlices.back();
+                batch.freeSlices.pop_back();
+                ++batch.liveSliceCount;
+                outBatchIndex = batchIndex;
+                return true;
+            }
+
+            TextureArrayBatch batch{};
+            batch.width = width;
+            batch.height = height;
+            batch.mipCount = mipCount;
+            batch.format = format;
+            batch.capacity = EstimateTextureArrayBatchCapacity(estimatedBytesPerTexture);
+            batch.key = key;
+            batch.freeSlices.reserve(batch.capacity);
+            for (UINT slice = batch.capacity; slice > 0; --slice)
+            {
+                batch.freeSlices.push_back(slice - 1);
+            }
+
+            if (!EnsureTextureArrayBatchResource(batch, outError))
+            {
+                return false;
+            }
+
+            textureArrayBatches_.push_back(std::move(batch));
+            const std::size_t createdBatchIndex = textureArrayBatches_.size() - 1;
+            candidateBatches.push_back(createdBatchIndex);
+
+            TextureArrayBatch& createdBatch = textureArrayBatches_[createdBatchIndex];
+            outSlice = createdBatch.freeSlices.back();
+            createdBatch.freeSlices.pop_back();
+            createdBatch.liveSliceCount = 1;
+            outBatchIndex = createdBatchIndex;
+            return true;
+        }
+
+        void ReleaseTextureArraySlice(std::size_t batchIndex, UINT slice)
+        {
+            if (batchIndex == std::numeric_limits<std::size_t>::max() || batchIndex >= textureArrayBatches_.size())
+            {
+                return;
+            }
+
+            TextureArrayBatch& batch = textureArrayBatches_[batchIndex];
+            if (batch.capacity == 0 || slice >= batch.capacity)
+            {
+                return;
+            }
+
+            if (std::find(batch.freeSlices.begin(), batch.freeSlices.end(), slice) == batch.freeSlices.end())
+            {
+                batch.freeSlices.push_back(slice);
+                if (batch.liveSliceCount > 0)
+                {
+                    --batch.liveSliceCount;
+                }
+            }
+
+            if (batch.liveSliceCount == 0)
+            {
+                batch.resource.Reset();
+            }
+        }
+
+        void ReleaseTextureCacheEntryAllocation(TextureCacheEntry& entry)
+        {
+            entry.resource.Reset();
+
+            if (entry.arrayAllocated)
+            {
+                ReleaseTextureArraySlice(entry.arrayBatchIndex, entry.arraySlice);
+                entry.arrayAllocated = false;
+                entry.arrayBatchIndex = std::numeric_limits<std::size_t>::max();
+                entry.arraySlice = 0;
+            }
+
+            entry.loaded = false;
+            entry.estimatedBytes = 0;
+            entry.width = 0;
+            entry.height = 0;
+            entry.mipCount = 0;
+            entry.format = DXGI_FORMAT_UNKNOWN;
+        }
+
+        bool CreateTextureArraySliceView(const TextureCacheEntry& entry, std::string& outError)
+        {
+            if (!entry.arrayAllocated || entry.arrayBatchIndex >= textureArrayBatches_.size())
+            {
+                outError = "Texture array slice is not allocated.";
+                return false;
+            }
+
+            const TextureArrayBatch& batch = textureArrayBatches_[entry.arrayBatchIndex];
+            if (batch.resource == nullptr)
+            {
+                outError = "Texture array batch resource is missing.";
+                return false;
+            }
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+            srvDesc.Format = batch.format;
+            srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+            srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            srvDesc.Texture2DArray.MostDetailedMip = 0;
+            srvDesc.Texture2DArray.MipLevels = batch.mipCount;
+            srvDesc.Texture2DArray.FirstArraySlice = entry.arraySlice;
+            srvDesc.Texture2DArray.ArraySize = 1;
+            srvDesc.Texture2DArray.PlaneSlice = 0;
+            srvDesc.Texture2DArray.ResourceMinLODClamp = 0.0f;
+            device_->CreateShaderResourceView(batch.resource.Get(), &srvDesc, entry.srvCpu);
+            return true;
+        }
+
+        struct UploadMipData
+        {
+            const std::uint8_t* data = nullptr;
+            UINT rowBytes = 0;
+            UINT width = 0;
+            UINT height = 0;
+        };
+
+        bool UploadTextureMipsToArraySlice(
+            const std::vector<UploadMipData>& mips,
+            std::size_t batchIndex,
+            UINT slice,
+            std::string& outError)
+        {
+            if (batchIndex >= textureArrayBatches_.size())
+            {
+                outError = "Texture array batch index is out of range.";
+                return false;
+            }
+
+            TextureArrayBatch& batch = textureArrayBatches_[batchIndex];
+            if (batch.resource == nullptr)
+            {
+                outError = "Texture array batch resource is not available.";
+                return false;
+            }
+
+            if (slice >= batch.capacity || mips.empty() || mips.size() != batch.mipCount)
+            {
+                outError = "Texture mip payload does not match the target batch.";
+                return false;
+            }
+
+            D3D12_RESOURCE_DESC stagingDesc{};
+            stagingDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            stagingDesc.Width = batch.width;
+            stagingDesc.Height = batch.height;
+            stagingDesc.DepthOrArraySize = 1;
+            stagingDesc.MipLevels = static_cast<UINT16>(batch.mipCount);
+            stagingDesc.Format = batch.format;
+            stagingDesc.SampleDesc.Count = 1;
+            stagingDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+
+            UINT64 uploadBytes = 0;
+            std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(batch.mipCount);
+            std::vector<UINT> numRows(batch.mipCount);
+            std::vector<UINT64> rowBytes(batch.mipCount);
+            device_->GetCopyableFootprints(&stagingDesc, 0, batch.mipCount, 0, footprints.data(), numRows.data(), rowBytes.data(), &uploadBytes);
+
+            D3D12_HEAP_PROPERTIES uploadHeap{};
+            uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
+
+            D3D12_RESOURCE_DESC uploadDesc{};
+            uploadDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            uploadDesc.Width = uploadBytes;
+            uploadDesc.Height = 1;
+            uploadDesc.DepthOrArraySize = 1;
+            uploadDesc.MipLevels = 1;
+            uploadDesc.SampleDesc.Count = 1;
+            uploadDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+            ComPtr<ID3D12Resource> uploadResource;
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &uploadHeap,
+                    D3D12_HEAP_FLAG_NONE,
+                    &uploadDesc,
+                    D3D12_RESOURCE_STATE_GENERIC_READ,
+                    nullptr,
+                    IID_PPV_ARGS(&uploadResource)),
+                "Failed to create texture array upload buffer.");
+
+            std::uint8_t* mapped = nullptr;
+            ThrowIfFailed(uploadResource->Map(0, nullptr, reinterpret_cast<void**>(&mapped)), "Failed to map texture array upload buffer.");
+            for (UINT mipIndex = 0; mipIndex < batch.mipCount; ++mipIndex)
+            {
+                const UploadMipData& mip = mips[mipIndex];
+                if (mip.data == nullptr || mip.rowBytes == 0)
+                {
+                    uploadResource->Unmap(0, nullptr);
+                    outError = "Texture mip payload is incomplete.";
+                    return false;
+                }
+
+                const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint = footprints[mipIndex];
+                for (UINT row = 0; row < numRows[mipIndex]; ++row)
+                {
+                    const std::uint8_t* sourceRow = mip.data + static_cast<std::size_t>(row) * mip.rowBytes;
+                    std::uint8_t* destinationRow = mapped + footprint.Offset + static_cast<std::size_t>(row) * footprint.Footprint.RowPitch;
+                    std::memcpy(destinationRow, sourceRow, mip.rowBytes);
+                }
+            }
+            uploadResource->Unmap(0, nullptr);
+
+            const D3D12_RESOURCE_BARRIER toCopyDest = TransitionBarrier(batch.resource.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+            commandList_->ResourceBarrier(1, &toCopyDest);
+
+            for (UINT mipIndex = 0; mipIndex < batch.mipCount; ++mipIndex)
+            {
+                D3D12_TEXTURE_COPY_LOCATION destination{};
+                destination.pResource = batch.resource.Get();
+                destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                destination.SubresourceIndex = CalcSubresourceIndex(mipIndex, slice, 0, batch.mipCount, batch.capacity);
+
+                D3D12_TEXTURE_COPY_LOCATION source{};
+                source.pResource = uploadResource.Get();
+                source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+                source.PlacedFootprint = footprints[mipIndex];
+                commandList_->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+            }
+
+            const D3D12_RESOURCE_BARRIER toShaderResource = TransitionBarrier(batch.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            commandList_->ResourceBarrier(1, &toShaderResource);
+            frameUploadGarbage_[frameIndex_].push_back(uploadResource);
+            return true;
+        }
+
         void BeginTextureStreamingFrame()
         {
             ++textureStreamingFrame_;
@@ -4282,11 +4945,7 @@ float4 main(PSInput input) : SV_Target
                 }
 
                 const std::uint64_t bytes = entry.estimatedBytes;
-                entry.resource.Reset();
-                entry.loaded = false;
-                entry.estimatedBytes = 0;
-                entry.width = 0;
-                entry.height = 0;
+                ReleaseTextureCacheEntryAllocation(entry);
                 textureStreamingResidentBytes_ = textureStreamingResidentBytes_ > bytes ? textureStreamingResidentBytes_ - bytes : 0;
                 evictedAny = true;
 
@@ -4294,6 +4953,25 @@ float4 main(PSInput input) : SV_Target
                 {
                     break;
                 }
+            }
+
+            for (auto& [key, entry] : textureCache_)
+            {
+                (void)key;
+                if (entry.loaded || !entry.descriptorAllocated)
+                {
+                    continue;
+                }
+
+                if (entry.lastUsedFrame + 600 >= textureStreamingFrame_)
+                {
+                    continue;
+                }
+
+                sceneDescriptorAllocator_.Free(entry.srvCpu);
+                entry.srvCpu = {};
+                entry.srvGpu = {};
+                entry.descriptorAllocated = false;
             }
 
             if (evictedAny)
@@ -4553,7 +5231,10 @@ float4 main(PSInput input) : SV_Target
             srvDesc.Format = srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
             srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
             srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            srvDesc.Texture2D.MostDetailedMip = 0;
             srvDesc.Texture2D.MipLevels = 1;
+            srvDesc.Texture2D.PlaneSlice = 0;
+            srvDesc.Texture2D.ResourceMinLODClamp = 0.0f;
             device_->CreateShaderResourceView(outTexture.Get(), &srvDesc, srvCpu);
 
             frameUploadGarbage_[frameIndex_].push_back(uploadResource);
@@ -4610,21 +5291,35 @@ float4 main(PSInput input) : SV_Target
                 return false;
             }
 
-            const UINT blockColumns = (width + 3u) / 4u;
-            const UINT blockRows = (height + 3u) / 4u;
-            const std::size_t blockBytes = static_cast<std::size_t>(blockColumns) * blockRows * 8u;
-            outTexture.blocks.resize(blockBytes);
-            file.read(reinterpret_cast<char*>(outTexture.blocks.data()), static_cast<std::streamsize>(blockBytes));
-            if (!file)
+            const UINT safeMipCount = std::max(1u, mipCount);
+            outTexture.mips.clear();
+            outTexture.mips.reserve(safeMipCount);
+            UINT mipWidth = width;
+            UINT mipHeight = height;
+            for (UINT mipIndex = 0; mipIndex < safeMipCount; ++mipIndex)
             {
-                outError = "Failed to read DDS texture payload: " + texturePath.generic_string();
-                return false;
+                const UINT blockColumns = (mipWidth + 3u) / 4u;
+                const UINT blockRows = (mipHeight + 3u) / 4u;
+                const std::size_t blockBytes = static_cast<std::size_t>(blockColumns) * blockRows * 8u;
+                DdsTextureData::Mip mip{};
+                mip.width = mipWidth;
+                mip.height = mipHeight;
+                mip.blocks.resize(blockBytes);
+                file.read(reinterpret_cast<char*>(mip.blocks.data()), static_cast<std::streamsize>(blockBytes));
+                if (!file)
+                {
+                    outError = "Failed to read DDS texture payload: " + texturePath.generic_string();
+                    return false;
+                }
+
+                outTexture.mips.push_back(std::move(mip));
+                mipWidth = std::max(1u, mipWidth / 2u);
+                mipHeight = std::max(1u, mipHeight / 2u);
             }
 
             outTexture.width = width;
             outTexture.height = height;
             outTexture.format = srgb ? DXGI_FORMAT_BC1_UNORM_SRGB : DXGI_FORMAT_BC1_UNORM;
-            (void)mipCount;
             return true;
         }
 
@@ -4634,7 +5329,7 @@ float4 main(PSInput input) : SV_Target
             D3D12_CPU_DESCRIPTOR_HANDLE srvCpu,
             std::string& outError)
         {
-            if (texture.blocks.empty() || texture.width == 0 || texture.height == 0)
+            if (texture.mips.empty() || texture.width == 0 || texture.height == 0)
             {
                 outError = "Invalid compressed texture payload.";
                 return false;
@@ -4648,7 +5343,7 @@ float4 main(PSInput input) : SV_Target
             textureDesc.Width = texture.width;
             textureDesc.Height = texture.height;
             textureDesc.DepthOrArraySize = 1;
-            textureDesc.MipLevels = 1;
+            textureDesc.MipLevels = static_cast<UINT16>(std::min<std::size_t>(texture.mips.size(), std::numeric_limits<UINT16>::max()));
             textureDesc.Format = texture.format;
             textureDesc.SampleDesc.Count = 1;
             textureDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
@@ -4664,10 +5359,11 @@ float4 main(PSInput input) : SV_Target
                 "Failed to create compressed texture resource.");
 
             UINT64 uploadBytes = 0;
-            D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
-            UINT numRows = 0;
-            UINT64 rowBytes = 0;
-            device_->GetCopyableFootprints(&textureDesc, 0, 1, 0, &footprint, &numRows, &rowBytes, &uploadBytes);
+            const UINT mipCount = static_cast<UINT>(texture.mips.size());
+            std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(mipCount);
+            std::vector<UINT> numRows(mipCount);
+            std::vector<UINT64> rowBytes(mipCount);
+            device_->GetCopyableFootprints(&textureDesc, 0, mipCount, 0, footprints.data(), numRows.data(), rowBytes.data(), &uploadBytes);
 
             D3D12_HEAP_PROPERTIES uploadHeap{};
             uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -4694,26 +5390,34 @@ float4 main(PSInput input) : SV_Target
 
             std::uint8_t* mapped = nullptr;
             ThrowIfFailed(uploadResource->Map(0, nullptr, reinterpret_cast<void**>(&mapped)), "Failed to map compressed texture upload buffer.");
-            const std::size_t sourceRowBytes = static_cast<std::size_t>((texture.width + 3u) / 4u) * 8u;
-            for (UINT row = 0; row < numRows; ++row)
+            for (UINT mipIndex = 0; mipIndex < mipCount; ++mipIndex)
             {
-                const std::uint8_t* sourceRow = texture.blocks.data() + static_cast<std::size_t>(row) * sourceRowBytes;
-                std::uint8_t* destinationRow = mapped + footprint.Offset + static_cast<std::size_t>(row) * footprint.Footprint.RowPitch;
-                std::memcpy(destinationRow, sourceRow, sourceRowBytes);
+                const DdsTextureData::Mip& mip = texture.mips[mipIndex];
+                const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint = footprints[mipIndex];
+                const std::size_t sourceRowBytes = static_cast<std::size_t>((mip.width + 3u) / 4u) * 8u;
+                for (UINT row = 0; row < numRows[mipIndex]; ++row)
+                {
+                    const std::uint8_t* sourceRow = mip.blocks.data() + static_cast<std::size_t>(row) * sourceRowBytes;
+                    std::uint8_t* destinationRow = mapped + footprint.Offset + static_cast<std::size_t>(row) * footprint.Footprint.RowPitch;
+                    std::memcpy(destinationRow, sourceRow, sourceRowBytes);
+                }
             }
             uploadResource->Unmap(0, nullptr);
 
-            D3D12_TEXTURE_COPY_LOCATION destination{};
-            destination.pResource = outTexture.Get();
-            destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-            destination.SubresourceIndex = 0;
+            for (UINT mipIndex = 0; mipIndex < mipCount; ++mipIndex)
+            {
+                D3D12_TEXTURE_COPY_LOCATION destination{};
+                destination.pResource = outTexture.Get();
+                destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                destination.SubresourceIndex = mipIndex;
 
-            D3D12_TEXTURE_COPY_LOCATION source{};
-            source.pResource = uploadResource.Get();
-            source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-            source.PlacedFootprint = footprint;
+                D3D12_TEXTURE_COPY_LOCATION source{};
+                source.pResource = uploadResource.Get();
+                source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+                source.PlacedFootprint = footprints[mipIndex];
 
-            commandList_->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+                commandList_->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+            }
             const D3D12_RESOURCE_BARRIER toShaderResource = TransitionBarrier(outTexture.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             commandList_->ResourceBarrier(1, &toShaderResource);
 
@@ -4721,7 +5425,10 @@ float4 main(PSInput input) : SV_Target
             srvDesc.Format = texture.format;
             srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
             srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            srvDesc.Texture2D.MipLevels = 1;
+            srvDesc.Texture2D.MostDetailedMip = 0;
+            srvDesc.Texture2D.MipLevels = mipCount;
+            srvDesc.Texture2D.PlaneSlice = 0;
+            srvDesc.Texture2D.ResourceMinLODClamp = 0.0f;
             device_->CreateShaderResourceView(outTexture.Get(), &srvDesc, srvCpu);
 
             frameUploadGarbage_[frameIndex_].push_back(uploadResource);
@@ -4952,9 +5659,18 @@ float4 main(PSInput input) : SV_Target
 
             const std::string key = NormalizeAssetKey(loadPath) + (srgb ? "|srgb" : "|linear");
             TextureCacheEntry& entry = textureCache_[key];
+            if (entry.loaded
+                && entry.hasTimestamp
+                && entry.lastValidatedFrame + 300u > textureStreamingFrame_)
+            {
+                entry.lastUsedFrame = textureStreamingFrame_;
+                return true;
+            }
+
             if (entry.loaded && entry.hasTimestamp && entry.lastWriteTime == lastWriteTime)
             {
                 entry.lastUsedFrame = textureStreamingFrame_;
+                entry.lastValidatedFrame = textureStreamingFrame_;
                 return true;
             }
 
@@ -4981,17 +5697,26 @@ float4 main(PSInput input) : SV_Target
                 }
                 width = ddsTexture.width;
                 height = ddsTexture.height;
-                entry.estimatedBytes = static_cast<std::uint64_t>(ddsTexture.blocks.size());
+                entry.mipCount = static_cast<UINT>(ddsTexture.mips.size());
+                entry.format = ddsTexture.format;
+                entry.estimatedBytes = 0;
+                for (const DdsTextureData::Mip& mip : ddsTexture.mips)
+                {
+                    entry.estimatedBytes += static_cast<std::uint64_t>(mip.blocks.size());
+                }
             }
             else if (!LoadImageRgba8(loadPath, pixels, width, height, errorMessage)
                 || !CreateTextureFromPixels(pixels.data(), width, height, srgb, entry.resource, entry.srvCpu, errorMessage))
             {
+                ReleaseTextureCacheEntryAllocation(entry);
                 entry.loaded = false;
                 entry.error = errorMessage;
                 return false;
             }
             else
             {
+                entry.mipCount = 1;
+                entry.format = srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
                 entry.estimatedBytes = static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * 4ull;
             }
 
@@ -5002,6 +5727,7 @@ float4 main(PSInput input) : SV_Target
             entry.width = width;
             entry.height = height;
             entry.lastUsedFrame = textureStreamingFrame_;
+            entry.lastValidatedFrame = textureStreamingFrame_;
             entry.srgb = srgb;
             entry.error.clear();
             RegisterSceneDependencyChange();
@@ -5021,6 +5747,24 @@ float4 main(PSInput input) : SV_Target
             case TextureSemantic::Metallic:
             default:
                 return defaultBlackTextureSrv_;
+            }
+        }
+
+        const std::string& MaterialTexturePathForSemantic(const MaterialState& material, TextureSemantic semantic) const
+        {
+            switch (semantic)
+            {
+            case TextureSemantic::BaseColor:
+                return material.baseColorTexture;
+            case TextureSemantic::Normal:
+                return material.normalTexture;
+            case TextureSemantic::Metallic:
+                return material.metallicTexture;
+            case TextureSemantic::Roughness:
+                return material.roughnessTexture;
+            case TextureSemantic::Specular:
+            default:
+                return material.specularTexture;
             }
         }
 
@@ -5071,6 +5815,63 @@ float4 main(PSInput input) : SV_Target
             }
 
             return it->second.srvGpu;
+        }
+
+        D3D12_GPU_DESCRIPTOR_HANDLE ResolveExplicitMaterialTexture(
+            const std::filesystem::path& contentRoot,
+            const MaterialState& material,
+            TextureSemantic semantic,
+            bool srgb)
+        {
+            const std::string& texturePath = MaterialTexturePathForSemantic(material, semantic);
+            if (texturePath.empty())
+            {
+                return {};
+            }
+
+            const std::filesystem::path resolvedPath = ResolveProjectAssetPath(contentRoot, texturePath);
+            if (resolvedPath.empty() || !EnsureTextureLoaded(resolvedPath, srgb))
+            {
+                return {};
+            }
+
+            const std::filesystem::path loadedPath = ResolveOptimizedTexturePath(resolvedPath);
+            const std::string key = NormalizeAssetKey(loadedPath) + (srgb ? "|srgb" : "|linear");
+            const auto it = textureCache_.find(key);
+            return it != textureCache_.end() ? it->second.srvGpu : D3D12_GPU_DESCRIPTOR_HANDLE{};
+        }
+
+        D3D12_GPU_DESCRIPTOR_HANDLE ResolveNodeTexture(
+            const std::filesystem::path& contentRoot,
+            const std::filesystem::path& meshPath,
+            const CachedMeshMaterial* meshMaterial,
+            const MaterialState& material,
+            TextureSemantic semantic,
+            bool srgb)
+        {
+            if (!material.shaderPath.empty())
+            {
+                D3D12_GPU_DESCRIPTOR_HANDLE shaderHandle = ResolveShaderTextureOverride(contentRoot, material.shaderPath, semantic, srgb);
+                if (shaderHandle.ptr != 0)
+                {
+                    return shaderHandle;
+                }
+
+                return DefaultTextureForSemantic(semantic);
+            }
+
+            D3D12_GPU_DESCRIPTOR_HANDLE handle = ResolveExplicitMaterialTexture(contentRoot, material, semantic, srgb);
+            if (handle.ptr != 0)
+            {
+                return handle;
+            }
+
+            if (meshMaterial != nullptr)
+            {
+                return ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, semantic, srgb);
+            }
+
+            return DefaultTextureForSemantic(semantic);
         }
 
         const char* TextureSemanticSearchNeedle(TextureSemantic semantic) const
@@ -5137,6 +5938,37 @@ float4 main(PSInput input) : SV_Target
                 return {};
             }
 
+            ec.clear();
+            std::filesystem::file_time_type directoryWriteTime = std::filesystem::last_write_time(textureDirectory, ec);
+            const bool hasDirectoryTimestamp = !ec;
+            if (ec)
+            {
+                ec.clear();
+            }
+
+            const std::string overrideCacheKey = NormalizeAssetKey(textureDirectory) + "|" + needle;
+            const auto overrideCacheIt = shaderTextureOverrideCache_.find(overrideCacheKey);
+            if (overrideCacheIt != shaderTextureOverrideCache_.end()
+                && overrideCacheIt->second.hasDirectoryTimestamp == hasDirectoryTimestamp
+                && (!hasDirectoryTimestamp || overrideCacheIt->second.directoryWriteTime == directoryWriteTime))
+            {
+                if (!overrideCacheIt->second.found)
+                {
+                    return {};
+                }
+
+                const std::filesystem::path& cachedPath = overrideCacheIt->second.resolvedPath;
+                if (!EnsureTextureLoaded(cachedPath, srgb))
+                {
+                    return {};
+                }
+
+                const std::filesystem::path loadedPath = ResolveOptimizedTexturePath(cachedPath);
+                const std::string key = NormalizeAssetKey(loadedPath) + (srgb ? "|srgb" : "|linear");
+                const auto cacheIt = textureCache_.find(key);
+                return cacheIt != textureCache_.end() ? cacheIt->second.srvGpu : D3D12_GPU_DESCRIPTOR_HANDLE{};
+            }
+
             std::vector<std::filesystem::path> candidates;
             for (std::filesystem::directory_iterator it(textureDirectory, std::filesystem::directory_options::skip_permission_denied, ec), end;
                  it != end && !ec;
@@ -5164,11 +5996,13 @@ float4 main(PSInput input) : SV_Target
 
             if (candidates.empty())
             {
+                shaderTextureOverrideCache_[overrideCacheKey] = ShaderTextureOverrideCacheEntry{ {}, directoryWriteTime, hasDirectoryTimestamp, false };
                 return {};
             }
 
             std::sort(candidates.begin(), candidates.end());
             const std::filesystem::path& resolvedPath = candidates.front();
+            shaderTextureOverrideCache_[overrideCacheKey] = ShaderTextureOverrideCacheEntry{ resolvedPath, directoryWriteTime, hasDirectoryTimestamp, true };
             if (!EnsureTextureLoaded(resolvedPath, srgb))
             {
                 return {};
@@ -5276,6 +6110,29 @@ float4 main(PSInput input) : SV_Target
 
         std::string BuildMaterialPixelShaderSource(std::string_view userShaderSource) const
         {
+            std::string upgradedUserShader(userShaderSource);
+            auto replaceAll = [](std::string& text, std::string_view from, std::string_view to)
+            {
+                std::size_t position = 0;
+                while ((position = text.find(from, position)) != std::string::npos)
+                {
+                    text.replace(position, from.size(), to);
+                    position += to.size();
+                }
+            };
+
+            // Keep existing material shaders usable when they still call `fooTexture.Sample(materialSampler, uv)`.
+            replaceAll(upgradedUserShader, "baseColorTexture.Sample(materialSampler,", "SampleBaseColorTexture(");
+            replaceAll(upgradedUserShader, "baseColorTexture.Sample(materialSampler, ", "SampleBaseColorTexture(");
+            replaceAll(upgradedUserShader, "normalTexture.Sample(materialSampler,", "SampleNormalTexture(");
+            replaceAll(upgradedUserShader, "normalTexture.Sample(materialSampler, ", "SampleNormalTexture(");
+            replaceAll(upgradedUserShader, "metallicTexture.Sample(materialSampler,", "SampleMetallicTexture(");
+            replaceAll(upgradedUserShader, "metallicTexture.Sample(materialSampler, ", "SampleMetallicTexture(");
+            replaceAll(upgradedUserShader, "roughnessTexture.Sample(materialSampler,", "SampleRoughnessTexture(");
+            replaceAll(upgradedUserShader, "roughnessTexture.Sample(materialSampler, ", "SampleRoughnessTexture(");
+            replaceAll(upgradedUserShader, "specularTexture.Sample(materialSampler,", "SampleSpecularTexture(");
+            replaceAll(upgradedUserShader, "specularTexture.Sample(materialSampler, ", "SampleSpecularTexture(");
+
             std::string source = R"(
 cbuffer SceneFrameConstants : register(b0)
 {
@@ -5287,14 +6144,51 @@ cbuffer ObjectConstants : register(b1)
 {
     float4x4 model;
     float4x4 normalMatrix;
+    uint4 textureDescriptorIndices0;
+    uint4 textureDescriptorIndices1;
 };
 
-Texture2D baseColorTexture : register(t0);
-Texture2D normalTexture : register(t1);
-Texture2D metallicTexture : register(t2);
-Texture2D roughnessTexture : register(t3);
-Texture2D specularTexture : register(t4);
+Texture2D materialTextures[)";
+            source += std::to_string(kBindlessTextureDescriptorCount);
+            source += R"(] : register(t0);
 SamplerState materialSampler : register(s0);
+
+uint ClampTextureDescriptorIndex(uint index)
+{
+    return min(index, )";
+            source += std::to_string(kBindlessTextureDescriptorCount - 1);
+            source += R"(u);
+}
+
+float4 SampleMaterialTexture(uint descriptorIndex, float2 uv)
+{
+    return materialTextures[ClampTextureDescriptorIndex(descriptorIndex)].Sample(materialSampler, uv);
+}
+
+float4 SampleBaseColorTexture(float2 uv)
+{
+    return SampleMaterialTexture(textureDescriptorIndices0.x, uv);
+}
+
+float4 SampleNormalTexture(float2 uv)
+{
+    return SampleMaterialTexture(textureDescriptorIndices0.y, uv);
+}
+
+float4 SampleMetallicTexture(float2 uv)
+{
+    return SampleMaterialTexture(textureDescriptorIndices0.z, uv);
+}
+
+float4 SampleRoughnessTexture(float2 uv)
+{
+    return SampleMaterialTexture(textureDescriptorIndices0.w, uv);
+}
+
+float4 SampleSpecularTexture(float2 uv)
+{
+    return SampleMaterialTexture(textureDescriptorIndices1.x, uv);
+}
 
 struct VSOutput
 {
@@ -5333,11 +6227,11 @@ float3x3 BuildTangentBasis(float3 normal, float3 tangent, float tangentSign)
 MaterialSurface DefaultMaterialSurface(MaterialInput input)
 {
     MaterialSurface surface;
-    float4 baseColorSample = baseColorTexture.Sample(materialSampler, input.uv);
-    float3 normalSample = normalTexture.Sample(materialSampler, input.uv).xyz * 2.0 - 1.0;
-    float metallicSample = metallicTexture.Sample(materialSampler, input.uv).r;
-    float roughnessSample = roughnessTexture.Sample(materialSampler, input.uv).r;
-    float specularSample = specularTexture.Sample(materialSampler, input.uv).r;
+    float4 baseColorSample = SampleBaseColorTexture(input.uv);
+    float3 normalSample = SampleNormalTexture(input.uv).xyz * 2.0 - 1.0;
+    float metallicSample = SampleMetallicTexture(input.uv).r;
+    float roughnessSample = SampleRoughnessTexture(input.uv).r;
+    float specularSample = SampleSpecularTexture(input.uv).r;
 
     float3x3 tangentBasis = BuildTangentBasis(normalize(input.worldNormal), normalize(input.worldTangent), input.tangentSign);
     surface.baseColor = baseColorSample.rgb;
@@ -5349,7 +6243,7 @@ MaterialSurface DefaultMaterialSurface(MaterialInput input)
 }
 
 )";
-            source += userShaderSource;
+            source += upgradedUserShader;
             source += R"(
 
 struct PSOutput
@@ -5394,7 +6288,11 @@ PSOutput main(VSOutput input)
         {
             ComPtr<ID3DBlob> shaderBlob;
             ComPtr<ID3DBlob> errorBlob;
-            const UINT compileFlags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+            UINT compileFlags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+            if (std::string_view(target).find("_5_1") != std::string_view::npos)
+            {
+                compileFlags |= D3DCOMPILE_ENABLE_UNBOUNDED_DESCRIPTOR_TABLES;
+            }
             const HRESULT hr = D3DCompile(
                 source.data(),
                 source.size(),
@@ -5502,7 +6400,7 @@ PSOutput main(VSOutput input)
             const std::string fullShaderSource = BuildMaterialPixelShaderSource(userShaderSource);
 
             std::string errorMessage;
-            const ComPtr<ID3DBlob> pixelShaderBlob = CompileShaderBlob(fullShaderSource, resolvedShaderPath.string().c_str(), "main", "ps_5_0", &errorMessage);
+            const ComPtr<ID3DBlob> pixelShaderBlob = CompileShaderBlob(fullShaderSource, resolvedShaderPath.string().c_str(), "main", "ps_5_1", &errorMessage);
             if (pixelShaderBlob == nullptr)
             {
                 entry.error = errorMessage;
@@ -5643,6 +6541,11 @@ PSOutput main(VSOutput input)
                     || cachedNode.transform.scale != currentNode.transform.scale
                     || cachedNode.assetPath != currentNode.assetPath
                     || cachedNode.shaderPath != currentNode.material.shaderPath
+                    || cachedNode.baseColorTexture != currentNode.material.baseColorTexture
+                    || cachedNode.normalTexture != currentNode.material.normalTexture
+                    || cachedNode.metallicTexture != currentNode.material.metallicTexture
+                    || cachedNode.roughnessTexture != currentNode.material.roughnessTexture
+                    || cachedNode.specularTexture != currentNode.material.specularTexture
                     || cachedNode.lightColor != currentNode.light.color
                     || cachedNode.lightIntensity != currentNode.light.intensity
                     || cachedNode.lightRange != currentNode.light.range
@@ -5677,6 +6580,11 @@ PSOutput main(VSOutput input)
                 cachedSceneNodes_[index].transform = sceneNodes[index].transform;
                 cachedSceneNodes_[index].assetPath = sceneNodes[index].assetPath;
                 cachedSceneNodes_[index].shaderPath = sceneNodes[index].material.shaderPath;
+                cachedSceneNodes_[index].baseColorTexture = sceneNodes[index].material.baseColorTexture;
+                cachedSceneNodes_[index].normalTexture = sceneNodes[index].material.normalTexture;
+                cachedSceneNodes_[index].metallicTexture = sceneNodes[index].material.metallicTexture;
+                cachedSceneNodes_[index].roughnessTexture = sceneNodes[index].material.roughnessTexture;
+                cachedSceneNodes_[index].specularTexture = sceneNodes[index].material.specularTexture;
                 cachedSceneNodes_[index].lightColor = sceneNodes[index].light.color;
                 cachedSceneNodes_[index].lightIntensity = sceneNodes[index].light.intensity;
                 cachedSceneNodes_[index].lightRange = sceneNodes[index].light.range;
@@ -5810,6 +6718,11 @@ PSOutput main(VSOutput input)
             TransformState transform{};
             std::string assetPath{};
             std::string shaderPath{};
+            std::string baseColorTexture{};
+            std::string normalTexture{};
+            std::string metallicTexture{};
+            std::string roughnessTexture{};
+            std::string specularTexture{};
             std::array<float, 3> lightColor{ 1.0f, 1.0f, 1.0f };
             float lightIntensity = 0.0f;
             float lightRange = 0.0f;
@@ -5850,6 +6763,7 @@ PSOutput main(VSOutput input)
         std::array<float, 4> kClearMaterial_{ 0.0f, 0.5f, 0.0f, 1.0f };
         DescriptorAllocator descriptorAllocator_{};
         DescriptorAllocator sceneDescriptorAllocator_{};
+        UINT sceneSrvDescriptorSize_ = 0;
         bool imguiContextCreated_ = false;
         bool imguiWin32Initialized_ = false;
         bool imguiDx12Initialized_ = false;
@@ -5923,6 +6837,9 @@ PSOutput main(VSOutput input)
         std::array<std::vector<ComPtr<ID3D12Resource>>, kFrameCount> frameUploadGarbage_{};
         std::unordered_map<std::string, MeshCacheEntry> meshCache_{};
         std::unordered_map<std::string, TextureCacheEntry> textureCache_{};
+        std::vector<TextureArrayBatch> textureArrayBatches_{};
+        std::unordered_map<std::string, std::vector<std::size_t>> textureArrayBatchLookup_{};
+        std::unordered_map<std::string, ShaderTextureOverrideCacheEntry> shaderTextureOverrideCache_{};
         std::unordered_map<std::string, ShaderCacheEntry> shaderCache_{};
         std::uint64_t textureStreamingFrame_ = 0;
         std::uint64_t textureStreamingResidentBytes_ = 0;
@@ -6440,6 +7357,11 @@ PSOutput main(VSOutput input)
                 file << "scene." << i << ".scl=" << node.transform.scale[0] << ',' << node.transform.scale[1] << ',' << node.transform.scale[2] << '\n';
                 file << "scene." << i << ".asset=" << node.assetPath << '\n';
                 file << "scene." << i << ".shader=" << node.material.shaderPath << '\n';
+                file << "scene." << i << ".texBaseColor=" << node.material.baseColorTexture << '\n';
+                file << "scene." << i << ".texNormal=" << node.material.normalTexture << '\n';
+                file << "scene." << i << ".texMetallic=" << node.material.metallicTexture << '\n';
+                file << "scene." << i << ".texRoughness=" << node.material.roughnessTexture << '\n';
+                file << "scene." << i << ".texSpecular=" << node.material.specularTexture << '\n';
                 file << "scene." << i << ".mobility=" << static_cast<int>(node.mobility) << '\n';
                 file << "scene." << i << ".physicsSimulate=" << (node.physics.simulate ? 1 : 0) << '\n';
                 file << "scene." << i << ".physicsParams="
@@ -6606,6 +7528,26 @@ PSOutput main(VSOutput input)
                         else if (field == "shader")
                         {
                             node.material.shaderPath = value;
+                        }
+                        else if (field == "texBaseColor")
+                        {
+                            node.material.baseColorTexture = value;
+                        }
+                        else if (field == "texNormal")
+                        {
+                            node.material.normalTexture = value;
+                        }
+                        else if (field == "texMetallic")
+                        {
+                            node.material.metallicTexture = value;
+                        }
+                        else if (field == "texRoughness")
+                        {
+                            node.material.roughnessTexture = value;
+                        }
+                        else if (field == "texSpecular")
+                        {
+                            node.material.specularTexture = value;
                         }
                         else if (field == "mobility")
                         {
@@ -8191,6 +9133,125 @@ PSOutput main(VSOutput input)
             return changed;
         }
 
+        const char* TextureSemanticLabel(TextureSemantic semantic) const
+        {
+            switch (semantic)
+            {
+            case TextureSemantic::BaseColor:
+                return "Base Color Texture";
+            case TextureSemantic::Normal:
+                return "Normal Texture";
+            case TextureSemantic::Metallic:
+                return "Metallic Texture";
+            case TextureSemantic::Roughness:
+                return "Roughness Texture";
+            case TextureSemantic::Specular:
+            default:
+                return "Specular Texture";
+            }
+        }
+
+        std::string& EditableMaterialTexturePath(MaterialState& material, TextureSemantic semantic) const
+        {
+            switch (semantic)
+            {
+            case TextureSemantic::BaseColor:
+                return material.baseColorTexture;
+            case TextureSemantic::Normal:
+                return material.normalTexture;
+            case TextureSemantic::Metallic:
+                return material.metallicTexture;
+            case TextureSemantic::Roughness:
+                return material.roughnessTexture;
+            case TextureSemantic::Specular:
+            default:
+                return material.specularTexture;
+            }
+        }
+
+        bool DrawMaterialTextureSelector(SceneNodeState& node, TextureSemantic semantic)
+        {
+            bool changed = false;
+            std::string& selectedTexture = EditableMaterialTexturePath(node.material, semantic);
+            const char* label = TextureSemanticLabel(semantic);
+            const char* preview = selectedTexture.empty() ? "<auto>" : selectedTexture.c_str();
+
+            ImGui::TextUnformatted(label);
+            ImGui::SetNextItemWidth(-1.0f);
+            std::string comboId = std::string("##") + label;
+            if (ImGui::BeginCombo(comboId.c_str(), preview))
+            {
+                ImGui::TextDisabled("Pick any texture from this project's Content folder. <auto> uses shader-folder or imported mesh defaults.");
+                ImGui::Separator();
+                if (ImGui::Selectable("<auto>", selectedTexture.empty()))
+                {
+                    BeginSceneEditTransaction();
+                    selectedTexture.clear();
+                    MarkProjectDirty();
+                    changed = true;
+                }
+
+                std::vector<std::pair<std::string, std::string>> textureAssets;
+                assetDatabase_.VisitEntries([&](const Neo::Core::AssetRecord& asset, std::size_t)
+                {
+                    if (asset.type != "Texture")
+                    {
+                        return;
+                    }
+
+                    textureAssets.emplace_back(asset.relativePath, asset.fileName);
+                });
+
+                std::sort(textureAssets.begin(), textureAssets.end(), [](const auto& left, const auto& right)
+                {
+                    return ToLowerAsciiCopy(left.first) < ToLowerAsciiCopy(right.first);
+                });
+
+                for (const auto& textureAsset : textureAssets)
+                {
+                    const std::string& texturePath = textureAsset.first;
+                    const bool selected = selectedTexture == texturePath;
+                    std::string itemLabel = textureAsset.second;
+                    if (texturePath != textureAsset.second)
+                    {
+                        itemLabel += "  [";
+                        itemLabel += texturePath;
+                        itemLabel += "]";
+                    }
+
+                    if (ImGui::Selectable(itemLabel.c_str(), selected))
+                    {
+                        BeginSceneEditTransaction();
+                        selectedTexture = texturePath;
+                        QueueTextureCompression((currentProject_.ContentPath() / std::filesystem::path(selectedTexture)).lexically_normal());
+                        MarkProjectDirty();
+                        changed = true;
+                    }
+                    if (selected)
+                    {
+                        ImGui::SetItemDefaultFocus();
+                    }
+                }
+
+                ImGui::EndCombo();
+            }
+
+            return changed;
+        }
+
+        void DrawHlslMaterialTextureSlot(TextureSemantic semantic) const
+        {
+            const char* label = TextureSemanticLabel(semantic);
+            char value[] = "HLSL";
+
+            ImGui::TextUnformatted(label);
+            ImGui::SetNextItemWidth(-1.0f);
+            ImGui::BeginDisabled();
+            const std::string inputId = std::string("##") + label + "HLSL";
+            ImGui::InputText(inputId.c_str(), value, static_cast<std::size_t>(std::size(value)), ImGuiInputTextFlags_ReadOnly);
+            ImGui::EndDisabled();
+        }
+
         bool DrawMaterialControls(SceneNodeState& node)
         {
             bool changed = false;
@@ -8198,6 +9259,24 @@ PSOutput main(VSOutput input)
             ImGui::TextDisabled("Material");
             ImGui::Separator();
             changed = DrawMaterialShaderSelector(node) || changed;
+            ImGui::Spacing();
+            ImGui::TextDisabled("Texture Bindings");
+            if (!node.material.shaderPath.empty())
+            {
+                DrawHlslMaterialTextureSlot(TextureSemantic::BaseColor);
+                DrawHlslMaterialTextureSlot(TextureSemantic::Normal);
+                DrawHlslMaterialTextureSlot(TextureSemantic::Metallic);
+                DrawHlslMaterialTextureSlot(TextureSemantic::Roughness);
+                DrawHlslMaterialTextureSlot(TextureSemantic::Specular);
+            }
+            else
+            {
+                changed = DrawMaterialTextureSelector(node, TextureSemantic::BaseColor) || changed;
+                changed = DrawMaterialTextureSelector(node, TextureSemantic::Normal) || changed;
+                changed = DrawMaterialTextureSelector(node, TextureSemantic::Metallic) || changed;
+                changed = DrawMaterialTextureSelector(node, TextureSemantic::Roughness) || changed;
+                changed = DrawMaterialTextureSelector(node, TextureSemantic::Specular) || changed;
+            }
 
             return changed;
         }
@@ -8380,7 +9459,26 @@ PSOutput main(VSOutput input)
             std::error_code ec;
             if (std::filesystem::exists(optimizedPath, ec) && !ec)
             {
-                return;
+                const std::filesystem::file_time_type sourceWriteTime = std::filesystem::last_write_time(texturePath, ec);
+                if (ec)
+                {
+                    ec.clear();
+                }
+                const std::filesystem::file_time_type optimizedWriteTime = std::filesystem::last_write_time(optimizedPath, ec);
+                if (ec)
+                {
+                    ec.clear();
+                }
+
+                UINT ddsWidth = 0;
+                UINT ddsHeight = 0;
+                UINT ddsMipCount = 0;
+                const bool hasValidMipChain = ReadDdsDxt1Header(optimizedPath, ddsWidth, ddsHeight, ddsMipCount)
+                    && ddsMipCount >= ExpectedMipCount(ddsWidth, ddsHeight);
+                if (hasValidMipChain && optimizedWriteTime >= sourceWriteTime)
+                {
+                    return;
+                }
             }
 
             if (!textureCompressionActive_ && textureCompressionQueue_.empty())
@@ -8454,6 +9552,10 @@ PSOutput main(VSOutput input)
             if (!BuildDxt1Texture(sourcePath, optimizedPath, errorMessage))
             {
                 textureCompressionError_ = errorMessage.empty() ? "Texture compression failed" : errorMessage;
+            }
+            else
+            {
+                renderer_.InvalidateTexture(optimizedPath);
             }
             ++textureCompressionCompleted_;
 

@@ -26,12 +26,14 @@ Launcher-first 3D game engine bootstrap with DX12, ImGui, Jolt, a deferred PBR e
 - Uses mobility and `Simulate Physics` as inspector properties instead of splitting authoring into separate static and dynamic object types.
 - Supports runtime-editable physics properties for simulated mesh nodes, including mass, friction, restitution, and linear/angular damping.
 - Supports importing and loading `.obj`, `.fbx`, `.gltf`, and `.glb` meshes into the project `Content` folder.
-- Supports importing `.png`, `.jpg`, `.jpeg`, and `.tga` textures into the project `Content` folder.
+- Supports importing `.png`, `.jpg`, `.jpeg`, `.tga`, and `.dds` textures into the project `Content` folder.
 - Supports authoring material shaders as `.hlsl` assets in Content instead of requiring a material editor.
 - Supports material shader assignment on mesh inspectors, with material behavior controlled in HLSL rather than mesh inspector color/roughness/metallic/specular factors.
 - Precompiles material shaders during project load with a dedicated shader compilation loading stage to reduce first-frame viewport hitches.
 - Builds optimized GPU-native `.dds` sidecars for imported source textures and shows a compression overlay while texture work is active.
 - Tracks texture residency with an adaptive GPU-memory budget and evicts cold texture resources under budget pressure.
+- Uses a bindless texture path for geometry shading: material draws pass texture descriptor indices and shaders fetch from one global SRV descriptor table.
+- Reuses persistent scene SRV descriptors through allocator pooling to reduce descriptor churn and per-frame heap pressure.
 - Reuses the cached editor scene pass when the viewport state is unchanged, reducing redundant CPU and GPU work in the editor.
 - Supports Unreal-style viewport camera controls: hold `RMB` to look, then use `WASD` to fly.
 - Includes translate, rotate, and scale gizmo modes with toolbar buttons and `W`, `R`, `S` hotkeys.
@@ -64,13 +66,15 @@ MaterialSurface EvaluateMaterial(MaterialInput input)
 }
 ```
 
-The engine warms material shaders while the project loading screen is visible. Shader compile failures fall back to a safe pipeline so the editor stays usable while the shader is fixed. Material textures can be organized by shader name, for example `Content/Shaders/M_Stone.hlsl` can use texture overrides from `Content/Textures/Stone`.
+The engine warms material shaders while the project loading screen is visible. Shader compile failures fall back to a safe pipeline so the editor stays usable while the shader is fixed. Once a shader is assigned, mesh inspector texture slots are locked to `HLSL`; material textures can be organized by shader name, for example `Content/Shaders/M_Stone.hlsl` can use texture overrides from `Content/Textures/Stone`.
 
 ## Texture pipeline
 
-Neo Engine imports common source textures into project content and builds optimized `.dds` sidecars for runtime use. The first compression path writes GPU-native BC1/DXT texture assets, prefers those optimized files when loading, and tracks resident texture memory against an adaptive budget derived from the active DXGI adapter. Cold textures are released when the budget is exceeded.
+Neo Engine imports common source textures into project content and builds optimized `.dds` sidecars for runtime use. The first compression path writes GPU-native BC1/DXT texture assets with full mip chains, upgrades existing single-mip DXT1 DDS assets in place, prefers optimized files when loading, and tracks resident texture memory against an adaptive budget derived from the active DXGI adapter. Cold textures are released when the budget is exceeded.
 
-This is the first streaming foundation rather than the final asset pipeline. Future work should add mip generation, semantic compression choices such as BC7 for color and BC5 for normals, and per-mip residency decisions.
+At render time, texture resources are exposed through a bindless descriptor-index path rather than per-draw descriptor table rebinding. Material/object data carries texture indices for base color, normal, metallic, roughness, and specular maps.
+
+This is the first streaming foundation rather than the final asset pipeline. Future work should add semantic compression choices such as BC7 for color and BC5 for normals, plus per-mip residency decisions for true partial texture streaming.
 
 ## Physics authoring
 
@@ -82,6 +86,7 @@ Neo Engine currently uses an explicit deferred PBR scene model:
 
 - Static meshes write material data into the G-buffer.
 - Directional and point lights are evaluated in the deferred lighting pass.
+- Geometry pass texture sampling uses bindless descriptor indexing from object constants, so texture selection is data-driven instead of CPU binding calls per draw.
 - Point light attenuation is range-bounded without multiplying brightness by range, so close-light blowout is tuned through intensity and source radius instead of shrinking the light's reach.
 - Sky Atmosphere draws and contributes only when a Sky Atmosphere node exists.
 - Sky Light contributes ambient environment lighting only when a Sky Light node exists.
