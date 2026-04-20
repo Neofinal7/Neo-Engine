@@ -1139,17 +1139,16 @@ namespace
         float falloff = 2.0f;
         float diffuseStrength = 1.0f;
         float specularStrength = 1.0f;
+        float sunIntensity = 1.2f;
+        float sunSize = 0.006f;
     };
 
     struct SkyState
     {
         std::array<float, 3> horizonColor{ 0.70f, 0.84f, 1.0f };
         std::array<float, 3> groundColor{ 0.015f, 0.018f, 0.022f };
-        std::array<float, 3> sunColor{ 1.0f, 0.88f, 0.58f };
         float density = 1.25f;
         float haze = 0.35f;
-        float sunIntensity = 0.25f;
-        float sunSize = 0.035f;
     };
 
     enum class SceneNodeKind
@@ -1785,6 +1784,7 @@ namespace
             float direction[4]{};
             float colorIntensity[4]{};
             float tuning[4]{};
+            float sun[4]{};
         };
 
         struct PointLightGpu
@@ -1801,7 +1801,6 @@ namespace
             float skyZenith[4]{};
             float skyHorizon[4]{};
             float skyGround[4]{};
-            float skySun[4]{};
             float skyLight[4]{};
             float skyLightGround[4]{};
             float atmosphereParams[4]{};
@@ -2206,10 +2205,6 @@ namespace
             lightingConstants.skyGround[1] = 0.018f;
             lightingConstants.skyGround[2] = 0.022f;
             lightingConstants.skyGround[3] = 1.0f;
-            lightingConstants.skySun[0] = 1.0f;
-            lightingConstants.skySun[1] = 0.88f;
-            lightingConstants.skySun[2] = 0.58f;
-            lightingConstants.skySun[3] = 0.0f;
             lightingConstants.skyLight[3] = 0.0f;
             lightingConstants.skyLightGround[0] = 0.025f;
             lightingConstants.skyLightGround[1] = 0.025f;
@@ -2217,7 +2212,7 @@ namespace
             lightingConstants.skyLightGround[3] = 1.0f;
             lightingConstants.atmosphereParams[0] = 1.25f;
             lightingConstants.atmosphereParams[1] = 0.35f;
-            lightingConstants.atmosphereParams[2] = 0.035f;
+            lightingConstants.atmosphereParams[2] = 0.0f;
             lightingConstants.atmosphereParams[3] = 0.0f;
 
             UINT directionalLightCount = 0;
@@ -2245,6 +2240,10 @@ namespace
                 light.tuning[1] = std::max(node.light.falloff, 0.01f);
                 light.tuning[2] = std::max(node.light.diffuseStrength, 0.0f);
                 light.tuning[3] = std::max(node.light.specularStrength, 0.0f);
+                light.sun[0] = std::max(node.light.sunIntensity, 0.0f);
+                light.sun[1] = std::clamp(node.light.sunSize, 0.001f, 0.12f);
+                light.sun[2] = 0.0f;
+                light.sun[3] = 0.0f;
             };
 
             auto addPointLight = [&](const SceneNodeState& node, const TransformState& transform)
@@ -2443,13 +2442,9 @@ namespace
                     lightingConstants.skyGround[1] = node.sky.groundColor[1];
                     lightingConstants.skyGround[2] = node.sky.groundColor[2];
                     lightingConstants.skyGround[3] = 1.0f;
-                    lightingConstants.skySun[0] = node.sky.sunColor[0];
-                    lightingConstants.skySun[1] = node.sky.sunColor[1];
-                    lightingConstants.skySun[2] = node.sky.sunColor[2];
-                    lightingConstants.skySun[3] = std::max(node.sky.sunIntensity, 0.0f);
                     lightingConstants.atmosphereParams[0] = std::max(node.sky.density, 0.01f);
                     lightingConstants.atmosphereParams[1] = std::max(node.sky.haze, 0.0f);
-                    lightingConstants.atmosphereParams[2] = std::clamp(node.sky.sunSize, 0.001f, 0.5f);
+                    lightingConstants.atmosphereParams[2] = 0.0f;
                     lightingConstants.atmosphereParams[3] = 0.0f;
                     hasSkyAtmosphere = lightingConstants.skyZenith[3] > 0.0f;
                     AppendDirectionalLightGlyph(sceneLineScratch_, renderTransform, viewProj, selected ? selectionColor : MakeColor(0.40f, 0.66f, 1.0f, 1.0f));
@@ -2973,6 +2968,7 @@ struct DirectionalLightData
     float4 direction;
     float4 colorIntensity;
     float4 tuning;
+    float4 sun;
 };
 
 struct PointLightData
@@ -2989,7 +2985,6 @@ cbuffer LightingConstants : register(b0)
     float4 skyZenith;
     float4 skyHorizon;
     float4 skyGround;
-    float4 skySun;
     float4 skyLight;
     float4 skyLightGround;
     float4 atmosphereParams;
@@ -3021,14 +3016,16 @@ float3 SkyColor(float3 viewDirection)
     sky = lerp(sky, skyHorizon.rgb, saturate(horizonMask * 0.65));
     sky = lerp(sky, skyGround.rgb, downMask * downMask);
 
-    if (lightCounts.x > 0.0 && skySun.w > 0.0)
+    if (lightCounts.x > 0.0 && directionalLights[0].sun.x > 0.0)
     {
         float3 sunDirection = normalize(directionalLights[0].direction.xyz);
         float sunDot = saturate(dot(viewDirection, sunDirection));
-        float sunSize = saturate(atmosphereParams.z);
+        float sunSize = clamp(directionalLights[0].sun.y, 0.001, 0.18);
+        float sunIntensity = directionalLights[0].sun.x;
+        float3 sunTint = directionalLights[0].colorIntensity.rgb;
         float sunDisc = smoothstep(1.0 - sunSize, 1.0, sunDot);
-        float sunGlow = pow(sunDot, lerp(96.0, 8.0, sunSize));
-        sky += skySun.rgb * skySun.w * (sunDisc + sunGlow * 0.18) * saturate(1.0 - downMask);
+        float sunGlow = pow(sunDot, lerp(96.0, 8.0, saturate(sunSize)));
+        sky += sunTint * sunIntensity * (sunDisc + sunGlow * 0.18) * saturate(1.0 - downMask);
     }
 
     return sky;
@@ -4684,13 +4681,12 @@ PSOutput main(VSOutput input)
                     || cachedNode.lightFalloff != currentNode.light.falloff
                     || cachedNode.lightDiffuseStrength != currentNode.light.diffuseStrength
                     || cachedNode.lightSpecularStrength != currentNode.light.specularStrength
+                    || cachedNode.lightSunIntensity != currentNode.light.sunIntensity
+                    || cachedNode.lightSunSize != currentNode.light.sunSize
                     || cachedNode.skyHorizonColor != currentNode.sky.horizonColor
                     || cachedNode.skyGroundColor != currentNode.sky.groundColor
-                    || cachedNode.skySunColor != currentNode.sky.sunColor
                     || cachedNode.skyDensity != currentNode.sky.density
-                    || cachedNode.skyHaze != currentNode.sky.haze
-                    || cachedNode.skySunIntensity != currentNode.sky.sunIntensity
-                    || cachedNode.skySunSize != currentNode.sky.sunSize)
+                    || cachedNode.skyHaze != currentNode.sky.haze)
                 {
                     return false;
                 }
@@ -4723,13 +4719,12 @@ PSOutput main(VSOutput input)
                 cachedSceneNodes_[index].lightFalloff = sceneNodes[index].light.falloff;
                 cachedSceneNodes_[index].lightDiffuseStrength = sceneNodes[index].light.diffuseStrength;
                 cachedSceneNodes_[index].lightSpecularStrength = sceneNodes[index].light.specularStrength;
+                cachedSceneNodes_[index].lightSunIntensity = sceneNodes[index].light.sunIntensity;
+                cachedSceneNodes_[index].lightSunSize = sceneNodes[index].light.sunSize;
                 cachedSceneNodes_[index].skyHorizonColor = sceneNodes[index].sky.horizonColor;
                 cachedSceneNodes_[index].skyGroundColor = sceneNodes[index].sky.groundColor;
-                cachedSceneNodes_[index].skySunColor = sceneNodes[index].sky.sunColor;
                 cachedSceneNodes_[index].skyDensity = sceneNodes[index].sky.density;
                 cachedSceneNodes_[index].skyHaze = sceneNodes[index].sky.haze;
-                cachedSceneNodes_[index].skySunIntensity = sceneNodes[index].sky.sunIntensity;
-                cachedSceneNodes_[index].skySunSize = sceneNodes[index].sky.sunSize;
             }
 
             cachedSelection_ = selectedSceneNodes;
@@ -4861,13 +4856,12 @@ PSOutput main(VSOutput input)
             float lightFalloff = 2.0f;
             float lightDiffuseStrength = 1.0f;
             float lightSpecularStrength = 1.0f;
+            float lightSunIntensity = 1.2f;
+            float lightSunSize = 0.006f;
             std::array<float, 3> skyHorizonColor{ 0.70f, 0.84f, 1.0f };
             std::array<float, 3> skyGroundColor{ 0.015f, 0.018f, 0.022f };
-            std::array<float, 3> skySunColor{ 1.0f, 0.88f, 0.58f };
             float skyDensity = 1.25f;
             float skyHaze = 0.35f;
-            float skySunIntensity = 0.25f;
-            float skySunSize = 0.035f;
         };
 
         HWND hwnd_ = nullptr;
@@ -5479,10 +5473,10 @@ PSOutput main(VSOutput input)
                 file << "scene." << i << ".lightColor=" << node.light.color[0] << ',' << node.light.color[1] << ',' << node.light.color[2] << '\n';
                 file << "scene." << i << ".lightParams=" << node.light.intensity << ',' << node.light.range << '\n';
                 file << "scene." << i << ".lightTuning=" << node.light.sourceRadius << ',' << node.light.falloff << ',' << node.light.diffuseStrength << ',' << node.light.specularStrength << '\n';
+                file << "scene." << i << ".lightSun=" << node.light.sunIntensity << ',' << node.light.sunSize << '\n';
                 file << "scene." << i << ".skyHorizon=" << node.sky.horizonColor[0] << ',' << node.sky.horizonColor[1] << ',' << node.sky.horizonColor[2] << '\n';
                 file << "scene." << i << ".skyGround=" << node.sky.groundColor[0] << ',' << node.sky.groundColor[1] << ',' << node.sky.groundColor[2] << '\n';
-                file << "scene." << i << ".skySun=" << node.sky.sunColor[0] << ',' << node.sky.sunColor[1] << ',' << node.sky.sunColor[2] << '\n';
-                file << "scene." << i << ".skyParams=" << node.sky.density << ',' << node.sky.haze << ',' << node.sky.sunIntensity << ',' << node.sky.sunSize << '\n';
+                file << "scene." << i << ".skyParams=" << node.sky.density << ',' << node.sky.haze << '\n';
             }
 
             return static_cast<bool>(file);
@@ -5658,6 +5652,12 @@ PSOutput main(VSOutput input)
                                 &node.light.diffuseStrength,
                                 &node.light.specularStrength);
                         }
+                        else if (field == "lightSun")
+                        {
+                            std::sscanf(value.c_str(), "%f,%f",
+                                &node.light.sunIntensity,
+                                &node.light.sunSize);
+                        }
                         else if (field == "skyHorizon")
                         {
                             std::sscanf(value.c_str(), "%f,%f,%f",
@@ -5672,20 +5672,11 @@ PSOutput main(VSOutput input)
                                 &node.sky.groundColor[1],
                                 &node.sky.groundColor[2]);
                         }
-                        else if (field == "skySun")
-                        {
-                            std::sscanf(value.c_str(), "%f,%f,%f",
-                                &node.sky.sunColor[0],
-                                &node.sky.sunColor[1],
-                                &node.sky.sunColor[2]);
-                        }
                         else if (field == "skyParams")
                         {
-                            std::sscanf(value.c_str(), "%f,%f,%f,%f",
+                            std::sscanf(value.c_str(), "%f,%f",
                                 &node.sky.density,
-                                &node.sky.haze,
-                                &node.sky.sunIntensity,
-                                &node.sky.sunSize);
+                                &node.sky.haze);
                         }
                     }
                 }
@@ -6049,6 +6040,8 @@ PSOutput main(VSOutput input)
                 light.intensity = 3.2f;
                 light.range = 0.0f;
                 light.sourceRadius = 0.55f;
+                light.sunIntensity = 1.2f;
+                light.sunSize = 0.006f;
             }
             else if (kind == SceneNodeKind::PointLight)
             {
@@ -7660,7 +7653,19 @@ PSOutput main(VSOutput input)
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
                         }
-                        if (ImGui::DragFloat("Angular Softness", &node.light.sourceRadius, 0.01f, 0.0f, 10.0f, "%.2f"))
+                        if (ImGui::DragFloat("Specular Softness", &node.light.sourceRadius, 0.01f, 0.0f, 10.0f, "%.2f"))
+                        {
+                            BeginSceneEditTransaction();
+                            MarkProjectDirty();
+                        }
+                        ImGui::Spacing();
+                        ImGui::TextDisabled("Visible Sun");
+                        if (ImGui::DragFloat("Sun Intensity", &node.light.sunIntensity, 0.01f, 0.0f, 20.0f, "%.2f"))
+                        {
+                            BeginSceneEditTransaction();
+                            MarkProjectDirty();
+                        }
+                        if (ImGui::DragFloat("Sun Size", &node.light.sunSize, 0.00025f, 0.001f, 0.12f, "%.4f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
@@ -7735,11 +7740,6 @@ PSOutput main(VSOutput input)
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (ImGui::ColorEdit3("Sun Color", node.sky.sunColor.data()))
-                    {
-                        BeginSceneEditTransaction();
-                        MarkProjectDirty();
-                    }
                     if (ImGui::DragFloat("Intensity", &node.light.intensity, 0.01f, 0.0f, 10.0f, "%.2f"))
                     {
                         BeginSceneEditTransaction();
@@ -7751,16 +7751,6 @@ PSOutput main(VSOutput input)
                         MarkProjectDirty();
                     }
                     if (ImGui::DragFloat("Haze", &node.sky.haze, 0.01f, 0.0f, 1.0f, "%.2f"))
-                    {
-                        BeginSceneEditTransaction();
-                        MarkProjectDirty();
-                    }
-                    if (ImGui::DragFloat("Sun Intensity", &node.sky.sunIntensity, 0.01f, 0.0f, 10.0f, "%.2f"))
-                    {
-                        BeginSceneEditTransaction();
-                        MarkProjectDirty();
-                    }
-                    if (ImGui::DragFloat("Sun Size", &node.sky.sunSize, 0.001f, 0.001f, 0.5f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();

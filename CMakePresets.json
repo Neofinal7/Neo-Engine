@@ -5,7 +5,7 @@
       "name": "vs2026-release",
       "displayName": "Visual Studio 2026 Release",
       "generator": "Visual Studio 18 2026",
-      "binaryDir": "${sourceDir}/.build/vs2026-release",
+      "binaryDir": "${sourceDir}/build/vs2026-release",
       "architecture": "x64"
     }
   ],

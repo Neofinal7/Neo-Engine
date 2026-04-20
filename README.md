@@ -92,7 +92,7 @@ Launchables:
 
 - `NeoEngine.exe` in the repo root after every build.
 
-Build files live under the hidden `.build` folder so the repo root stays clean.
+Build files live under the normal `build` folder so the repo root stays clean without hiding the build tree.
 
 Hotkeys:
 
