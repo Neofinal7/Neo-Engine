@@ -1,7 +1,10 @@
 #include "neo/core/Project.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cctype>
+#include <functional>
+#include <iomanip>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -67,6 +70,266 @@ namespace Neo::Core
                 {
                     *errorMessage = "Failed to write file: " + filePath.generic_string();
                 }
+                return false;
+            }
+
+            return true;
+        }
+
+        bool WriteTextFileIfMissing(const std::filesystem::path& filePath, const std::string& text, std::string* errorMessage)
+        {
+            if (std::filesystem::exists(filePath))
+            {
+                return true;
+            }
+
+            return WriteTextFile(filePath, text, errorMessage);
+        }
+
+        std::string MakeDeterministicGuid(std::string_view seed)
+        {
+            const std::uint64_t hashA = std::hash<std::string_view>{}(seed);
+            const std::uint64_t hashB = std::hash<std::string_view>{}(std::string(seed) + "#neo");
+            const std::uint32_t part0 = static_cast<std::uint32_t>(hashA >> 32);
+            const std::uint32_t part1 = static_cast<std::uint32_t>(hashA & 0xFFFFFFFFull);
+            const std::uint32_t part2 = static_cast<std::uint32_t>(hashB >> 32);
+            const std::uint32_t part3 = static_cast<std::uint32_t>(hashB & 0xFFFFFFFFull);
+
+            std::ostringstream stream;
+            stream << '{'
+                << std::hex << std::nouppercase << std::setfill('0')
+                << std::setw(8) << part0 << '-'
+                << std::setw(4) << static_cast<std::uint16_t>(part1 >> 16) << '-'
+                << std::setw(4) << static_cast<std::uint16_t>(0x4000u | (part1 & 0x0FFFu)) << '-'
+                << std::setw(4) << static_cast<std::uint16_t>(0x8000u | (part2 >> 16)) << '-'
+                << std::setw(4) << static_cast<std::uint16_t>(part2 & 0xFFFFu)
+                << std::setw(8) << part3
+                << '}';
+            return stream.str();
+        }
+
+        std::string MakeIdentifier(std::string_view text)
+        {
+            std::string result;
+            result.reserve(text.size() + 8);
+            for (char ch : text)
+            {
+                if (std::isalnum(static_cast<unsigned char>(ch)) != 0 || ch == '_')
+                {
+                    result.push_back(ch);
+                }
+                else
+                {
+                    result.push_back('_');
+                }
+            }
+
+            if (result.empty())
+            {
+                result = "Project";
+            }
+            else if (std::isdigit(static_cast<unsigned char>(result.front())) != 0)
+            {
+                result.insert(result.begin(), '_');
+            }
+
+            return result;
+        }
+
+        std::string ProjectSourceTemplate(const ProjectInfo& info)
+        {
+            const std::string namespaceName = MakeIdentifier(info.name + "Project");
+            std::ostringstream stream;
+            stream << "// Project source stub for " << info.name << ".\n";
+            stream << "// Add gameplay and utility classes here.\n\n";
+            stream << "namespace " << namespaceName << "\n";
+            stream << "{\n";
+            stream << "    int BuildAnchor()\n";
+            stream << "    {\n";
+            stream << "        return 1;\n";
+            stream << "    }\n";
+            stream << "}\n";
+            return stream.str();
+        }
+
+        std::string ProjectVcxprojTemplate(const ProjectInfo& info)
+        {
+            const std::string projectGuid = MakeDeterministicGuid(info.name + ".vcxproj");
+            std::ostringstream stream;
+            stream << "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
+            stream << "<Project DefaultTargets=\"Build\" ToolsVersion=\"18.0\" xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\">\n";
+            stream << "  <PropertyGroup>\n";
+            stream << "    <PreferredToolArchitecture>x64</PreferredToolArchitecture>\n";
+            stream << "  </PropertyGroup>\n";
+            stream << "  <ItemGroup Label=\"ProjectConfigurations\">\n";
+            stream << "    <ProjectConfiguration Include=\"Debug|x64\"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>\n";
+            stream << "    <ProjectConfiguration Include=\"Release|x64\"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>\n";
+            stream << "    <ProjectConfiguration Include=\"MinSizeRel|x64\"><Configuration>MinSizeRel</Configuration><Platform>x64</Platform></ProjectConfiguration>\n";
+            stream << "    <ProjectConfiguration Include=\"RelWithDebInfo|x64\"><Configuration>RelWithDebInfo</Configuration><Platform>x64</Platform></ProjectConfiguration>\n";
+            stream << "  </ItemGroup>\n";
+            stream << "  <PropertyGroup Label=\"Globals\">\n";
+            stream << "    <ProjectGuid>" << projectGuid << "</ProjectGuid>\n";
+            stream << "    <Keyword>Win32Proj</Keyword>\n";
+            stream << "    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>\n";
+            stream << "    <Platform>x64</Platform>\n";
+            stream << "    <ProjectName>" << info.name << "</ProjectName>\n";
+            stream << "    <VCProjectUpgraderObjectName>NoUpgrade</VCProjectUpgraderObjectName>\n";
+            stream << "  </PropertyGroup>\n";
+            stream << "  <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.Default.props\" />\n";
+            stream << "  <PropertyGroup Condition=\"'$(Configuration)|$(Platform)'=='Debug|x64'\" Label=\"Configuration\">\n";
+            stream << "    <ConfigurationType>StaticLibrary</ConfigurationType>\n";
+            stream << "    <CharacterSet>Unicode</CharacterSet>\n";
+            stream << "    <PlatformToolset>v145</PlatformToolset>\n";
+            stream << "  </PropertyGroup>\n";
+            stream << "  <PropertyGroup Condition=\"'$(Configuration)|$(Platform)'=='Release|x64'\" Label=\"Configuration\">\n";
+            stream << "    <ConfigurationType>StaticLibrary</ConfigurationType>\n";
+            stream << "    <CharacterSet>Unicode</CharacterSet>\n";
+            stream << "    <PlatformToolset>v145</PlatformToolset>\n";
+            stream << "    <WholeProgramOptimization>true</WholeProgramOptimization>\n";
+            stream << "  </PropertyGroup>\n";
+            stream << "  <PropertyGroup Condition=\"'$(Configuration)|$(Platform)'=='MinSizeRel|x64'\" Label=\"Configuration\">\n";
+            stream << "    <ConfigurationType>StaticLibrary</ConfigurationType>\n";
+            stream << "    <CharacterSet>Unicode</CharacterSet>\n";
+            stream << "    <PlatformToolset>v145</PlatformToolset>\n";
+            stream << "  </PropertyGroup>\n";
+            stream << "  <PropertyGroup Condition=\"'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'\" Label=\"Configuration\">\n";
+            stream << "    <ConfigurationType>StaticLibrary</ConfigurationType>\n";
+            stream << "    <CharacterSet>Unicode</CharacterSet>\n";
+            stream << "    <PlatformToolset>v145</PlatformToolset>\n";
+            stream << "    <WholeProgramOptimization>true</WholeProgramOptimization>\n";
+            stream << "  </PropertyGroup>\n";
+            stream << "  <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.props\" />\n";
+            stream << "  <ImportGroup Label=\"ExtensionSettings\" />\n";
+            stream << "  <ImportGroup Label=\"PropertySheets\">\n";
+            stream << "    <Import Project=\"$(UserRootDir)\\Microsoft.Cpp.$(Platform).user.props\" Condition=\"exists('$(UserRootDir)\\Microsoft.Cpp.$(Platform).user.props')\" Label=\"LocalAppDataPlatform\" />\n";
+            stream << "  </ImportGroup>\n";
+            stream << "  <PropertyGroup Label=\"UserMacros\" />\n";
+            stream << "  <PropertyGroup>\n";
+            stream << "    <_ProjectFileVersion>10.0.20506.1</_ProjectFileVersion>\n";
+            stream << "    <OutDir Condition=\"'$(Configuration)|$(Platform)'=='Debug|x64'\">$(ProjectDir)Build\\Debug\\</OutDir>\n";
+            stream << "    <IntDir Condition=\"'$(Configuration)|$(Platform)'=='Debug|x64'\">$(ProjectDir)Build\\Debug\\Intermediate\\</IntDir>\n";
+            stream << "    <TargetName Condition=\"'$(Configuration)|$(Platform)'=='Debug|x64'\">" << info.name << "</TargetName>\n";
+            stream << "    <TargetExt Condition=\"'$(Configuration)|$(Platform)'=='Debug|x64'\">.lib</TargetExt>\n";
+            stream << "    <OutDir Condition=\"'$(Configuration)|$(Platform)'=='Release|x64'\">$(ProjectDir)Build\\Release\\</OutDir>\n";
+            stream << "    <IntDir Condition=\"'$(Configuration)|$(Platform)'=='Release|x64'\">$(ProjectDir)Build\\Release\\Intermediate\\</IntDir>\n";
+            stream << "    <TargetName Condition=\"'$(Configuration)|$(Platform)'=='Release|x64'\">" << info.name << "</TargetName>\n";
+            stream << "    <TargetExt Condition=\"'$(Configuration)|$(Platform)'=='Release|x64'\">.lib</TargetExt>\n";
+            stream << "    <OutDir Condition=\"'$(Configuration)|$(Platform)'=='MinSizeRel|x64'\">$(ProjectDir)Build\\MinSizeRel\\</OutDir>\n";
+            stream << "    <IntDir Condition=\"'$(Configuration)|$(Platform)'=='MinSizeRel|x64'\">$(ProjectDir)Build\\MinSizeRel\\Intermediate\\</IntDir>\n";
+            stream << "    <TargetName Condition=\"'$(Configuration)|$(Platform)'=='MinSizeRel|x64'\">" << info.name << "</TargetName>\n";
+            stream << "    <TargetExt Condition=\"'$(Configuration)|$(Platform)'=='MinSizeRel|x64'\">.lib</TargetExt>\n";
+            stream << "    <OutDir Condition=\"'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'\">$(ProjectDir)Build\\RelWithDebInfo\\</OutDir>\n";
+            stream << "    <IntDir Condition=\"'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'\">$(ProjectDir)Build\\RelWithDebInfo\\Intermediate\\</IntDir>\n";
+            stream << "    <TargetName Condition=\"'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'\">" << info.name << "</TargetName>\n";
+            stream << "    <TargetExt Condition=\"'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'\">.lib</TargetExt>\n";
+            stream << "  </PropertyGroup>\n";
+            stream << "  <ItemDefinitionGroup Condition=\"'$(Configuration)|$(Platform)'=='Debug|x64'\">\n";
+            stream << "    <ClCompile>\n";
+            stream << "      <AdditionalIncludeDirectories>$(ProjectDir)Source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>\n";
+            stream << "      <ConformanceMode>true</ConformanceMode>\n";
+            stream << "      <LanguageStandard>stdcpp20</LanguageStandard>\n";
+            stream << "      <PrecompiledHeader>NotUsing</PrecompiledHeader>\n";
+            stream << "      <WarningLevel>Level4</WarningLevel>\n";
+            stream << "      <ExceptionHandling>Sync</ExceptionHandling>\n";
+            stream << "    </ClCompile>\n";
+            stream << "    <Lib>\n";
+            stream << "      <TargetMachine>MachineX64</TargetMachine>\n";
+            stream << "    </Lib>\n";
+            stream << "  </ItemDefinitionGroup>\n";
+            stream << "  <ItemDefinitionGroup Condition=\"'$(Configuration)|$(Platform)'=='Release|x64'\">\n";
+            stream << "    <ClCompile>\n";
+            stream << "      <AdditionalIncludeDirectories>$(ProjectDir)Source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>\n";
+            stream << "      <ConformanceMode>true</ConformanceMode>\n";
+            stream << "      <LanguageStandard>stdcpp20</LanguageStandard>\n";
+            stream << "      <PrecompiledHeader>NotUsing</PrecompiledHeader>\n";
+            stream << "      <WarningLevel>Level4</WarningLevel>\n";
+            stream << "      <ExceptionHandling>Sync</ExceptionHandling>\n";
+            stream << "    </ClCompile>\n";
+            stream << "    <Lib>\n";
+            stream << "      <TargetMachine>MachineX64</TargetMachine>\n";
+            stream << "    </Lib>\n";
+            stream << "  </ItemDefinitionGroup>\n";
+            stream << "  <ItemDefinitionGroup Condition=\"'$(Configuration)|$(Platform)'=='MinSizeRel|x64'\">\n";
+            stream << "    <ClCompile>\n";
+            stream << "      <AdditionalIncludeDirectories>$(ProjectDir)Source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>\n";
+            stream << "      <ConformanceMode>true</ConformanceMode>\n";
+            stream << "      <LanguageStandard>stdcpp20</LanguageStandard>\n";
+            stream << "      <PrecompiledHeader>NotUsing</PrecompiledHeader>\n";
+            stream << "      <WarningLevel>Level4</WarningLevel>\n";
+            stream << "      <ExceptionHandling>Sync</ExceptionHandling>\n";
+            stream << "    </ClCompile>\n";
+            stream << "    <Lib>\n";
+            stream << "      <TargetMachine>MachineX64</TargetMachine>\n";
+            stream << "    </Lib>\n";
+            stream << "  </ItemDefinitionGroup>\n";
+            stream << "  <ItemDefinitionGroup Condition=\"'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'\">\n";
+            stream << "    <ClCompile>\n";
+            stream << "      <AdditionalIncludeDirectories>$(ProjectDir)Source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>\n";
+            stream << "      <ConformanceMode>true</ConformanceMode>\n";
+            stream << "      <LanguageStandard>stdcpp20</LanguageStandard>\n";
+            stream << "      <PrecompiledHeader>NotUsing</PrecompiledHeader>\n";
+            stream << "      <WarningLevel>Level4</WarningLevel>\n";
+            stream << "      <ExceptionHandling>Sync</ExceptionHandling>\n";
+            stream << "    </ClCompile>\n";
+            stream << "    <Lib>\n";
+            stream << "      <TargetMachine>MachineX64</TargetMachine>\n";
+            stream << "    </Lib>\n";
+            stream << "  </ItemDefinitionGroup>\n";
+            stream << "  <ItemGroup>\n";
+            stream << "    <ClCompile Include=\"Source\\*.cpp\" />\n";
+            stream << "  </ItemGroup>\n";
+            stream << "  <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.targets\" />\n";
+            stream << "</Project>\n";
+            return stream.str();
+        }
+
+        std::string ProjectSolutionTemplate(const ProjectInfo& info)
+        {
+            const std::string projectGuid = MakeDeterministicGuid(info.name + ".vcxproj");
+            std::ostringstream stream;
+            stream << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
+            stream << "<Solution>\n";
+            stream << "\t<Configurations>\n";
+            stream << "\t\t<BuildType Name=\"Debug\"/>\n";
+            stream << "\t\t<BuildType Name=\"Release\"/>\n";
+            stream << "\t\t<BuildType Name=\"MinSizeRel\"/>\n";
+            stream << "\t\t<BuildType Name=\"RelWithDebInfo\"/>\n";
+            stream << "\t\t<Platform Name=\"x64\"/>\n";
+            stream << "\t</Configurations>\n";
+            stream << "\t<Project Path=\"" << info.name << ".vcxproj\" Type=\"8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942\" Id=\"" << projectGuid << "\" DefaultStartup=\"true\"/>\n";
+            stream << "</Solution>\n";
+            return stream.str();
+        }
+
+        bool EnsureProjectWorkspaceScaffold(const ProjectInfo& info, std::string* errorMessage)
+        {
+            std::error_code ec;
+            const std::filesystem::path sourceDirectory = info.rootPath / "Source";
+            std::filesystem::create_directories(sourceDirectory, ec);
+            if (ec)
+            {
+                if (errorMessage != nullptr)
+                {
+                    *errorMessage = "Failed to create project Source folder: " + sourceDirectory.generic_string();
+                }
+                return false;
+            }
+
+            const std::filesystem::path sourceFile = sourceDirectory / (info.name + ".cpp");
+            if (!WriteTextFileIfMissing(sourceFile, ProjectSourceTemplate(info), errorMessage))
+            {
+                return false;
+            }
+
+            const std::filesystem::path projectFile = info.rootPath / (info.name + ".vcxproj");
+            if (!WriteTextFileIfMissing(projectFile, ProjectVcxprojTemplate(info), errorMessage))
+            {
+                return false;
+            }
+
+            const std::filesystem::path solutionFile = info.rootPath / (info.name + ".slnx");
+            if (!WriteTextFileIfMissing(solutionFile, ProjectSolutionTemplate(info), errorMessage))
+            {
                 return false;
             }
 
@@ -227,7 +490,18 @@ namespace Neo::Core
             return false;
         }
 
-        return WriteManifest(info_, errorMessage);
+        if (!WriteManifest(info_, errorMessage))
+        {
+            return false;
+        }
+
+        std::string scaffoldError;
+        if (!EnsureProjectWorkspaceScaffold(info_, &scaffoldError))
+        {
+            (void)scaffoldError;
+        }
+
+        return true;
     }
 
     bool Project::Open(const std::filesystem::path& projectPath, std::string* errorMessage)
@@ -278,6 +552,12 @@ namespace Neo::Core
         {
             info_.rootPath = manifestPath.parent_path();
             UpdateDerivedPaths(info_);
+        }
+
+        std::string scaffoldError;
+        if (!EnsureProjectWorkspaceScaffold(info_, &scaffoldError))
+        {
+            (void)scaffoldError;
         }
 
         return true;

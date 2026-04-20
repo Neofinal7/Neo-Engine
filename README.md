@@ -11,31 +11,40 @@ Launcher-first 3D game engine bootstrap with DX12, ImGui, Jolt, a deferred PBR e
 - Saves editor state through `Ctrl+S`.
 - Boots Direct3D 12 with a double-buffered swap chain.
 - Boots Dear ImGui with docking enabled.
-- Boots a small Jolt physics world with a falling dynamic body.
+- Boots a Jolt physics world and rebuilds simulated scene bodies for each play-in-editor session.
 - Uses a UE-style editor layout with a viewport, outliner, inspector, and bottom content drawer.
 - Renders the editor viewport through an offscreen DX12 render target that is presented inside ImGui.
 - Uses a deferred PBR renderer with G-buffer targets for base color, normal, roughness, metallic, specular, and depth.
 - Runs lighting in a full-screen deferred pass instead of baking hidden ambient or sky lighting into the default scene.
 - Keeps an empty viewport physically empty by default; sky and ambient contribution only exist when explicit scene nodes are added.
-- Supports directional lights and point lights from the outliner `+` menu, with inspector controls for color, intensity, diffuse/specular strength, softness, position, range, source radius, and falloff.
+- Supports directional lights and point lights from the outliner `+` menu, with typeable inspector controls for color, intensity, diffuse/specular strength, softness, position, range, source radius, falloff, and visible sun tuning.
 - Keeps point light range and brightness separate: `Range` controls reach while `Intensity` controls brightness.
 - Supports Sky Atmosphere and Sky Light scene nodes from the outliner `+` menu for explicit PBR-compatible sky background and ambient environment lighting.
-- Supports sky and atmosphere tuning for zenith, horizon, ground, sun color, density, haze, sun intensity, and sun size.
-- Supports static mesh scene nodes with transform, material factor, shader, and asset controls.
+- Supports sky and atmosphere tuning for zenith, horizon, ground, density, haze, ambient sky light, sun intensity, and sun size.
+- Renders the visible sun as a solar white/warm direct light source instead of tinting the sun disc and ring blue from the surrounding atmosphere.
+- Supports cube and static mesh scene nodes with transform, shader, mobility, and physics simulation controls.
+- Uses mobility and `Simulate Physics` as inspector properties instead of splitting authoring into separate static and dynamic object types.
+- Supports runtime-editable physics properties for simulated mesh nodes, including mass, friction, restitution, and linear/angular damping.
 - Supports importing and loading `.obj`, `.fbx`, `.gltf`, and `.glb` meshes into the project `Content` folder.
+- Supports importing `.png`, `.jpg`, `.jpeg`, and `.tga` textures into the project `Content` folder.
 - Supports authoring material shaders as `.hlsl` assets in Content instead of requiring a material editor.
+- Supports material shader assignment on mesh inspectors, with material behavior controlled in HLSL rather than mesh inspector color/roughness/metallic/specular factors.
 - Precompiles material shaders during project load with a dedicated shader compilation loading stage to reduce first-frame viewport hitches.
+- Builds optimized GPU-native `.dds` sidecars for imported source textures and shows a compression overlay while texture work is active.
+- Tracks texture residency with an adaptive GPU-memory budget and evicts cold texture resources under budget pressure.
 - Reuses the cached editor scene pass when the viewport state is unchanged, reducing redundant CPU and GPU work in the editor.
 - Supports Unreal-style viewport camera controls: hold `RMB` to look, then use `WASD` to fly.
 - Includes translate, rotate, and scale gizmo modes with toolbar buttons and `W`, `R`, `S` hotkeys.
 - Supports viewport and outliner selection, including multi-select and selection highlighting.
 - Includes transform controls for position, rotation, and scale in the Inspector.
 - Supports `Play`, `Pause`, and `Stop` controls for the current play-in-editor flow.
-- Supports adding supported scene objects from the outliner `+` menu.
+- Supports adding supported scene objects from the outliner `+` menu, including cubes, cameras, lights, sky atmosphere, and sky light.
 - Supports deleting selected editor-created scene objects with `Delete`.
 - Supports editor undo for scene edits with `Ctrl+Z`.
 - Includes a compact `Stats` button in the viewport header to choose `FPS`, `ms`, or `FPS + ms`.
 - Supports content import into the project `Content` folder from the drawer context menu.
+- Supports folder navigation and right-click folder creation in the content drawer.
+- Keeps shader assets inside the `Content/Shaders` folder instead of showing every shader everywhere in the drawer.
 - Includes a performance core with a work-stealing job system, task graph, frame pipeline, frame profiler, and pooled memory helpers.
 - Uses async asset refresh jobs so the editor can keep the main thread responsive while scanning content.
 - Precomputes asset search keys and size labels during refresh so the content drawer scales better as projects grow.
@@ -43,24 +52,29 @@ Launcher-first 3D game engine bootstrap with DX12, ImGui, Jolt, a deferred PBR e
 
 ## Shader assets
 
-Shader assets are plain `.hlsl` files stored in the project `Content` folder. Create one from the content drawer context menu, assign it to a static mesh in the Inspector, and the renderer compiles it into the material pipeline.
+Shader assets are plain `.hlsl` files stored in the project `Content/Shaders` folder. Create one from the content drawer context menu, assign it to a cube or static mesh in the Inspector, and the renderer compiles it into the material pipeline.
 
 Material shaders provide an `EvaluateMaterial` function:
 
 ```hlsl
 MaterialSurface EvaluateMaterial(MaterialInput input)
 {
-    MaterialSurface surface;
-    surface.BaseColor = input.BaseColor;
-    surface.Roughness = input.Roughness;
-    surface.Metallic = input.Metallic;
-    surface.Specular = input.Specular;
-    surface.Normal = input.Normal;
+    MaterialSurface surface = DefaultMaterialSurface(input);
     return surface;
 }
 ```
 
-The engine warms material shaders while the project loading screen is visible. Shader compile failures fall back to a safe pipeline so the editor stays usable while the shader is fixed.
+The engine warms material shaders while the project loading screen is visible. Shader compile failures fall back to a safe pipeline so the editor stays usable while the shader is fixed. Material textures can be organized by shader name, for example `Content/Shaders/M_Stone.hlsl` can use texture overrides from `Content/Textures/Stone`.
+
+## Texture pipeline
+
+Neo Engine imports common source textures into project content and builds optimized `.dds` sidecars for runtime use. The first compression path writes GPU-native BC1/DXT texture assets, prefers those optimized files when loading, and tracks resident texture memory against an adaptive budget derived from the active DXGI adapter. Cold textures are released when the budget is exceeded.
+
+This is the first streaming foundation rather than the final asset pipeline. Future work should add mip generation, semantic compression choices such as BC7 for color and BC5 for normals, and per-mip residency decisions.
+
+## Physics authoring
+
+Mesh-like scene nodes expose `Mobility` and `Simulate Physics` in the Inspector. Mobility describes whether an object is intended to move at runtime; simulation is a separate checkbox that creates a Jolt runtime body during Play. Simulated bodies rebuild cleanly when Play starts and are cleared on Stop so repeated play-in-editor sessions start from the authored scene state.
 
 ## Rendering model
 

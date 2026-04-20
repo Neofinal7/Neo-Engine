@@ -55,6 +55,7 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSettings.h>
@@ -79,6 +80,7 @@ namespace
     constexpr UINT kMaxPointLights = 64;
     constexpr float kSidebarSplitterWidth = 6.0f;
     constexpr float kPhysicsFixedDelta = 1.0f / 60.0f;
+    constexpr float kPhysicsPi = 3.14159265358979323846f;
     constexpr int kPhysicsMaxSubsteps = 8;
     constexpr uint32_t kPhysicsMaxBodies = 1024;
     constexpr uint32_t kPhysicsMaxBodyPairs = 1024;
@@ -306,6 +308,33 @@ namespace
         return directory / (stem.string() + "_copy" + extension.string());
     }
 
+    std::string SanitizeAssetName(std::string name, std::string_view fallback)
+    {
+        for (char& ch : name)
+        {
+            if (!(std::isalnum(static_cast<unsigned char>(ch)) != 0 || ch == '_' || ch == '-' || ch == ' '))
+            {
+                ch = '_';
+            }
+        }
+
+        const auto first = std::find_if_not(name.begin(), name.end(), [](char ch)
+        {
+            return std::isspace(static_cast<unsigned char>(ch)) != 0;
+        });
+        const auto last = std::find_if_not(name.rbegin(), name.rend(), [](char ch)
+        {
+            return std::isspace(static_cast<unsigned char>(ch)) != 0;
+        }).base();
+
+        if (first >= last)
+        {
+            return std::string(fallback);
+        }
+
+        return std::string(first, last);
+    }
+
     bool IsMeshAssetPath(const std::filesystem::path& path)
     {
         const std::string extension = ToLowerAsciiCopy(path.extension().generic_string());
@@ -313,6 +342,289 @@ namespace
             || extension == ".fbx"
             || extension == ".gltf"
             || extension == ".glb";
+    }
+
+    bool IsTextureAssetPath(const std::filesystem::path& path)
+    {
+        const std::string extension = ToLowerAsciiCopy(path.extension().generic_string());
+        return extension == ".png"
+            || extension == ".jpg"
+            || extension == ".jpeg"
+            || extension == ".tga"
+            || extension == ".dds";
+    }
+
+    bool IsSourceTextureAssetPath(const std::filesystem::path& path)
+    {
+        const std::string extension = ToLowerAsciiCopy(path.extension().generic_string());
+        return extension == ".png"
+            || extension == ".jpg"
+            || extension == ".jpeg"
+            || extension == ".tga";
+    }
+
+    std::filesystem::path OptimizedTexturePathForSource(const std::filesystem::path& sourcePath)
+    {
+        std::filesystem::path optimizedPath = sourcePath;
+        optimizedPath.replace_extension(".dds");
+        return optimizedPath;
+    }
+
+    std::uint16_t PackRgb565(std::uint8_t r, std::uint8_t g, std::uint8_t b)
+    {
+        return static_cast<std::uint16_t>(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    }
+
+    std::array<std::uint8_t, 3> UnpackRgb565(std::uint16_t value)
+    {
+        const std::uint8_t r5 = static_cast<std::uint8_t>((value >> 11) & 0x1F);
+        const std::uint8_t g6 = static_cast<std::uint8_t>((value >> 5) & 0x3F);
+        const std::uint8_t b5 = static_cast<std::uint8_t>(value & 0x1F);
+        return {
+            static_cast<std::uint8_t>((r5 << 3) | (r5 >> 2)),
+            static_cast<std::uint8_t>((g6 << 2) | (g6 >> 4)),
+            static_cast<std::uint8_t>((b5 << 3) | (b5 >> 2))
+        };
+    }
+
+    void WriteU32(std::ofstream& file, std::uint32_t value)
+    {
+        file.write(reinterpret_cast<const char*>(&value), sizeof(value));
+    }
+
+    bool LoadImageRgba8ForProcessing(
+        const std::filesystem::path& texturePath,
+        std::vector<std::uint8_t>& outPixels,
+        UINT& outWidth,
+        UINT& outHeight,
+        std::string& outError)
+    {
+        const HRESULT initHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        if (FAILED(initHr) && initHr != RPC_E_CHANGED_MODE)
+        {
+            outError = "Failed to initialize COM for texture processing.";
+            return false;
+        }
+
+        ComPtr<IWICImagingFactory> wicFactory;
+        HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wicFactory));
+        if (FAILED(hr))
+        {
+            outError = "Failed to initialize WIC for texture processing.";
+            return false;
+        }
+
+        ComPtr<IWICBitmapDecoder> decoder;
+        hr = wicFactory->CreateDecoderFromFilename(texturePath.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &decoder);
+        if (FAILED(hr))
+        {
+            outError = "Failed to open texture: " + texturePath.generic_string();
+            return false;
+        }
+
+        ComPtr<IWICBitmapFrameDecode> frame;
+        hr = decoder->GetFrame(0, &frame);
+        if (FAILED(hr))
+        {
+            outError = "Failed to decode texture frame: " + texturePath.generic_string();
+            return false;
+        }
+
+        hr = frame->GetSize(&outWidth, &outHeight);
+        if (FAILED(hr) || outWidth == 0 || outHeight == 0)
+        {
+            outError = "Invalid texture dimensions: " + texturePath.generic_string();
+            return false;
+        }
+
+        ComPtr<IWICFormatConverter> converter;
+        hr = wicFactory->CreateFormatConverter(&converter);
+        if (FAILED(hr))
+        {
+            outError = "Failed to create WIC texture converter.";
+            return false;
+        }
+
+        hr = converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom);
+        if (FAILED(hr))
+        {
+            outError = "Failed to convert texture to RGBA8: " + texturePath.generic_string();
+            return false;
+        }
+
+        outPixels.resize(static_cast<std::size_t>(outWidth) * static_cast<std::size_t>(outHeight) * 4u);
+        hr = converter->CopyPixels(nullptr, outWidth * 4u, static_cast<UINT>(outPixels.size()), outPixels.data());
+        if (FAILED(hr))
+        {
+            outError = "Failed to read texture pixels: " + texturePath.generic_string();
+            return false;
+        }
+
+        return true;
+    }
+
+    void DownsampleToMaxDimension(std::vector<std::uint8_t>& pixels, UINT& width, UINT& height, UINT maxDimension)
+    {
+        if (width <= maxDimension && height <= maxDimension)
+        {
+            return;
+        }
+
+        const float scale = std::min(static_cast<float>(maxDimension) / static_cast<float>(width), static_cast<float>(maxDimension) / static_cast<float>(height));
+        const UINT newWidth = std::max(1u, static_cast<UINT>(std::floor(static_cast<float>(width) * scale)));
+        const UINT newHeight = std::max(1u, static_cast<UINT>(std::floor(static_cast<float>(height) * scale)));
+        std::vector<std::uint8_t> resized(static_cast<std::size_t>(newWidth) * static_cast<std::size_t>(newHeight) * 4u);
+
+        for (UINT y = 0; y < newHeight; ++y)
+        {
+            const UINT sourceY = std::min(height - 1u, static_cast<UINT>((static_cast<std::uint64_t>(y) * height) / newHeight));
+            for (UINT x = 0; x < newWidth; ++x)
+            {
+                const UINT sourceX = std::min(width - 1u, static_cast<UINT>((static_cast<std::uint64_t>(x) * width) / newWidth));
+                const std::size_t sourceOffset = (static_cast<std::size_t>(sourceY) * width + sourceX) * 4u;
+                const std::size_t destinationOffset = (static_cast<std::size_t>(y) * newWidth + x) * 4u;
+                std::memcpy(resized.data() + destinationOffset, pixels.data() + sourceOffset, 4u);
+            }
+        }
+
+        pixels = std::move(resized);
+        width = newWidth;
+        height = newHeight;
+    }
+
+    std::vector<std::uint8_t> EncodeBc1Blocks(const std::vector<std::uint8_t>& pixels, UINT width, UINT height)
+    {
+        const UINT blockColumns = (width + 3u) / 4u;
+        const UINT blockRows = (height + 3u) / 4u;
+        std::vector<std::uint8_t> output(static_cast<std::size_t>(blockColumns) * blockRows * 8u);
+
+        for (UINT blockY = 0; blockY < blockRows; ++blockY)
+        {
+            for (UINT blockX = 0; blockX < blockColumns; ++blockX)
+            {
+                std::array<std::array<std::uint8_t, 3>, 16> colors{};
+                std::array<std::uint8_t, 3> minColor{ 255, 255, 255 };
+                std::array<std::uint8_t, 3> maxColor{ 0, 0, 0 };
+
+                for (UINT y = 0; y < 4; ++y)
+                {
+                    const UINT sourceY = std::min(height - 1u, blockY * 4u + y);
+                    for (UINT x = 0; x < 4; ++x)
+                    {
+                        const UINT sourceX = std::min(width - 1u, blockX * 4u + x);
+                        const std::size_t sourceOffset = (static_cast<std::size_t>(sourceY) * width + sourceX) * 4u;
+                        std::array<std::uint8_t, 3> color{ pixels[sourceOffset + 0], pixels[sourceOffset + 1], pixels[sourceOffset + 2] };
+                        colors[y * 4u + x] = color;
+                        for (std::size_t channel = 0; channel < 3; ++channel)
+                        {
+                            minColor[channel] = std::min(minColor[channel], color[channel]);
+                            maxColor[channel] = std::max(maxColor[channel], color[channel]);
+                        }
+                    }
+                }
+
+                std::uint16_t color0 = PackRgb565(maxColor[0], maxColor[1], maxColor[2]);
+                std::uint16_t color1 = PackRgb565(minColor[0], minColor[1], minColor[2]);
+                if (color0 <= color1)
+                {
+                    std::swap(color0, color1);
+                }
+
+                std::array<std::array<std::uint8_t, 3>, 4> palette{};
+                palette[0] = UnpackRgb565(color0);
+                palette[1] = UnpackRgb565(color1);
+                for (std::size_t channel = 0; channel < 3; ++channel)
+                {
+                    palette[2][channel] = static_cast<std::uint8_t>((2u * palette[0][channel] + palette[1][channel]) / 3u);
+                    palette[3][channel] = static_cast<std::uint8_t>((palette[0][channel] + 2u * palette[1][channel]) / 3u);
+                }
+
+                std::uint32_t selectors = 0;
+                for (std::size_t index = 0; index < colors.size(); ++index)
+                {
+                    std::uint32_t best = 0;
+                    std::uint32_t bestDistance = UINT32_MAX;
+                    for (std::uint32_t paletteIndex = 0; paletteIndex < 4; ++paletteIndex)
+                    {
+                        const int dr = static_cast<int>(colors[index][0]) - static_cast<int>(palette[paletteIndex][0]);
+                        const int dg = static_cast<int>(colors[index][1]) - static_cast<int>(palette[paletteIndex][1]);
+                        const int db = static_cast<int>(colors[index][2]) - static_cast<int>(palette[paletteIndex][2]);
+                        const std::uint32_t distance = static_cast<std::uint32_t>(dr * dr + dg * dg + db * db);
+                        if (distance < bestDistance)
+                        {
+                            bestDistance = distance;
+                            best = paletteIndex;
+                        }
+                    }
+                    selectors |= best << (index * 2u);
+                }
+
+                const std::size_t blockOffset = (static_cast<std::size_t>(blockY) * blockColumns + blockX) * 8u;
+                output[blockOffset + 0] = static_cast<std::uint8_t>(color0 & 0xFFu);
+                output[blockOffset + 1] = static_cast<std::uint8_t>((color0 >> 8) & 0xFFu);
+                output[blockOffset + 2] = static_cast<std::uint8_t>(color1 & 0xFFu);
+                output[blockOffset + 3] = static_cast<std::uint8_t>((color1 >> 8) & 0xFFu);
+                std::memcpy(output.data() + blockOffset + 4, &selectors, sizeof(selectors));
+            }
+        }
+
+        return output;
+    }
+
+    bool WriteDdsDxt1(const std::filesystem::path& outputPath, UINT width, UINT height, const std::vector<std::uint8_t>& bc1Blocks, std::string& outError)
+    {
+        std::ofstream file(outputPath, std::ios::binary | std::ios::trunc);
+        if (!file)
+        {
+            outError = "Failed to write optimized texture: " + outputPath.generic_string();
+            return false;
+        }
+
+        file.write("DDS ", 4);
+        WriteU32(file, 124u);
+        WriteU32(file, 0x0002100Fu);
+        WriteU32(file, height);
+        WriteU32(file, width);
+        WriteU32(file, static_cast<std::uint32_t>(bc1Blocks.size()));
+        WriteU32(file, 0u);
+        WriteU32(file, 1u);
+        for (int i = 0; i < 11; ++i) { WriteU32(file, 0u); }
+        WriteU32(file, 32u);
+        WriteU32(file, 0x00000004u);
+        WriteU32(file, 0x31545844u);
+        WriteU32(file, 0u);
+        WriteU32(file, 0u);
+        WriteU32(file, 0u);
+        WriteU32(file, 0u);
+        WriteU32(file, 0u);
+        WriteU32(file, 0x00001000u);
+        WriteU32(file, 0u);
+        WriteU32(file, 0u);
+        WriteU32(file, 0u);
+        WriteU32(file, 0u);
+        file.write(reinterpret_cast<const char*>(bc1Blocks.data()), static_cast<std::streamsize>(bc1Blocks.size()));
+        return static_cast<bool>(file);
+    }
+
+    bool BuildDxt1Texture(const std::filesystem::path& sourcePath, std::filesystem::path& outOptimizedPath, std::string& outError)
+    {
+        if (!IsSourceTextureAssetPath(sourcePath))
+        {
+            return false;
+        }
+
+        std::vector<std::uint8_t> pixels;
+        UINT width = 0;
+        UINT height = 0;
+        if (!LoadImageRgba8ForProcessing(sourcePath, pixels, width, height, outError))
+        {
+            return false;
+        }
+
+        DownsampleToMaxDimension(pixels, width, height, 2048u);
+        const std::vector<std::uint8_t> bc1Blocks = EncodeBc1Blocks(pixels, width, height);
+        outOptimizedPath = OptimizedTexturePathForSource(sourcePath);
+        return WriteDdsDxt1(outOptimizedPath, width, height, bc1Blocks, outError);
     }
 
     const char* DefaultPbrShaderTemplate()
@@ -349,9 +661,9 @@ namespace
         case ContentCategory::Audio:
             return asset.type == "Audio";
         case ContentCategory::Data:
-            return asset.type == "Data" || asset.type == "Shader";
+            return asset.type == "Data";
         case ContentCategory::Materials:
-            return asset.type == "Material";
+            return asset.type == "Material" || asset.type == "Shader";
         case ContentCategory::Other:
             return asset.type == "File";
         default:
@@ -1124,10 +1436,6 @@ namespace
     struct MaterialState
     {
         std::string shaderPath{};
-        std::array<float, 4> baseColorFactor{ 1.0f, 1.0f, 1.0f, 1.0f };
-        float roughnessFactor = 1.0f;
-        float metallicFactor = 0.0f;
-        float specularFactor = 0.5f;
     };
 
     struct LightState
@@ -1165,6 +1473,22 @@ namespace
         SkyLight = 9
     };
 
+    enum class NodeMobility
+    {
+        Static = 0,
+        Movable = 1
+    };
+
+    struct PhysicsState
+    {
+        bool simulate = false;
+        float mass = 1.0f;
+        float friction = 0.45f;
+        float restitution = 0.05f;
+        float linearDamping = 0.05f;
+        float angularDamping = 0.05f;
+    };
+
     struct SceneNodeState
     {
         SceneNodeKind kind = SceneNodeKind::EditorCamera;
@@ -1174,6 +1498,8 @@ namespace
         MaterialState material{};
         LightState light{};
         SkyState sky{};
+        NodeMobility mobility = NodeMobility::Static;
+        PhysicsState physics{};
     };
 
     struct CameraState
@@ -1192,7 +1518,7 @@ namespace
         int selectedSceneNode = -1;
         int selectionPivotSceneNode = -1;
         CameraState camera{};
-        TransformState playSessionDynamicBoxBackup{};
+        std::vector<TransformState> playSessionTransformBackup{};
     };
 
     enum class AppMode
@@ -1275,9 +1601,8 @@ namespace
         case SceneNodeKind::PhysicsFloor:
             return "Static Body";
         case SceneNodeKind::DynamicBox:
-            return "Dynamic Body";
         case SceneNodeKind::StaticBox:
-            return "Static Box";
+            return "Cube";
         case SceneNodeKind::StaticMesh:
             return "Static Mesh";
         case SceneNodeKind::DirectionalLight:
@@ -1291,6 +1616,34 @@ namespace
         default:
             return "Runtime Object";
         }
+    }
+
+    const char* NodeMobilityLabel(NodeMobility mobility)
+    {
+        switch (mobility)
+        {
+        case NodeMobility::Static:
+            return "Static";
+        case NodeMobility::Movable:
+            return "Movable";
+        default:
+            return "Static";
+        }
+    }
+
+    bool IsMaterialMeshNodeKind(SceneNodeKind kind)
+    {
+        return kind == SceneNodeKind::PhysicsFloor
+            || kind == SceneNodeKind::DynamicBox
+            || kind == SceneNodeKind::StaticBox
+            || kind == SceneNodeKind::StaticMesh;
+    }
+
+    bool IsPhysicsConfigurableNodeKind(SceneNodeKind kind)
+    {
+        return kind == SceneNodeKind::DynamicBox
+            || kind == SceneNodeKind::StaticBox
+            || kind == SceneNodeKind::StaticMesh;
     }
 
     const char* GizmoModeLabel(GizmoMode mode)
@@ -1497,46 +1850,27 @@ namespace
             bodyInterface.AddBody(floorBodyId_, EActivation::DontActivate);
             hasFloorBody_ = true;
 
-            BodyCreationSettings boxSettings(
-                new BoxShape(Vec3(0.5f, 0.5f, 0.5f)),
-                RVec3(0.0, 3.0, 0.0),
-                Quat::sIdentity(),
-                EMotionType::Dynamic,
-                PhysicsLayers::MOVING);
-
-            dynamicBoxBodyId_ = bodyInterface.CreateAndAddBody(boxSettings, EActivation::Activate);
-            bodyInterface.SetLinearVelocity(dynamicBoxBodyId_, Vec3(0.5f, -2.0f, 0.0f));
-            hasDynamicBoxBody_ = true;
-
             physicsSystem_.OptimizeBroadPhase();
             initialized_ = true;
         }
 
         void Shutdown()
         {
-            const bool needsCleanup = initialized_ || factoryCreated_ || typesRegistered_ || hasFloorBody_ || hasDynamicBoxBody_;
+            const bool needsCleanup = initialized_ || factoryCreated_ || typesRegistered_ || hasFloorBody_ || !sceneBodies_.empty();
             if (!needsCleanup)
             {
                 return;
             }
 
-            if (hasDynamicBoxBody_ || hasFloorBody_)
+            ClearSceneBodies();
+
+            if (hasFloorBody_)
             {
                 BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
 
-                if (hasDynamicBoxBody_)
-                {
-                    bodyInterface.RemoveBody(dynamicBoxBodyId_);
-                    bodyInterface.DestroyBody(dynamicBoxBodyId_);
-                    hasDynamicBoxBody_ = false;
-                }
-
-                if (hasFloorBody_)
-                {
-                    bodyInterface.RemoveBody(floorBodyId_);
-                    bodyInterface.DestroyBody(floorBodyId_);
-                    hasFloorBody_ = false;
-                }
+                bodyInterface.RemoveBody(floorBodyId_);
+                bodyInterface.DestroyBody(floorBodyId_);
+                hasFloorBody_ = false;
             }
 
             if (typesRegistered_)
@@ -1573,27 +1907,191 @@ namespace
             }
         }
 
-        RVec3 GetDynamicBoxPosition() const
+        void RebuildSceneBodies(const std::vector<SceneNodeState>& sceneNodes)
         {
-            return physicsSystem_.GetBodyInterface().GetCenterOfMassPosition(dynamicBoxBodyId_);
+            if (!initialized_)
+            {
+                return;
+            }
+
+            ClearSceneBodies();
+
+            BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
+            for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+            {
+                const SceneNodeState& node = sceneNodes[index];
+                if (!IsPhysicsConfigurableNodeKind(node.kind) || !node.physics.simulate)
+                {
+                    continue;
+                }
+
+                const Vec3 halfExtent(
+                    std::max(0.025f, std::abs(node.transform.scale[0]) * 0.5f),
+                    std::max(0.025f, std::abs(node.transform.scale[1]) * 0.5f),
+                    std::max(0.025f, std::abs(node.transform.scale[2]) * 0.5f));
+
+                BodyCreationSettings bodySettings(
+                    new BoxShape(halfExtent),
+                    RVec3(node.transform.position[0], node.transform.position[1], node.transform.position[2]),
+                    ToPhysicsRotation(node.transform.rotation),
+                    EMotionType::Dynamic,
+                    PhysicsLayers::MOVING);
+
+                bodySettings.mFriction = node.physics.friction;
+                bodySettings.mRestitution = node.physics.restitution;
+                bodySettings.mLinearDamping = std::max(0.0f, node.physics.linearDamping);
+                bodySettings.mAngularDamping = std::max(0.0f, node.physics.angularDamping);
+                bodySettings.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
+                bodySettings.mMassPropertiesOverride.mMass = std::max(0.001f, node.physics.mass);
+
+                const BodyID bodyId = bodyInterface.CreateAndAddBody(bodySettings, EActivation::Activate);
+                bodyInterface.SetLinearAndAngularVelocity(bodyId, Vec3::sZero(), Vec3::sZero());
+                sceneBodies_.push_back(RuntimeSceneBody{ static_cast<int>(index), bodyId });
+            }
+
+            physicsSystem_.OptimizeBroadPhase();
+            accumulator_ = 0.0f;
+            substepsThisFrame_ = 0;
         }
 
-        Vec3 GetDynamicBoxVelocity() const
+        void ClearSceneBodies()
         {
-            return physicsSystem_.GetBodyInterface().GetLinearVelocity(dynamicBoxBodyId_);
+            if (!initialized_ || sceneBodies_.empty())
+            {
+                sceneBodies_.clear();
+                return;
+            }
+
+            BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
+            for (const RuntimeSceneBody& body : sceneBodies_)
+            {
+                bodyInterface.RemoveBody(body.bodyId);
+                bodyInterface.DestroyBody(body.bodyId);
+            }
+            sceneBodies_.clear();
+            accumulator_ = 0.0f;
+            substepsThisFrame_ = 0;
         }
 
-        void SetDynamicBoxPosition(const Vec3f& position)
+        bool TryGetSceneBodyTransform(int sceneNodeIndex, TransformState& outTransform) const
         {
-            if (!initialized_ || !hasDynamicBoxBody_)
+            if (!initialized_)
+            {
+                return false;
+            }
+
+            const RuntimeSceneBody* body = FindSceneBody(sceneNodeIndex);
+            if (body == nullptr)
+            {
+                return false;
+            }
+
+            const BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
+            const RVec3 position = bodyInterface.GetPosition(body->bodyId);
+            const Vec3 rotationRadians = bodyInterface.GetRotation(body->bodyId).GetEulerAngles();
+            outTransform.position =
+            {
+                static_cast<float>(position.GetX()),
+                static_cast<float>(position.GetY()),
+                static_cast<float>(position.GetZ())
+            };
+            outTransform.rotation =
+            {
+                RadiansToDegrees(rotationRadians.GetX()),
+                RadiansToDegrees(rotationRadians.GetY()),
+                RadiansToDegrees(rotationRadians.GetZ())
+            };
+            return true;
+        }
+
+        Vec3 GetSceneBodyVelocity(int sceneNodeIndex) const
+        {
+            if (!initialized_)
+            {
+                return Vec3::sZero();
+            }
+
+            const RuntimeSceneBody* body = FindSceneBody(sceneNodeIndex);
+            return body != nullptr ? physicsSystem_.GetBodyInterface().GetLinearVelocity(body->bodyId) : Vec3::sZero();
+        }
+
+        void SetSceneBodyTransform(int sceneNodeIndex, const TransformState& transform)
+        {
+            if (!initialized_)
+            {
+                return;
+            }
+
+            const RuntimeSceneBody* body = FindSceneBody(sceneNodeIndex);
+            if (body == nullptr)
             {
                 return;
             }
 
             BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
-            bodyInterface.SetPosition(dynamicBoxBodyId_, RVec3(position.x, position.y, position.z), EActivation::DontActivate);
-            bodyInterface.SetLinearVelocity(dynamicBoxBodyId_, Vec3::sZero());
-            bodyInterface.SetAngularVelocity(dynamicBoxBodyId_, Vec3::sZero());
+            bodyInterface.SetPositionAndRotation(
+                body->bodyId,
+                RVec3(transform.position[0], transform.position[1], transform.position[2]),
+                ToPhysicsRotation(transform.rotation),
+                EActivation::Activate);
+            bodyInterface.SetLinearAndAngularVelocity(body->bodyId, Vec3::sZero(), Vec3::sZero());
+        }
+
+        void ApplySceneBodyPhysics(int sceneNodeIndex, const PhysicsState& physics)
+        {
+            if (!initialized_)
+            {
+                return;
+            }
+
+            const RuntimeSceneBody* body = FindSceneBody(sceneNodeIndex);
+            if (body == nullptr)
+            {
+                return;
+            }
+
+            BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
+            bodyInterface.SetFriction(body->bodyId, physics.friction);
+            bodyInterface.SetRestitution(body->bodyId, physics.restitution);
+
+            BodyLockWrite lock(physicsSystem_.GetBodyLockInterface(), body->bodyId);
+            if (lock.Succeeded())
+            {
+                Body& lockedBody = lock.GetBody();
+                MotionProperties* motion = lockedBody.GetMotionPropertiesUnchecked();
+                if (motion != nullptr)
+                {
+                    motion->SetLinearDamping(std::max(0.0f, physics.linearDamping));
+                    motion->SetAngularDamping(std::max(0.0f, physics.angularDamping));
+                    motion->ScaleToMass(std::max(0.001f, physics.mass));
+                }
+            }
+
+            bodyInterface.ActivateBody(body->bodyId);
+        }
+
+        RVec3 GetDynamicBoxPosition() const
+        {
+            TransformState transform{};
+            if (TryGetSceneBodyTransform(2, transform))
+            {
+                return RVec3(transform.position[0], transform.position[1], transform.position[2]);
+            }
+            return RVec3(0.0, 0.0, 0.0);
+        }
+
+        Vec3 GetDynamicBoxVelocity() const
+        {
+            return GetSceneBodyVelocity(2);
+        }
+
+        void SetDynamicBoxPosition(const Vec3f& position)
+        {
+            TransformState transform{};
+            transform.position = { position.x, position.y, position.z };
+            transform.rotation = { 0.0f, 0.0f, 0.0f };
+            transform.scale = { 1.0f, 1.0f, 1.0f };
+            SetSceneBodyTransform(2, transform);
         }
 
         bool IsInitialized() const
@@ -1607,6 +2105,40 @@ namespace
         }
 
     private:
+        struct RuntimeSceneBody
+        {
+            int sceneNodeIndex = -1;
+            BodyID bodyId{};
+        };
+
+        static float DegreesToRadians(float degrees)
+        {
+            return degrees * kPhysicsPi / 180.0f;
+        }
+
+        static float RadiansToDegrees(float radians)
+        {
+            return radians * 180.0f / kPhysicsPi;
+        }
+
+        static Quat ToPhysicsRotation(const std::array<float, 3>& rotationDegrees)
+        {
+            return Quat::sEulerAngles(Vec3(
+                DegreesToRadians(rotationDegrees[0]),
+                DegreesToRadians(rotationDegrees[1]),
+                DegreesToRadians(rotationDegrees[2])));
+        }
+
+        const RuntimeSceneBody* FindSceneBody(int sceneNodeIndex) const
+        {
+            const auto it = std::find_if(sceneBodies_.begin(), sceneBodies_.end(),
+                [sceneNodeIndex](const RuntimeSceneBody& body)
+                {
+                    return body.sceneNodeIndex == sceneNodeIndex;
+                });
+            return it != sceneBodies_.end() ? &(*it) : nullptr;
+        }
+
         BPLayerInterfaceImpl broadPhaseLayerInterface_;
         ObjectVsBroadPhaseLayerFilterImpl objectVsBroadPhaseLayerFilter_;
         ObjectLayerPairFilterImpl objectLayerPairFilter_;
@@ -1617,9 +2149,8 @@ namespace
         bool factoryCreated_ = false;
         bool typesRegistered_ = false;
         bool hasFloorBody_ = false;
-        bool hasDynamicBoxBody_ = false;
         BodyID floorBodyId_;
-        BodyID dynamicBoxBodyId_;
+        std::vector<RuntimeSceneBody> sceneBodies_{};
         float accumulator_ = 0.0f;
         int substepsThisFrame_ = 0;
     };
@@ -1697,6 +2228,14 @@ namespace
             D3D12_GPU_DESCRIPTOR_HANDLE handle{};
         };
 
+        struct DdsTextureData
+        {
+            std::vector<std::uint8_t> blocks{};
+            UINT width = 0;
+            UINT height = 0;
+            DXGI_FORMAT format = DXGI_FORMAT_BC1_UNORM;
+        };
+
         struct GpuMeshVertex
         {
             std::array<float, 3> position{};
@@ -1718,10 +2257,6 @@ namespace
 
         struct CachedMeshMaterial
         {
-            std::array<float, 4> baseColorFactor{ 1.0f, 1.0f, 1.0f, 1.0f };
-            float roughnessFactor = 1.0f;
-            float metallicFactor = 0.0f;
-            float specularFactor = 0.5f;
             std::filesystem::path baseColorTexture{};
             std::filesystem::path normalTexture{};
             std::filesystem::path metallicTexture{};
@@ -1748,6 +2283,10 @@ namespace
             ComPtr<ID3D12Resource> resource;
             D3D12_CPU_DESCRIPTOR_HANDLE srvCpu{};
             D3D12_GPU_DESCRIPTOR_HANDLE srvGpu{};
+            UINT width = 0;
+            UINT height = 0;
+            std::uint64_t estimatedBytes = 0;
+            std::uint64_t lastUsedFrame = 0;
             bool descriptorAllocated = false;
             bool loaded = false;
             bool hasTimestamp = false;
@@ -1775,8 +2314,6 @@ namespace
         {
             float model[16]{};
             float normalMatrix[16]{};
-            float baseColorFactor[4]{};
-            float materialFactors[4]{};
         };
 
         struct DirectionalLightGpu
@@ -2054,7 +2591,7 @@ namespace
 
             for (const SceneNodeState& node : sceneNodes)
             {
-                if (node.kind == SceneNodeKind::StaticMesh && !node.material.shaderPath.empty())
+                if (IsMaterialMeshNodeKind(node.kind) && !node.material.shaderPath.empty())
                 {
                     shaderPaths.push_back(ResolveProjectAssetPath(contentRoot, node.material.shaderPath));
                 }
@@ -2122,6 +2659,7 @@ namespace
             (void)selectedSceneNode;
             (void)gizmoAxisHighlight;
 
+            BeginTextureStreamingFrame();
             EnsureSceneResources(std::max(1u, static_cast<UINT>(viewportSize.x)), std::max(1u, static_cast<UINT>(viewportSize.y)));
             EnsureDefaultTextures();
             EnsureBuiltInMeshes();
@@ -2168,18 +2706,17 @@ namespace
             const std::array<float, 4> directionalLightColor = MakeColor(1.0f, 0.95f, 0.72f, 1.0f);
             const std::array<float, 4> pointLightColor = MakeColor(1.0f, 0.78f, 0.42f, 1.0f);
 
-            auto nodeDisplayTransform = [&](const SceneNodeState& node) -> TransformState
+            auto nodeDisplayTransform = [&](std::size_t index, const SceneNodeState& node) -> TransformState
             {
                 TransformState transform = node.transform;
-                if (node.kind == SceneNodeKind::DynamicBox && viewportMode == ViewportMode::Play)
+                if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate && viewportMode == ViewportMode::Play)
                 {
-                    const RVec3 physicsPosition = physics.GetDynamicBoxPosition();
-                    transform.position =
+                    TransformState physicsTransform = transform;
+                    if (physics.TryGetSceneBodyTransform(static_cast<int>(index), physicsTransform))
                     {
-                        static_cast<float>(physicsPosition.GetX()),
-                        static_cast<float>(physicsPosition.GetY()),
-                        static_cast<float>(physicsPosition.GetZ())
-                    };
+                        transform.position = physicsTransform.position;
+                        transform.rotation = physicsTransform.rotation;
+                    }
                 }
                 return transform;
             };
@@ -2268,16 +2805,11 @@ namespace
                 light.tuning[3] = std::max(node.light.specularStrength, 0.0f);
             };
 
-            auto makeObjectConstants = [&](const TransformState& transform, const std::array<float, 4>& baseColorFactor, float roughness, float metallic, float specular)
+            auto makeObjectConstants = [&](const TransformState& transform)
             {
                 ObjectConstants constants{};
                 ToColumnMajorMatrix(ComposeTransform(transform), constants.model);
                 ToColumnMajorMatrix(ComposeNormalTransform(transform), constants.normalMatrix);
-                std::copy(baseColorFactor.begin(), baseColorFactor.end(), constants.baseColorFactor);
-                constants.materialFactors[0] = roughness;
-                constants.materialFactors[1] = metallic;
-                constants.materialFactors[2] = specular;
-                constants.materialFactors[3] = 0.0f;
                 return constants;
             };
 
@@ -2302,7 +2834,7 @@ namespace
             for (std::size_t i = 0; i < sceneNodes.size(); ++i)
             {
                 const SceneNodeState& node = sceneNodes[i];
-                const TransformState renderTransform = nodeDisplayTransform(node);
+                const TransformState renderTransform = nodeDisplayTransform(i, node);
                 const Mat4f modelMatrix = ComposeTransform(renderTransform);
                 const bool selected = i < selectedSceneNodes.size() ? selectedSceneNodes[i] : false;
 
@@ -2310,15 +2842,21 @@ namespace
                 {
                 case SceneNodeKind::PhysicsFloor:
                 {
+                    ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
                     GeometryDrawItem drawItem{};
-                    drawItem.pipelineState = defaultGeometryPso_.Get();
+                    drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
                     drawItem.submesh = &cubeMesh_;
-                    drawItem.baseColorSrv = defaultWhiteTextureSrv_;
-                    drawItem.normalSrv = defaultNormalTextureSrv_;
-                    drawItem.metallicSrv = defaultBlackTextureSrv_;
-                    drawItem.roughnessSrv = defaultWhiteTextureSrv_;
-                    drawItem.specularSrv = defaultWhiteTextureSrv_;
-                    drawItem.constants = makeObjectConstants(renderTransform, selected ? floorSelectedColor : floorColor, 0.96f, 0.0f, 0.4f);
+                    drawItem.baseColorSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::BaseColor, true);
+                    drawItem.normalSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Normal, false);
+                    drawItem.metallicSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Metallic, false);
+                    drawItem.roughnessSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Roughness, false);
+                    drawItem.specularSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Specular, false);
+                    if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
+                    if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
+                    if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
+                    if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
+                    if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
+                    drawItem.constants = makeObjectConstants(renderTransform);
                     geometryDrawItems.push_back(drawItem);
                     if (selected)
                     {
@@ -2329,15 +2867,21 @@ namespace
 
                 case SceneNodeKind::DynamicBox:
                 {
+                    ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
                     GeometryDrawItem drawItem{};
-                    drawItem.pipelineState = defaultGeometryPso_.Get();
+                    drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
                     drawItem.submesh = &cubeMesh_;
-                    drawItem.baseColorSrv = defaultWhiteTextureSrv_;
-                    drawItem.normalSrv = defaultNormalTextureSrv_;
-                    drawItem.metallicSrv = defaultBlackTextureSrv_;
-                    drawItem.roughnessSrv = defaultWhiteTextureSrv_;
-                    drawItem.specularSrv = defaultWhiteTextureSrv_;
-                    drawItem.constants = makeObjectConstants(renderTransform, selected ? boxSelectedColor : boxColor, 0.52f, 0.0f, 0.5f);
+                    drawItem.baseColorSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::BaseColor, true);
+                    drawItem.normalSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Normal, false);
+                    drawItem.metallicSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Metallic, false);
+                    drawItem.roughnessSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Roughness, false);
+                    drawItem.specularSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Specular, false);
+                    if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
+                    if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
+                    if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
+                    if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
+                    if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
+                    drawItem.constants = makeObjectConstants(renderTransform);
                     geometryDrawItems.push_back(drawItem);
                     if (selected)
                     {
@@ -2348,15 +2892,21 @@ namespace
 
                 case SceneNodeKind::StaticBox:
                 {
+                    ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
                     GeometryDrawItem drawItem{};
-                    drawItem.pipelineState = defaultGeometryPso_.Get();
+                    drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
                     drawItem.submesh = &cubeMesh_;
-                    drawItem.baseColorSrv = defaultWhiteTextureSrv_;
-                    drawItem.normalSrv = defaultNormalTextureSrv_;
-                    drawItem.metallicSrv = defaultBlackTextureSrv_;
-                    drawItem.roughnessSrv = defaultWhiteTextureSrv_;
-                    drawItem.specularSrv = defaultWhiteTextureSrv_;
-                    drawItem.constants = makeObjectConstants(renderTransform, selected ? boxSelectedColor : floorColor, 0.88f, 0.0f, 0.45f);
+                    drawItem.baseColorSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::BaseColor, true);
+                    drawItem.normalSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Normal, false);
+                    drawItem.metallicSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Metallic, false);
+                    drawItem.roughnessSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Roughness, false);
+                    drawItem.specularSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Specular, false);
+                    if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
+                    if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
+                    if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
+                    if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
+                    if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
+                    drawItem.constants = makeObjectConstants(renderTransform);
                     geometryDrawItems.push_back(drawItem);
                     if (selected)
                     {
@@ -2388,22 +2938,18 @@ namespace
                             GeometryDrawItem drawItem{};
                             drawItem.pipelineState = geometryPipeline;
                             drawItem.submesh = &submesh;
-                            drawItem.baseColorSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::BaseColor, true);
-                            drawItem.normalSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::Normal, false);
-                            drawItem.metallicSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::Metallic, false);
-                            drawItem.roughnessSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::Roughness, false);
-                            drawItem.specularSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::Specular, false);
+                            drawItem.baseColorSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::BaseColor, true);
+                            drawItem.normalSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Normal, false);
+                            drawItem.metallicSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Metallic, false);
+                            drawItem.roughnessSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Roughness, false);
+                            drawItem.specularSrv = ResolveShaderTextureOverride(contentRoot, node.material.shaderPath, TextureSemantic::Specular, false);
+                            if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::BaseColor, true); }
+                            if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::Normal, false); }
+                            if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::Metallic, false); }
+                            if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::Roughness, false); }
+                            if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = ResolveMaterialTexture(contentRoot, meshPath, meshMaterial, TextureSemantic::Specular, false); }
 
-                            const std::array<float, 4> importedBaseColor = meshMaterial != nullptr ? meshMaterial->baseColorFactor : MakeColor(1.0f, 1.0f, 1.0f, 1.0f);
-                            const float importedRoughness = meshMaterial != nullptr ? meshMaterial->roughnessFactor : 1.0f;
-                            const float importedMetallic = meshMaterial != nullptr ? meshMaterial->metallicFactor : 0.0f;
-                            const float importedSpecular = meshMaterial != nullptr ? meshMaterial->specularFactor : 0.5f;
-                            drawItem.constants = makeObjectConstants(
-                                renderTransform,
-                                MultiplyColors(importedBaseColor, node.material.baseColorFactor),
-                                std::clamp(importedRoughness * node.material.roughnessFactor, 0.04f, 1.0f),
-                                std::clamp(importedMetallic * node.material.metallicFactor, 0.0f, 1.0f),
-                                std::clamp(importedSpecular * node.material.specularFactor, 0.0f, 1.0f));
+                            drawItem.constants = makeObjectConstants(renderTransform);
                             geometryDrawItems.push_back(drawItem);
                         }
 
@@ -2644,9 +3190,55 @@ namespace
             const D3D12_RESOURCE_BARRIER finalBarriers[] = { sceneToShaderResource, depthToShaderResource };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(finalBarriers)), finalBarriers);
             UpdateScenePassCache(sceneNodes, selectedSceneNodes, camera, viewportMode);
+            EnforceTextureStreamingBudget();
         }
 
     private:
+        void ConfigureTextureStreamingBudget(IDXGIAdapter1* adapter)
+        {
+            std::uint64_t memoryBudget = 0;
+
+            ComPtr<IDXGIAdapter3> adapter3;
+            if (adapter != nullptr && SUCCEEDED(adapter->QueryInterface(IID_PPV_ARGS(&adapter3))))
+            {
+                DXGI_QUERY_VIDEO_MEMORY_INFO localMemoryInfo{};
+                if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &localMemoryInfo)))
+                {
+                    memoryBudget = static_cast<std::uint64_t>(static_cast<double>(localMemoryInfo.Budget) * 0.28);
+                }
+
+                if (memoryBudget == 0)
+                {
+                    DXGI_QUERY_VIDEO_MEMORY_INFO nonLocalMemoryInfo{};
+                    if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &nonLocalMemoryInfo)))
+                    {
+                        memoryBudget = static_cast<std::uint64_t>(static_cast<double>(nonLocalMemoryInfo.Budget) * 0.14);
+                    }
+                }
+            }
+
+            if (memoryBudget == 0 && adapter != nullptr)
+            {
+                DXGI_ADAPTER_DESC1 desc{};
+                if (SUCCEEDED(adapter->GetDesc1(&desc)))
+                {
+                    if (desc.DedicatedVideoMemory > 0)
+                    {
+                        memoryBudget = static_cast<std::uint64_t>(static_cast<double>(desc.DedicatedVideoMemory) * 0.25);
+                    }
+                    else if (desc.SharedSystemMemory > 0)
+                    {
+                        memoryBudget = static_cast<std::uint64_t>(static_cast<double>(desc.SharedSystemMemory) * 0.10);
+                    }
+                }
+            }
+
+            textureStreamingBudgetBytes_ = std::clamp<std::uint64_t>(
+                memoryBudget,
+                96ull * 1024ull * 1024ull,
+                4096ull * 1024ull * 1024ull);
+        }
+
         void CreateDevice()
         {
             ComPtr<IDXGIAdapter1> hardwareAdapter;
@@ -2672,6 +3264,7 @@ namespace
                                       D3D_FEATURE_LEVEL_11_0,
                                       IID_PPV_ARGS(&device_)),
                                   "Failed to create D3D12 device.");
+                    ConfigureTextureStreamingBudget(hardwareAdapter.Get());
                     return;
                 }
             }
@@ -2683,6 +3276,11 @@ namespace
                               D3D_FEATURE_LEVEL_11_0,
                               IID_PPV_ARGS(&device_)),
                           "Failed to create WARP D3D12 device.");
+            ComPtr<IDXGIAdapter1> warpAdapter1;
+            if (SUCCEEDED(warpAdapter.As(&warpAdapter1)))
+            {
+                ConfigureTextureStreamingBudget(warpAdapter1.Get());
+            }
         }
 
         void CreateCommandObjects()
@@ -2898,8 +3496,6 @@ cbuffer ObjectConstants : register(b1)
 {
     float4x4 model;
     float4x4 normalMatrix;
-    float4 baseColorFactor;
-    float4 materialFactors;
 };
 
 struct VSInput
@@ -3024,9 +3620,15 @@ float3 SkyColor(float3 viewDirection)
         float sunIntensity = directionalLights[0].sun.x;
         float sunDisc = smoothstep(1.0 - sunSize, 1.0, sunDot);
         float sunGlow = pow(sunDot, lerp(96.0, 8.0, saturate(sunSize)));
-        // Keep the visible sun close to solar-white so atmosphere colors do not tint the disc blue.
-        float sunMask = saturate(sunDisc + sunGlow * 0.18) * saturate(1.0 - downMask);
-        float3 sunTint = float3(1.0, 0.98, 0.92) * (sunIntensity * 4.0);
+        float sunHalo = pow(sunDot, lerp(44.0, 5.0, saturate(sunSize * 5.0))) * saturate(1.0 - downMask);
+        float skyLuminance = dot(sky, float3(0.2126, 0.7152, 0.0722));
+        float3 warmNearSunSky = skyLuminance * float3(1.28, 1.08, 0.72);
+        sky = lerp(sky, warmNearSunSky, saturate(sunHalo * 0.72));
+
+        // Keep the direct sun and its immediate ring solar-white/warm. The surrounding sky can be blue, but the direct beam should not be.
+        float sunMask = saturate(sunDisc + sunGlow * 0.32) * saturate(1.0 - downMask);
+        float3 sunTint = float3(1.0, 0.965, 0.86) * (sunIntensity * 4.0);
+        sky += float3(1.0, 0.78, 0.42) * (sunGlow * sunIntensity * 0.35);
         sky = lerp(sky, sunTint, sunMask);
     }
 
@@ -3632,6 +4234,74 @@ float4 main(PSInput input) : SV_Target
             return ToLowerAsciiCopy(path.lexically_normal().generic_string());
         }
 
+        void BeginTextureStreamingFrame()
+        {
+            ++textureStreamingFrame_;
+        }
+
+        void EnforceTextureStreamingBudget()
+        {
+            textureStreamingResidentBytes_ = 0;
+            for (const auto& [key, entry] : textureCache_)
+            {
+                (void)key;
+                if (entry.loaded)
+                {
+                    textureStreamingResidentBytes_ += entry.estimatedBytes;
+                }
+            }
+
+            if (textureStreamingResidentBytes_ <= textureStreamingBudgetBytes_)
+            {
+                return;
+            }
+
+            std::vector<std::string> evictionKeys;
+            evictionKeys.reserve(textureCache_.size());
+            for (const auto& [key, entry] : textureCache_)
+            {
+                if (entry.loaded && entry.lastUsedFrame + 120 < textureStreamingFrame_)
+                {
+                    evictionKeys.push_back(key);
+                }
+            }
+
+            std::sort(evictionKeys.begin(), evictionKeys.end(),
+                [this](const std::string& lhs, const std::string& rhs)
+                {
+                    return textureCache_.at(lhs).lastUsedFrame < textureCache_.at(rhs).lastUsedFrame;
+                });
+
+            bool evictedAny = false;
+            for (const std::string& key : evictionKeys)
+            {
+                TextureCacheEntry& entry = textureCache_[key];
+                if (!entry.loaded)
+                {
+                    continue;
+                }
+
+                const std::uint64_t bytes = entry.estimatedBytes;
+                entry.resource.Reset();
+                entry.loaded = false;
+                entry.estimatedBytes = 0;
+                entry.width = 0;
+                entry.height = 0;
+                textureStreamingResidentBytes_ = textureStreamingResidentBytes_ > bytes ? textureStreamingResidentBytes_ - bytes : 0;
+                evictedAny = true;
+
+                if (textureStreamingResidentBytes_ <= textureStreamingBudgetBytes_)
+                {
+                    break;
+                }
+            }
+
+            if (evictedAny)
+            {
+                RegisterSceneDependencyChange();
+            }
+        }
+
         std::filesystem::path ResolveProjectAssetPath(const std::filesystem::path& contentRoot, const std::string& assetPath) const
         {
             if (assetPath.empty())
@@ -3651,6 +4321,21 @@ float4 main(PSInput input) : SV_Target
             }
 
             return (contentRoot / path).lexically_normal();
+        }
+
+        std::filesystem::path ResolveOptimizedTexturePath(const std::filesystem::path& texturePath) const
+        {
+            if (IsSourceTextureAssetPath(texturePath))
+            {
+                const std::filesystem::path optimizedPath = OptimizedTexturePathForSource(texturePath);
+                std::error_code ec;
+                if (std::filesystem::exists(optimizedPath, ec) && !ec)
+                {
+                    return optimizedPath.lexically_normal();
+                }
+            }
+
+            return texturePath.lexically_normal();
         }
 
         MeshCacheEntry* FindMeshCacheEntry(const std::filesystem::path& absolutePath)
@@ -3875,6 +4560,174 @@ float4 main(PSInput input) : SV_Target
             return true;
         }
 
+        bool LoadDdsDxt1(const std::filesystem::path& texturePath, bool srgb, DdsTextureData& outTexture, std::string& outError)
+        {
+            std::ifstream file(texturePath, std::ios::binary);
+            if (!file)
+            {
+                outError = "Failed to open DDS texture: " + texturePath.generic_string();
+                return false;
+            }
+
+            auto readU32 = [&]() -> std::uint32_t
+            {
+                std::uint32_t value = 0;
+                file.read(reinterpret_cast<char*>(&value), sizeof(value));
+                return value;
+            };
+
+            char magic[4]{};
+            file.read(magic, sizeof(magic));
+            if (std::strncmp(magic, "DDS ", 4) != 0)
+            {
+                outError = "Invalid DDS texture: " + texturePath.generic_string();
+                return false;
+            }
+
+            const std::uint32_t headerSize = readU32();
+            if (headerSize != 124u)
+            {
+                outError = "Unsupported DDS header: " + texturePath.generic_string();
+                return false;
+            }
+
+            (void)readU32();
+            const std::uint32_t height = readU32();
+            const std::uint32_t width = readU32();
+            (void)readU32();
+            (void)readU32();
+            const std::uint32_t mipCount = readU32();
+            for (int i = 0; i < 11; ++i) { (void)readU32(); }
+            const std::uint32_t pixelFormatSize = readU32();
+            const std::uint32_t pixelFlags = readU32();
+            const std::uint32_t fourCc = readU32();
+            for (int i = 0; i < 5; ++i) { (void)readU32(); }
+            for (int i = 0; i < 5; ++i) { (void)readU32(); }
+
+            if (pixelFormatSize != 32u || (pixelFlags & 0x4u) == 0 || fourCc != 0x31545844u || width == 0 || height == 0)
+            {
+                outError = "Only DXT1 DDS textures are supported right now: " + texturePath.generic_string();
+                return false;
+            }
+
+            const UINT blockColumns = (width + 3u) / 4u;
+            const UINT blockRows = (height + 3u) / 4u;
+            const std::size_t blockBytes = static_cast<std::size_t>(blockColumns) * blockRows * 8u;
+            outTexture.blocks.resize(blockBytes);
+            file.read(reinterpret_cast<char*>(outTexture.blocks.data()), static_cast<std::streamsize>(blockBytes));
+            if (!file)
+            {
+                outError = "Failed to read DDS texture payload: " + texturePath.generic_string();
+                return false;
+            }
+
+            outTexture.width = width;
+            outTexture.height = height;
+            outTexture.format = srgb ? DXGI_FORMAT_BC1_UNORM_SRGB : DXGI_FORMAT_BC1_UNORM;
+            (void)mipCount;
+            return true;
+        }
+
+        bool CreateCompressedTexture(
+            const DdsTextureData& texture,
+            ComPtr<ID3D12Resource>& outTexture,
+            D3D12_CPU_DESCRIPTOR_HANDLE srvCpu,
+            std::string& outError)
+        {
+            if (texture.blocks.empty() || texture.width == 0 || texture.height == 0)
+            {
+                outError = "Invalid compressed texture payload.";
+                return false;
+            }
+
+            D3D12_HEAP_PROPERTIES defaultHeap{};
+            defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
+
+            D3D12_RESOURCE_DESC textureDesc{};
+            textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            textureDesc.Width = texture.width;
+            textureDesc.Height = texture.height;
+            textureDesc.DepthOrArraySize = 1;
+            textureDesc.MipLevels = 1;
+            textureDesc.Format = texture.format;
+            textureDesc.SampleDesc.Count = 1;
+            textureDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &defaultHeap,
+                    D3D12_HEAP_FLAG_NONE,
+                    &textureDesc,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                    nullptr,
+                    IID_PPV_ARGS(&outTexture)),
+                "Failed to create compressed texture resource.");
+
+            UINT64 uploadBytes = 0;
+            D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+            UINT numRows = 0;
+            UINT64 rowBytes = 0;
+            device_->GetCopyableFootprints(&textureDesc, 0, 1, 0, &footprint, &numRows, &rowBytes, &uploadBytes);
+
+            D3D12_HEAP_PROPERTIES uploadHeap{};
+            uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
+
+            D3D12_RESOURCE_DESC uploadDesc{};
+            uploadDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            uploadDesc.Width = uploadBytes;
+            uploadDesc.Height = 1;
+            uploadDesc.DepthOrArraySize = 1;
+            uploadDesc.MipLevels = 1;
+            uploadDesc.SampleDesc.Count = 1;
+            uploadDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+            ComPtr<ID3D12Resource> uploadResource;
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &uploadHeap,
+                    D3D12_HEAP_FLAG_NONE,
+                    &uploadDesc,
+                    D3D12_RESOURCE_STATE_GENERIC_READ,
+                    nullptr,
+                    IID_PPV_ARGS(&uploadResource)),
+                "Failed to create compressed texture upload buffer.");
+
+            std::uint8_t* mapped = nullptr;
+            ThrowIfFailed(uploadResource->Map(0, nullptr, reinterpret_cast<void**>(&mapped)), "Failed to map compressed texture upload buffer.");
+            const std::size_t sourceRowBytes = static_cast<std::size_t>((texture.width + 3u) / 4u) * 8u;
+            for (UINT row = 0; row < numRows; ++row)
+            {
+                const std::uint8_t* sourceRow = texture.blocks.data() + static_cast<std::size_t>(row) * sourceRowBytes;
+                std::uint8_t* destinationRow = mapped + footprint.Offset + static_cast<std::size_t>(row) * footprint.Footprint.RowPitch;
+                std::memcpy(destinationRow, sourceRow, sourceRowBytes);
+            }
+            uploadResource->Unmap(0, nullptr);
+
+            D3D12_TEXTURE_COPY_LOCATION destination{};
+            destination.pResource = outTexture.Get();
+            destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            destination.SubresourceIndex = 0;
+
+            D3D12_TEXTURE_COPY_LOCATION source{};
+            source.pResource = uploadResource.Get();
+            source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            source.PlacedFootprint = footprint;
+
+            commandList_->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+            const D3D12_RESOURCE_BARRIER toShaderResource = TransitionBarrier(outTexture.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            commandList_->ResourceBarrier(1, &toShaderResource);
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+            srvDesc.Format = texture.format;
+            srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            srvDesc.Texture2D.MipLevels = 1;
+            device_->CreateShaderResourceView(outTexture.Get(), &srvDesc, srvCpu);
+
+            frameUploadGarbage_[frameIndex_].push_back(uploadResource);
+            return true;
+        }
+
         void CreateSolidColorTexture(
             const std::array<std::uint8_t, 4>& color,
             ComPtr<ID3D12Resource>& outTexture,
@@ -4088,17 +4941,20 @@ float4 main(PSInput input) : SV_Target
                 return false;
             }
 
+            const std::filesystem::path loadPath = ResolveOptimizedTexturePath(texturePath);
+
             std::error_code ec;
-            const std::filesystem::file_time_type lastWriteTime = std::filesystem::last_write_time(texturePath, ec);
+            const std::filesystem::file_time_type lastWriteTime = std::filesystem::last_write_time(loadPath, ec);
             if (ec)
             {
                 return false;
             }
 
-            const std::string key = NormalizeAssetKey(texturePath) + (srgb ? "|srgb" : "|linear");
+            const std::string key = NormalizeAssetKey(loadPath) + (srgb ? "|srgb" : "|linear");
             TextureCacheEntry& entry = textureCache_[key];
             if (entry.loaded && entry.hasTimestamp && entry.lastWriteTime == lastWriteTime)
             {
+                entry.lastUsedFrame = textureStreamingFrame_;
                 return true;
             }
 
@@ -4106,12 +4962,6 @@ float4 main(PSInput input) : SV_Target
             UINT width = 0;
             UINT height = 0;
             std::string errorMessage;
-            if (!LoadImageRgba8(texturePath, pixels, width, height, errorMessage))
-            {
-                entry.loaded = false;
-                entry.error = errorMessage;
-                return false;
-            }
 
             if (!entry.descriptorAllocated)
             {
@@ -4119,17 +4969,39 @@ float4 main(PSInput input) : SV_Target
                 entry.descriptorAllocated = true;
             }
 
-            if (!CreateTextureFromPixels(pixels.data(), width, height, srgb, entry.resource, entry.srvCpu, errorMessage))
+            if (ToLowerAsciiCopy(loadPath.extension().generic_string()) == ".dds")
+            {
+                DdsTextureData ddsTexture;
+                if (!LoadDdsDxt1(loadPath, srgb, ddsTexture, errorMessage)
+                    || !CreateCompressedTexture(ddsTexture, entry.resource, entry.srvCpu, errorMessage))
+                {
+                    entry.loaded = false;
+                    entry.error = errorMessage;
+                    return false;
+                }
+                width = ddsTexture.width;
+                height = ddsTexture.height;
+                entry.estimatedBytes = static_cast<std::uint64_t>(ddsTexture.blocks.size());
+            }
+            else if (!LoadImageRgba8(loadPath, pixels, width, height, errorMessage)
+                || !CreateTextureFromPixels(pixels.data(), width, height, srgb, entry.resource, entry.srvCpu, errorMessage))
             {
                 entry.loaded = false;
                 entry.error = errorMessage;
                 return false;
             }
+            else
+            {
+                entry.estimatedBytes = static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * 4ull;
+            }
 
-            entry.absolutePath = texturePath;
+            entry.absolutePath = loadPath;
             entry.lastWriteTime = lastWriteTime;
             entry.hasTimestamp = true;
             entry.loaded = true;
+            entry.width = width;
+            entry.height = height;
+            entry.lastUsedFrame = textureStreamingFrame_;
             entry.srgb = srgb;
             entry.error.clear();
             RegisterSceneDependencyChange();
@@ -4190,7 +5062,8 @@ float4 main(PSInput input) : SV_Target
                 return DefaultTextureForSemantic(semantic);
             }
 
-            const std::string key = NormalizeAssetKey(resolvedPath) + (srgb ? "|srgb" : "|linear");
+            const std::filesystem::path loadedPath = ResolveOptimizedTexturePath(resolvedPath);
+            const std::string key = NormalizeAssetKey(loadedPath) + (srgb ? "|srgb" : "|linear");
             const auto it = textureCache_.find(key);
             if (it == textureCache_.end())
             {
@@ -4198,6 +5071,113 @@ float4 main(PSInput input) : SV_Target
             }
 
             return it->second.srvGpu;
+        }
+
+        const char* TextureSemanticSearchNeedle(TextureSemantic semantic) const
+        {
+            switch (semantic)
+            {
+            case TextureSemantic::BaseColor:
+                return "basecolor";
+            case TextureSemantic::Normal:
+                return "normal";
+            case TextureSemantic::Metallic:
+                return "metal";
+            case TextureSemantic::Roughness:
+                return "rough";
+            case TextureSemantic::Specular:
+                return "specular";
+            default:
+                return "";
+            }
+        }
+
+        std::string MaterialTextureFolderNameFromShader(const std::string& shaderPath) const
+        {
+            std::string stem = std::filesystem::path(shaderPath).stem().generic_string();
+            const std::string lowered = ToLowerAsciiCopy(stem);
+            if (lowered.rfind("m_", 0) == 0 && stem.size() > 2)
+            {
+                stem = stem.substr(2);
+            }
+            else if (lowered.rfind("mat_", 0) == 0 && stem.size() > 4)
+            {
+                stem = stem.substr(4);
+            }
+            return stem;
+        }
+
+        D3D12_GPU_DESCRIPTOR_HANDLE ResolveShaderTextureOverride(
+            const std::filesystem::path& contentRoot,
+            const std::string& shaderPath,
+            TextureSemantic semantic,
+            bool srgb)
+        {
+            if (contentRoot.empty() || shaderPath.empty())
+            {
+                return {};
+            }
+
+            const std::string textureFolderName = MaterialTextureFolderNameFromShader(shaderPath);
+            if (textureFolderName.empty())
+            {
+                return {};
+            }
+
+            const std::filesystem::path textureDirectory = contentRoot / "Textures" / textureFolderName;
+            std::error_code ec;
+            if (!std::filesystem::exists(textureDirectory, ec) || !std::filesystem::is_directory(textureDirectory, ec))
+            {
+                return {};
+            }
+
+            const std::string needle = TextureSemanticSearchNeedle(semantic);
+            if (needle.empty())
+            {
+                return {};
+            }
+
+            std::vector<std::filesystem::path> candidates;
+            for (std::filesystem::directory_iterator it(textureDirectory, std::filesystem::directory_options::skip_permission_denied, ec), end;
+                 it != end && !ec;
+                 it.increment(ec))
+            {
+                const std::filesystem::directory_entry& entry = *it;
+                if (!entry.is_regular_file(ec) || ec)
+                {
+                    ec.clear();
+                    continue;
+                }
+
+                const std::string extension = ToLowerAsciiCopy(entry.path().extension().generic_string());
+                if (extension != ".png" && extension != ".jpg" && extension != ".jpeg" && extension != ".tga" && extension != ".dds")
+                {
+                    continue;
+                }
+
+                const std::string fileName = ToLowerAsciiCopy(entry.path().filename().generic_string());
+                if (fileName.find(needle) != std::string::npos)
+                {
+                    candidates.push_back(entry.path().lexically_normal());
+                }
+            }
+
+            if (candidates.empty())
+            {
+                return {};
+            }
+
+            std::sort(candidates.begin(), candidates.end());
+            const std::filesystem::path& resolvedPath = candidates.front();
+            if (!EnsureTextureLoaded(resolvedPath, srgb))
+            {
+                return {};
+            }
+
+            const std::filesystem::path loadedPath = ResolveOptimizedTexturePath(resolvedPath);
+            const std::string key = NormalizeAssetKey(loadedPath) + (srgb ? "|srgb" : "|linear");
+            const auto cacheIt = textureCache_.find(key);
+            return cacheIt != textureCache_.end() ? cacheIt->second.srvGpu : D3D12_GPU_DESCRIPTOR_HANDLE{};
         }
 
         bool EnsureMeshLoaded(const std::filesystem::path& meshPath)
@@ -4243,10 +5223,6 @@ float4 main(PSInput input) : SV_Target
             for (const Neo::Assets::ImportedMaterial& importedMaterial : importedModel.materials)
             {
                 CachedMeshMaterial material{};
-                material.baseColorFactor = importedMaterial.baseColorFactor;
-                material.roughnessFactor = importedMaterial.roughnessFactor;
-                material.metallicFactor = importedMaterial.metallicFactor;
-                material.specularFactor = importedMaterial.specularFactor;
                 material.baseColorTexture = importedMaterial.textures.baseColor;
                 material.normalTexture = importedMaterial.textures.normal;
                 material.metallicTexture = importedMaterial.textures.metallic;
@@ -4311,8 +5287,6 @@ cbuffer ObjectConstants : register(b1)
 {
     float4x4 model;
     float4x4 normalMatrix;
-    float4 baseColorFactor;
-    float4 materialFactors;
 };
 
 Texture2D baseColorTexture : register(t0);
@@ -4338,10 +5312,6 @@ struct MaterialInput
     float3 worldTangent;
     float tangentSign;
     float2 uv;
-    float4 baseColorFactor;
-    float roughnessFactor;
-    float metallicFactor;
-    float specularFactor;
 };
 
 struct MaterialSurface
@@ -4370,11 +5340,11 @@ MaterialSurface DefaultMaterialSurface(MaterialInput input)
     float specularSample = specularTexture.Sample(materialSampler, input.uv).r;
 
     float3x3 tangentBasis = BuildTangentBasis(normalize(input.worldNormal), normalize(input.worldTangent), input.tangentSign);
-    surface.baseColor = baseColorSample.rgb * input.baseColorFactor.rgb;
+    surface.baseColor = baseColorSample.rgb;
     surface.normal = normalize(mul(normalSample, tangentBasis));
-    surface.roughness = roughnessSample * input.roughnessFactor;
-    surface.metallic = metallicSample * input.metallicFactor;
-    surface.specular = specularSample * input.specularFactor;
+    surface.roughness = roughnessSample;
+    surface.metallic = metallicSample;
+    surface.specular = specularSample;
     return surface;
 }
 
@@ -4397,10 +5367,6 @@ PSOutput main(VSOutput input)
     materialInput.worldTangent = normalize(input.worldTangent.xyz);
     materialInput.tangentSign = input.worldTangent.w;
     materialInput.uv = input.uv;
-    materialInput.baseColorFactor = baseColorFactor;
-    materialInput.roughnessFactor = materialFactors.x;
-    materialInput.metallicFactor = materialFactors.y;
-    materialInput.specularFactor = materialFactors.z;
 
     MaterialSurface surface = EvaluateMaterial(materialInput);
     surface.baseColor = saturate(surface.baseColor);
@@ -4557,6 +5523,13 @@ PSOutput main(VSOutput input)
         {
             for (const SceneNodeState& node : sceneNodes)
             {
+                if (!IsMaterialMeshNodeKind(node.kind))
+                {
+                    continue;
+                }
+
+                ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
+
                 if (node.kind != SceneNodeKind::StaticMesh)
                 {
                     continue;
@@ -4567,8 +5540,6 @@ PSOutput main(VSOutput input)
                 {
                     continue;
                 }
-
-                ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
 
                 MeshCacheEntry* meshEntry = FindMeshCacheEntry(meshPath);
                 if (meshEntry == nullptr || !meshEntry->loaded)
@@ -4672,10 +5643,6 @@ PSOutput main(VSOutput input)
                     || cachedNode.transform.scale != currentNode.transform.scale
                     || cachedNode.assetPath != currentNode.assetPath
                     || cachedNode.shaderPath != currentNode.material.shaderPath
-                    || cachedNode.baseColorFactor != currentNode.material.baseColorFactor
-                    || cachedNode.roughnessFactor != currentNode.material.roughnessFactor
-                    || cachedNode.metallicFactor != currentNode.material.metallicFactor
-                    || cachedNode.specularFactor != currentNode.material.specularFactor
                     || cachedNode.lightColor != currentNode.light.color
                     || cachedNode.lightIntensity != currentNode.light.intensity
                     || cachedNode.lightRange != currentNode.light.range
@@ -4710,10 +5677,6 @@ PSOutput main(VSOutput input)
                 cachedSceneNodes_[index].transform = sceneNodes[index].transform;
                 cachedSceneNodes_[index].assetPath = sceneNodes[index].assetPath;
                 cachedSceneNodes_[index].shaderPath = sceneNodes[index].material.shaderPath;
-                cachedSceneNodes_[index].baseColorFactor = sceneNodes[index].material.baseColorFactor;
-                cachedSceneNodes_[index].roughnessFactor = sceneNodes[index].material.roughnessFactor;
-                cachedSceneNodes_[index].metallicFactor = sceneNodes[index].material.metallicFactor;
-                cachedSceneNodes_[index].specularFactor = sceneNodes[index].material.specularFactor;
                 cachedSceneNodes_[index].lightColor = sceneNodes[index].light.color;
                 cachedSceneNodes_[index].lightIntensity = sceneNodes[index].light.intensity;
                 cachedSceneNodes_[index].lightRange = sceneNodes[index].light.range;
@@ -4847,10 +5810,6 @@ PSOutput main(VSOutput input)
             TransformState transform{};
             std::string assetPath{};
             std::string shaderPath{};
-            std::array<float, 4> baseColorFactor{ 1.0f, 1.0f, 1.0f, 1.0f };
-            float roughnessFactor = 1.0f;
-            float metallicFactor = 0.0f;
-            float specularFactor = 0.5f;
             std::array<float, 3> lightColor{ 1.0f, 1.0f, 1.0f };
             float lightIntensity = 0.0f;
             float lightRange = 0.0f;
@@ -4965,6 +5924,9 @@ PSOutput main(VSOutput input)
         std::unordered_map<std::string, MeshCacheEntry> meshCache_{};
         std::unordered_map<std::string, TextureCacheEntry> textureCache_{};
         std::unordered_map<std::string, ShaderCacheEntry> shaderCache_{};
+        std::uint64_t textureStreamingFrame_ = 0;
+        std::uint64_t textureStreamingResidentBytes_ = 0;
+        std::uint64_t textureStreamingBudgetBytes_ = 96ull * 1024ull * 1024ull;
         ComPtr<IWICImagingFactory> wicFactory_;
         bool rendererComInitialized_ = false;
         std::vector<CachedSceneNodeState> cachedSceneNodes_{};
@@ -5268,12 +6230,21 @@ PSOutput main(VSOutput input)
             {
                 SceneNodeState{ SceneNodeKind::EditorCamera, "Editor Camera", TransformState{ { 0.0f, 2.5f, -8.0f }, { -2.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } },
                 SceneNodeState{ SceneNodeKind::PhysicsFloor, "Physics Floor", TransformState{ { 0.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 200.0f, 2.0f, 200.0f } } },
-                SceneNodeState{ SceneNodeKind::DynamicBox, "Dynamic Box", TransformState{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } }
+                SceneNodeState{ SceneNodeKind::DynamicBox, "Cube", TransformState{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } }
             };
+            for (SceneNodeState& node : sceneNodes_)
+            {
+                if (IsMaterialMeshNodeKind(node.kind))
+                {
+                    node.material = DefaultMaterialState();
+                }
+            }
+            sceneNodes_[2].mobility = NodeMobility::Movable;
+            sceneNodes_[2].physics.simulate = true;
             selectedSceneNodes_.assign(sceneNodes_.size(), false);
             selectedSceneNode_ = -1;
             selectionPivotSceneNode_ = -1;
-            playSessionDynamicBoxBackup_ = sceneNodes_[2].transform;
+            playSessionTransformBackup_.clear();
         }
 
         void EnsureSelectionStorageMatchesSceneNodes()
@@ -5289,14 +6260,12 @@ PSOutput main(VSOutput input)
             saveStatusMessage_ = "Loaded project";
             contentDrawerOpen_ = false;
             contentSearch_[0] = '\0';
+            contentFolder_.clear();
             selectedContentItem_ = 0;
             contentCategory_ = ContentCategory::All;
             SyncCameraNodeFromCameraState();
-            ApplyDynamicBoxNodeToRuntime();
-            if (viewportMode_ == ViewportMode::Play)
-            {
-                SyncDynamicBoxNodeFromPhysics();
-            }
+            physics_.ClearSceneBodies();
+            QueueExistingProjectTexturesForCompression();
 
             UpdateWindowTitle();
         }
@@ -5451,6 +6420,7 @@ PSOutput main(VSOutput input)
             file << "selectedContent=" << selectedContentItem_ << '\n';
             file << "contentDrawer=" << (contentDrawerOpen_ ? 1 : 0) << '\n';
             file << "contentSearch=" << contentSearch_.data() << '\n';
+            file << "contentFolder=" << contentFolder_ << '\n';
             file << "cameraPos=" << camera_.position[0] << ',' << camera_.position[1] << ',' << camera_.position[2] << '\n';
             file << "cameraYaw=" << camera_.yawDegrees << '\n';
             file << "cameraPitch=" << camera_.pitchDegrees << '\n';
@@ -5470,8 +6440,14 @@ PSOutput main(VSOutput input)
                 file << "scene." << i << ".scl=" << node.transform.scale[0] << ',' << node.transform.scale[1] << ',' << node.transform.scale[2] << '\n';
                 file << "scene." << i << ".asset=" << node.assetPath << '\n';
                 file << "scene." << i << ".shader=" << node.material.shaderPath << '\n';
-                file << "scene." << i << ".baseColor=" << node.material.baseColorFactor[0] << ',' << node.material.baseColorFactor[1] << ',' << node.material.baseColorFactor[2] << ',' << node.material.baseColorFactor[3] << '\n';
-                file << "scene." << i << ".materialFactors=" << node.material.roughnessFactor << ',' << node.material.metallicFactor << ',' << node.material.specularFactor << '\n';
+                file << "scene." << i << ".mobility=" << static_cast<int>(node.mobility) << '\n';
+                file << "scene." << i << ".physicsSimulate=" << (node.physics.simulate ? 1 : 0) << '\n';
+                file << "scene." << i << ".physicsParams="
+                    << node.physics.mass << ','
+                    << node.physics.friction << ','
+                    << node.physics.restitution << ','
+                    << node.physics.linearDamping << ','
+                    << node.physics.angularDamping << '\n';
                 file << "scene." << i << ".lightColor=" << node.light.color[0] << ',' << node.light.color[1] << ',' << node.light.color[2] << '\n';
                 file << "scene." << i << ".lightParams=" << node.light.intensity << ',' << node.light.range << '\n';
                 file << "scene." << i << ".lightTuning=" << node.light.sourceRadius << ',' << node.light.falloff << ',' << node.light.diffuseStrength << ',' << node.light.specularStrength << '\n';
@@ -5533,6 +6509,19 @@ PSOutput main(VSOutput input)
                     else if (key == "contentSearch")
                     {
                         std::snprintf(contentSearch_.data(), contentSearch_.size(), "%s", value.c_str());
+                    }
+                    else if (key == "contentFolder")
+                    {
+                        std::filesystem::path savedContentFolder = std::filesystem::path(value).lexically_normal();
+                        if (savedContentFolder.is_absolute())
+                        {
+                            savedContentFolder.clear();
+                        }
+                        contentFolder_ = savedContentFolder.generic_string();
+                        if (contentFolder_ == "." || contentFolder_.rfind("../", 0) == 0 || contentFolder_ == "..")
+                        {
+                            contentFolder_.clear();
+                        }
                     }
                     else if (key == "cameraPos")
                     {
@@ -5618,20 +6607,22 @@ PSOutput main(VSOutput input)
                         {
                             node.material.shaderPath = value;
                         }
-                        else if (field == "baseColor")
+                        else if (field == "mobility")
                         {
-                            std::sscanf(value.c_str(), "%f,%f,%f,%f",
-                                &node.material.baseColorFactor[0],
-                                &node.material.baseColorFactor[1],
-                                &node.material.baseColorFactor[2],
-                                &node.material.baseColorFactor[3]);
+                            node.mobility = static_cast<NodeMobility>(std::clamp(std::stoi(value), 0, 1));
                         }
-                        else if (field == "materialFactors")
+                        else if (field == "physicsSimulate")
                         {
-                            std::sscanf(value.c_str(), "%f,%f,%f",
-                                &node.material.roughnessFactor,
-                                &node.material.metallicFactor,
-                                &node.material.specularFactor);
+                            node.physics.simulate = std::stoi(value) != 0;
+                        }
+                        else if (field == "physicsParams")
+                        {
+                            std::sscanf(value.c_str(), "%f,%f,%f,%f,%f",
+                                &node.physics.mass,
+                                &node.physics.friction,
+                                &node.physics.restitution,
+                                &node.physics.linearDamping,
+                                &node.physics.angularDamping);
                         }
                         else if (field == "lightColor")
                         {
@@ -5693,7 +6684,9 @@ PSOutput main(VSOutput input)
             sceneNodes_[1].kind = SceneNodeKind::PhysicsFloor;
             sceneNodes_[1].name = "Physics Floor";
             sceneNodes_[2].kind = SceneNodeKind::DynamicBox;
-            sceneNodes_[2].name = "Dynamic Box";
+            sceneNodes_[2].name = "Cube";
+            sceneNodes_[2].mobility = NodeMobility::Movable;
+            sceneNodes_[2].physics.simulate = true;
         }
 
         static constexpr int kEditorCameraNodeIndex = 0;
@@ -5946,8 +6939,9 @@ PSOutput main(VSOutput input)
             case SceneNodeKind::SceneCamera:
                 baseName = "Camera";
                 break;
+            case SceneNodeKind::DynamicBox:
             case SceneNodeKind::StaticBox:
-                baseName = "Static Box";
+                baseName = "Cube";
                 break;
             case SceneNodeKind::StaticMesh:
                 baseName = "Static Mesh";
@@ -5971,7 +6965,9 @@ PSOutput main(VSOutput input)
             int suffix = 1;
             for (const SceneNodeState& node : sceneNodes_)
             {
-                if (node.kind == kind)
+                if (node.kind == kind
+                    || ((kind == SceneNodeKind::StaticBox || kind == SceneNodeKind::DynamicBox)
+                        && (node.kind == SceneNodeKind::StaticBox || node.kind == SceneNodeKind::DynamicBox)))
                 {
                     ++suffix;
                 }
@@ -6034,6 +7030,18 @@ PSOutput main(VSOutput input)
             return material;
         }
 
+        NodeMobility DefaultMobility(SceneNodeKind kind) const
+        {
+            return kind == SceneNodeKind::DynamicBox ? NodeMobility::Movable : NodeMobility::Static;
+        }
+
+        PhysicsState DefaultPhysicsState(SceneNodeKind kind) const
+        {
+            PhysicsState physics{};
+            physics.simulate = kind == SceneNodeKind::DynamicBox;
+            return physics;
+        }
+
         LightState DefaultLightState(SceneNodeKind kind) const
         {
             LightState light{};
@@ -6081,7 +7089,7 @@ PSOutput main(VSOutput input)
                 selectedSceneNode_,
                 selectionPivotSceneNode_,
                 camera_,
-                playSessionDynamicBoxBackup_ });
+                playSessionTransformBackup_ });
             if (undoStack_.size() > 64)
             {
                 undoStack_.erase(undoStack_.begin());
@@ -6126,9 +7134,9 @@ PSOutput main(VSOutput input)
             selectedSceneNode_ = snapshot.selectedSceneNode;
             selectionPivotSceneNode_ = snapshot.selectionPivotSceneNode;
             camera_ = snapshot.camera;
-            playSessionDynamicBoxBackup_ = snapshot.playSessionDynamicBoxBackup;
+            playSessionTransformBackup_ = snapshot.playSessionTransformBackup;
             EnsureSelectionStorageMatchesSceneNodes();
-            ApplyDynamicBoxNodeToRuntime();
+            physics_.ClearSceneBodies();
             SyncCameraNodeFromCameraState();
             sceneEditTransactionActive_ = false;
             MarkProjectDirty();
@@ -6149,6 +7157,8 @@ PSOutput main(VSOutput input)
             node.transform = DefaultAddedNodeTransform(kind);
             node.material = DefaultMaterialState();
             node.light = DefaultLightState(kind);
+            node.mobility = DefaultMobility(kind);
+            node.physics = DefaultPhysicsState(kind);
             sceneNodes_.push_back(std::move(node));
             selectedSceneNodes_.push_back(false);
             SetSingleSceneSelection(static_cast<int>(sceneNodes_.size()) - 1, false);
@@ -6169,6 +7179,8 @@ PSOutput main(VSOutput input)
             node.transform = DefaultAddedNodeTransform(SceneNodeKind::StaticMesh);
             node.assetPath = assetPath;
             node.material = DefaultMaterialState();
+            node.mobility = DefaultMobility(SceneNodeKind::StaticMesh);
+            node.physics = DefaultPhysicsState(SceneNodeKind::StaticMesh);
             sceneNodes_.push_back(std::move(node));
             selectedSceneNodes_.push_back(false);
             SetSingleSceneSelection(static_cast<int>(sceneNodes_.size()) - 1, false);
@@ -6223,35 +7235,42 @@ PSOutput main(VSOutput input)
             camera_.pitchDegrees = std::clamp(node.transform.rotation[0], -89.0f, 89.0f);
         }
 
-        void SyncDynamicBoxNodeFromPhysics()
+        void SyncSimulatedSceneNodesFromPhysics()
         {
             if (!physics_.IsInitialized())
             {
                 return;
             }
 
-            SceneNodeState& node = sceneNodes_[kDynamicBoxNodeIndex];
-            const RVec3 physicsPosition = physics_.GetDynamicBoxPosition();
-            node.transform.position =
+            for (std::size_t index = 0; index < sceneNodes_.size(); ++index)
             {
-                static_cast<float>(physicsPosition.GetX()),
-                static_cast<float>(physicsPosition.GetY()),
-                static_cast<float>(physicsPosition.GetZ())
-            };
-            node.transform.rotation = { 0.0f, 0.0f, 0.0f };
-            node.transform.scale = { 1.0f, 1.0f, 1.0f };
+                SceneNodeState& node = sceneNodes_[index];
+                if (!IsPhysicsConfigurableNodeKind(node.kind) || !node.physics.simulate)
+                {
+                    continue;
+                }
+
+                TransformState physicsTransform = node.transform;
+                if (physics_.TryGetSceneBodyTransform(static_cast<int>(index), physicsTransform))
+                {
+                    node.transform.position = physicsTransform.position;
+                    node.transform.rotation = physicsTransform.rotation;
+                }
+            }
         }
 
-        void ApplyDynamicBoxNodeToRuntime()
+        void ApplySceneNodeToRuntime(int index)
         {
-            const SceneNodeState& node = sceneNodes_[kDynamicBoxNodeIndex];
-            const Vec3f position
+            if (!IsValidSceneNodeIndex(index))
             {
-                node.transform.position[0],
-                node.transform.position[1],
-                node.transform.position[2]
-            };
-            physics_.SetDynamicBoxPosition(position);
+                return;
+            }
+
+            const SceneNodeState& node = sceneNodes_[static_cast<std::size_t>(index)];
+            if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate)
+            {
+                physics_.SetSceneBodyTransform(index, node.transform);
+            }
         }
 
         void SyncRuntimeSceneNodes()
@@ -6259,7 +7278,7 @@ PSOutput main(VSOutput input)
             SyncCameraNodeFromCameraState();
             if (viewportMode_ == ViewportMode::Play)
             {
-                SyncDynamicBoxNodeFromPhysics();
+                SyncSimulatedSceneNodesFromPhysics();
             }
         }
 
@@ -6298,17 +7317,15 @@ PSOutput main(VSOutput input)
                 || node.kind == SceneNodeKind::StaticMesh);
         }
 
-        Vec3f SceneNodeWorldPosition(const SceneNodeState& node) const
+        Vec3f SceneNodeWorldPosition(int index, const SceneNodeState& node) const
         {
-            if (node.kind == SceneNodeKind::DynamicBox && viewportMode_ == ViewportMode::Play)
+            if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate && viewportMode_ == ViewportMode::Play)
             {
-                const RVec3 physicsPosition = physics_.GetDynamicBoxPosition();
-                return Vec3f
+                TransformState physicsTransform = node.transform;
+                if (physics_.TryGetSceneBodyTransform(index, physicsTransform))
                 {
-                    static_cast<float>(physicsPosition.GetX()),
-                    static_cast<float>(physicsPosition.GetY()),
-                    static_cast<float>(physicsPosition.GetZ())
-                };
+                    return Vec3f{ physicsTransform.position[0], physicsTransform.position[1], physicsTransform.position[2] };
+                }
             }
 
             return Vec3f{ node.transform.position[0], node.transform.position[1], node.transform.position[2] };
@@ -6441,13 +7458,17 @@ PSOutput main(VSOutput input)
             return true;
         }
 
-        TransformState SceneNodeDisplayTransform(const SceneNodeState& node) const
+        TransformState SceneNodeDisplayTransform(int index, const SceneNodeState& node) const
         {
             TransformState transform = node.transform;
-            if (node.kind == SceneNodeKind::DynamicBox && viewportMode_ == ViewportMode::Play)
+            if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate && viewportMode_ == ViewportMode::Play)
             {
-                const Vec3f position = SceneNodeWorldPosition(node);
-                transform.position = { position.x, position.y, position.z };
+                TransformState physicsTransform = transform;
+                if (physics_.TryGetSceneBodyTransform(index, physicsTransform))
+                {
+                    transform.position = physicsTransform.position;
+                    transform.rotation = physicsTransform.rotation;
+                }
             }
             return transform;
         }
@@ -6461,10 +7482,21 @@ PSOutput main(VSOutput input)
                 break;
             case SceneNodeKind::SceneCamera:
             case SceneNodeKind::StaticBox:
+            case SceneNodeKind::StaticMesh:
                 break;
             case SceneNodeKind::DynamicBox:
-                ApplyDynamicBoxNodeToRuntime();
+            {
+                const auto it = std::find_if(sceneNodes_.begin(), sceneNodes_.end(),
+                    [&node](const SceneNodeState& candidate)
+                    {
+                        return &candidate == &node;
+                    });
+                if (it != sceneNodes_.end())
+                {
+                    ApplySceneNodeToRuntime(static_cast<int>(std::distance(sceneNodes_.begin(), it)));
+                }
                 break;
+            }
             case SceneNodeKind::PhysicsFloor:
             default:
                 break;
@@ -6478,13 +7510,10 @@ PSOutput main(VSOutput input)
                 return;
             }
 
-            if (mode == ViewportMode::Play)
+            if (mode == ViewportMode::Edit)
             {
-                ApplyDynamicBoxNodeToRuntime();
-            }
-            else
-            {
-                SyncDynamicBoxNodeFromPhysics();
+                SyncSimulatedSceneNodesFromPhysics();
+                physics_.ClearSceneBodies();
             }
 
             viewportMode_ = mode;
@@ -6511,7 +7540,13 @@ PSOutput main(VSOutput input)
         {
             if (viewportMode_ != ViewportMode::Play)
             {
-                playSessionDynamicBoxBackup_ = sceneNodes_[kDynamicBoxNodeIndex].transform;
+                playSessionTransformBackup_.clear();
+                playSessionTransformBackup_.reserve(sceneNodes_.size());
+                for (const SceneNodeState& node : sceneNodes_)
+                {
+                    playSessionTransformBackup_.push_back(node.transform);
+                }
+                physics_.RebuildSceneBodies(sceneNodes_);
                 SetViewportMode(ViewportMode::Play);
             }
 
@@ -6539,9 +7574,15 @@ PSOutput main(VSOutput input)
 
             viewportMode_ = ViewportMode::Edit;
             simulationPaused_ = false;
-            sceneNodes_[kDynamicBoxNodeIndex].transform = playSessionDynamicBoxBackup_;
-            ApplyDynamicBoxNodeToRuntime();
-            SyncDynamicBoxNodeFromPhysics();
+            if (playSessionTransformBackup_.size() == sceneNodes_.size())
+            {
+                for (std::size_t index = 0; index < sceneNodes_.size(); ++index)
+                {
+                    sceneNodes_[index].transform = playSessionTransformBackup_[index];
+                }
+            }
+            playSessionTransformBackup_.clear();
+            physics_.ClearSceneBodies();
             MarkProjectDirty();
         }
 
@@ -6632,7 +7673,7 @@ PSOutput main(VSOutput input)
                 }
 
                 const SceneNodeState& node = sceneNodes_[i];
-                const TransformState transform = SceneNodeDisplayTransform(node);
+                const TransformState transform = SceneNodeDisplayTransform(static_cast<int>(i), node);
                 ImVec2 boundsMin{};
                 ImVec2 boundsMax{};
                 if (ComputeSceneNodeScreenBounds(node, transform, viewProj, canvasPos, canvasSize, boundsMin, boundsMax))
@@ -6780,7 +7821,7 @@ PSOutput main(VSOutput input)
             const Vec3f cameraForward = GetCameraForward(camera_.yawDegrees, camera_.pitchDegrees);
             const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraPosition + cameraForward, Vec3f{ 0.0f, 1.0f, 0.0f });
             const Mat4f projectionMatrix = PerspectiveFovLH(65.0f, std::max(0.001f, canvasSize.x) / std::max(0.001f, canvasSize.y), 0.1f, 500.0f);
-            const TransformState displayTransform = SceneNodeDisplayTransform(*node);
+            const TransformState displayTransform = SceneNodeDisplayTransform(PrimarySelectedSceneNodeIndex(), *node);
 
             float view[16]{};
             float projection[16]{};
@@ -6888,6 +7929,398 @@ PSOutput main(VSOutput input)
             return static_cast<bool>(file);
         }
 
+        void OpenCreateShaderPopup()
+        {
+            std::snprintf(createShaderName_.data(), createShaderName_.size(), "%s", "NewShader");
+            createShaderPopupQueued_ = true;
+        }
+
+        void OpenCreateFolderPopup()
+        {
+            std::snprintf(createFolderName_.data(), createFolderName_.size(), "%s", "New Folder");
+            createFolderPopupQueued_ = true;
+        }
+
+        std::filesystem::path CurrentContentFolderPath() const
+        {
+            if (!currentProject_.IsValid())
+            {
+                return {};
+            }
+
+            if (contentFolder_.empty())
+            {
+                return currentProject_.ContentPath();
+            }
+
+            return (currentProject_.ContentPath() / std::filesystem::path(contentFolder_)).lexically_normal();
+        }
+
+        void SetContentFolder(std::string folder)
+        {
+            std::filesystem::path relativeFolder = std::filesystem::path(folder).lexically_normal();
+            if (relativeFolder.is_absolute())
+            {
+                relativeFolder.clear();
+            }
+            std::string normalizedFolder = relativeFolder.generic_string();
+            if (normalizedFolder == "." || normalizedFolder.rfind("../", 0) == 0 || normalizedFolder == "..")
+            {
+                normalizedFolder.clear();
+            }
+
+            contentFolder_ = normalizedFolder;
+            selectedContentItem_ = 0;
+            contentSearch_[0] = '\0';
+            MarkProjectDirty();
+        }
+
+        bool CreateContentFolder(const std::string& folderName)
+        {
+            if (!currentProject_.IsValid())
+            {
+                MessageBoxA(hwnd_, "Open a project before creating folders.", "Create Folder", MB_OK | MB_ICONWARNING);
+                return false;
+            }
+
+            const std::string sanitizedName = SanitizeAssetName(folderName, "New Folder");
+            std::error_code ec;
+            std::filesystem::create_directories(currentProject_.ContentPath(), ec);
+            if (ec)
+            {
+                MessageBoxA(hwnd_, "Failed to create the Content folder.", "Create Folder", MB_OK | MB_ICONERROR);
+                return false;
+            }
+
+            const std::filesystem::path parentFolder = CurrentContentFolderPath();
+            std::filesystem::create_directories(parentFolder, ec);
+            if (ec)
+            {
+                MessageBoxA(hwnd_, "Failed to create the current folder.", "Create Folder", MB_OK | MB_ICONERROR);
+                return false;
+            }
+
+            const std::filesystem::path folderPath = MakeUniquePath(parentFolder, sanitizedName);
+            std::filesystem::create_directories(folderPath, ec);
+            if (ec)
+            {
+                MessageBoxA(hwnd_, "Failed to create the folder.", "Create Folder", MB_OK | MB_ICONERROR);
+                return false;
+            }
+
+            assetDatabase_.Refresh();
+            contentDrawerOpen_ = true;
+            contentFolder_ = folderPath.lexically_relative(currentProject_.ContentPath()).generic_string();
+            contentSearch_[0] = '\0';
+            saveStatusMessage_ = "Created folder";
+            saveStatusTimer_ = 2.0f;
+            MarkProjectDirty();
+            return true;
+        }
+
+        void DrawCreateFolderPopup()
+        {
+            if (createFolderPopupQueued_)
+            {
+                ImGui::OpenPopup("##CreateFolderPopup");
+                createFolderPopupQueued_ = false;
+            }
+
+            if (!ImGui::BeginPopup("##CreateFolderPopup"))
+            {
+                return;
+            }
+
+            ImGui::TextDisabled("Create Folder");
+            ImGui::Separator();
+            ImGui::TextWrapped("This creates a folder under the current project's Content root.");
+            ImGui::Spacing();
+            ImGui::SetNextItemWidth(260.0f);
+            ImGui::InputText("Name", createFolderName_.data(), createFolderName_.size());
+            ImGui::Spacing();
+            if (ImGui::Button("Create", ImVec2(120.0f, 0.0f)))
+            {
+                if (CreateContentFolder(createFolderName_.data()))
+                {
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", ImVec2(120.0f, 0.0f)))
+            {
+                ImGui::CloseCurrentPopup();
+            }
+
+            ImGui::EndPopup();
+        }
+
+        void DrawCreateShaderPopup()
+        {
+            if (createShaderPopupQueued_)
+            {
+                ImGui::OpenPopup("##CreateShaderPopup");
+                createShaderPopupQueued_ = false;
+            }
+
+            if (!ImGui::BeginPopup("##CreateShaderPopup"))
+            {
+                return;
+            }
+
+            ImGui::TextDisabled("Create HLSL Material Shader");
+            ImGui::Separator();
+            ImGui::TextWrapped("This writes a new .hlsl file under Content/Shaders. After creation, pick it from a mesh's Shader dropdown.");
+            ImGui::Spacing();
+            ImGui::SetNextItemWidth(260.0f);
+            ImGui::InputText("Name", createShaderName_.data(), createShaderName_.size());
+            ImGui::Spacing();
+            if (ImGui::Button("Create", ImVec2(120.0f, 0.0f)))
+            {
+                CreateShaderAsset(createShaderName_.data());
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", ImVec2(120.0f, 0.0f)))
+            {
+                ImGui::CloseCurrentPopup();
+            }
+
+            ImGui::EndPopup();
+        }
+
+        bool DrawMaterialShaderSelector(SceneNodeState& node)
+        {
+            bool changed = false;
+            const char* preview = node.material.shaderPath.empty() ? "<unset>" : node.material.shaderPath.c_str();
+
+            ImGui::TextUnformatted("Material Shader");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::BeginCombo("##MaterialShader", preview))
+            {
+                ImGui::TextDisabled("Search and select a material shader from the current project's Content folder.");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                ImGui::InputTextWithHint("##ShaderSearch", "Search material shaders", shaderSearch_.data(), shaderSearch_.size());
+                ImGui::Separator();
+
+                std::vector<std::pair<std::string, std::string>> shaderAssets;
+                const std::string queryLower = ToLowerAsciiCopy(shaderSearch_.data());
+                auto addShaderAsset = [&](const std::string& relativePath, const std::string& fileName)
+                {
+                    const auto duplicate = std::find_if(shaderAssets.begin(), shaderAssets.end(), [&](const auto& item)
+                    {
+                        return item.first == relativePath;
+                    });
+                    if (duplicate == shaderAssets.end())
+                    {
+                        shaderAssets.emplace_back(relativePath, fileName);
+                    }
+                };
+
+                assetDatabase_.VisitEntries([&](const Neo::Core::AssetRecord& asset, std::size_t)
+                {
+                    if (asset.type != "Shader")
+                    {
+                        return;
+                    }
+
+                    if (!queryLower.empty() && asset.searchKeyLower.find(queryLower) == std::string::npos)
+                    {
+                        return;
+                    }
+
+                    addShaderAsset(asset.relativePath, asset.fileName);
+                });
+
+                const std::string defaultShaderPath = DefaultShaderRelativePath();
+                const std::string defaultShaderSearchKey = ToLowerAsciiCopy(defaultShaderPath + " DefaultPbr.hlsl");
+                if ((queryLower.empty() || defaultShaderSearchKey.find(queryLower) != std::string::npos)
+                    && currentProject_.IsValid()
+                    && std::filesystem::exists(DefaultShaderAbsolutePath()))
+                {
+                    addShaderAsset(defaultShaderPath, "DefaultPbr.hlsl");
+                }
+
+                if (shaderAssets.empty())
+                {
+                    ImGui::TextDisabled("No material shader assets found.");
+                    ImGui::TextWrapped("Use the Content Drawer to create a shader first.");
+                }
+                else
+                {
+                    if (ImGui::Selectable("<unset>", node.material.shaderPath.empty()))
+                    {
+                        BeginSceneEditTransaction();
+                        node.material.shaderPath.clear();
+                        MarkProjectDirty();
+                        changed = true;
+                    }
+
+                    for (const auto& shaderAsset : shaderAssets)
+                    {
+                        const std::string& shaderPath = shaderAsset.first;
+                        const std::string& shaderFileName = shaderAsset.second;
+                        const bool selected = node.material.shaderPath == shaderPath;
+                        std::string label = shaderFileName;
+                        if (shaderPath != shaderFileName)
+                        {
+                            label += "  [";
+                            label += shaderPath;
+                            label += "]";
+                        }
+
+                        if (ImGui::Selectable(label.c_str(), selected))
+                        {
+                            BeginSceneEditTransaction();
+                            node.material.shaderPath = shaderPath;
+                            MarkProjectDirty();
+                            changed = true;
+                        }
+                    }
+                }
+
+                ImGui::EndCombo();
+            }
+
+            if (ImGui::Button("Create Material Shader"))
+            {
+                OpenCreateShaderPopup();
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("Stored under Content/Shaders.");
+            DrawCreateShaderPopup();
+            return changed;
+        }
+
+        bool DrawMaterialControls(SceneNodeState& node)
+        {
+            bool changed = false;
+            ImGui::Spacing();
+            ImGui::TextDisabled("Material");
+            ImGui::Separator();
+            changed = DrawMaterialShaderSelector(node) || changed;
+
+            return changed;
+        }
+
+        void ApplyPhysicsInspectorChange(int nodeIndex, bool rebuildBodies)
+        {
+            if (viewportMode_ == ViewportMode::Play)
+            {
+                if (rebuildBodies)
+                {
+                    physics_.RebuildSceneBodies(sceneNodes_);
+                }
+                else if (IsValidSceneNodeIndex(nodeIndex))
+                {
+                    const SceneNodeState& node = sceneNodes_[static_cast<std::size_t>(nodeIndex)];
+                    physics_.ApplySceneBodyPhysics(nodeIndex, node.physics);
+                }
+            }
+            else
+            {
+                BeginSceneEditTransaction();
+            }
+
+            MarkProjectDirty();
+        }
+
+        bool DrawInspectorInputFloat(const char* label, const char* id, float* value, float step, float fastStep, const char* format)
+        {
+            ImGui::TextUnformatted(label);
+            ImGui::SetNextItemWidth(-1.0f);
+            return ImGui::InputFloat(id, value, step, fastStep, format);
+        }
+
+        bool DrawInspectorInputFloat3(const char* label, const char* id, float* values, const char* format)
+        {
+            ImGui::TextUnformatted(label);
+            ImGui::SetNextItemWidth(-1.0f);
+            return ImGui::InputFloat3(id, values, format);
+        }
+
+        bool DrawInspectorColor3(const char* label, const char* id, float* values)
+        {
+            ImGui::TextUnformatted(label);
+            ImGui::SetNextItemWidth(-1.0f);
+            return ImGui::ColorEdit3(id, values);
+        }
+
+        bool DrawMobilityPhysicsControls(SceneNodeState& node, int nodeIndex)
+        {
+            if (!IsPhysicsConfigurableNodeKind(node.kind))
+            {
+                return false;
+            }
+
+            bool changed = false;
+            ImGui::Spacing();
+            ImGui::TextDisabled("Mobility");
+            ImGui::Separator();
+            ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
+            if (ImGui::BeginCombo("##Mobility", NodeMobilityLabel(node.mobility)))
+            {
+                for (int option = 0; option < 2; ++option)
+                {
+                    const NodeMobility mobility = static_cast<NodeMobility>(option);
+                    const bool selected = node.mobility == mobility;
+                    if (ImGui::Selectable(NodeMobilityLabel(mobility), selected))
+                    {
+                        if (!selected)
+                        {
+                            ApplyPhysicsInspectorChange(nodeIndex, true);
+                            node.mobility = mobility;
+                            changed = true;
+                        }
+                    }
+                    if (selected)
+                    {
+                        ImGui::SetItemDefaultFocus();
+                    }
+                }
+                ImGui::EndCombo();
+            }
+
+            ImGui::Spacing();
+            ImGui::TextDisabled("Physics");
+            ImGui::Separator();
+            if (ImGui::Checkbox("Simulate Physics", &node.physics.simulate))
+            {
+                ApplyPhysicsInspectorChange(nodeIndex, true);
+                changed = true;
+            }
+
+            ImGui::BeginDisabled(!node.physics.simulate);
+            if (DrawInspectorInputFloat("Mass", "##PhysicsMass", &node.physics.mass, 0.05f, 1.0f, "%.3f"))
+            {
+                ApplyPhysicsInspectorChange(nodeIndex, false);
+                changed = true;
+            }
+            if (DrawInspectorInputFloat("Friction", "##PhysicsFriction", &node.physics.friction, 0.05f, 1.0f, "%.3f"))
+            {
+                ApplyPhysicsInspectorChange(nodeIndex, false);
+                changed = true;
+            }
+            if (DrawInspectorInputFloat("Restitution", "##PhysicsRestitution", &node.physics.restitution, 0.05f, 1.0f, "%.3f"))
+            {
+                ApplyPhysicsInspectorChange(nodeIndex, false);
+                changed = true;
+            }
+            if (DrawInspectorInputFloat("Linear Damping", "##PhysicsLinearDamping", &node.physics.linearDamping, 0.005f, 0.1f, "%.3f"))
+            {
+                ApplyPhysicsInspectorChange(nodeIndex, false);
+                changed = true;
+            }
+            if (DrawInspectorInputFloat("Angular Damping", "##PhysicsAngularDamping", &node.physics.angularDamping, 0.005f, 0.1f, "%.3f"))
+            {
+                ApplyPhysicsInspectorChange(nodeIndex, false);
+                changed = true;
+            }
+            ImGui::EndDisabled();
+            ImGui::EndDisabled();
+
+            return changed;
+        }
+
         bool CreateShaderAsset(const std::string& shaderName)
         {
             if (!currentProject_.IsValid() || shaderName.empty())
@@ -6925,11 +8358,113 @@ PSOutput main(VSOutput input)
             if (success)
             {
                 assetDatabase_.Refresh();
+                contentDrawerOpen_ = true;
+                contentFolder_ = "Shaders";
+                std::snprintf(contentSearch_.data(), contentSearch_.size(), "%s", sanitizedName.c_str());
+                std::snprintf(shaderSearch_.data(), shaderSearch_.size(), "%s", sanitizedName.c_str());
                 saveStatusMessage_ = "Created shader";
                 saveStatusTimer_ = 2.0f;
                 MarkProjectDirty();
             }
             return success;
+        }
+
+        void QueueTextureCompression(const std::filesystem::path& texturePath)
+        {
+            if (!IsSourceTextureAssetPath(texturePath))
+            {
+                return;
+            }
+
+            const std::filesystem::path optimizedPath = OptimizedTexturePathForSource(texturePath);
+            std::error_code ec;
+            if (std::filesystem::exists(optimizedPath, ec) && !ec)
+            {
+                return;
+            }
+
+            if (!textureCompressionActive_ && textureCompressionQueue_.empty())
+            {
+                textureCompressionCompleted_ = 0;
+                textureCompressionTotal_ = 0;
+            }
+
+            const std::filesystem::path normalizedPath = texturePath.lexically_normal();
+            const auto duplicate = std::find(textureCompressionQueue_.begin(), textureCompressionQueue_.end(), normalizedPath);
+            if (duplicate != textureCompressionQueue_.end())
+            {
+                return;
+            }
+
+            textureCompressionQueue_.push_back(normalizedPath);
+            textureCompressionTotal_ = textureCompressionCompleted_ + textureCompressionQueue_.size();
+            textureCompressionActive_ = true;
+            textureCompressionError_.clear();
+        }
+
+        void QueueExistingProjectTexturesForCompression()
+        {
+            if (!currentProject_.IsValid())
+            {
+                return;
+            }
+
+            std::error_code ec;
+            const std::filesystem::path contentRoot = currentProject_.ContentPath();
+            if (!std::filesystem::exists(contentRoot, ec) || !std::filesystem::is_directory(contentRoot, ec))
+            {
+                return;
+            }
+
+            for (std::filesystem::recursive_directory_iterator it(contentRoot, std::filesystem::directory_options::skip_permission_denied, ec), end;
+                 it != end && !ec;
+                 it.increment(ec))
+            {
+                const std::filesystem::directory_entry& entry = *it;
+                if (!entry.is_regular_file(ec) || ec)
+                {
+                    ec.clear();
+                    continue;
+                }
+
+                QueueTextureCompression(entry.path());
+            }
+        }
+
+        void ProcessTextureCompressionQueue()
+        {
+            if (textureCompressionQueue_.empty())
+            {
+                if (textureCompressionActive_)
+                {
+                    textureCompressionActive_ = false;
+                    textureCompressionCurrent_.clear();
+                    assetDatabase_.Refresh();
+                    saveStatusMessage_ = textureCompressionError_.empty() ? "Texture compression complete" : textureCompressionError_;
+                    saveStatusTimer_ = 3.0f;
+                }
+                return;
+            }
+
+            const std::filesystem::path sourcePath = textureCompressionQueue_.front();
+            textureCompressionQueue_.erase(textureCompressionQueue_.begin());
+            textureCompressionCurrent_ = sourcePath.filename().generic_string();
+            std::filesystem::path optimizedPath;
+            std::string errorMessage;
+            if (!BuildDxt1Texture(sourcePath, optimizedPath, errorMessage))
+            {
+                textureCompressionError_ = errorMessage.empty() ? "Texture compression failed" : errorMessage;
+            }
+            ++textureCompressionCompleted_;
+
+            if (textureCompressionQueue_.empty())
+            {
+                textureCompressionActive_ = false;
+                textureCompressionCurrent_.clear();
+                assetDatabase_.Refresh();
+                saveStatusMessage_ = textureCompressionError_.empty() ? "Texture compression complete" : textureCompressionError_;
+                saveStatusTimer_ = 3.0f;
+            }
         }
 
         bool ImportFilesIntoProject()
@@ -6947,10 +8482,11 @@ PSOutput main(VSOutput input)
             }
 
             std::error_code ec;
-            std::filesystem::create_directories(currentProject_.ContentPath(), ec);
+            const std::filesystem::path importDirectory = CurrentContentFolderPath();
+            std::filesystem::create_directories(importDirectory, ec);
             if (ec)
             {
-                MessageBoxA(hwnd_, "Failed to create the Content folder.", "Import Files", MB_OK | MB_ICONERROR);
+                MessageBoxA(hwnd_, "Failed to create the current Content folder.", "Import Files", MB_OK | MB_ICONERROR);
                 return false;
             }
 
@@ -6962,11 +8498,12 @@ PSOutput main(VSOutput input)
                     continue;
                 }
 
-                const std::filesystem::path destination = MakeUniquePath(currentProject_.ContentPath(), sourcePath.filename());
+                const std::filesystem::path destination = MakeUniquePath(importDirectory, sourcePath.filename());
                 std::filesystem::copy_file(sourcePath, destination, std::filesystem::copy_options::overwrite_existing, ec);
                 if (!ec)
                 {
                     ++importedCount;
+                    QueueTextureCompression(destination);
 
                     if (IsMeshAssetPath(sourcePath))
                     {
@@ -6979,12 +8516,13 @@ PSOutput main(VSOutput input)
                                 continue;
                             }
 
-                            const std::filesystem::path dependencyDestination = MakeUniquePath(currentProject_.ContentPath(), dependencyPath.filename());
+                            const std::filesystem::path dependencyDestination = MakeUniquePath(importDirectory, dependencyPath.filename());
                             std::error_code dependencyEc;
                             std::filesystem::copy_file(dependencyPath, dependencyDestination, std::filesystem::copy_options::overwrite_existing, dependencyEc);
                             if (!dependencyEc)
                             {
                                 ++importedCount;
+                                QueueTextureCompression(dependencyDestination);
                             }
                         }
                     }
@@ -7091,6 +8629,7 @@ PSOutput main(VSOutput input)
             }
 
             SyncRuntimeSceneNodes();
+            ProcessTextureCompressionQueue();
 
             HandleEditorShortcuts();
             const float drawerOpenTarget = contentDrawerOpen_ ? 1.0f : 0.0f;
@@ -7115,6 +8654,7 @@ PSOutput main(VSOutput input)
             DrawOutlinerWindow();
 
             DrawContentDrawer(ImVec2(rootPos.x, rootPos.y + contentHeight), ImVec2(rootSize.x, drawerHeight));
+            DrawTextureCompressionOverlay();
             EndSceneEditTransactionIfIdle();
 
             if (showDemoWindow_)
@@ -7363,6 +8903,61 @@ PSOutput main(VSOutput input)
             ImGui::End();
         }
 
+        void DrawTextureCompressionOverlay()
+        {
+            if (!textureCompressionActive_ && textureCompressionQueue_.empty())
+            {
+                return;
+            }
+
+            const ImGuiViewport* viewport = ImGui::GetMainViewport();
+            ImGui::SetNextWindowPos(viewport->WorkPos);
+            ImGui::SetNextWindowSize(viewport->WorkSize);
+
+            constexpr ImGuiWindowFlags overlayFlags =
+                ImGuiWindowFlags_NoTitleBar |
+                ImGuiWindowFlags_NoResize |
+                ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_NoCollapse |
+                ImGuiWindowFlags_NoSavedSettings |
+                ImGuiWindowFlags_NoBringToFrontOnFocus |
+                ImGuiWindowFlags_NoNavFocus |
+                ImGuiWindowFlags_NoDocking;
+
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.02f, 0.025f, 0.03f, 0.82f));
+            ImGui::Begin("##TextureCompressionOverlay", nullptr, overlayFlags);
+            ImGui::PopStyleColor();
+
+            const ImVec2 available = ImGui::GetContentRegionAvail();
+            const ImVec2 origin = ImGui::GetCursorScreenPos();
+            const ImVec2 panelSize(560.0f, 170.0f);
+            const ImVec2 panelPos(
+                origin.x + (available.x - panelSize.x) * 0.5f,
+                origin.y + (available.y - panelSize.y) * 0.45f);
+
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+            drawList->AddRectFilled(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(12, 16, 22, 245), 14.0f);
+            drawList->AddRect(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(82, 192, 230, 180), 14.0f, 0, 1.25f);
+            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 18.0f), IM_COL32(82, 192, 230, 255), "Compressing Textures");
+            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 46.0f), IM_COL32(226, 233, 239, 255), "Building GPU-native DXT assets for lower VRAM and faster sampling.");
+
+            const float progress = textureCompressionTotal_ > 0
+                ? std::clamp(static_cast<float>(textureCompressionCompleted_) / static_cast<float>(textureCompressionTotal_), 0.0f, 1.0f)
+                : 0.0f;
+            ImGui::SetCursorScreenPos(ImVec2(panelPos.x + 24.0f, panelPos.y + 84.0f));
+            ImGui::ProgressBar(progress, ImVec2(panelSize.x - 48.0f, 24.0f));
+
+            ImGui::SetCursorScreenPos(ImVec2(panelPos.x + 24.0f, panelPos.y + 122.0f));
+            ImGui::TextDisabled("Processed %zu / %zu", textureCompressionCompleted_, textureCompressionTotal_);
+            if (!textureCompressionCurrent_.empty())
+            {
+                ImGui::SetCursorScreenPos(ImVec2(panelPos.x + 24.0f, panelPos.y + 144.0f));
+                ImGui::TextDisabled("Current: %s", textureCompressionCurrent_.c_str());
+            }
+
+            ImGui::End();
+        }
+
         void BeginEditorDockHost(const ImVec2& pos, const ImVec2& size, ImGuiID viewportId)
         {
             ImGui::SetNextWindowPos(pos);
@@ -7444,6 +9039,7 @@ PSOutput main(VSOutput input)
                 }
 
                 SceneNodeState& node = *selectedNode;
+                const int selectedNodeIndex = PrimarySelectedSceneNodeIndex();
                 ImGui::Text("Name: %s", node.name.c_str());
                 ImGui::Text("Kind: %s", SceneNodeKindLabel(node.kind));
                 ImGui::Text("Session: %s", SimulationStatusLabel());
@@ -7503,6 +9099,9 @@ PSOutput main(VSOutput input)
                 {
                     ImGui::TextDisabled("Runtime Physics Floor");
                     ImGui::Separator();
+                    DrawMaterialControls(node);
+                    ImGui::Spacing();
+                    ImGui::Separator();
                     ImGui::TextWrapped("This is the static floor collider created by the physics world during startup.");
                     ImGui::Spacing();
                     ImGui::Text("Center: %.2f, %.2f, %.2f",
@@ -7519,7 +9118,12 @@ PSOutput main(VSOutput input)
                 case SceneNodeKind::DynamicBox:
                 case SceneNodeKind::StaticBox:
                 {
-                    ImGui::TextDisabled(node.kind == SceneNodeKind::DynamicBox ? "Dynamic Physics Body" : "Static Box");
+                    ImGui::TextDisabled("Cube");
+                    ImGui::Separator();
+                    DrawMaterialControls(node);
+                    DrawMobilityPhysicsControls(node, selectedNodeIndex);
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("Transform");
                     ImGui::Separator();
 
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
@@ -7550,7 +9154,7 @@ PSOutput main(VSOutput input)
                         ApplySceneNodeEdits(node);
                         MarkProjectDirty();
                     }
-                    if (ImGui::Button(node.kind == SceneNodeKind::DynamicBox ? "Reset Box To Spawn" : "Reset Static Box"))
+                    if (ImGui::Button("Reset Cube"))
                     {
                         PushUndoSnapshot();
                         node.transform.position = { 0.0f, 3.0f, 0.0f };
@@ -7561,17 +9165,21 @@ PSOutput main(VSOutput input)
                     }
                     ImGui::EndDisabled();
 
-                    if (node.kind == SceneNodeKind::DynamicBox)
+                    if (node.physics.simulate)
                     {
-                        const RVec3 boxPosition = physics_.GetDynamicBoxPosition();
-                        const Vec3 boxVelocity = physics_.GetDynamicBoxVelocity();
+                        const int nodeIndex = PrimarySelectedSceneNodeIndex();
+                        TransformState physicsTransform = node.transform;
+                        const bool hasRuntimeBody = viewportMode_ == ViewportMode::Play
+                            && physics_.TryGetSceneBodyTransform(nodeIndex, physicsTransform);
+                        const Vec3 boxVelocity = physics_.GetSceneBodyVelocity(nodeIndex);
                         ImGui::Spacing();
                         ImGui::Separator();
                         ImGui::TextDisabled("Physics Snapshot");
+                        ImGui::Text("Runtime: %s", hasRuntimeBody ? "Active" : "Waiting for Play");
                         ImGui::Text("Runtime Position: %.2f, %.2f, %.2f",
-                            static_cast<double>(boxPosition.GetX()),
-                            static_cast<double>(boxPosition.GetY()),
-                            static_cast<double>(boxPosition.GetZ()));
+                            physicsTransform.position[0],
+                            physicsTransform.position[1],
+                            physicsTransform.position[2]);
                         ImGui::Text("Velocity: %.2f, %.2f, %.2f",
                             static_cast<double>(boxVelocity.GetX()),
                             static_cast<double>(boxVelocity.GetY()),
@@ -7585,6 +9193,12 @@ PSOutput main(VSOutput input)
                     ImGui::Separator();
                     ImGui::Text("Asset: %s", node.assetPath.empty() ? "<unset>" : node.assetPath.c_str());
                     ImGui::Text("Shader: %s", node.material.shaderPath.empty() ? "<unset>" : node.material.shaderPath.c_str());
+
+                    DrawMaterialControls(node);
+                    DrawMobilityPhysicsControls(node, selectedNodeIndex);
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("Transform");
+                    ImGui::Separator();
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
                     ImGui::TextUnformatted("Position");
                     ImGui::SetNextItemWidth(-1.0f);
@@ -7607,36 +9221,6 @@ PSOutput main(VSOutput input)
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    char shaderBuffer[512];
-                    std::snprintf(shaderBuffer, sizeof(shaderBuffer), "%s", node.material.shaderPath.c_str());
-                    ImGui::TextUnformatted("Shader Asset");
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::InputText("##StaticMeshShader", shaderBuffer, sizeof(shaderBuffer)))
-                    {
-                        BeginSceneEditTransaction();
-                        node.material.shaderPath = shaderBuffer;
-                        MarkProjectDirty();
-                    }
-                    if (ImGui::ColorEdit4("Base Color", node.material.baseColorFactor.data()))
-                    {
-                        BeginSceneEditTransaction();
-                        MarkProjectDirty();
-                    }
-                    if (ImGui::DragFloat("Roughness", &node.material.roughnessFactor, 0.01f, 0.02f, 1.0f, "%.2f"))
-                    {
-                        BeginSceneEditTransaction();
-                        MarkProjectDirty();
-                    }
-                    if (ImGui::DragFloat("Metallic", &node.material.metallicFactor, 0.01f, 0.0f, 1.0f, "%.2f"))
-                    {
-                        BeginSceneEditTransaction();
-                        MarkProjectDirty();
-                    }
-                    if (ImGui::DragFloat("Specular", &node.material.specularFactor, 0.01f, 0.0f, 1.0f, "%.2f"))
-                    {
-                        BeginSceneEditTransaction();
-                        MarkProjectDirty();
-                    }
                     ImGui::EndDisabled();
                     break;
                 }
@@ -7648,26 +9232,24 @@ PSOutput main(VSOutput input)
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
                     if (node.kind == SceneNodeKind::DirectionalLight)
                     {
-                        ImGui::TextUnformatted("Rotation");
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::DragFloat3("##DirectionalLightRotation", node.transform.rotation.data(), 0.25f, -360.0f, 360.0f, "%.1f deg"))
+                        if (DrawInspectorInputFloat3("Rotation", "##DirectionalLightRotation", node.transform.rotation.data(), "%.3f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
                         }
-                        if (ImGui::DragFloat("Specular Softness", &node.light.sourceRadius, 0.01f, 0.0f, 10.0f, "%.2f"))
+                        if (DrawInspectorInputFloat("Specular Softness", "##DirectionalLightSpecularSoftness", &node.light.sourceRadius, 0.01f, 0.1f, "%.3f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
                         }
                         ImGui::Spacing();
                         ImGui::TextDisabled("Visible Sun");
-                        if (ImGui::DragFloat("Sun Intensity", &node.light.sunIntensity, 0.01f, 0.0f, 20.0f, "%.2f"))
+                        if (DrawInspectorInputFloat("Sun Intensity", "##DirectionalLightSunIntensity", &node.light.sunIntensity, 0.01f, 0.1f, "%.3f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
                         }
-                        if (ImGui::DragFloat("Sun Size", &node.light.sunSize, 0.00025f, 0.001f, 0.12f, "%.4f"))
+                        if (DrawInspectorInputFloat("Sun Size", "##DirectionalLightSunSize", &node.light.sunSize, 0.00025f, 0.01f, "%.5f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
@@ -7698,22 +9280,22 @@ PSOutput main(VSOutput input)
                             MarkProjectDirty();
                         }
                     }
-                    if (ImGui::ColorEdit3("Color", node.light.color.data()))
+                    if (DrawInspectorColor3("Color", "##LightColor", node.light.color.data()))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (ImGui::DragFloat("Intensity", &node.light.intensity, 0.1f, 0.0f, 200.0f, "%.2f"))
+                    if (DrawInspectorInputFloat("Intensity", "##LightIntensity", &node.light.intensity, 0.1f, 1.0f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (ImGui::DragFloat("Diffuse Strength", &node.light.diffuseStrength, 0.01f, 0.0f, 4.0f, "%.2f"))
+                    if (DrawInspectorInputFloat("Diffuse Strength", "##LightDiffuseStrength", &node.light.diffuseStrength, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (ImGui::DragFloat("Specular Strength", &node.light.specularStrength, 0.01f, 0.0f, 4.0f, "%.2f"))
+                    if (DrawInspectorInputFloat("Specular Strength", "##LightSpecularStrength", &node.light.specularStrength, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -7727,32 +9309,32 @@ PSOutput main(VSOutput input)
                     ImGui::Separator();
                     ImGui::TextWrapped("Adds a visible environment background only when this node exists. Without it, empty pixels are left as no environment.");
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
-                    if (ImGui::ColorEdit3("Zenith", node.light.color.data()))
+                    if (DrawInspectorColor3("Zenith", "##SkyAtmosphereZenith", node.light.color.data()))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (ImGui::ColorEdit3("Horizon", node.sky.horizonColor.data()))
+                    if (DrawInspectorColor3("Horizon", "##SkyAtmosphereHorizon", node.sky.horizonColor.data()))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (ImGui::ColorEdit3("Ground", node.sky.groundColor.data()))
+                    if (DrawInspectorColor3("Ground", "##SkyAtmosphereGround", node.sky.groundColor.data()))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (ImGui::DragFloat("Intensity", &node.light.intensity, 0.01f, 0.0f, 10.0f, "%.2f"))
+                    if (DrawInspectorInputFloat("Intensity", "##SkyAtmosphereIntensity", &node.light.intensity, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (ImGui::DragFloat("Density", &node.sky.density, 0.01f, 0.05f, 8.0f, "%.2f"))
+                    if (DrawInspectorInputFloat("Density", "##SkyAtmosphereDensity", &node.sky.density, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (ImGui::DragFloat("Haze", &node.sky.haze, 0.01f, 0.0f, 1.0f, "%.2f"))
+                    if (DrawInspectorInputFloat("Haze", "##SkyAtmosphereHaze", &node.sky.haze, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -7766,22 +9348,22 @@ PSOutput main(VSOutput input)
                     ImGui::Separator();
                     ImGui::TextWrapped("Adds low-cost ambient environment light for PBR materials. It does not draw a sky by itself.");
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
-                    if (ImGui::ColorEdit3("Color", node.light.color.data()))
+                    if (DrawInspectorColor3("Color", "##SkyLightColor", node.light.color.data()))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (ImGui::ColorEdit3("Ground Color", node.sky.groundColor.data()))
+                    if (DrawInspectorColor3("Ground Color", "##SkyLightGroundColor", node.sky.groundColor.data()))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (ImGui::DragFloat("Intensity", &node.light.intensity, 0.01f, 0.0f, 10.0f, "%.2f"))
+                    if (DrawInspectorInputFloat("Intensity", "##SkyLightIntensity", &node.light.intensity, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (ImGui::DragFloat("Diffuse Strength", &node.light.diffuseStrength, 0.01f, 0.0f, 4.0f, "%.2f"))
+                    if (DrawInspectorInputFloat("Diffuse Strength", "##SkyLightDiffuseStrength", &node.light.diffuseStrength, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -7795,7 +9377,7 @@ PSOutput main(VSOutput input)
                 ImGui::Separator();
                 ImGui::TextDisabled("Notes");
                 ImGui::PushTextWrapPos();
-                ImGui::TextWrapped("The outliner only shows runtime-backed objects now: camera, static floor, and the dynamic box.");
+                ImGui::TextWrapped("The outliner shows runtime-backed objects now: camera, static floor, cubes, imported meshes, lights, and sky nodes.");
                 ImGui::TextWrapped("Camera controls stay in the viewport: hold RMB and use WASD / Q / E.");
                 ImGui::TextWrapped("Use W / R / S or the toolbar buttons to switch translate, rotate, and scale.");
                 ImGui::TextWrapped("Multi-selection is supported for selection flow. Transform editing still applies to the primary selection.");
@@ -8099,7 +9681,7 @@ PSOutput main(VSOutput input)
                 {
                     AddSceneNode(SceneNodeKind::SceneCamera);
                 }
-                if (ImGui::Selectable("Static Box"))
+                if (ImGui::Selectable("Cube"))
                 {
                     AddSceneNode(SceneNodeKind::StaticBox);
                 }
@@ -8173,21 +9755,16 @@ PSOutput main(VSOutput input)
                     {
                         ImGui::Text("Static collider preview.");
                     }
-                    else if (node->kind == SceneNodeKind::DynamicBox)
+                    else if (node->kind == SceneNodeKind::DynamicBox || node->kind == SceneNodeKind::StaticBox)
                     {
-                        const RVec3 boxPosition = physics_.GetDynamicBoxPosition();
-                        const Vec3 boxVelocity = physics_.GetDynamicBoxVelocity();
-                        ImGui::Text("Physics body active");
-                        ImGui::Text("Position: %.2f, %.2f, %.2f", static_cast<double>(boxPosition.GetX()), static_cast<double>(boxPosition.GetY()), static_cast<double>(boxPosition.GetZ()));
-                        ImGui::Text("Velocity: %.2f, %.2f, %.2f", static_cast<double>(boxVelocity.GetX()), static_cast<double>(boxVelocity.GetY()), static_cast<double>(boxVelocity.GetZ()));
-                    }
-                    else if (node->kind == SceneNodeKind::StaticBox)
-                    {
-                        ImGui::Text("Editor static box.");
+                        ImGui::Text("Mobility: %s", NodeMobilityLabel(node->mobility));
+                        ImGui::Text("Physics: %s", node->physics.simulate ? "Simulated" : "Off");
                     }
                     else if (node->kind == SceneNodeKind::StaticMesh)
                     {
                         ImGui::Text("Imported mesh instance.");
+                        ImGui::Text("Mobility: %s", NodeMobilityLabel(node->mobility));
+                        ImGui::Text("Physics: %s", node->physics.simulate ? "Simulated" : "Off");
                     }
                     else if (node->kind == SceneNodeKind::DirectionalLight)
                     {
@@ -8381,6 +9958,16 @@ PSOutput main(VSOutput input)
                     ImGui::TextDisabled("Root: %s", drawerRootLabel.c_str());
                     ImGui::Separator();
 
+                    const std::filesystem::path contentRoot = currentProject_.ContentPath();
+                    std::filesystem::path currentFolderPath = CurrentContentFolderPath();
+                    std::error_code folderEc;
+                    if (!contentRoot.empty()
+                        && (!std::filesystem::exists(currentFolderPath, folderEc) || !std::filesystem::is_directory(currentFolderPath, folderEc)))
+                    {
+                        contentFolder_.clear();
+                        currentFolderPath = currentProject_.ContentPath();
+                    }
+
                     if (ImGui::Button("Refresh"))
                     {
                         assetDatabase_.Refresh();
@@ -8391,28 +9978,14 @@ PSOutput main(VSOutput input)
                         ImportFilesIntoProject();
                     }
                     ImGui::SameLine();
+                    if (ImGui::Button("New Folder"))
+                    {
+                        OpenCreateFolderPopup();
+                    }
+                    ImGui::SameLine();
                     if (ImGui::Button("Create Shader"))
                     {
-                        std::snprintf(createShaderName_.data(), createShaderName_.size(), "%s", "NewShader");
-                        ImGui::OpenPopup("##CreateShaderPopup");
-                    }
-                    if (ImGui::BeginPopup("##CreateShaderPopup"))
-                    {
-                        ImGui::TextDisabled("Create HLSL Material Shader");
-                        ImGui::Separator();
-                        ImGui::SetNextItemWidth(260.0f);
-                        ImGui::InputText("Name", createShaderName_.data(), createShaderName_.size());
-                        if (ImGui::Button("Create", ImVec2(120.0f, 0.0f)))
-                        {
-                            CreateShaderAsset(createShaderName_.data());
-                            ImGui::CloseCurrentPopup();
-                        }
-                        ImGui::SameLine();
-                        if (ImGui::Button("Cancel", ImVec2(120.0f, 0.0f)))
-                        {
-                            ImGui::CloseCurrentPopup();
-                        }
-                        ImGui::EndPopup();
+                        OpenCreateShaderPopup();
                     }
                     ImGui::SameLine();
                     ImGui::TextDisabled("Assets: %zu", entryCount);
@@ -8423,16 +9996,69 @@ PSOutput main(VSOutput input)
                     ImGui::SameLine();
                     ImGui::TextDisabled("|");
                     ImGui::SameLine();
-                    ImGui::TextDisabled("Right-click empty space for import.");
+                    ImGui::TextDisabled("Right-click empty space for import or folder creation.");
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("|");
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("Create shaders here, then assign them in a mesh inspector.");
 
                     ImGui::Spacing();
+                    if (!contentFolder_.empty())
+                    {
+                        if (ImGui::Button("Up"))
+                        {
+                            std::filesystem::path parent = std::filesystem::path(contentFolder_).parent_path();
+                            SetContentFolder(parent.generic_string());
+                        }
+                        ImGui::SameLine();
+                    }
+                    ImGui::TextDisabled("Folder: /%s", contentFolder_.empty() ? "" : contentFolder_.c_str());
+                    ImGui::Spacing();
 
+                    visibleContentFolders_.clear();
                     visibleContentAssets_.clear();
                     visibleContentAssets_.reserve(entryCount);
                     const std::string queryTextLower = ToLowerAsciiCopy(contentSearch_.data());
+                    if (!currentFolderPath.empty() && std::filesystem::exists(currentFolderPath, folderEc) && std::filesystem::is_directory(currentFolderPath, folderEc))
+                    {
+                        for (std::filesystem::directory_iterator it(currentFolderPath, std::filesystem::directory_options::skip_permission_denied, folderEc), end;
+                             it != end && !folderEc;
+                             it.increment(folderEc))
+                        {
+                            const std::filesystem::directory_entry& entry = *it;
+                            if (!entry.is_directory(folderEc) || folderEc)
+                            {
+                                folderEc.clear();
+                                continue;
+                            }
+
+                            const std::string folderName = entry.path().filename().generic_string();
+                            const std::string relativeFolder = entry.path().lexically_relative(contentRoot).generic_string();
+                            const std::string folderSearchKey = ToLowerAsciiCopy(folderName + "\n" + relativeFolder + "\nFolder");
+                            if (!queryTextLower.empty() && folderSearchKey.find(queryTextLower) == std::string::npos)
+                            {
+                                continue;
+                            }
+
+                            visibleContentFolders_.emplace_back(relativeFolder, folderName);
+                        }
+                    }
+
+                    std::sort(visibleContentFolders_.begin(), visibleContentFolders_.end(), [](const auto& left, const auto& right)
+                    {
+                        return ToLowerAsciiCopy(left.second) < ToLowerAsciiCopy(right.second);
+                    });
+
                     assetDatabase_.VisitEntries([&](const Neo::Core::AssetRecord& asset, std::size_t index)
                     {
                         if (!MatchesContentCategory(asset, contentCategory_))
+                        {
+                            return;
+                        }
+
+                        const std::filesystem::path assetRelativePath(asset.relativePath);
+                        const std::string assetParent = assetRelativePath.parent_path().generic_string();
+                        if (assetParent != contentFolder_)
                         {
                             return;
                         }
@@ -8479,7 +10105,7 @@ PSOutput main(VSOutput input)
                     ImGui::BeginChild("##ContentGrid", ImVec2(0.0f, 0.0f), true);
                     ImGui::TextDisabled("Assets");
                     ImGui::SameLine();
-                    ImGui::TextDisabled("(%zu visible)", visibleContentAssets_.size());
+                    ImGui::TextDisabled("(%zu visible)", visibleContentFolders_.size() + visibleContentAssets_.size());
                     ImGui::Separator();
 
                     const float cardWidth = 220.0f;
@@ -8494,10 +10120,13 @@ PSOutput main(VSOutput input)
                         {
                             ImportFilesIntoProject();
                         }
+                        if (ImGui::MenuItem("Create Folder"))
+                        {
+                            OpenCreateFolderPopup();
+                        }
                         if (ImGui::MenuItem("Create Shader"))
                         {
-                            std::snprintf(createShaderName_.data(), createShaderName_.size(), "%s", "NewShader");
-                            ImGui::OpenPopup("##CreateShaderPopup");
+                            OpenCreateShaderPopup();
                         }
                         if (ImGui::MenuItem("Refresh"))
                         {
@@ -8506,7 +10135,10 @@ PSOutput main(VSOutput input)
                         ImGui::EndPopup();
                     }
 
-                    if (visibleContentAssets_.empty())
+                    DrawCreateFolderPopup();
+                    DrawCreateShaderPopup();
+
+                    if (visibleContentFolders_.empty() && visibleContentAssets_.empty())
                     {
                         ImGui::Spacing();
                         ImGui::TextDisabled("No assets found in this category.");
@@ -8523,12 +10155,49 @@ PSOutput main(VSOutput input)
                         const ImU32 text = IM_COL32(230, 236, 242, 255);
                         const ImU32 subtle = IM_COL32(144, 159, 170, 255);
 
+                        for (std::size_t i = 0; i < visibleContentFolders_.size(); ++i)
+                        {
+                            const std::string& relativeFolder = visibleContentFolders_[i].first;
+                            const std::string& folderName = visibleContentFolders_[i].second;
+
+                            if (i % static_cast<std::size_t>(columns) != 0)
+                            {
+                                ImGui::SameLine(0.0f, cardSpacing);
+                            }
+
+                            ImGui::PushID(("folder:" + relativeFolder).c_str());
+                            ImGui::InvisibleButton("##FolderCard", ImVec2(cardWidth, cardHeight));
+                            const bool hovered = ImGui::IsItemHovered();
+                            const bool doubleClicked = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hovered;
+                            const ImVec2 min = ImGui::GetItemRectMin();
+                            const ImVec2 max = ImGui::GetItemRectMax();
+
+                            drawList->AddRectFilled(min, max, hovered ? cardHover : cardFill, 8.0f);
+                            drawList->AddRect(min, max, cardBorder, 8.0f, 0, 1.0f);
+                            drawList->AddText(ImVec2(min.x + 10.0f, min.y + 10.0f), accent, folderName.c_str());
+                            drawList->AddText(ImVec2(min.x + 10.0f, min.y + 34.0f), text, "Folder | Open");
+                            drawList->AddText(ImVec2(min.x + 10.0f, min.y + 52.0f), subtle, "Double-click to enter");
+                            drawList->AddText(ImVec2(min.x + 10.0f, min.y + 70.0f), subtle, relativeFolder.c_str());
+
+                            if (hovered)
+                            {
+                                ImGui::SetTooltip("%s", relativeFolder.c_str());
+                            }
+                            if (doubleClicked)
+                            {
+                                SetContentFolder(relativeFolder);
+                            }
+
+                            ImGui::PopID();
+                        }
+
                         for (std::size_t i = 0; i < visibleContentAssets_.size(); ++i)
                         {
+                            const std::size_t layoutIndex = visibleContentFolders_.size() + i;
                             const std::size_t index = visibleContentAssets_[i].first;
                             const Neo::Core::AssetRecord& asset = visibleContentAssets_[i].second;
 
-                            if (i % static_cast<std::size_t>(columns) != 0)
+                            if (layoutIndex % static_cast<std::size_t>(columns) != 0)
                             {
                                 ImGui::SameLine(0.0f, cardSpacing);
                             }
@@ -8682,6 +10351,8 @@ PSOutput main(VSOutput input)
         std::array<char, 512> launcherProjectLocation_{};
         std::array<char, 512> openProjectPath_{};
         std::array<char, 128> createShaderName_{};
+        std::array<char, 128> createFolderName_{};
+        std::array<char, 128> shaderSearch_{};
         std::filesystem::path recentProjectsFile_{};
         std::vector<std::filesystem::path> recentProjects_{};
         Neo::Core::Project currentProject_{};
@@ -8689,16 +10360,26 @@ PSOutput main(VSOutput input)
         int selectionPivotSceneNode_ = -1;
         int selectedContentItem_ = 0;
         std::array<char, 128> contentSearch_{};
+        std::string contentFolder_{};
+        std::vector<std::pair<std::string, std::string>> visibleContentFolders_{};
         std::vector<std::pair<std::size_t, Neo::Core::AssetRecord>> visibleContentAssets_{};
         std::vector<bool> selectedSceneNodes_{ false, false, false };
         std::vector<SceneNodeState> sceneNodes_{
             SceneNodeState{ SceneNodeKind::EditorCamera, "Editor Camera", TransformState{ { 0.0f, 2.5f, -8.0f }, { -2.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } },
             SceneNodeState{ SceneNodeKind::PhysicsFloor, "Physics Floor", TransformState{ { 0.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 200.0f, 2.0f, 200.0f } } },
-            SceneNodeState{ SceneNodeKind::DynamicBox, "Dynamic Box", TransformState{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } }
+            SceneNodeState{ SceneNodeKind::DynamicBox, "Cube", TransformState{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } }
         };
         std::vector<EditorUndoState> undoStack_{};
         bool sceneEditTransactionActive_ = false;
-        TransformState playSessionDynamicBoxBackup_{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } };
+        bool createShaderPopupQueued_ = false;
+        bool createFolderPopupQueued_ = false;
+        bool textureCompressionActive_ = false;
+        std::size_t textureCompressionCompleted_ = 0;
+        std::size_t textureCompressionTotal_ = 0;
+        std::string textureCompressionCurrent_{};
+        std::string textureCompressionError_{};
+        std::vector<std::filesystem::path> textureCompressionQueue_{};
+        std::vector<TransformState> playSessionTransformBackup_{};
         CameraState camera_{};
         Neo::Core::JobSystem engineJobSystem_{};
         Neo::Core::AssetDatabase assetDatabase_{ engineJobSystem_ };
