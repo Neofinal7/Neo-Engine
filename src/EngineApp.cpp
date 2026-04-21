@@ -12861,7 +12861,9 @@ PSOutput main(VSOutput input)
                 Vec3f p0{};
                 Vec3f p1{};
                 Vec3f p2{};
-                Vec3f normal{};
+                Vec3f n0{};
+                Vec3f n1{};
+                Vec3f n2{};
             };
 
             bool loaded = false;
@@ -12912,6 +12914,86 @@ PSOutput main(VSOutput input)
                 }
 
                 const std::size_t triangleCount = submesh.indices.size() / 3;
+                struct PositionKey
+                {
+                    int x = 0;
+                    int y = 0;
+                    int z = 0;
+
+                    bool operator==(const PositionKey& other) const
+                    {
+                        return x == other.x && y == other.y && z == other.z;
+                    }
+                };
+
+                struct PositionKeyHash
+                {
+                    std::size_t operator()(const PositionKey& key) const
+                    {
+                        std::size_t hash = 1469598103934665603ull;
+                        auto mix = [&](int value)
+                            {
+                                hash ^= static_cast<std::size_t>(value);
+                                hash *= 1099511628211ull;
+                            };
+                        mix(key.x);
+                        mix(key.y);
+                        mix(key.z);
+                        return hash;
+                    }
+                };
+
+                auto makePositionKey = [](const Vec3f& position) -> PositionKey
+                    {
+                        constexpr float kPositionWeldScale = 10000.0f;
+                        return PositionKey{
+                            static_cast<int>(std::lround(position.x * kPositionWeldScale)),
+                            static_cast<int>(std::lround(position.y * kPositionWeldScale)),
+                            static_cast<int>(std::lround(position.z * kPositionWeldScale)) };
+                    };
+
+                std::unordered_map<PositionKey, Vec3f, PositionKeyHash> weldedNormalSums;
+                weldedNormalSums.reserve(positions.size());
+                for (std::size_t triangle = 0; triangle + 2 < submesh.indices.size(); triangle += 3)
+                {
+                    const std::uint32_t i0 = submesh.indices[triangle + 0];
+                    const std::uint32_t i1 = submesh.indices[triangle + 1];
+                    const std::uint32_t i2 = submesh.indices[triangle + 2];
+                    if (i0 >= positions.size() || i1 >= positions.size() || i2 >= positions.size())
+                    {
+                        continue;
+                    }
+
+                    const Vec3f edge01 = positions[i1] - positions[i0];
+                    const Vec3f edge02 = positions[i2] - positions[i0];
+                    const Vec3f faceNormal = Normalize(Cross(edge01, edge02));
+                    if (LengthSquared(faceNormal) <= 0.000001f)
+                    {
+                        continue;
+                    }
+
+                    weldedNormalSums[makePositionKey(positions[i0])] += faceNormal;
+                    weldedNormalSums[makePositionKey(positions[i1])] += faceNormal;
+                    weldedNormalSums[makePositionKey(positions[i2])] += faceNormal;
+                }
+
+                std::vector<Vec3f> smoothNormals;
+                smoothNormals.reserve(positions.size());
+                for (std::size_t vertexIndex = 0; vertexIndex < positions.size(); ++vertexIndex)
+                {
+                    Vec3f normal = normals[vertexIndex];
+                    const auto normalIt = weldedNormalSums.find(makePositionKey(positions[vertexIndex]));
+                    if (normalIt != weldedNormalSums.end())
+                    {
+                        const Vec3f weldedNormal = Normalize(normalIt->second);
+                        if (LengthSquared(weldedNormal) > 0.000001f)
+                        {
+                            normal = weldedNormal;
+                        }
+                    }
+                    smoothNormals.push_back(normal);
+                }
+
                 const std::size_t triangleStride = std::max<std::size_t>(1, triangleCount / std::max<std::size_t>(1, kMaxPreviewTriangles));
                 for (std::size_t triangle = 0; triangle + 2 < submesh.indices.size(); triangle += 3 * triangleStride)
                 {
@@ -12928,17 +13010,16 @@ PSOutput main(VSOutput input)
                         const Vec3f edge01 = positions[i1] - positions[i0];
                         const Vec3f edge02 = positions[i2] - positions[i0];
                         const Vec3f faceNormal = Normalize(Cross(edge01, edge02));
-                        Vec3f shadingNormal = faceNormal;
-                        const Vec3f averagedNormal = Normalize(normals[i0] + normals[i1] + normals[i2]);
-                        if (LengthSquared(averagedNormal) > 0.000001f)
-                        {
-                            shadingNormal = averagedNormal;
-                        }
+                        Vec3f n0 = LengthSquared(smoothNormals[i0]) > 0.000001f ? smoothNormals[i0] : faceNormal;
+                        Vec3f n1 = LengthSquared(smoothNormals[i1]) > 0.000001f ? smoothNormals[i1] : faceNormal;
+                        Vec3f n2 = LengthSquared(smoothNormals[i2]) > 0.000001f ? smoothNormals[i2] : faceNormal;
                         preview.triangles.push_back(StaticMeshPreviewData::Triangle{
                             positions[i0],
                             positions[i1],
                             positions[i2],
-                            shadingNormal });
+                            n0,
+                            n1,
+                            n2 });
                     }
 
                     if (preview.edges.size() < kMaxPreviewEdges)
@@ -13199,12 +13280,19 @@ PSOutput main(VSOutput input)
                     ImVec2 p1{};
                     ImVec2 p2{};
                     float depth = 0.0f;
-                    float shade = 1.0f;
+                    float shade0 = 1.0f;
+                    float shade1 = 1.0f;
+                    float shade2 = 1.0f;
                 };
 
                 std::vector<ProjectedTriangle> projectedTriangles;
                 projectedTriangles.reserve(preview.triangles.size());
                 const Vec3f lightDir = Normalize(Vec3f{ -0.35f, 0.75f, -0.50f });
+                auto shadeNormal = [&](const Vec3f& normal) -> float
+                    {
+                        const Vec3f normalizedNormal = Normalize(normal);
+                        return 0.30f + std::max(0.0f, Dot(normalizedNormal, lightDir)) * 0.70f;
+                    };
                 for (const StaticMeshPreviewData::Triangle& triangle : preview.triangles)
                 {
                     ImVec2 p0{};
@@ -13218,8 +13306,14 @@ PSOutput main(VSOutput input)
                     const Vec4f viewP0 = TransformPoint(triangle.p0, viewMatrix);
                     const Vec4f viewP1 = TransformPoint(triangle.p1, viewMatrix);
                     const Vec4f viewP2 = TransformPoint(triangle.p2, viewMatrix);
-                    const float shade = 0.26f + std::max(0.0f, Dot(triangle.normal, lightDir)) * 0.74f;
-                    projectedTriangles.push_back(ProjectedTriangle{ p0, p1, p2, (viewP0.z + viewP1.z + viewP2.z) / 3.0f, shade });
+                    projectedTriangles.push_back(ProjectedTriangle{
+                        p0,
+                        p1,
+                        p2,
+                        (viewP0.z + viewP1.z + viewP2.z) / 3.0f,
+                        shadeNormal(triangle.n0),
+                        shadeNormal(triangle.n1),
+                        shadeNormal(triangle.n2) });
                 }
 
                 std::sort(projectedTriangles.begin(), projectedTriangles.end(), [](const ProjectedTriangle& left, const ProjectedTriangle& right)
@@ -13229,12 +13323,20 @@ PSOutput main(VSOutput input)
 
                 const ImDrawListFlags previousFlags = drawList->Flags;
                 drawList->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+                const ImVec2 whitePixelUv = ImGui::GetFontTexUvWhitePixel();
+                auto previewColor = [](float shade) -> ImU32
+                    {
+                        const int r = static_cast<int>(std::clamp(146.0f * shade + 22.0f, 0.0f, 255.0f));
+                        const int g = static_cast<int>(std::clamp(151.0f * shade + 24.0f, 0.0f, 255.0f));
+                        const int b = static_cast<int>(std::clamp(156.0f * shade + 28.0f, 0.0f, 255.0f));
+                        return IM_COL32(r, g, b, 255);
+                    };
                 for (const ProjectedTriangle& triangle : projectedTriangles)
                 {
-                    const int r = static_cast<int>(std::clamp(146.0f * triangle.shade + 22.0f, 0.0f, 255.0f));
-                    const int g = static_cast<int>(std::clamp(151.0f * triangle.shade + 24.0f, 0.0f, 255.0f));
-                    const int b = static_cast<int>(std::clamp(156.0f * triangle.shade + 28.0f, 0.0f, 255.0f));
-                    drawList->AddTriangleFilled(triangle.p0, triangle.p1, triangle.p2, IM_COL32(r, g, b, 255));
+                    drawList->PrimReserve(3, 3);
+                    drawList->PrimVtx(triangle.p0, whitePixelUv, previewColor(triangle.shade0));
+                    drawList->PrimVtx(triangle.p1, whitePixelUv, previewColor(triangle.shade1));
+                    drawList->PrimVtx(triangle.p2, whitePixelUv, previewColor(triangle.shade2));
                 }
                 drawList->Flags = previousFlags;
             }
