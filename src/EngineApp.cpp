@@ -7502,10 +7502,10 @@ PSOutput main(VSOutput input)
         std::uint64_t cachedGeometryDrawItemsEpoch_ = std::numeric_limits<std::uint64_t>::max();
         bool cachedGeometryDrawItemsValid_ = false;
         std::vector<CachedGeometryNodeState> cachedGeometryNodeStates_{};
-            std::vector<CachedLineSceneNodeState> cachedLineScratchNodes_{};
-            std::vector<bool> cachedLineScratchSelection_{};
-            std::uint64_t cachedLineScratchEpoch_ = std::numeric_limits<std::uint64_t>::max();
-            ViewportMode cachedLineScratchViewportMode_ = ViewportMode::Edit;
+        std::vector<CachedLineSceneNodeState> cachedLineScratchNodes_{};
+        std::vector<bool> cachedLineScratchSelection_{};
+        std::uint64_t cachedLineScratchEpoch_ = std::numeric_limits<std::uint64_t>::max();
+        ViewportMode cachedLineScratchViewportMode_ = ViewportMode::Edit;
     };
 
     class EngineAppImpl
@@ -9509,6 +9509,30 @@ PSOutput main(VSOutput input)
                 return false;
             }
 
+            // Resolve a valid operation BEFORE touching ImGuizmo state.
+            // If the current tool is unsupported for this node, fall back to the
+            // first operation the node does support rather than returning false
+            // after SetDrawlist/SetRect have already been called.
+            ImGuizmo::OPERATION operation = CurrentImGuizmoOperation();
+            if (operation == ImGuizmo::TRANSLATE && !SupportsPositionEditing(*node))
+            {
+                if (SupportsRotationEditing(*node))      operation = ImGuizmo::ROTATE;
+                else if (SupportsScaleEditing(*node))    operation = ImGuizmo::SCALE;
+                else                                     return false;
+            }
+            else if (operation == ImGuizmo::ROTATE && !SupportsRotationEditing(*node))
+            {
+                if (SupportsPositionEditing(*node))      operation = ImGuizmo::TRANSLATE;
+                else if (SupportsScaleEditing(*node))    operation = ImGuizmo::SCALE;
+                else                                     return false;
+            }
+            else if (operation == ImGuizmo::SCALE && !SupportsScaleEditing(*node))
+            {
+                if (SupportsPositionEditing(*node))      operation = ImGuizmo::TRANSLATE;
+                else if (SupportsRotationEditing(*node)) operation = ImGuizmo::ROTATE;
+                else                                     return false;
+            }
+
             const Vec3f cameraPosition{ camera_.position[0], camera_.position[1], camera_.position[2] };
             const Vec3f cameraForward = GetCameraForward(camera_.yawDegrees, camera_.pitchDegrees);
             const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraPosition + cameraForward, Vec3f{ 0.0f, 1.0f, 0.0f });
@@ -9528,23 +9552,6 @@ PSOutput main(VSOutput input)
             ImGuizmo::SetRect(canvasPos.x, canvasPos.y, canvasSize.x, canvasSize.y);
             ImGuizmo::Enable(true);
             ImGuizmo::AllowAxisFlip(false);
-            ImGuizmo::OPERATION operation = CurrentImGuizmoOperation();
-            if (node->kind == SceneNodeKind::PhysicsFloor)
-            {
-                return false;
-            }
-            if (operation == ImGuizmo::TRANSLATE && !SupportsPositionEditing(*node))
-            {
-                return false;
-            }
-            if (operation == ImGuizmo::ROTATE && !SupportsRotationEditing(*node))
-            {
-                return false;
-            }
-            if (operation == ImGuizmo::SCALE && !SupportsScaleEditing(*node))
-            {
-                return false;
-            }
 
             ImGuizmo::PushID("ViewportGizmo");
             ImGuizmo::Manipulate(view, projection, operation, ImGuizmo::LOCAL, model, delta);
