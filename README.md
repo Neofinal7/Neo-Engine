@@ -25,7 +25,10 @@ Launcher-first 3D game engine bootstrap with DX12, ImGui, Jolt, a deferred PBR e
 - Supports cube and static mesh scene nodes with transform, shader, mobility, and physics simulation controls.
 - Uses mobility and `Simulate Physics` as inspector properties instead of splitting authoring into separate static and dynamic object types.
 - Supports runtime-editable physics properties for simulated mesh nodes, including mass, friction, restitution, and linear/angular damping.
+- Stores per-mesh collision settings for no collision, simple bounds, custom box bounds with center offsets, or complex static mesh collision.
 - Supports importing and loading `.obj`, `.fbx`, `.gltf`, and `.glb` meshes into the project `Content` folder.
+- Opens imported meshes in a docked Static Mesh Editor from the content drawer, with a wireframe preview, collision visualization, mesh stats, and asset-level collision settings.
+- Supports dragging mesh assets from the content drawer into the viewport to add scene instances.
 - Supports importing `.png`, `.jpg`, `.jpeg`, `.tga`, and `.dds` textures into the project `Content` folder.
 - Supports authoring material shaders as `.hlsl` assets in Content instead of requiring a material editor.
 - Supports material shader assignment on mesh inspectors, with material behavior controlled in HLSL rather than mesh inspector color/roughness/metallic/specular factors.
@@ -81,6 +84,8 @@ This is the first streaming foundation rather than the final asset pipeline. Fut
 ## Physics authoring
 
 Mesh-like scene nodes expose `Mobility` and `Simulate Physics` in the Inspector. Mobility describes whether an object is intended to move at runtime; simulation is a separate checkbox that creates a Jolt runtime body during Play. Simulated bodies rebuild cleanly when Play starts and are cleared on Stop so repeated play-in-editor sessions start from the authored scene state.
+
+Imported mesh assets start with no authored collision by default, so importing a mesh no longer silently creates a box collider. Double-click a mesh in the content drawer to inspect a wireframe preview, collision overlay, triangles, vertices, submeshes, bounds, and collision mode, or drag the mesh from the drawer into the viewport to add an instance. Static mesh instances can use no collision, simple bounds, custom box bounds with center offsets, or complex mesh collision. Complex mesh collision is used for static instances; simulated mesh instances fall back to box collision because Jolt mesh shapes must remain static.
 
 ## Rendering model
 

@@ -57,6 +57,8 @@
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -1739,6 +1741,31 @@ namespace
         float angularDamping = 0.05f;
     };
 
+    enum class MeshCollisionMode
+    {
+        None = 0,
+        SimpleBox = 1,
+        CustomBox = 2,
+        ComplexMesh = 3
+    };
+
+    struct MeshCollisionSettings
+    {
+        MeshCollisionMode mode = MeshCollisionMode::None;
+        std::array<float, 3> customBoxCenter{ 0.0f, 0.0f, 0.0f };
+        std::array<float, 3> customBoxHalfExtent{ 0.5f, 0.5f, 0.5f };
+    };
+
+    struct StaticMeshAssetStats
+    {
+        bool loaded = false;
+        std::size_t submeshCount = 0;
+        std::uint64_t vertexCount = 0;
+        std::uint64_t triangleCount = 0;
+        Bounds3f localBounds{};
+        std::string error{};
+    };
+
     struct SceneNodeState
     {
         SceneNodeKind kind = SceneNodeKind::EditorCamera;
@@ -2072,56 +2099,19 @@ namespace
                 objectVsBroadPhaseLayerFilter_,
                 objectLayerPairFilter_);
 
-            BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
-
-            BoxShapeSettings floorShapeSettings(Vec3(100.0f, 1.0f, 100.0f));
-            floorShapeSettings.SetEmbedded();
-            ShapeSettings::ShapeResult floorShapeResult = floorShapeSettings.Create();
-            if (floorShapeResult.HasError())
-            {
-                throw std::runtime_error("Failed to create floor shape.");
-            }
-
-            ShapeRefC floorShape = floorShapeResult.Get();
-            BodyCreationSettings floorSettings(
-                floorShape,
-                RVec3(0.0, -1.0, 0.0),
-                Quat::sIdentity(),
-                EMotionType::Static,
-                PhysicsLayers::NON_MOVING);
-
-            Body* floorBody = bodyInterface.CreateBody(floorSettings);
-            if (floorBody == nullptr)
-            {
-                throw std::runtime_error("Failed to create floor body.");
-            }
-
-            floorBodyId_ = floorBody->GetID();
-            bodyInterface.AddBody(floorBodyId_, EActivation::DontActivate);
-            hasFloorBody_ = true;
-
             physicsSystem_.OptimizeBroadPhase();
             initialized_ = true;
         }
 
         void Shutdown()
         {
-            const bool needsCleanup = initialized_ || factoryCreated_ || typesRegistered_ || hasFloorBody_ || !sceneBodies_.empty();
+            const bool needsCleanup = initialized_ || factoryCreated_ || typesRegistered_ || !sceneBodies_.empty();
             if (!needsCleanup)
             {
                 return;
             }
 
             ClearSceneBodies();
-
-            if (hasFloorBody_)
-            {
-                BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
-
-                bodyInterface.RemoveBody(floorBodyId_);
-                bodyInterface.DestroyBody(floorBodyId_);
-                hasFloorBody_ = false;
-            }
 
             if (typesRegistered_)
             {
@@ -2157,7 +2147,10 @@ namespace
             }
         }
 
-        void RebuildSceneBodies(const std::vector<SceneNodeState>& sceneNodes)
+        void RebuildSceneBodies(
+            const std::vector<SceneNodeState>& sceneNodes,
+            const std::filesystem::path& contentRoot,
+            const std::unordered_map<std::string, MeshCollisionSettings>& meshCollisionSettings)
         {
             if (!initialized_)
             {
@@ -2170,32 +2163,46 @@ namespace
             for (std::size_t index = 0; index < sceneNodes.size(); ++index)
             {
                 const SceneNodeState& node = sceneNodes[index];
-                if (!IsPhysicsConfigurableNodeKind(node.kind) || !node.physics.simulate)
+                const MeshCollisionSettings meshCollision = MeshCollisionSettingsForNode(node, meshCollisionSettings);
+                const bool hasStaticMeshCollision = node.kind == SceneNodeKind::StaticMesh
+                    && !node.assetPath.empty()
+                    && meshCollision.mode != MeshCollisionMode::None;
+                const bool hasSimulatedBody = IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate;
+                if (!hasSimulatedBody && !hasStaticMeshCollision)
                 {
                     continue;
                 }
 
-                const Vec3 halfExtent(
-                    std::max(0.025f, std::abs(node.transform.scale[0]) * 0.5f),
-                    std::max(0.025f, std::abs(node.transform.scale[1]) * 0.5f),
-                    std::max(0.025f, std::abs(node.transform.scale[2]) * 0.5f));
+                ShapeRefC bodyShape = CreateSceneBodyShape(contentRoot, node, meshCollision);
+                if (bodyShape == nullptr)
+                {
+                    continue;
+                }
+
+                const bool dynamicBody = hasSimulatedBody;
 
                 BodyCreationSettings bodySettings(
-                    new BoxShape(halfExtent),
+                    bodyShape,
                     RVec3(node.transform.position[0], node.transform.position[1], node.transform.position[2]),
                     ToPhysicsRotation(node.transform.rotation),
-                    EMotionType::Dynamic,
-                    PhysicsLayers::MOVING);
+                    dynamicBody ? EMotionType::Dynamic : EMotionType::Static,
+                    dynamicBody ? PhysicsLayers::MOVING : PhysicsLayers::NON_MOVING);
 
                 bodySettings.mFriction = node.physics.friction;
                 bodySettings.mRestitution = node.physics.restitution;
-                bodySettings.mLinearDamping = std::max(0.0f, node.physics.linearDamping);
-                bodySettings.mAngularDamping = std::max(0.0f, node.physics.angularDamping);
-                bodySettings.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
-                bodySettings.mMassPropertiesOverride.mMass = std::max(0.001f, node.physics.mass);
+                if (dynamicBody)
+                {
+                    bodySettings.mLinearDamping = std::max(0.0f, node.physics.linearDamping);
+                    bodySettings.mAngularDamping = std::max(0.0f, node.physics.angularDamping);
+                    bodySettings.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
+                    bodySettings.mMassPropertiesOverride.mMass = std::max(0.001f, node.physics.mass);
+                }
 
-                const BodyID bodyId = bodyInterface.CreateAndAddBody(bodySettings, EActivation::Activate);
-                bodyInterface.SetLinearAndAngularVelocity(bodyId, Vec3::sZero(), Vec3::sZero());
+                const BodyID bodyId = bodyInterface.CreateAndAddBody(bodySettings, dynamicBody ? EActivation::Activate : EActivation::DontActivate);
+                if (dynamicBody)
+                {
+                    bodyInterface.SetLinearAndAngularVelocity(bodyId, Vec3::sZero(), Vec3::sZero());
+                }
                 sceneBodies_.push_back(RuntimeSceneBody{ static_cast<int>(index), bodyId });
             }
 
@@ -2389,6 +2396,192 @@ namespace
             return it != sceneBodies_.end() ? &(*it) : nullptr;
         }
 
+        static std::string MeshCollisionKey(const std::string& assetPath)
+        {
+            return ToLowerAsciiCopy(std::filesystem::path(assetPath).lexically_normal().generic_string());
+        }
+
+        static MeshCollisionSettings MeshCollisionSettingsForNode(
+            const SceneNodeState& node,
+            const std::unordered_map<std::string, MeshCollisionSettings>& meshCollisionSettings)
+        {
+            if (node.kind != SceneNodeKind::StaticMesh || node.assetPath.empty())
+            {
+                return {};
+            }
+
+            const auto it = meshCollisionSettings.find(MeshCollisionKey(node.assetPath));
+            return it != meshCollisionSettings.end() ? it->second : MeshCollisionSettings{};
+        }
+
+        static ShapeRefC CreateBoxShapeRef(const Vec3& halfExtent)
+        {
+            BoxShapeSettings settings(halfExtent);
+            ShapeSettings::ShapeResult result = settings.Create();
+            return result.HasError() ? ShapeRefC{} : result.Get();
+        }
+
+        static ShapeRefC CreateTranslatedBoxShapeRef(const Vec3& halfExtent, const Vec3& center)
+        {
+            ShapeRefC boxShape = CreateBoxShapeRef(halfExtent);
+            if (boxShape == nullptr)
+            {
+                return {};
+            }
+
+            if (std::abs(center.GetX()) < 0.0001f &&
+                std::abs(center.GetY()) < 0.0001f &&
+                std::abs(center.GetZ()) < 0.0001f)
+            {
+                return boxShape;
+            }
+
+            RotatedTranslatedShapeSettings translatedSettings(center, Quat::sIdentity(), boxShape.GetPtr());
+            ShapeSettings::ShapeResult result = translatedSettings.Create();
+            return result.HasError() ? ShapeRefC{} : result.Get();
+        }
+
+        static Vec3 ScaledBoxHalfExtent(const Bounds3f& bounds, const TransformState& transform)
+        {
+            const float sizeX = bounds.valid ? std::max(0.05f, bounds.max.x - bounds.min.x) : 1.0f;
+            const float sizeY = bounds.valid ? std::max(0.05f, bounds.max.y - bounds.min.y) : 1.0f;
+            const float sizeZ = bounds.valid ? std::max(0.05f, bounds.max.z - bounds.min.z) : 1.0f;
+            return Vec3(
+                std::max(0.025f, sizeX * std::abs(transform.scale[0]) * 0.5f),
+                std::max(0.025f, sizeY * std::abs(transform.scale[1]) * 0.5f),
+                std::max(0.025f, sizeZ * std::abs(transform.scale[2]) * 0.5f));
+        }
+
+        static Vec3 ScaledBoxCenter(const Bounds3f& bounds, const TransformState& transform)
+        {
+            if (!bounds.valid)
+            {
+                return Vec3::sZero();
+            }
+
+            return Vec3(
+                ((bounds.min.x + bounds.max.x) * 0.5f) * transform.scale[0],
+                ((bounds.min.y + bounds.max.y) * 0.5f) * transform.scale[1],
+                ((bounds.min.z + bounds.max.z) * 0.5f) * transform.scale[2]);
+        }
+
+        static ShapeRefC CreateStaticMeshBoxShape(
+            const std::filesystem::path& meshPath,
+            const SceneNodeState& node,
+            const MeshCollisionSettings& settings)
+        {
+            if (settings.mode == MeshCollisionMode::CustomBox)
+            {
+                const Vec3 halfExtent(
+                    std::max(0.025f, settings.customBoxHalfExtent[0] * std::abs(node.transform.scale[0])),
+                    std::max(0.025f, settings.customBoxHalfExtent[1] * std::abs(node.transform.scale[1])),
+                    std::max(0.025f, settings.customBoxHalfExtent[2] * std::abs(node.transform.scale[2])));
+                const Vec3 center(
+                    settings.customBoxCenter[0] * node.transform.scale[0],
+                    settings.customBoxCenter[1] * node.transform.scale[1],
+                    settings.customBoxCenter[2] * node.transform.scale[2]);
+                return CreateTranslatedBoxShapeRef(halfExtent, center);
+            }
+
+            Bounds3f bounds{};
+            Neo::Assets::ImportedModel importedModel;
+            std::string errorMessage;
+            if (Neo::Assets::LoadModel(meshPath, importedModel, errorMessage))
+            {
+                for (const Neo::Assets::ImportedSubmesh& submesh : importedModel.submeshes)
+                {
+                    for (const Neo::Assets::ImportedVertex& vertex : submesh.vertices)
+                    {
+                        ExpandBounds(bounds, Vec3f{ vertex.position[0], vertex.position[1], vertex.position[2] });
+                    }
+                }
+            }
+
+            return CreateTranslatedBoxShapeRef(ScaledBoxHalfExtent(bounds, node.transform), ScaledBoxCenter(bounds, node.transform));
+        }
+
+        static ShapeRefC CreateStaticMeshComplexShape(const std::filesystem::path& meshPath, const SceneNodeState& node)
+        {
+            Neo::Assets::ImportedModel importedModel;
+            std::string errorMessage;
+            if (!Neo::Assets::LoadModel(meshPath, importedModel, errorMessage))
+            {
+                return {};
+            }
+
+            MeshShapeSettings meshSettings;
+            for (const Neo::Assets::ImportedSubmesh& submesh : importedModel.submeshes)
+            {
+                if (submesh.vertices.empty() || submesh.indices.size() < 3)
+                {
+                    continue;
+                }
+
+                const uint32 baseVertex = static_cast<uint32>(meshSettings.mTriangleVertices.size());
+                meshSettings.mTriangleVertices.reserve(meshSettings.mTriangleVertices.size() + submesh.vertices.size());
+                for (const Neo::Assets::ImportedVertex& vertex : submesh.vertices)
+                {
+                    const Vec3 position(
+                        vertex.position[0] * node.transform.scale[0],
+                        vertex.position[1] * node.transform.scale[1],
+                        vertex.position[2] * node.transform.scale[2]);
+                    Float3 storedPosition{};
+                    position.StoreFloat3(&storedPosition);
+                    meshSettings.mTriangleVertices.push_back(storedPosition);
+                }
+
+                meshSettings.mIndexedTriangles.reserve(meshSettings.mIndexedTriangles.size() + submesh.indices.size() / 3);
+                for (std::size_t triangle = 0; triangle + 2 < submesh.indices.size(); triangle += 3)
+                {
+                    meshSettings.mIndexedTriangles.emplace_back(
+                        baseVertex + submesh.indices[triangle + 0],
+                        baseVertex + submesh.indices[triangle + 1],
+                        baseVertex + submesh.indices[triangle + 2],
+                        0);
+                }
+            }
+
+            if (meshSettings.mTriangleVertices.empty() || meshSettings.mIndexedTriangles.empty())
+            {
+                return {};
+            }
+
+            meshSettings.mBuildQuality = MeshShapeSettings::EBuildQuality::FavorBuildSpeed;
+            ShapeSettings::ShapeResult result = meshSettings.Create();
+            return result.HasError() ? ShapeRefC{} : result.Get();
+        }
+
+        static ShapeRefC CreateSceneBodyShape(
+            const std::filesystem::path& contentRoot,
+            const SceneNodeState& node,
+            const MeshCollisionSettings& meshCollision)
+        {
+            if (node.kind == SceneNodeKind::StaticMesh && !node.assetPath.empty())
+            {
+                if (meshCollision.mode == MeshCollisionMode::None)
+                {
+                    return {};
+                }
+
+                const std::filesystem::path meshPath = (contentRoot / std::filesystem::path(node.assetPath)).lexically_normal();
+                if (meshCollision.mode == MeshCollisionMode::ComplexMesh && !node.physics.simulate)
+                {
+                    ShapeRefC complexShape = CreateStaticMeshComplexShape(meshPath, node);
+                    if (complexShape != nullptr)
+                    {
+                        return complexShape;
+                    }
+                }
+
+                return CreateStaticMeshBoxShape(meshPath, node, meshCollision);
+            }
+
+            return CreateBoxShapeRef(Vec3(
+                std::max(0.025f, std::abs(node.transform.scale[0]) * 0.5f),
+                std::max(0.025f, std::abs(node.transform.scale[1]) * 0.5f),
+                std::max(0.025f, std::abs(node.transform.scale[2]) * 0.5f)));
+        }
+
         BPLayerInterfaceImpl broadPhaseLayerInterface_;
         ObjectVsBroadPhaseLayerFilterImpl objectVsBroadPhaseLayerFilter_;
         ObjectLayerPairFilterImpl objectLayerPairFilter_;
@@ -2398,8 +2591,6 @@ namespace
         bool initialized_ = false;
         bool factoryCreated_ = false;
         bool typesRegistered_ = false;
-        bool hasFloorBody_ = false;
-        BodyID floorBodyId_;
         std::vector<RuntimeSceneBody> sceneBodies_{};
         float accumulator_ = 0.0f;
         int substepsThisFrame_ = 0;
@@ -2883,6 +3074,38 @@ namespace
 
             outBounds = it->second.localBounds;
             return true;
+        }
+
+        bool TryGetStaticMeshStats(const std::filesystem::path& contentRoot, const std::string& assetPath, StaticMeshAssetStats& outStats)
+        {
+            const std::filesystem::path resolvedPath = ResolveProjectAssetPath(contentRoot, assetPath);
+            if (resolvedPath.empty())
+            {
+                return false;
+            }
+
+            EnsureMeshLoaded(resolvedPath);
+            const auto it = meshCache_.find(NormalizeAssetKey(resolvedPath));
+            if (it == meshCache_.end())
+            {
+                return false;
+            }
+
+            const MeshCacheEntry& entry = it->second;
+            outStats = {};
+            outStats.loaded = entry.loaded;
+            outStats.submeshCount = entry.submeshes.size();
+            outStats.localBounds = entry.localBounds;
+            outStats.error = entry.error;
+            for (const GpuSubmesh& submesh : entry.submeshes)
+            {
+                outStats.triangleCount += submesh.indexCount / 3u;
+                if (submesh.vertexBufferView.StrideInBytes > 0)
+                {
+                    outStats.vertexCount += submesh.vertexBufferView.SizeInBytes / submesh.vertexBufferView.StrideInBytes;
+                }
+            }
+            return entry.loaded;
         }
 
         std::size_t PrecompileMaterialShaders(const std::filesystem::path& contentRoot, const std::vector<SceneNodeState>& sceneNodes)
@@ -7386,7 +7609,6 @@ PSOutput main(VSOutput input)
             sceneNodes_ =
             {
                 SceneNodeState{ SceneNodeKind::EditorCamera, "Editor Camera", TransformState{ { 0.0f, 2.5f, -8.0f }, { -2.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } },
-                SceneNodeState{ SceneNodeKind::PhysicsFloor, "Physics Floor", TransformState{ { 0.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 200.0f, 2.0f, 200.0f } } },
                 SceneNodeState{ SceneNodeKind::DynamicBox, "Cube", TransformState{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } }
             };
             for (SceneNodeState& node : sceneNodes_)
@@ -7396,8 +7618,8 @@ PSOutput main(VSOutput input)
                     node.material = DefaultMaterialState();
                 }
             }
-            sceneNodes_[2].mobility = NodeMobility::Movable;
-            sceneNodes_[2].physics.simulate = true;
+            sceneNodes_[1].mobility = NodeMobility::Movable;
+            sceneNodes_[1].physics.simulate = true;
             selectedSceneNodes_.assign(sceneNodes_.size(), false);
             selectedSceneNode_ = -1;
             selectionPivotSceneNode_ = -1;
@@ -7420,6 +7642,9 @@ PSOutput main(VSOutput input)
             contentFolder_.clear();
             selectedContentItem_ = 0;
             contentCategory_ = ContentCategory::All;
+            staticMeshEditorOpen_ = false;
+            staticMeshEditorAssetPath_.clear();
+            meshCollisionSettings_.clear();
             SyncCameraNodeFromCameraState();
             physics_.ClearSceneBodies();
             QueueExistingProjectTexturesForCompression();
@@ -7715,7 +7940,7 @@ PSOutput main(VSOutput input)
                     }
                     else if (key == "sceneCount")
                     {
-                        const int sceneCount = std::max(3, std::stoi(value));
+                        const int sceneCount = std::max(1, std::stoi(value));
                         sceneNodes_.resize(static_cast<std::size_t>(sceneCount));
                         selectedSceneNodes_.assign(sceneNodes_.size(), false);
                     }
@@ -7737,14 +7962,14 @@ PSOutput main(VSOutput input)
                         const std::string field = key.substr(dot + 1);
                         if (field == "kind")
                         {
-                            if (index >= 3)
+                            if (index != kEditorCameraNodeIndex)
                             {
                                 node.kind = static_cast<SceneNodeKind>(std::clamp(std::stoi(value), 0, 9));
                             }
                         }
                         else if (field == "name")
                         {
-                            if (index >= 3)
+                            if (index != kEditorCameraNodeIndex)
                             {
                                 node.name = value;
                             }
@@ -7861,20 +8086,16 @@ PSOutput main(VSOutput input)
             }
 
             EnsureSelectionStorageMatchesSceneNodes();
+            if (sceneNodes_.empty())
+            {
+                sceneNodes_.push_back(SceneNodeState{});
+            }
             sceneNodes_[0].kind = SceneNodeKind::EditorCamera;
             sceneNodes_[0].name = "Editor Camera";
-            sceneNodes_[1].kind = SceneNodeKind::PhysicsFloor;
-            sceneNodes_[1].name = "Physics Floor";
-            sceneNodes_[2].kind = SceneNodeKind::DynamicBox;
-            sceneNodes_[2].name = "Cube";
-            sceneNodes_[2].mobility = NodeMobility::Movable;
-            sceneNodes_[2].physics.simulate = true;
         }
 
         static constexpr int kEditorCameraNodeIndex = 0;
-        static constexpr int kPhysicsFloorNodeIndex = 1;
-        static constexpr int kDynamicBoxNodeIndex = 2;
-        static constexpr int kBuiltinSceneNodeCount = 3;
+        static constexpr int kBuiltinSceneNodeCount = 1;
 
         bool IsValidSceneNodeIndex(int index) const
         {
@@ -8728,7 +8949,8 @@ PSOutput main(VSOutput input)
                 {
                     playSessionTransformBackup_.push_back(node.transform);
                 }
-                physics_.RebuildSceneBodies(sceneNodes_);
+                EnsureMeshCollisionSettingsLoadedForScene();
+                physics_.RebuildSceneBodies(sceneNodes_, currentProject_.ContentPath(), meshCollisionSettings_);
                 SetViewportMode(ViewportMode::Play);
             }
 
@@ -9527,7 +9749,8 @@ PSOutput main(VSOutput input)
             {
                 if (rebuildBodies)
                 {
-                    physics_.RebuildSceneBodies(sceneNodes_);
+                    EnsureMeshCollisionSettingsLoadedForScene();
+                    physics_.RebuildSceneBodies(sceneNodes_, currentProject_.ContentPath(), meshCollisionSettings_);
                 }
                 else if (IsValidSceneNodeIndex(nodeIndex))
                 {
@@ -9988,6 +10211,7 @@ PSOutput main(VSOutput input)
 
             BeginEditorDockHost(rootPos, ImVec2(rootSize.x, contentHeight), viewport->ID);
             DrawViewportWindow(deltaSeconds);
+            DrawStaticMeshEditorWindow();
             if (mode_ == AppMode::Launcher)
             {
                 return;
@@ -10345,10 +10569,12 @@ PSOutput main(VSOutput input)
             ImGuiID dockInspectorId = ImGui::DockBuilderSplitNode(dockRightId, ImGuiDir_Down, 0.45f, nullptr, &dockOutlinerId);
 
             ImGui::DockBuilderDockWindow("Viewport", dockMainId);
+            ImGui::DockBuilderDockWindow("Static Mesh Editor", dockMainId);
             ImGui::DockBuilderDockWindow("Outliner", dockOutlinerId);
             ImGui::DockBuilderDockWindow("Inspector", dockInspectorId);
             ImGui::DockBuilderFinish(dockspaceId);
 
+            viewportDockId_ = dockMainId;
             dockLayoutInitialized_ = true;
         }
 
@@ -10439,12 +10665,12 @@ PSOutput main(VSOutput input)
                 }
                 case SceneNodeKind::PhysicsFloor:
                 {
-                    ImGui::TextDisabled("Runtime Physics Floor");
+                    ImGui::TextDisabled("Legacy Physics Floor Mesh");
                     ImGui::Separator();
                     DrawMaterialControls(node);
                     ImGui::Spacing();
                     ImGui::Separator();
-                    ImGui::TextWrapped("This is the static floor collider created by the physics world during startup.");
+                    ImGui::TextWrapped("This legacy scene node is only a visible mesh now. Physics collision is authored per mesh asset in the Static Mesh Editor.");
                     ImGui::Spacing();
                     ImGui::Text("Center: %.2f, %.2f, %.2f",
                         node.transform.position[0],
@@ -10454,7 +10680,6 @@ PSOutput main(VSOutput input)
                         node.transform.scale[0],
                         node.transform.scale[1],
                         node.transform.scale[2]);
-                    ImGui::TextDisabled("Editing is disabled until the engine supports rebuilding static bodies from the editor.");
                     break;
                 }
                 case SceneNodeKind::DynamicBox:
@@ -10922,6 +11147,19 @@ PSOutput main(VSOutput input)
                 drawList->AddRectFilled(canvasPos, canvasMax, panelBg);
             }
 
+            if (ImGui::BeginDragDropTarget())
+            {
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("NEO_MESH_ASSET"))
+                {
+                    const char* droppedPath = static_cast<const char*>(payload->Data);
+                    if (droppedPath != nullptr && payload->DataSize > 1)
+                    {
+                        AddStaticMeshNode(std::string(droppedPath, static_cast<std::size_t>(payload->DataSize) - 1));
+                    }
+                }
+                ImGui::EndDragDropTarget();
+            }
+
             const bool viewportHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
             UpdateViewportGizmoHotkeys(viewportHovered);
 
@@ -11236,6 +11474,622 @@ PSOutput main(VSOutput input)
 
             SyncCameraNodeFromCameraState();
             ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+        }
+
+        static const char* MeshCollisionModeLabel(MeshCollisionMode mode)
+        {
+            switch (mode)
+            {
+            case MeshCollisionMode::None:
+                return "No Collision";
+            case MeshCollisionMode::SimpleBox:
+                return "Simple Box";
+            case MeshCollisionMode::CustomBox:
+                return "Custom Box";
+            case MeshCollisionMode::ComplexMesh:
+                return "Complex Mesh";
+            default:
+                return "Simple Box";
+            }
+        }
+
+        static std::string MeshAssetSettingsKey(const std::string& relativePath)
+        {
+            return ToLowerAsciiCopy(std::filesystem::path(relativePath).lexically_normal().generic_string());
+        }
+
+        std::filesystem::path MeshAssetSettingsPath(const std::string& relativePath) const
+        {
+            if (!currentProject_.IsValid() || relativePath.empty())
+            {
+                return {};
+            }
+
+            return (currentProject_.ContentPath() / std::filesystem::path(relativePath + ".neo-mesh")).lexically_normal();
+        }
+
+        MeshCollisionSettings LoadMeshCollisionSettings(const std::string& relativePath) const
+        {
+            MeshCollisionSettings settings{};
+            const std::filesystem::path settingsPath = MeshAssetSettingsPath(relativePath);
+            if (settingsPath.empty())
+            {
+                return settings;
+            }
+
+            std::ifstream file(settingsPath);
+            if (!file)
+            {
+                return settings;
+            }
+
+            std::string line;
+            while (std::getline(file, line))
+            {
+                const std::size_t equals = line.find('=');
+                if (equals == std::string::npos)
+                {
+                    continue;
+                }
+
+                const std::string key = line.substr(0, equals);
+                const std::string value = line.substr(equals + 1);
+                try
+                {
+                    if (key == "collisionMode")
+                    {
+                        settings.mode = static_cast<MeshCollisionMode>(std::clamp(std::stoi(value), 0, 3));
+                    }
+                    else if (key == "customBoxCenter")
+                    {
+                        std::sscanf(value.c_str(), "%f,%f,%f",
+                            &settings.customBoxCenter[0],
+                            &settings.customBoxCenter[1],
+                            &settings.customBoxCenter[2]);
+                    }
+                    else if (key == "customBoxHalfExtent")
+                    {
+                        std::sscanf(value.c_str(), "%f,%f,%f",
+                            &settings.customBoxHalfExtent[0],
+                            &settings.customBoxHalfExtent[1],
+                            &settings.customBoxHalfExtent[2]);
+                    }
+                }
+                catch (...)
+                {
+                }
+            }
+
+            for (float& extent : settings.customBoxHalfExtent)
+            {
+                extent = std::max(0.025f, extent);
+            }
+            return settings;
+        }
+
+        void SaveMeshCollisionSettings(const std::string& relativePath, const MeshCollisionSettings& settings)
+        {
+            const std::filesystem::path settingsPath = MeshAssetSettingsPath(relativePath);
+            if (settingsPath.empty())
+            {
+                return;
+            }
+
+            std::error_code ec;
+            std::filesystem::create_directories(settingsPath.parent_path(), ec);
+            std::ofstream file(settingsPath, std::ios::trunc);
+            if (!file)
+            {
+                return;
+            }
+
+            file << "collisionMode=" << static_cast<int>(settings.mode) << '\n';
+            file << "customBoxCenter="
+                << settings.customBoxCenter[0] << ','
+                << settings.customBoxCenter[1] << ','
+                << settings.customBoxCenter[2] << '\n';
+            file << "customBoxHalfExtent="
+                << settings.customBoxHalfExtent[0] << ','
+                << settings.customBoxHalfExtent[1] << ','
+                << settings.customBoxHalfExtent[2] << '\n';
+        }
+
+        MeshCollisionSettings& MeshCollisionSettingsForAsset(const std::string& relativePath)
+        {
+            const std::string key = MeshAssetSettingsKey(relativePath);
+            const auto it = meshCollisionSettings_.find(key);
+            if (it != meshCollisionSettings_.end())
+            {
+                return it->second;
+            }
+
+            MeshCollisionSettings settings = LoadMeshCollisionSettings(relativePath);
+            return meshCollisionSettings_.emplace(key, settings).first->second;
+        }
+
+        void EnsureMeshCollisionSettingsLoadedForScene()
+        {
+            for (const SceneNodeState& node : sceneNodes_)
+            {
+                if (node.kind == SceneNodeKind::StaticMesh && !node.assetPath.empty())
+                {
+                    (void)MeshCollisionSettingsForAsset(node.assetPath);
+                }
+            }
+        }
+
+        void OpenStaticMeshEditor(const std::string& relativePath)
+        {
+            if (relativePath.empty())
+            {
+                return;
+            }
+
+            staticMeshEditorAssetPath_ = relativePath;
+            staticMeshEditorOpen_ = true;
+            (void)MeshCollisionSettingsForAsset(relativePath);
+        }
+
+        void RebuildPhysicsBodiesIfPlaying()
+        {
+            if (viewportMode_ == ViewportMode::Play)
+            {
+                EnsureMeshCollisionSettingsLoadedForScene();
+                physics_.RebuildSceneBodies(sceneNodes_, currentProject_.ContentPath(), meshCollisionSettings_);
+            }
+        }
+
+        struct StaticMeshPreviewData
+        {
+            bool loaded = false;
+            Bounds3f bounds{};
+            std::vector<std::pair<Vec3f, Vec3f>> edges{};
+            std::string error{};
+        };
+
+        const StaticMeshPreviewData& StaticMeshPreviewForAsset(const std::string& relativePath)
+        {
+            const std::string key = MeshAssetSettingsKey(relativePath);
+            const auto existing = staticMeshPreviewCache_.find(key);
+            if (existing != staticMeshPreviewCache_.end())
+            {
+                return existing->second;
+            }
+
+            StaticMeshPreviewData preview{};
+            const std::filesystem::path meshPath = (currentProject_.ContentPath() / std::filesystem::path(relativePath)).lexically_normal();
+            Neo::Assets::ImportedModel importedModel;
+            std::string errorMessage;
+            if (!Neo::Assets::LoadModel(meshPath, importedModel, errorMessage))
+            {
+                preview.error = errorMessage.empty() ? "Failed to load mesh preview." : errorMessage;
+                return staticMeshPreviewCache_.emplace(key, std::move(preview)).first->second;
+            }
+
+            constexpr std::size_t kMaxPreviewEdges = 12000;
+            for (const Neo::Assets::ImportedSubmesh& submesh : importedModel.submeshes)
+            {
+                if (submesh.vertices.empty() || submesh.indices.size() < 3)
+                {
+                    continue;
+                }
+
+                std::vector<Vec3f> positions;
+                positions.reserve(submesh.vertices.size());
+                for (const Neo::Assets::ImportedVertex& vertex : submesh.vertices)
+                {
+                    Vec3f position{ vertex.position[0], vertex.position[1], vertex.position[2] };
+                    positions.push_back(position);
+                    ExpandBounds(preview.bounds, position);
+                }
+
+                const std::size_t triangleCount = submesh.indices.size() / 3;
+                const std::size_t stride = std::max<std::size_t>(1, (triangleCount * 3) / std::max<std::size_t>(1, kMaxPreviewEdges));
+                for (std::size_t triangle = 0; triangle + 2 < submesh.indices.size() && preview.edges.size() < kMaxPreviewEdges; triangle += 3 * stride)
+                {
+                    const std::uint32_t i0 = submesh.indices[triangle + 0];
+                    const std::uint32_t i1 = submesh.indices[triangle + 1];
+                    const std::uint32_t i2 = submesh.indices[triangle + 2];
+                    if (i0 >= positions.size() || i1 >= positions.size() || i2 >= positions.size())
+                    {
+                        continue;
+                    }
+
+                    preview.edges.emplace_back(positions[i0], positions[i1]);
+                    preview.edges.emplace_back(positions[i1], positions[i2]);
+                    preview.edges.emplace_back(positions[i2], positions[i0]);
+                }
+            }
+
+            preview.loaded = preview.bounds.valid;
+            return staticMeshPreviewCache_.emplace(key, std::move(preview)).first->second;
+        }
+
+        void DrawStaticMeshPreviewPane(const std::string& relativePath, const StaticMeshAssetStats& stats, bool statsReady)
+        {
+            ImGui::TextDisabled("Preview");
+            ImGui::Separator();
+
+            ImVec2 previewSize = ImGui::GetContentRegionAvail();
+            previewSize.y = std::max(260.0f, previewSize.y - 4.0f);
+            const ImVec2 previewPos = ImGui::GetCursorScreenPos();
+            ImGui::InvisibleButton("##StaticMeshPreviewCanvas", previewSize);
+
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+            const ImVec2 previewMax(previewPos.x + previewSize.x, previewPos.y + previewSize.y);
+            drawList->AddRectFilled(previewPos, previewMax, IM_COL32(7, 10, 14, 255), 6.0f);
+            drawList->AddRect(previewPos, previewMax, IM_COL32(58, 76, 94, 255), 6.0f);
+
+            const StaticMeshPreviewData& preview = StaticMeshPreviewForAsset(relativePath);
+            if (!preview.loaded || preview.edges.empty() || !preview.bounds.valid)
+            {
+                const char* message = preview.error.empty() ? "No preview geometry loaded." : preview.error.c_str();
+                drawList->AddText(ImVec2(previewPos.x + 16.0f, previewPos.y + 16.0f), IM_COL32(180, 192, 202, 255), message);
+                return;
+            }
+
+            const Vec3f center
+            {
+                (preview.bounds.min.x + preview.bounds.max.x) * 0.5f,
+                (preview.bounds.min.y + preview.bounds.max.y) * 0.5f,
+                (preview.bounds.min.z + preview.bounds.max.z) * 0.5f
+            };
+
+            auto projectRaw = [&](const Vec3f& point) -> ImVec2
+                {
+                    const float x = point.x - center.x;
+                    const float y = point.y - center.y;
+                    const float z = point.z - center.z;
+                    return ImVec2(x - z * 0.72f, -y + (x + z) * 0.22f);
+                };
+
+            auto makeBoxBounds = [](const std::array<float, 3>& centerValue, const std::array<float, 3>& halfExtentValue)
+                {
+                    Bounds3f bounds{};
+                    bounds.valid = true;
+                    bounds.min = Vec3f
+                    {
+                        centerValue[0] - halfExtentValue[0],
+                        centerValue[1] - halfExtentValue[1],
+                        centerValue[2] - halfExtentValue[2]
+                    };
+                    bounds.max = Vec3f
+                    {
+                        centerValue[0] + halfExtentValue[0],
+                        centerValue[1] + halfExtentValue[1],
+                        centerValue[2] + halfExtentValue[2]
+                    };
+                    return bounds;
+                };
+
+            MeshCollisionSettings& collisionSettings = MeshCollisionSettingsForAsset(relativePath);
+            ImVec2 rawMin(FLT_MAX, FLT_MAX);
+            ImVec2 rawMax(-FLT_MAX, -FLT_MAX);
+            auto includeRawBounds = [&](const Bounds3f& bounds)
+                {
+                    if (!bounds.valid)
+                    {
+                        return;
+                    }
+
+                    for (const Vec3f& corner : BoundsCorners(bounds))
+                    {
+                        const ImVec2 p = projectRaw(corner);
+                        rawMin.x = std::min(rawMin.x, p.x);
+                        rawMin.y = std::min(rawMin.y, p.y);
+                        rawMax.x = std::max(rawMax.x, p.x);
+                        rawMax.y = std::max(rawMax.y, p.y);
+                    }
+                };
+            includeRawBounds(preview.bounds);
+            if (collisionSettings.mode == MeshCollisionMode::CustomBox)
+            {
+                includeRawBounds(makeBoxBounds(collisionSettings.customBoxCenter, collisionSettings.customBoxHalfExtent));
+            }
+
+            const float rawWidth = std::max(0.001f, rawMax.x - rawMin.x);
+            const float rawHeight = std::max(0.001f, rawMax.y - rawMin.y);
+            const float margin = 28.0f;
+            const float scale = std::min((previewSize.x - margin * 2.0f) / rawWidth, (previewSize.y - margin * 2.0f) / rawHeight);
+            const ImVec2 previewCenter(previewPos.x + previewSize.x * 0.5f, previewPos.y + previewSize.y * 0.54f);
+            auto project = [&](const Vec3f& point) -> ImVec2
+                {
+                    const ImVec2 raw = projectRaw(point);
+                    return ImVec2(
+                        previewCenter.x + raw.x * scale,
+                        previewCenter.y + raw.y * scale);
+                };
+
+            for (float t = 0.2f; t < 1.0f; t += 0.2f)
+            {
+                const float x = previewPos.x + previewSize.x * t;
+                const float y = previewPos.y + previewSize.y * t;
+                drawList->AddLine(ImVec2(x, previewPos.y), ImVec2(x, previewMax.y), IM_COL32(22, 30, 38, 255));
+                drawList->AddLine(ImVec2(previewPos.x, y), ImVec2(previewMax.x, y), IM_COL32(22, 30, 38, 255));
+            }
+
+            for (const auto& edge : preview.edges)
+            {
+                drawList->AddLine(project(edge.first), project(edge.second), IM_COL32(97, 205, 236, 190), 1.0f);
+            }
+
+            auto drawBox = [&](const Bounds3f& bounds, ImU32 color, float thickness)
+                {
+                    if (!bounds.valid)
+                    {
+                        return;
+                    }
+
+                    const std::array<Vec3f, 8> corners = BoundsCorners(bounds);
+                    for (const auto& edge : kCubeEdges)
+                    {
+                        drawList->AddLine(project(corners[edge[0]]), project(corners[edge[1]]), color, thickness);
+                    }
+                };
+
+            if (statsReady && stats.localBounds.valid)
+            {
+                drawBox(stats.localBounds, IM_COL32(240, 190, 92, 180), 1.25f);
+            }
+
+            const Bounds3f& meshBounds = statsReady && stats.localBounds.valid ? stats.localBounds : preview.bounds;
+            ImU32 collisionTextColor = IM_COL32(154, 168, 180, 255);
+            if (collisionSettings.mode == MeshCollisionMode::SimpleBox)
+            {
+                drawBox(meshBounds, IM_COL32(86, 235, 158, 245), 2.5f);
+                collisionTextColor = IM_COL32(130, 245, 182, 255);
+            }
+            else if (collisionSettings.mode == MeshCollisionMode::CustomBox)
+            {
+                drawBox(makeBoxBounds(collisionSettings.customBoxCenter, collisionSettings.customBoxHalfExtent), IM_COL32(255, 146, 74, 245), 2.5f);
+                collisionTextColor = IM_COL32(255, 176, 112, 255);
+            }
+            else if (collisionSettings.mode == MeshCollisionMode::ComplexMesh)
+            {
+                for (const auto& edge : preview.edges)
+                {
+                    drawList->AddLine(project(edge.first), project(edge.second), IM_COL32(82, 240, 146, 210), 1.8f);
+                }
+                collisionTextColor = IM_COL32(130, 245, 182, 255);
+            }
+
+            char label[160];
+            std::snprintf(label, sizeof(label), "%llu tris  |  %llu verts",
+                static_cast<unsigned long long>(stats.triangleCount),
+                static_cast<unsigned long long>(stats.vertexCount));
+            drawList->AddText(ImVec2(previewPos.x + 14.0f, previewPos.y + 12.0f), IM_COL32(224, 232, 238, 255), label);
+
+            char collisionLabel[160];
+            std::snprintf(collisionLabel, sizeof(collisionLabel), "Collision: %s", MeshCollisionModeLabel(collisionSettings.mode));
+            drawList->AddText(ImVec2(previewPos.x + 14.0f, previewMax.y - 28.0f), collisionTextColor, collisionLabel);
+        }
+
+        void DrawStaticMeshDetailsPane(const std::string& relativePath, const StaticMeshAssetStats& stats, bool statsReady)
+        {
+            ImGui::TextDisabled("Details");
+            ImGui::Separator();
+
+            if (statsReady)
+            {
+                ImGui::Text("Triangles: %llu", static_cast<unsigned long long>(stats.triangleCount));
+                ImGui::Text("Vertices: %llu", static_cast<unsigned long long>(stats.vertexCount));
+                ImGui::Text("Submeshes: %zu", stats.submeshCount);
+                if (stats.localBounds.valid)
+                {
+                    ImGui::Text("Bounds Min: %.3f, %.3f, %.3f", stats.localBounds.min.x, stats.localBounds.min.y, stats.localBounds.min.z);
+                    ImGui::Text("Bounds Max: %.3f, %.3f, %.3f", stats.localBounds.max.x, stats.localBounds.max.y, stats.localBounds.max.z);
+                }
+            }
+            else
+            {
+                ImGui::TextDisabled("Mesh stats are not loaded yet.");
+                if (!stats.error.empty())
+                {
+                    ImGui::TextWrapped("%s", stats.error.c_str());
+                }
+            }
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::TextDisabled("Scene");
+            if (ImGui::Button("Add Instance To Scene"))
+            {
+                AddStaticMeshNode(relativePath);
+            }
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::TextDisabled("Collision");
+            MeshCollisionSettings& collisionSettings = MeshCollisionSettingsForAsset(relativePath);
+            bool collisionChanged = false;
+
+            auto setCollisionMode = [&](MeshCollisionMode mode)
+                {
+                    if (collisionSettings.mode != mode)
+                    {
+                        collisionSettings.mode = mode;
+                        collisionChanged = true;
+                    }
+                };
+
+            if (ImGui::Button("No Collision"))
+            {
+                setCollisionMode(MeshCollisionMode::None);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Simple Bounds"))
+            {
+                setCollisionMode(MeshCollisionMode::SimpleBox);
+            }
+            if (ImGui::Button("Custom Box"))
+            {
+                setCollisionMode(MeshCollisionMode::CustomBox);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Complex Mesh"))
+            {
+                setCollisionMode(MeshCollisionMode::ComplexMesh);
+            }
+
+            if (ImGui::BeginCombo("Collision Mode", MeshCollisionModeLabel(collisionSettings.mode)))
+            {
+                for (int option = 0; option <= 3; ++option)
+                {
+                    const MeshCollisionMode mode = static_cast<MeshCollisionMode>(option);
+                    const bool selected = collisionSettings.mode == mode;
+                    if (ImGui::Selectable(MeshCollisionModeLabel(mode), selected))
+                    {
+                        collisionSettings.mode = mode;
+                        collisionChanged = true;
+                    }
+                    if (selected)
+                    {
+                        ImGui::SetItemDefaultFocus();
+                    }
+                }
+                ImGui::EndCombo();
+            }
+
+            if (statsReady && stats.localBounds.valid && ImGui::Button("Copy Mesh Bounds To Custom Box"))
+            {
+                collisionSettings.mode = MeshCollisionMode::CustomBox;
+                collisionSettings.customBoxCenter =
+                {
+                    (stats.localBounds.min.x + stats.localBounds.max.x) * 0.5f,
+                    (stats.localBounds.min.y + stats.localBounds.max.y) * 0.5f,
+                    (stats.localBounds.min.z + stats.localBounds.max.z) * 0.5f
+                };
+                collisionSettings.customBoxHalfExtent =
+                {
+                    std::max(0.025f, (stats.localBounds.max.x - stats.localBounds.min.x) * 0.5f),
+                    std::max(0.025f, (stats.localBounds.max.y - stats.localBounds.min.y) * 0.5f),
+                    std::max(0.025f, (stats.localBounds.max.z - stats.localBounds.min.z) * 0.5f)
+                };
+                collisionChanged = true;
+            }
+
+            if (collisionSettings.mode == MeshCollisionMode::CustomBox)
+            {
+                ImGui::TextUnformatted("Custom Box Center Offset");
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::DragFloat3("##CustomBoxCenter", collisionSettings.customBoxCenter.data(), 0.025f, -10000.0f, 10000.0f, "%.3f"))
+                {
+                    collisionChanged = true;
+                }
+
+                ImGui::TextUnformatted("Custom Box Half Extent");
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::DragFloat3("##CustomBoxHalfExtent", collisionSettings.customBoxHalfExtent.data(), 0.025f, 0.025f, 10000.0f, "%.3f"))
+                {
+                    for (float& extent : collisionSettings.customBoxHalfExtent)
+                    {
+                        extent = std::max(0.025f, extent);
+                    }
+                    collisionChanged = true;
+                }
+
+                if (ImGui::Button("Reset Custom Box"))
+                {
+                    collisionSettings.customBoxCenter = { 0.0f, 0.0f, 0.0f };
+                    collisionSettings.customBoxHalfExtent = { 0.5f, 0.5f, 0.5f };
+                    collisionChanged = true;
+                }
+                ImGui::SameLine();
+                if (statsReady && stats.localBounds.valid && ImGui::Button("Fit To Mesh Bounds"))
+                {
+                    collisionSettings.customBoxCenter =
+                    {
+                        (stats.localBounds.min.x + stats.localBounds.max.x) * 0.5f,
+                        (stats.localBounds.min.y + stats.localBounds.max.y) * 0.5f,
+                        (stats.localBounds.min.z + stats.localBounds.max.z) * 0.5f
+                    };
+                    collisionSettings.customBoxHalfExtent =
+                    {
+                        std::max(0.025f, (stats.localBounds.max.x - stats.localBounds.min.x) * 0.5f),
+                        std::max(0.025f, (stats.localBounds.max.y - stats.localBounds.min.y) * 0.5f),
+                        std::max(0.025f, (stats.localBounds.max.z - stats.localBounds.min.z) * 0.5f)
+                    };
+                    collisionChanged = true;
+                }
+            }
+
+            if (collisionSettings.mode == MeshCollisionMode::ComplexMesh)
+            {
+                ImGui::TextWrapped("Complex mesh collision is used for static mesh instances. Simulated instances fall back to box collision because Jolt mesh shapes must be static.");
+            }
+            else if (collisionSettings.mode == MeshCollisionMode::None)
+            {
+                ImGui::TextWrapped("Instances of this mesh create no physics collision body until you choose a collision mode for the mesh asset.");
+            }
+            else if (collisionSettings.mode == MeshCollisionMode::SimpleBox)
+            {
+                ImGui::TextWrapped("Simple bounds uses the imported mesh bounds and follows instance transform scale.");
+            }
+            else if (collisionSettings.mode == MeshCollisionMode::CustomBox)
+            {
+                ImGui::TextWrapped("Custom boxes use the center offset and half extent above, then scale with each placed instance.");
+            }
+
+            if (collisionChanged)
+            {
+                SaveMeshCollisionSettings(relativePath, collisionSettings);
+                RebuildPhysicsBodiesIfPlaying();
+                MarkProjectDirty();
+            }
+        }
+
+        void DrawStaticMeshEditorWindow()
+        {
+            if (!staticMeshEditorOpen_)
+            {
+                return;
+            }
+
+            if (viewportDockId_ != 0)
+            {
+                ImGui::SetNextWindowDockID(viewportDockId_, ImGuiCond_FirstUseEver);
+            }
+
+            bool open = staticMeshEditorOpen_;
+            const bool visible = ImGui::Begin("Static Mesh Editor", &open);
+            staticMeshEditorOpen_ = open;
+            if (!staticMeshEditorOpen_ || !visible)
+            {
+                ImGui::End();
+                return;
+            }
+
+            if (staticMeshEditorAssetPath_.empty())
+            {
+                ImGui::TextDisabled("No static mesh asset open.");
+                ImGui::End();
+                return;
+            }
+
+            const std::filesystem::path assetPath(staticMeshEditorAssetPath_);
+            ImGui::TextDisabled("Static Mesh");
+            ImGui::Separator();
+            ImGui::Text("Asset: %s", assetPath.filename().generic_string().c_str());
+            ImGui::TextDisabled("%s", staticMeshEditorAssetPath_.c_str());
+            ImGui::Spacing();
+
+            StaticMeshAssetStats stats{};
+            const bool statsReady = renderer_.TryGetStaticMeshStats(currentProject_.ContentPath(), staticMeshEditorAssetPath_, stats);
+            const float availableWidth = ImGui::GetContentRegionAvail().x;
+            const float detailsWidth = std::clamp(availableWidth * 0.34f, 320.0f, 460.0f);
+            const float previewWidth = std::max(240.0f, availableWidth - detailsWidth - ImGui::GetStyle().ItemSpacing.x);
+            const float paneHeight = std::max(360.0f, ImGui::GetContentRegionAvail().y);
+
+            ImGui::BeginChild("##StaticMeshPreviewPane", ImVec2(previewWidth, paneHeight), true);
+            DrawStaticMeshPreviewPane(staticMeshEditorAssetPath_, stats, statsReady);
+            ImGui::EndChild();
+
+            ImGui::SameLine();
+            ImGui::BeginChild("##StaticMeshDetailsPane", ImVec2(0.0f, paneHeight), true);
+            DrawStaticMeshDetailsPane(staticMeshEditorAssetPath_, stats, statsReady);
+            ImGui::EndChild();
+
+            ImGui::End();
         }
 
         void DrawContentDrawer(const ImVec2& pos, const ImVec2& size)
@@ -11578,9 +12432,28 @@ PSOutput main(VSOutput input)
                                 selectedContentItem_ = static_cast<int>(index);
                                 MarkProjectDirty();
                             }
+                            if (asset.type == "Mesh" && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID))
+                            {
+                                ImGui::SetDragDropPayload("NEO_MESH_ASSET", asset.relativePath.c_str(), asset.relativePath.size() + 1);
+                                ImGui::Text("Add %s", asset.fileName.c_str());
+                                ImGui::TextDisabled("%s", asset.relativePath.c_str());
+                                ImGui::EndDragDropSource();
+                            }
                             if (doubleClicked && asset.type == "Mesh")
                             {
-                                AddStaticMeshNode(asset.relativePath);
+                                OpenStaticMeshEditor(asset.relativePath);
+                            }
+                            if (asset.type == "Mesh" && ImGui::BeginPopupContextItem("##MeshAssetContext"))
+                            {
+                                if (ImGui::MenuItem("Open Static Mesh Editor"))
+                                {
+                                    OpenStaticMeshEditor(asset.relativePath);
+                                }
+                                if (ImGui::MenuItem("Add Instance To Scene"))
+                                {
+                                    AddStaticMeshNode(asset.relativePath);
+                                }
+                                ImGui::EndPopup();
                             }
 
                             ImGui::PopID();
@@ -11689,6 +12562,7 @@ PSOutput main(VSOutput input)
         float smoothedFrameMs_ = 0.0f;
         float smoothedFrameFps_ = 0.0f;
         bool dockLayoutInitialized_ = false;
+        ImGuiID viewportDockId_ = 0;
         float saveStatusTimer_ = 0.0f;
         std::string saveStatusMessage_{};
         LauncherSection launcherSection_ = LauncherSection::Projects;
@@ -11707,12 +12581,15 @@ PSOutput main(VSOutput input)
         int selectedContentItem_ = 0;
         std::array<char, 128> contentSearch_{};
         std::string contentFolder_{};
+        bool staticMeshEditorOpen_ = false;
+        std::string staticMeshEditorAssetPath_{};
         std::vector<std::pair<std::string, std::string>> visibleContentFolders_{};
         std::vector<std::pair<std::size_t, Neo::Core::AssetRecord>> visibleContentAssets_{};
-        std::vector<bool> selectedSceneNodes_{ false, false, false };
+        std::unordered_map<std::string, MeshCollisionSettings> meshCollisionSettings_{};
+        std::unordered_map<std::string, StaticMeshPreviewData> staticMeshPreviewCache_{};
+        std::vector<bool> selectedSceneNodes_{ false, false };
         std::vector<SceneNodeState> sceneNodes_{
             SceneNodeState{ SceneNodeKind::EditorCamera, "Editor Camera", TransformState{ { 0.0f, 2.5f, -8.0f }, { -2.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } },
-            SceneNodeState{ SceneNodeKind::PhysicsFloor, "Physics Floor", TransformState{ { 0.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 200.0f, 2.0f, 200.0f } } },
             SceneNodeState{ SceneNodeKind::DynamicBox, "Cube", TransformState{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } }
         };
         std::vector<EditorUndoState> undoStack_{};
