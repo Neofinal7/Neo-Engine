@@ -3070,10 +3070,10 @@ namespace
             }
 
             // Keep material/pipeline descriptors cached across transform-only edits.
-            // Those edits only require object constants to be recomputed.
+            // Those edits, including Play-mode physics motion, only require
+            // object constants to be recomputed.
             bool drawItemsValid = cachedGeometryDrawItemsValid_
                 && (cachedGeometryDrawItemsEpoch_ == sceneDependencyEpoch_)
-                && (viewportMode != ViewportMode::Play)
                 && (cachedGeometryNodeStates_.size() == sceneNodes.size());
             bool objectConstantsDirty = !drawItemsValid;
 
@@ -3505,7 +3505,7 @@ namespace
                 UpdateCachedGeometryNodeTransforms(sceneNodes);
             }
 
-            if (!drawItemsValid && viewportMode != ViewportMode::Play)
+            if (!drawItemsValid)
             {
                 cachedGeometryDrawItemsEpoch_ = sceneDependencyEpoch_;
                 cachedGeometryDrawItemsValid_ = true;
