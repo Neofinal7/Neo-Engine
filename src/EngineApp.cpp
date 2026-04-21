@@ -131,9 +131,9 @@ namespace
     {
         std::string lowered(text);
         std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char ch)
-        {
-            return static_cast<char>(std::tolower(ch));
-        });
+            {
+                return static_cast<char>(std::tolower(ch));
+            });
         return lowered;
     }
 
@@ -327,13 +327,13 @@ namespace
         }
 
         const auto first = std::find_if_not(name.begin(), name.end(), [](char ch)
-        {
-            return std::isspace(static_cast<unsigned char>(ch)) != 0;
-        });
+            {
+                return std::isspace(static_cast<unsigned char>(ch)) != 0;
+            });
         const auto last = std::find_if_not(name.rbegin(), name.rend(), [](char ch)
-        {
-            return std::isspace(static_cast<unsigned char>(ch)) != 0;
-        }).base();
+            {
+                return std::isspace(static_cast<unsigned char>(ch)) != 0;
+            }).base();
 
         if (first >= last)
         {
@@ -646,11 +646,11 @@ namespace
         }
 
         auto readU32 = [&]() -> std::uint32_t
-        {
-            std::uint32_t value = 0;
-            file.read(reinterpret_cast<char*>(&value), sizeof(value));
-            return value;
-        };
+            {
+                std::uint32_t value = 0;
+                file.read(reinterpret_cast<char*>(&value), sizeof(value));
+                return value;
+            };
 
         char magic[4]{};
         file.read(magic, sizeof(magic));
@@ -1046,11 +1046,11 @@ namespace
 
         const float cosPitch = std::cos(pitchRadians);
         return Normalize(Vec3f
-        {
-            std::sin(yawRadians) * cosPitch,
-            std::sin(pitchRadians),
-            std::cos(yawRadians) * cosPitch
-        });
+            {
+                std::sin(yawRadians) * cosPitch,
+                std::sin(pitchRadians),
+                std::cos(yawRadians) * cosPitch
+            });
     }
 
     struct Vec4f
@@ -2533,6 +2533,7 @@ namespace
             std::vector<GpuSubmesh> submeshes{};
             Bounds3f localBounds{};
             std::string error{};
+            std::uint64_t lastValidatedFrame = 0;
             bool loaded = false;
             bool hasTimestamp = false;
         };
@@ -2552,6 +2553,7 @@ namespace
             std::size_t arrayBatchIndex = std::numeric_limits<std::size_t>::max();
             std::uint64_t estimatedBytes = 0;
             std::uint64_t lastUsedFrame = 0;
+            std::uint64_t lastUsedTickMs = 0;
             std::uint64_t lastValidatedFrame = 0;
             bool descriptorAllocated = false;
             bool arrayAllocated = false;
@@ -2580,6 +2582,7 @@ namespace
             std::filesystem::file_time_type directoryWriteTime{};
             bool hasDirectoryTimestamp = false;
             bool found = false;
+            std::uint64_t lastValidatedFrame = 0;
         };
 
         struct ShaderCacheEntry
@@ -2590,6 +2593,7 @@ namespace
             std::string error{};
             bool compiled = false;
             bool hasTimestamp = false;
+            std::uint64_t lastValidatedFrame = 0;
         };
 
         struct SceneFrameConstants
@@ -2893,8 +2897,8 @@ namespace
             if (!contentRoot.empty() && std::filesystem::exists(contentRoot, ec) && !ec)
             {
                 for (std::filesystem::recursive_directory_iterator it(contentRoot, std::filesystem::directory_options::skip_permission_denied, ec), end;
-                     it != end && !ec;
-                     it.increment(ec))
+                    it != end && !ec;
+                    it.increment(ec))
                 {
                     if (ec)
                     {
@@ -2955,7 +2959,14 @@ namespace
             EnsureSceneResources(std::max(1u, static_cast<UINT>(viewportSize.x)), std::max(1u, static_cast<UINT>(viewportSize.y)));
             EnsureDefaultTextures();
             EnsureBuiltInMeshes();
-            EnsureSceneAssets(sceneNodes, contentRoot);
+            constexpr std::uint64_t kIdleSceneAssetRefreshIntervalMs = 1000u;
+            const bool scenePassMatches = ScenePassMatches(sceneNodes, selectedSceneNodes, camera, viewportMode);
+            const bool shouldRefreshSceneAssets = !scenePassMatches || textureStreamingTickMs_ >= nextSceneAssetRefreshTickMs_;
+            if (shouldRefreshSceneAssets)
+            {
+                EnsureSceneAssets(sceneNodes, contentRoot);
+                nextSceneAssetRefreshTickMs_ = textureStreamingTickMs_ + kIdleSceneAssetRefreshIntervalMs;
+            }
 
             if (sceneWidth_ == 0
                 || sceneHeight_ == 0
@@ -2968,7 +2979,7 @@ namespace
                 return;
             }
 
-            if (ScenePassMatches(sceneNodes, selectedSceneNodes, camera, viewportMode))
+            if (scenePassMatches && cachedSceneDependencyEpoch_ == sceneDependencyEpoch_)
             {
                 return;
             }
@@ -2999,19 +3010,19 @@ namespace
             const std::array<float, 4> pointLightColor = MakeColor(1.0f, 0.78f, 0.42f, 1.0f);
 
             auto nodeDisplayTransform = [&](std::size_t index, const SceneNodeState& node) -> TransformState
-            {
-                TransformState transform = node.transform;
-                if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate && viewportMode == ViewportMode::Play)
                 {
-                    TransformState physicsTransform = transform;
-                    if (physics.TryGetSceneBodyTransform(static_cast<int>(index), physicsTransform))
+                    TransformState transform = node.transform;
+                    if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate && viewportMode == ViewportMode::Play)
                     {
-                        transform.position = physicsTransform.position;
-                        transform.rotation = physicsTransform.rotation;
+                        TransformState physicsTransform = transform;
+                        if (physics.TryGetSceneBodyTransform(static_cast<int>(index), physicsTransform))
+                        {
+                            transform.position = physicsTransform.position;
+                            transform.rotation = physicsTransform.rotation;
+                        }
                     }
-                }
-                return transform;
-            };
+                    return transform;
+                };
 
             std::vector<GeometryDrawItem> geometryDrawItems;
             geometryDrawItems.reserve(sceneNodes.size() * 4);
@@ -3049,61 +3060,61 @@ namespace
             bool hasSkyAtmosphere = false;
 
             auto addDirectionalLight = [&](const SceneNodeState& node, const TransformState& transform)
-            {
-                if (directionalLightCount >= kMaxDirectionalLights)
                 {
-                    return;
-                }
+                    if (directionalLightCount >= kMaxDirectionalLights)
+                    {
+                        return;
+                    }
 
-                const Vec3f direction = Normalize(TransformVector(Vec3f{ 0.0f, 0.0f, 1.0f }, ComposeRotationMatrix(transform.rotation)));
-                DirectionalLightGpu& light = lightingConstants.directionalLights[directionalLightCount++];
-                light.direction[0] = -direction.x;
-                light.direction[1] = -direction.y;
-                light.direction[2] = -direction.z;
-                light.direction[3] = 0.0f;
-                light.colorIntensity[0] = node.light.color[0];
-                light.colorIntensity[1] = node.light.color[1];
-                light.colorIntensity[2] = node.light.color[2];
-                light.colorIntensity[3] = std::max(node.light.intensity, 0.0f);
-                light.tuning[0] = std::max(node.light.sourceRadius, 0.0f);
-                light.tuning[1] = std::max(node.light.falloff, 0.01f);
-                light.tuning[2] = std::max(node.light.diffuseStrength, 0.0f);
-                light.tuning[3] = std::max(node.light.specularStrength, 0.0f);
-                light.sun[0] = std::max(node.light.sunIntensity, 0.0f);
-                light.sun[1] = std::clamp(node.light.sunSize, 0.001f, 0.12f);
-                light.sun[2] = 0.0f;
-                light.sun[3] = 0.0f;
-            };
+                    const Vec3f direction = Normalize(TransformVector(Vec3f{ 0.0f, 0.0f, 1.0f }, ComposeRotationMatrix(transform.rotation)));
+                    DirectionalLightGpu& light = lightingConstants.directionalLights[directionalLightCount++];
+                    light.direction[0] = -direction.x;
+                    light.direction[1] = -direction.y;
+                    light.direction[2] = -direction.z;
+                    light.direction[3] = 0.0f;
+                    light.colorIntensity[0] = node.light.color[0];
+                    light.colorIntensity[1] = node.light.color[1];
+                    light.colorIntensity[2] = node.light.color[2];
+                    light.colorIntensity[3] = std::max(node.light.intensity, 0.0f);
+                    light.tuning[0] = std::max(node.light.sourceRadius, 0.0f);
+                    light.tuning[1] = std::max(node.light.falloff, 0.01f);
+                    light.tuning[2] = std::max(node.light.diffuseStrength, 0.0f);
+                    light.tuning[3] = std::max(node.light.specularStrength, 0.0f);
+                    light.sun[0] = std::max(node.light.sunIntensity, 0.0f);
+                    light.sun[1] = std::clamp(node.light.sunSize, 0.001f, 0.12f);
+                    light.sun[2] = 0.0f;
+                    light.sun[3] = 0.0f;
+                };
 
             auto addPointLight = [&](const SceneNodeState& node, const TransformState& transform)
-            {
-                if (pointLightCount >= kMaxPointLights)
                 {
-                    return;
-                }
+                    if (pointLightCount >= kMaxPointLights)
+                    {
+                        return;
+                    }
 
-                PointLightGpu& light = lightingConstants.pointLights[pointLightCount++];
-                light.positionRange[0] = transform.position[0];
-                light.positionRange[1] = transform.position[1];
-                light.positionRange[2] = transform.position[2];
-                light.positionRange[3] = std::max(node.light.range, 0.1f);
-                light.colorIntensity[0] = node.light.color[0];
-                light.colorIntensity[1] = node.light.color[1];
-                light.colorIntensity[2] = node.light.color[2];
-                light.colorIntensity[3] = std::max(node.light.intensity, 0.0f);
-                light.tuning[0] = std::max(node.light.sourceRadius, 0.01f);
-                light.tuning[1] = std::max(node.light.falloff, 0.01f);
-                light.tuning[2] = std::max(node.light.diffuseStrength, 0.0f);
-                light.tuning[3] = std::max(node.light.specularStrength, 0.0f);
-            };
+                    PointLightGpu& light = lightingConstants.pointLights[pointLightCount++];
+                    light.positionRange[0] = transform.position[0];
+                    light.positionRange[1] = transform.position[1];
+                    light.positionRange[2] = transform.position[2];
+                    light.positionRange[3] = std::max(node.light.range, 0.1f);
+                    light.colorIntensity[0] = node.light.color[0];
+                    light.colorIntensity[1] = node.light.color[1];
+                    light.colorIntensity[2] = node.light.color[2];
+                    light.colorIntensity[3] = std::max(node.light.intensity, 0.0f);
+                    light.tuning[0] = std::max(node.light.sourceRadius, 0.01f);
+                    light.tuning[1] = std::max(node.light.falloff, 0.01f);
+                    light.tuning[2] = std::max(node.light.diffuseStrength, 0.0f);
+                    light.tuning[3] = std::max(node.light.specularStrength, 0.0f);
+                };
 
             auto makeObjectConstants = [&](const TransformState& transform)
-            {
-                ObjectConstants constants{};
-                ToColumnMajorMatrix(ComposeTransform(transform), constants.model);
-                ToColumnMajorMatrix(ComposeNormalTransform(transform), constants.normalMatrix);
-                return constants;
-            };
+                {
+                    ObjectConstants constants{};
+                    ToColumnMajorMatrix(ComposeTransform(transform), constants.model);
+                    ToColumnMajorMatrix(ComposeNormalTransform(transform), constants.normalMatrix);
+                    return constants;
+                };
 
             constexpr int kGridExtent = 48;
             constexpr int kGridStep = 1;
@@ -3565,11 +3576,11 @@ namespace
         {
             ComPtr<IDXGIAdapter1> hardwareAdapter;
             for (UINT adapterIndex = 0;
-                 factory_->EnumAdapterByGpuPreference(
-                     adapterIndex,
-                     DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
-                     IID_PPV_ARGS(&hardwareAdapter)) != DXGI_ERROR_NOT_FOUND;
-                 ++adapterIndex)
+                factory_->EnumAdapterByGpuPreference(
+                    adapterIndex,
+                    DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+                    IID_PPV_ARGS(&hardwareAdapter)) != DXGI_ERROR_NOT_FOUND;
+                ++adapterIndex)
             {
                 DXGI_ADAPTER_DESC1 desc{};
                 hardwareAdapter->GetDesc1(&desc);
@@ -3582,10 +3593,10 @@ namespace
                 if (SUCCEEDED(D3D12CreateDevice(hardwareAdapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&testDevice))))
                 {
                     ThrowIfFailed(D3D12CreateDevice(
-                                      hardwareAdapter.Get(),
-                                      D3D_FEATURE_LEVEL_11_0,
-                                      IID_PPV_ARGS(&device_)),
-                                  "Failed to create D3D12 device.");
+                        hardwareAdapter.Get(),
+                        D3D_FEATURE_LEVEL_11_0,
+                        IID_PPV_ARGS(&device_)),
+                        "Failed to create D3D12 device.");
                     ConfigureTextureStreamingBudget(hardwareAdapter.Get());
                     return;
                 }
@@ -3594,10 +3605,10 @@ namespace
             ComPtr<IDXGIAdapter> warpAdapter;
             ThrowIfFailed(factory_->EnumWarpAdapter(IID_PPV_ARGS(&warpAdapter)), "Failed to get WARP adapter.");
             ThrowIfFailed(D3D12CreateDevice(
-                              warpAdapter.Get(),
-                              D3D_FEATURE_LEVEL_11_0,
-                              IID_PPV_ARGS(&device_)),
-                          "Failed to create WARP D3D12 device.");
+                warpAdapter.Get(),
+                D3D_FEATURE_LEVEL_11_0,
+                IID_PPV_ARGS(&device_)),
+                "Failed to create WARP D3D12 device.");
             ComPtr<IDXGIAdapter1> warpAdapter1;
             if (SUCCEEDED(warpAdapter.As(&warpAdapter1)))
             {
@@ -3610,30 +3621,30 @@ namespace
             D3D12_COMMAND_QUEUE_DESC queueDesc{};
             queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
             ThrowIfFailed(device_->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&commandQueue_)),
-                          "Failed to create command queue.");
+                "Failed to create command queue.");
 
             for (auto& allocator : commandAllocators_)
             {
                 ThrowIfFailed(device_->CreateCommandAllocator(
-                                  D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                  IID_PPV_ARGS(&allocator)),
-                              "Failed to create command allocator.");
+                    D3D12_COMMAND_LIST_TYPE_DIRECT,
+                    IID_PPV_ARGS(&allocator)),
+                    "Failed to create command allocator.");
             }
 
             ThrowIfFailed(device_->CreateCommandList(
-                              0,
-                              D3D12_COMMAND_LIST_TYPE_DIRECT,
-                              commandAllocators_[0].Get(),
-                              nullptr,
-                              IID_PPV_ARGS(&commandList_)),
-                          "Failed to create command list.");
+                0,
+                D3D12_COMMAND_LIST_TYPE_DIRECT,
+                commandAllocators_[0].Get(),
+                nullptr,
+                IID_PPV_ARGS(&commandList_)),
+                "Failed to create command list.");
             ThrowIfFailed(commandList_->Close(), "Failed to close initial command list.");
 
             D3D12_DESCRIPTOR_HEAP_DESC rtvHeapDesc{};
             rtvHeapDesc.NumDescriptors = kRtvDescriptorCount;
             rtvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
             ThrowIfFailed(device_->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(&rtvHeap_)),
-                          "Failed to create RTV descriptor heap.");
+                "Failed to create RTV descriptor heap.");
             rtvDescriptorSize_ = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
 
             D3D12_DESCRIPTOR_HEAP_DESC srvHeapDesc{};
@@ -3641,7 +3652,7 @@ namespace
             srvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
             srvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
             ThrowIfFailed(device_->CreateDescriptorHeap(&srvHeapDesc, IID_PPV_ARGS(&srvHeap_)),
-                          "Failed to create ImGui SRV descriptor heap.");
+                "Failed to create ImGui SRV descriptor heap.");
             descriptorAllocator_.Initialize(srvHeap_.Get(), device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV), kImGuiDescriptorCount);
 
             D3D12_DESCRIPTOR_HEAP_DESC sceneSrvHeapDesc{};
@@ -3649,7 +3660,7 @@ namespace
             sceneSrvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
             sceneSrvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
             ThrowIfFailed(device_->CreateDescriptorHeap(&sceneSrvHeapDesc, IID_PPV_ARGS(&sceneSrvHeap_)),
-                          "Failed to create scene SRV descriptor heap.");
+                "Failed to create scene SRV descriptor heap.");
             sceneSrvDescriptorSize_ = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             sceneDescriptorAllocator_.Initialize(sceneSrvHeap_.Get(), sceneSrvDescriptorSize_, kSceneSrvDescriptorCount);
 
@@ -3657,11 +3668,11 @@ namespace
             sceneRtvHeapDesc.NumDescriptors = kSceneRtvDescriptorCount;
             sceneRtvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
             ThrowIfFailed(device_->CreateDescriptorHeap(&sceneRtvHeapDesc, IID_PPV_ARGS(&sceneRtvHeap_)),
-                          "Failed to create scene RTV descriptor heap.");
+                "Failed to create scene RTV descriptor heap.");
             sceneRtvDescriptorSize_ = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
 
             ThrowIfFailed(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_)),
-                          "Failed to create fence.");
+                "Failed to create fence.");
             fenceEvent_ = CreateEvent(nullptr, FALSE, FALSE, nullptr);
             if (fenceEvent_ == nullptr)
             {
@@ -3713,7 +3724,7 @@ namespace
             for (UINT i = 0; i < kFrameCount; ++i)
             {
                 ThrowIfFailed(swapChain_->GetBuffer(i, IID_PPV_ARGS(&renderTargets_[i])),
-                              "Failed to acquire swap chain back buffer.");
+                    "Failed to acquire swap chain back buffer.");
                 device_->CreateRenderTargetView(renderTargets_[i].Get(), nullptr, rtvHandle);
                 rtvHandle.ptr += rtvDescriptorSize_;
             }
@@ -4099,15 +4110,15 @@ float4 main(PSInput input) : SV_Target
 )";
 
             auto compileShader = [&](std::string_view source, const char* sourceName, const char* entryPoint, const char* target) -> ComPtr<ID3DBlob>
-            {
-                std::string errorMessage;
-                const ComPtr<ID3DBlob> blob = CompileShaderBlob(source, sourceName, entryPoint, target, &errorMessage);
-                if (blob == nullptr)
                 {
-                    throw std::runtime_error(errorMessage.empty() ? "Failed to compile scene shader." : errorMessage);
-                }
-                return blob;
-            };
+                    std::string errorMessage;
+                    const ComPtr<ID3DBlob> blob = CompileShaderBlob(source, sourceName, entryPoint, target, &errorMessage);
+                    if (blob == nullptr)
+                    {
+                        throw std::runtime_error(errorMessage.empty() ? "Failed to compile scene shader." : errorMessage);
+                    }
+                    return blob;
+                };
 
             const ComPtr<ID3DBlob> geometryVertexShader = compileShader(kGeometryVertexShaderSource, "EmbeddedGeometryVS", "main", "vs_5_0");
             const ComPtr<ID3DBlob> defaultGeometryPixelShader = compileShader(BuildMaterialPixelShaderSource(DefaultPbrShaderTemplate()), "EmbeddedDefaultMaterialPS", "main", "ps_5_1");
@@ -4254,35 +4265,35 @@ float4 main(PSInput input) : SV_Target
                 lightingPsoDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
                 lightingPsoDesc.SampleDesc.Count = 1;
                 ThrowIfFailed(device_->CreateGraphicsPipelineState(&lightingPsoDesc, IID_PPV_ARGS(&sceneLightingPso_)),
-                              "Failed to create lighting pipeline state.");
+                    "Failed to create lighting pipeline state.");
             }
 
             auto createLinePso = [&](bool enableDepth, ComPtr<ID3D12PipelineState>& outPso)
-            {
-                D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc{};
-                psoDesc.pRootSignature = sceneLineRootSignature_.Get();
-                psoDesc.VS = { lineVertexShader->GetBufferPointer(), lineVertexShader->GetBufferSize() };
-                psoDesc.PS = { linePixelShader->GetBufferPointer(), linePixelShader->GetBufferSize() };
-                psoDesc.BlendState = {};
-                psoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-                psoDesc.SampleMask = UINT_MAX;
-                psoDesc.RasterizerState = {};
-                psoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-                psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-                psoDesc.RasterizerState.DepthClipEnable = TRUE;
-                psoDesc.DepthStencilState = {};
-                psoDesc.DepthStencilState.DepthEnable = enableDepth ? TRUE : FALSE;
-                psoDesc.DepthStencilState.DepthWriteMask = enableDepth ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
-                psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
-                psoDesc.InputLayout = { lineInputLayout, static_cast<UINT>(std::size(lineInputLayout)) };
-                psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
-                psoDesc.NumRenderTargets = 1;
-                psoDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
-                psoDesc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
-                psoDesc.SampleDesc.Count = 1;
-                ThrowIfFailed(device_->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&outPso)),
-                              "Failed to create line pipeline state.");
-            };
+                {
+                    D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc{};
+                    psoDesc.pRootSignature = sceneLineRootSignature_.Get();
+                    psoDesc.VS = { lineVertexShader->GetBufferPointer(), lineVertexShader->GetBufferSize() };
+                    psoDesc.PS = { linePixelShader->GetBufferPointer(), linePixelShader->GetBufferSize() };
+                    psoDesc.BlendState = {};
+                    psoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+                    psoDesc.SampleMask = UINT_MAX;
+                    psoDesc.RasterizerState = {};
+                    psoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+                    psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+                    psoDesc.RasterizerState.DepthClipEnable = TRUE;
+                    psoDesc.DepthStencilState = {};
+                    psoDesc.DepthStencilState.DepthEnable = enableDepth ? TRUE : FALSE;
+                    psoDesc.DepthStencilState.DepthWriteMask = enableDepth ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
+                    psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+                    psoDesc.InputLayout = { lineInputLayout, static_cast<UINT>(std::size(lineInputLayout)) };
+                    psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
+                    psoDesc.NumRenderTargets = 1;
+                    psoDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+                    psoDesc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+                    psoDesc.SampleDesc.Count = 1;
+                    ThrowIfFailed(device_->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&outPso)),
+                        "Failed to create line pipeline state.");
+                };
 
             createLinePso(true, sceneLinePso_);
             createLinePso(false, sceneOverlayLinePso_);
@@ -4900,10 +4911,14 @@ float4 main(PSInput input) : SV_Target
         void BeginTextureStreamingFrame()
         {
             ++textureStreamingFrame_;
+            textureStreamingTickMs_ = static_cast<std::uint64_t>(::GetTickCount64());
         }
 
         void EnforceTextureStreamingBudget()
         {
+            constexpr std::uint64_t kEvictTextureAfterMs = 2000u;
+            constexpr std::uint64_t kReleaseDescriptorAfterMs = 10000u;
+
             textureStreamingResidentBytes_ = 0;
             for (const auto& [key, entry] : textureCache_)
             {
@@ -4923,7 +4938,7 @@ float4 main(PSInput input) : SV_Target
             evictionKeys.reserve(textureCache_.size());
             for (const auto& [key, entry] : textureCache_)
             {
-                if (entry.loaded && entry.lastUsedFrame + 120 < textureStreamingFrame_)
+                if (entry.loaded && entry.lastUsedTickMs + kEvictTextureAfterMs < textureStreamingTickMs_)
                 {
                     evictionKeys.push_back(key);
                 }
@@ -4963,7 +4978,7 @@ float4 main(PSInput input) : SV_Target
                     continue;
                 }
 
-                if (entry.lastUsedFrame + 600 >= textureStreamingFrame_)
+                if (entry.lastUsedTickMs + kReleaseDescriptorAfterMs >= textureStreamingTickMs_)
                 {
                     continue;
                 }
@@ -5251,11 +5266,11 @@ float4 main(PSInput input) : SV_Target
             }
 
             auto readU32 = [&]() -> std::uint32_t
-            {
-                std::uint32_t value = 0;
-                file.read(reinterpret_cast<char*>(&value), sizeof(value));
-                return value;
-            };
+                {
+                    std::uint32_t value = 0;
+                    file.read(reinterpret_cast<char*>(&value), sizeof(value));
+                    return value;
+                };
 
             char magic[4]{};
             file.read(magic, sizeof(magic));
@@ -5650,6 +5665,22 @@ float4 main(PSInput input) : SV_Target
 
             const std::filesystem::path loadPath = ResolveOptimizedTexturePath(texturePath);
 
+            // Check the validation window BEFORE touching the filesystem.
+            // At high frame rates this is the hot path: the texture is already loaded
+            // and the 1-second window has not expired, so we return with zero syscalls.
+            constexpr std::uint64_t kTextureValidationIntervalMs = 1000u;
+            const std::string key = NormalizeAssetKey(loadPath) + (srgb ? "|srgb" : "|linear");
+            TextureCacheEntry& entry = textureCache_[key];
+            if (entry.loaded
+                && entry.hasTimestamp
+                && entry.lastValidatedFrame + kTextureValidationIntervalMs > textureStreamingTickMs_)
+            {
+                entry.lastUsedFrame = textureStreamingFrame_;
+                entry.lastUsedTickMs = textureStreamingTickMs_;
+                return true;
+            }
+
+            // Validation window expired — now stat the file to detect changes.
             std::error_code ec;
             const std::filesystem::file_time_type lastWriteTime = std::filesystem::last_write_time(loadPath, ec);
             if (ec)
@@ -5657,20 +5688,11 @@ float4 main(PSInput input) : SV_Target
                 return false;
             }
 
-            const std::string key = NormalizeAssetKey(loadPath) + (srgb ? "|srgb" : "|linear");
-            TextureCacheEntry& entry = textureCache_[key];
-            if (entry.loaded
-                && entry.hasTimestamp
-                && entry.lastValidatedFrame + 300u > textureStreamingFrame_)
-            {
-                entry.lastUsedFrame = textureStreamingFrame_;
-                return true;
-            }
-
             if (entry.loaded && entry.hasTimestamp && entry.lastWriteTime == lastWriteTime)
             {
                 entry.lastUsedFrame = textureStreamingFrame_;
-                entry.lastValidatedFrame = textureStreamingFrame_;
+                entry.lastUsedTickMs = textureStreamingTickMs_;
+                entry.lastValidatedFrame = textureStreamingTickMs_;
                 return true;
             }
 
@@ -5727,7 +5749,8 @@ float4 main(PSInput input) : SV_Target
             entry.width = width;
             entry.height = height;
             entry.lastUsedFrame = textureStreamingFrame_;
-            entry.lastValidatedFrame = textureStreamingFrame_;
+            entry.lastUsedTickMs = textureStreamingTickMs_;
+            entry.lastValidatedFrame = textureStreamingTickMs_;
             entry.srgb = srgb;
             entry.error.clear();
             RegisterSceneDependencyChange();
@@ -5926,15 +5949,43 @@ float4 main(PSInput input) : SV_Target
             }
 
             const std::filesystem::path textureDirectory = contentRoot / "Textures" / textureFolderName;
-            std::error_code ec;
-            if (!std::filesystem::exists(textureDirectory, ec) || !std::filesystem::is_directory(textureDirectory, ec))
+            const std::string needle = TextureSemanticSearchNeedle(semantic);
+            if (needle.empty())
             {
                 return {};
             }
 
-            const std::string needle = TextureSemanticSearchNeedle(semantic);
-            if (needle.empty())
+            constexpr std::uint64_t kOverrideValidationIntervalMs = 1000u;
+            const std::string overrideCacheKey = NormalizeAssetKey(textureDirectory) + "|" + needle;
+            auto overrideCacheIt = shaderTextureOverrideCache_.find(overrideCacheKey);
+            if (overrideCacheIt != shaderTextureOverrideCache_.end()
+                && overrideCacheIt->second.lastValidatedFrame + kOverrideValidationIntervalMs > textureStreamingTickMs_)
             {
+                if (!overrideCacheIt->second.found)
+                {
+                    return {};
+                }
+
+                // The override cache confirmed this path is valid within the current
+                // validation window. The texture is already resident — look it up
+                // directly rather than calling EnsureTextureLoaded (which would stat
+                // the file again, defeating the purpose of the validation window).
+                const std::filesystem::path& cachedPath = overrideCacheIt->second.resolvedPath;
+                const std::filesystem::path loadedPath = ResolveOptimizedTexturePath(cachedPath);
+                const std::string key = NormalizeAssetKey(loadedPath) + (srgb ? "|srgb" : "|linear");
+                const auto cacheIt = textureCache_.find(key);
+                if (cacheIt != textureCache_.end() && cacheIt->second.loaded)
+                {
+                    return cacheIt->second.srvGpu;
+                }
+                // Texture was evicted from the streaming cache; fall through to
+                // re-resolve so it gets reloaded this frame.
+            }
+
+            std::error_code ec;
+            if (!std::filesystem::exists(textureDirectory, ec) || !std::filesystem::is_directory(textureDirectory, ec))
+            {
+                shaderTextureOverrideCache_[overrideCacheKey] = ShaderTextureOverrideCacheEntry{ {}, {}, false, false, textureStreamingTickMs_ };
                 return {};
             }
 
@@ -5946,33 +5997,39 @@ float4 main(PSInput input) : SV_Target
                 ec.clear();
             }
 
-            const std::string overrideCacheKey = NormalizeAssetKey(textureDirectory) + "|" + needle;
-            const auto overrideCacheIt = shaderTextureOverrideCache_.find(overrideCacheKey);
             if (overrideCacheIt != shaderTextureOverrideCache_.end()
                 && overrideCacheIt->second.hasDirectoryTimestamp == hasDirectoryTimestamp
                 && (!hasDirectoryTimestamp || overrideCacheIt->second.directoryWriteTime == directoryWriteTime))
             {
+                overrideCacheIt->second.lastValidatedFrame = textureStreamingTickMs_;
                 if (!overrideCacheIt->second.found)
                 {
                     return {};
                 }
 
+                // Directory has not changed — texture path is still valid. Look up
+                // directly in the texture cache instead of calling EnsureTextureLoaded.
                 const std::filesystem::path& cachedPath = overrideCacheIt->second.resolvedPath;
+                const std::filesystem::path loadedPath = ResolveOptimizedTexturePath(cachedPath);
+                const std::string key = NormalizeAssetKey(loadedPath) + (srgb ? "|srgb" : "|linear");
+                const auto cacheIt = textureCache_.find(key);
+                if (cacheIt != textureCache_.end() && cacheIt->second.loaded)
+                {
+                    return cacheIt->second.srvGpu;
+                }
+                // Texture evicted; fall through to reload it.
                 if (!EnsureTextureLoaded(cachedPath, srgb))
                 {
                     return {};
                 }
-
-                const std::filesystem::path loadedPath = ResolveOptimizedTexturePath(cachedPath);
-                const std::string key = NormalizeAssetKey(loadedPath) + (srgb ? "|srgb" : "|linear");
-                const auto cacheIt = textureCache_.find(key);
-                return cacheIt != textureCache_.end() ? cacheIt->second.srvGpu : D3D12_GPU_DESCRIPTOR_HANDLE{};
+                const auto reloadedIt = textureCache_.find(key);
+                return reloadedIt != textureCache_.end() ? reloadedIt->second.srvGpu : D3D12_GPU_DESCRIPTOR_HANDLE{};
             }
 
             std::vector<std::filesystem::path> candidates;
             for (std::filesystem::directory_iterator it(textureDirectory, std::filesystem::directory_options::skip_permission_denied, ec), end;
-                 it != end && !ec;
-                 it.increment(ec))
+                it != end && !ec;
+                it.increment(ec))
             {
                 const std::filesystem::directory_entry& entry = *it;
                 if (!entry.is_regular_file(ec) || ec)
@@ -5996,13 +6053,13 @@ float4 main(PSInput input) : SV_Target
 
             if (candidates.empty())
             {
-                shaderTextureOverrideCache_[overrideCacheKey] = ShaderTextureOverrideCacheEntry{ {}, directoryWriteTime, hasDirectoryTimestamp, false };
+                shaderTextureOverrideCache_[overrideCacheKey] = ShaderTextureOverrideCacheEntry{ {}, directoryWriteTime, hasDirectoryTimestamp, false, textureStreamingTickMs_ };
                 return {};
             }
 
             std::sort(candidates.begin(), candidates.end());
             const std::filesystem::path& resolvedPath = candidates.front();
-            shaderTextureOverrideCache_[overrideCacheKey] = ShaderTextureOverrideCacheEntry{ resolvedPath, directoryWriteTime, hasDirectoryTimestamp, true };
+            shaderTextureOverrideCache_[overrideCacheKey] = ShaderTextureOverrideCacheEntry{ resolvedPath, directoryWriteTime, hasDirectoryTimestamp, true, textureStreamingTickMs_ };
             if (!EnsureTextureLoaded(resolvedPath, srgb))
             {
                 return {};
@@ -6021,6 +6078,17 @@ float4 main(PSInput input) : SV_Target
                 return false;
             }
 
+            // Same pattern as EnsureTextureLoaded: check the validation window before
+            // touching the filesystem so we don't stat the file every frame.
+            constexpr std::uint64_t kMeshValidationIntervalMs = 1000u;
+            MeshCacheEntry& entry = meshCache_[NormalizeAssetKey(meshPath)];
+            if (entry.loaded
+                && entry.hasTimestamp
+                && entry.lastValidatedFrame + kMeshValidationIntervalMs > textureStreamingTickMs_)
+            {
+                return true;
+            }
+
             std::error_code ec;
             const std::filesystem::file_time_type lastWriteTime = std::filesystem::last_write_time(meshPath, ec);
             if (ec)
@@ -6028,9 +6096,9 @@ float4 main(PSInput input) : SV_Target
                 return false;
             }
 
-            MeshCacheEntry& entry = meshCache_[NormalizeAssetKey(meshPath)];
             if (entry.loaded && entry.hasTimestamp && entry.lastWriteTime == lastWriteTime)
             {
+                entry.lastValidatedFrame = textureStreamingTickMs_;
                 return true;
             }
 
@@ -6046,6 +6114,7 @@ float4 main(PSInput input) : SV_Target
             entry.absolutePath = meshPath;
             entry.lastWriteTime = lastWriteTime;
             entry.hasTimestamp = true;
+            entry.lastValidatedFrame = textureStreamingTickMs_;
             entry.error.clear();
             entry.loaded = true;
             entry.localBounds = Bounds3f{};
@@ -6112,14 +6181,14 @@ float4 main(PSInput input) : SV_Target
         {
             std::string upgradedUserShader(userShaderSource);
             auto replaceAll = [](std::string& text, std::string_view from, std::string_view to)
-            {
-                std::size_t position = 0;
-                while ((position = text.find(from, position)) != std::string::npos)
                 {
-                    text.replace(position, from.size(), to);
-                    position += to.size();
-                }
-            };
+                    std::size_t position = 0;
+                    while ((position = text.find(from, position)) != std::string::npos)
+                    {
+                        text.replace(position, from.size(), to);
+                        position += to.size();
+                    }
+                };
 
             // Keep existing material shaders usable when they still call `fooTexture.Sample(materialSampler, uv)`.
             replaceAll(upgradedUserShader, "baseColorTexture.Sample(materialSampler,", "SampleBaseColorTexture(");
@@ -6365,7 +6434,7 @@ PSOutput main(VSOutput input)
 
             ComPtr<ID3D12PipelineState> pipelineState;
             ThrowIfFailed(device_->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&pipelineState)),
-                          "Failed to create geometry pipeline state.");
+                "Failed to create geometry pipeline state.");
             return pipelineState;
         }
 
@@ -6377,23 +6446,33 @@ PSOutput main(VSOutput input)
                 return defaultGeometryPso_.Get();
             }
 
+            constexpr std::uint64_t kShaderValidationIntervalMs = 1000u;
+            ShaderCacheEntry& entry = shaderCache_[NormalizeAssetKey(resolvedShaderPath)];
+            if (entry.compiled
+                && entry.pipelineState != nullptr
+                && entry.hasTimestamp
+                && entry.lastValidatedFrame + kShaderValidationIntervalMs > textureStreamingTickMs_)
+            {
+                return entry.pipelineState.Get();
+            }
+
             std::error_code ec;
             const std::filesystem::file_time_type lastWriteTime = std::filesystem::last_write_time(resolvedShaderPath, ec);
             if (ec)
             {
-                return defaultGeometryPso_.Get();
+                return entry.pipelineState != nullptr ? entry.pipelineState.Get() : defaultGeometryPso_.Get();
             }
 
-            ShaderCacheEntry& entry = shaderCache_[NormalizeAssetKey(resolvedShaderPath)];
             if (entry.compiled && entry.hasTimestamp && entry.lastWriteTime == lastWriteTime && entry.pipelineState != nullptr)
             {
+                entry.lastValidatedFrame = textureStreamingTickMs_;
                 return entry.pipelineState.Get();
             }
 
             std::ifstream file(resolvedShaderPath, std::ios::binary);
             if (!file)
             {
-                return defaultGeometryPso_.Get();
+                return entry.pipelineState != nullptr ? entry.pipelineState.Get() : defaultGeometryPso_.Get();
             }
 
             std::string userShaderSource((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -6411,6 +6490,7 @@ PSOutput main(VSOutput input)
             entry.lastWriteTime = lastWriteTime;
             entry.hasTimestamp = true;
             entry.compiled = true;
+            entry.lastValidatedFrame = textureStreamingTickMs_;
             entry.error.clear();
             entry.pipelineState = CreateGeometryPipelineState(pixelShaderBlob.Get());
             RegisterSceneDependencyChange();
@@ -6700,7 +6780,7 @@ PSOutput main(VSOutput input)
             }
 
             ThrowIfFailed(fence_->SetEventOnCompletion(fenceValue, fenceEvent_),
-                          "Failed to set fence completion event.");
+                "Failed to set fence completion event.");
             WaitForSingleObject(fenceEvent_, INFINITE);
         }
 
@@ -6842,6 +6922,8 @@ PSOutput main(VSOutput input)
         std::unordered_map<std::string, ShaderTextureOverrideCacheEntry> shaderTextureOverrideCache_{};
         std::unordered_map<std::string, ShaderCacheEntry> shaderCache_{};
         std::uint64_t textureStreamingFrame_ = 0;
+        std::uint64_t textureStreamingTickMs_ = 0;
+        std::uint64_t nextSceneAssetRefreshTickMs_ = 0;
         std::uint64_t textureStreamingResidentBytes_ = 0;
         std::uint64_t textureStreamingBudgetBytes_ = 96ull * 1024ull * 1024ull;
         ComPtr<IWICImagingFactory> wicFactory_;
@@ -6910,19 +6992,19 @@ PSOutput main(VSOutput input)
                     const float deltaSeconds = static_cast<float>(frameInfo.deltaSeconds);
 
                     framePipeline_.RunStage("Physics", [this, deltaSeconds]()
-                    {
-                        if (viewportMode_ == ViewportMode::Play && !simulationPaused_)
                         {
-                            physics_.Step(deltaSeconds);
-                        }
-                    });
+                            if (viewportMode_ == ViewportMode::Play && !simulationPaused_)
+                            {
+                                physics_.Step(deltaSeconds);
+                            }
+                        });
 
                     framePipeline_.RunStage("Editor", [this, deltaSeconds]()
-                    {
-                        renderer_.BeginFrame();
-                        BuildUi(deltaSeconds);
-                        renderer_.EndFrame();
-                    });
+                        {
+                            renderer_.BeginFrame();
+                            BuildUi(deltaSeconds);
+                            renderer_.EndFrame();
+                        });
 
                     framePipeline_.EndFrame();
                 }
@@ -8290,20 +8372,20 @@ PSOutput main(VSOutput input)
             bool anyProjectedPoint = false;
 
             auto projectPoint = [&](const Vec3f& localPoint)
-            {
-                const Vec3f worldPoint = ExtractPoint3(TransformPoint(localPoint, modelMatrix));
-                ImVec2 screenPoint{};
-                if (!ProjectToViewport(worldPoint, viewProj, canvasPos, canvasSize, screenPoint))
                 {
-                    return;
-                }
+                    const Vec3f worldPoint = ExtractPoint3(TransformPoint(localPoint, modelMatrix));
+                    ImVec2 screenPoint{};
+                    if (!ProjectToViewport(worldPoint, viewProj, canvasPos, canvasSize, screenPoint))
+                    {
+                        return;
+                    }
 
-                anyProjectedPoint = true;
-                minX = std::min(minX, screenPoint.x);
-                minY = std::min(minY, screenPoint.y);
-                maxX = std::max(maxX, screenPoint.x);
-                maxY = std::max(maxY, screenPoint.y);
-            };
+                    anyProjectedPoint = true;
+                    minX = std::min(minX, screenPoint.x);
+                    minY = std::min(minY, screenPoint.y);
+                    maxX = std::max(maxX, screenPoint.x);
+                    maxY = std::max(maxY, screenPoint.y);
+                };
 
             switch (node.kind)
             {
@@ -8653,11 +8735,11 @@ PSOutput main(VSOutput input)
 
                 ImVec2 screenCenter{};
                 if (!ProjectToViewport(
-                        Vec3f{ transform.position[0], transform.position[1], transform.position[2] },
-                        viewProj,
-                        canvasPos,
-                        canvasSize,
-                        screenCenter))
+                    Vec3f{ transform.position[0], transform.position[1], transform.position[2] },
+                    viewProj,
+                    canvasPos,
+                    canvasSize,
+                    screenCenter))
                 {
                     continue;
                 }
@@ -9047,31 +9129,31 @@ PSOutput main(VSOutput input)
                 std::vector<std::pair<std::string, std::string>> shaderAssets;
                 const std::string queryLower = ToLowerAsciiCopy(shaderSearch_.data());
                 auto addShaderAsset = [&](const std::string& relativePath, const std::string& fileName)
-                {
-                    const auto duplicate = std::find_if(shaderAssets.begin(), shaderAssets.end(), [&](const auto& item)
                     {
-                        return item.first == relativePath;
-                    });
-                    if (duplicate == shaderAssets.end())
-                    {
-                        shaderAssets.emplace_back(relativePath, fileName);
-                    }
-                };
+                        const auto duplicate = std::find_if(shaderAssets.begin(), shaderAssets.end(), [&](const auto& item)
+                            {
+                                return item.first == relativePath;
+                            });
+                        if (duplicate == shaderAssets.end())
+                        {
+                            shaderAssets.emplace_back(relativePath, fileName);
+                        }
+                    };
 
                 assetDatabase_.VisitEntries([&](const Neo::Core::AssetRecord& asset, std::size_t)
-                {
-                    if (asset.type != "Shader")
                     {
-                        return;
-                    }
+                        if (asset.type != "Shader")
+                        {
+                            return;
+                        }
 
-                    if (!queryLower.empty() && asset.searchKeyLower.find(queryLower) == std::string::npos)
-                    {
-                        return;
-                    }
+                        if (!queryLower.empty() && asset.searchKeyLower.find(queryLower) == std::string::npos)
+                        {
+                            return;
+                        }
 
-                    addShaderAsset(asset.relativePath, asset.fileName);
-                });
+                        addShaderAsset(asset.relativePath, asset.fileName);
+                    });
 
                 const std::string defaultShaderPath = DefaultShaderRelativePath();
                 const std::string defaultShaderSearchKey = ToLowerAsciiCopy(defaultShaderPath + " DefaultPbr.hlsl");
@@ -9193,19 +9275,19 @@ PSOutput main(VSOutput input)
 
                 std::vector<std::pair<std::string, std::string>> textureAssets;
                 assetDatabase_.VisitEntries([&](const Neo::Core::AssetRecord& asset, std::size_t)
-                {
-                    if (asset.type != "Texture")
                     {
-                        return;
-                    }
+                        if (asset.type != "Texture")
+                        {
+                            return;
+                        }
 
-                    textureAssets.emplace_back(asset.relativePath, asset.fileName);
-                });
+                        textureAssets.emplace_back(asset.relativePath, asset.fileName);
+                    });
 
                 std::sort(textureAssets.begin(), textureAssets.end(), [](const auto& left, const auto& right)
-                {
-                    return ToLowerAsciiCopy(left.first) < ToLowerAsciiCopy(right.first);
-                });
+                    {
+                        return ToLowerAsciiCopy(left.first) < ToLowerAsciiCopy(right.first);
+                    });
 
                 for (const auto& textureAsset : textureAssets)
                 {
@@ -9515,8 +9597,8 @@ PSOutput main(VSOutput input)
             }
 
             for (std::filesystem::recursive_directory_iterator it(contentRoot, std::filesystem::directory_options::skip_permission_denied, ec), end;
-                 it != end && !ec;
-                 it.increment(ec))
+                it != end && !ec;
+                it.increment(ec))
             {
                 const std::filesystem::directory_entry& entry = *it;
                 if (!entry.is_regular_file(ec) || ec)
@@ -10528,29 +10610,29 @@ PSOutput main(VSOutput input)
             bool requestLauncher = false;
             ImGui::Begin("Viewport");
             auto drawToolbarButton = [&](const char* label, bool active, bool enabled, const ImVec2& size)
-            {
-                bool pressed = false;
-                if (!enabled)
                 {
-                    ImGui::BeginDisabled();
-                }
-                if (active)
-                {
-                    ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(50, 112, 148, 255));
-                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(58, 130, 171, 255));
-                    ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(43, 96, 126, 255));
-                }
-                pressed = ImGui::Button(label, size);
-                if (active)
-                {
-                    ImGui::PopStyleColor(3);
-                }
-                if (!enabled)
-                {
-                    ImGui::EndDisabled();
-                }
-                return pressed;
-            };
+                    bool pressed = false;
+                    if (!enabled)
+                    {
+                        ImGui::BeginDisabled();
+                    }
+                    if (active)
+                    {
+                        ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(50, 112, 148, 255));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(58, 130, 171, 255));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(43, 96, 126, 255));
+                    }
+                    pressed = ImGui::Button(label, size);
+                    if (active)
+                    {
+                        ImGui::PopStyleColor(3);
+                    }
+                    if (!enabled)
+                    {
+                        ImGui::EndDisabled();
+                    }
+                    return pressed;
+                };
 
             ImGui::TextDisabled("Scene View");
             ImGui::SameLine();
@@ -11124,8 +11206,8 @@ PSOutput main(VSOutput input)
                     if (!currentFolderPath.empty() && std::filesystem::exists(currentFolderPath, folderEc) && std::filesystem::is_directory(currentFolderPath, folderEc))
                     {
                         for (std::filesystem::directory_iterator it(currentFolderPath, std::filesystem::directory_options::skip_permission_denied, folderEc), end;
-                             it != end && !folderEc;
-                             it.increment(folderEc))
+                            it != end && !folderEc;
+                            it.increment(folderEc))
                         {
                             const std::filesystem::directory_entry& entry = *it;
                             if (!entry.is_directory(folderEc) || folderEc)
@@ -11147,31 +11229,31 @@ PSOutput main(VSOutput input)
                     }
 
                     std::sort(visibleContentFolders_.begin(), visibleContentFolders_.end(), [](const auto& left, const auto& right)
-                    {
-                        return ToLowerAsciiCopy(left.second) < ToLowerAsciiCopy(right.second);
-                    });
+                        {
+                            return ToLowerAsciiCopy(left.second) < ToLowerAsciiCopy(right.second);
+                        });
 
                     assetDatabase_.VisitEntries([&](const Neo::Core::AssetRecord& asset, std::size_t index)
-                    {
-                        if (!MatchesContentCategory(asset, contentCategory_))
                         {
-                            return;
-                        }
+                            if (!MatchesContentCategory(asset, contentCategory_))
+                            {
+                                return;
+                            }
 
-                        const std::filesystem::path assetRelativePath(asset.relativePath);
-                        const std::string assetParent = assetRelativePath.parent_path().generic_string();
-                        if (assetParent != contentFolder_)
-                        {
-                            return;
-                        }
+                            const std::filesystem::path assetRelativePath(asset.relativePath);
+                            const std::string assetParent = assetRelativePath.parent_path().generic_string();
+                            if (assetParent != contentFolder_)
+                            {
+                                return;
+                            }
 
-                        if (!queryTextLower.empty() && asset.searchKeyLower.find(queryTextLower) == std::string::npos)
-                        {
-                            return;
-                        }
+                            if (!queryTextLower.empty() && asset.searchKeyLower.find(queryTextLower) == std::string::npos)
+                            {
+                                return;
+                            }
 
-                        visibleContentAssets_.emplace_back(index, asset);
-                    });
+                            visibleContentAssets_.emplace_back(index, asset);
+                        });
 
                     ImGui::BeginChild("##ContentSplit", ImVec2(0.0f, 0.0f), false);
 
@@ -11179,13 +11261,13 @@ PSOutput main(VSOutput input)
                     ImGui::TextDisabled("Categories");
                     ImGui::Separator();
                     auto categoryButton = [&](const char* label, ContentCategory category)
-                    {
-                        const bool selected = contentCategory_ == category;
-                        if (ImGui::Selectable(label, selected))
                         {
-                            contentCategory_ = category;
-                        }
-                    };
+                            const bool selected = contentCategory_ == category;
+                            if (ImGui::Selectable(label, selected))
+                            {
+                                contentCategory_ = category;
+                            }
+                        };
 
                     categoryButton("All", ContentCategory::All);
                     categoryButton("Meshes", ContentCategory::Meshes);
@@ -11378,12 +11460,12 @@ PSOutput main(VSOutput input)
                 return 0;
 
             case WM_PAINT:
-                {
-                    PAINTSTRUCT ps{};
-                    BeginPaint(hwnd, &ps);
-                    EndPaint(hwnd, &ps);
-                }
-                return 0;
+            {
+                PAINTSTRUCT ps{};
+                BeginPaint(hwnd, &ps);
+                EndPaint(hwnd, &ps);
+            }
+            return 0;
 
             case WM_DESTROY:
                 PostQuitMessage(0);
@@ -11500,4 +11582,3 @@ namespace Neo
         return app.Run(instance, showCommand);
     }
 }
-

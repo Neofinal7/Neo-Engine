@@ -71,6 +71,7 @@ The engine warms material shaders while the project loading screen is visible. S
 ## Texture pipeline
 
 Neo Engine imports common source textures into project content and builds optimized `.dds` sidecars for runtime use. The first compression path writes GPU-native BC1/DXT texture assets with full mip chains, upgrades existing single-mip DXT1 DDS assets in place, prefers optimized files when loading, and tracks resident texture memory against an adaptive budget derived from the active DXGI adapter. Cold textures are released when the budget is exceeded.
+Texture streaming and mipmaps had subtle texture performance improvements.
 
 At render time, texture resources are exposed through a bindless descriptor-index path rather than per-draw descriptor table rebinding. Material/object data carries texture indices for base color, normal, metallic, roughness, and specular maps.
 
