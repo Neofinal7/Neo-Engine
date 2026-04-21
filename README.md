@@ -35,6 +35,7 @@ Launcher-first 3D game engine bootstrap with DX12, ImGui, Jolt, a deferred PBR e
 - Uses a bindless texture path for geometry shading: material draws pass texture descriptor indices and shaders fetch from one global SRV descriptor table.
 - Reuses persistent scene SRV descriptors through allocator pooling to reduce descriptor churn and per-frame heap pressure.
 - Reuses the cached editor scene pass when the viewport state is unchanged, reducing redundant CPU and GPU work in the editor.
+- Keeps transform-only scene edits and editor camera redraws on lighter cache paths by avoiding repeated material/texture resolves, unchanged line uploads, unchanged object constant uploads, and unnecessary per-node transform work.
 - Supports Unreal-style viewport camera controls: hold `RMB` to look, then use `WASD` to fly.
 - Includes translate, rotate, and scale gizmo modes with toolbar buttons and `W`, `R`, `S` hotkeys.
 - Supports viewport and outliner selection, including multi-select and selection highlighting.
@@ -50,7 +51,7 @@ Launcher-first 3D game engine bootstrap with DX12, ImGui, Jolt, a deferred PBR e
 - Includes a performance core with a work-stealing job system, task graph, frame pipeline, frame profiler, and pooled memory helpers.
 - Uses async asset refresh jobs so the editor can keep the main thread responsive while scanning content.
 - Precomputes asset search keys and size labels during refresh so the content drawer scales better as projects grow.
-- Caches mesh buffers, textures, shader pipelines, asset metadata, and scene pass state to preserve FPS headroom as engine features grow.
+- Caches mesh buffers, textures, shader pipelines, asset metadata, line overlays, draw descriptors, and scene pass state to preserve FPS headroom as engine features grow.
 
 ## Shader assets
 

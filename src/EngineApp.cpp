@@ -3238,9 +3238,29 @@ namespace
             for (std::size_t i = 0; i < sceneNodes.size(); ++i)
             {
                 const SceneNodeState& node = sceneNodes[i];
-                const TransformState renderTransform = nodeDisplayTransform(i, node);
-                const Mat4f modelMatrix = !lineScratchValid ? ComposeTransform(renderTransform) : Mat4f{};
                 const bool selected = i < selectedSceneNodes.size() ? selectedSceneNodes[i] : false;
+                TransformState renderTransform{};
+                Mat4f modelMatrix{};
+                bool renderTransformReady = false;
+                bool modelMatrixReady = false;
+                auto getRenderTransform = [&]() -> const TransformState&
+                    {
+                        if (!renderTransformReady)
+                        {
+                            renderTransform = nodeDisplayTransform(i, node);
+                            renderTransformReady = true;
+                        }
+                        return renderTransform;
+                    };
+                auto getModelMatrix = [&]() -> const Mat4f&
+                    {
+                        if (!modelMatrixReady)
+                        {
+                            modelMatrix = ComposeTransform(getRenderTransform());
+                            modelMatrixReady = true;
+                        }
+                        return modelMatrix;
+                    };
 
                 switch (node.kind)
                 {
@@ -3263,12 +3283,12 @@ namespace
                         if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
                         if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                        drawItem.constants = makeObjectConstants(renderTransform);
+                        drawItem.constants = makeObjectConstants(getRenderTransform());
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
                     if (selected && !lineScratchValid)
                     {
-                        AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, modelMatrix, viewProj, selectionColor);
+                        AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, getModelMatrix(), viewProj, selectionColor);
                     }
                     break;
                 }
@@ -3292,12 +3312,12 @@ namespace
                         if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
                         if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                        drawItem.constants = makeObjectConstants(renderTransform);
+                        drawItem.constants = makeObjectConstants(getRenderTransform());
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
                     if (selected && !lineScratchValid)
                     {
-                        AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, modelMatrix, viewProj, BrightenColor(boxSelectedColor, 1.15f));
+                        AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, getModelMatrix(), viewProj, BrightenColor(boxSelectedColor, 1.15f));
                     }
                     break;
                 }
@@ -3321,12 +3341,12 @@ namespace
                         if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
                         if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                        drawItem.constants = makeObjectConstants(renderTransform);
+                        drawItem.constants = makeObjectConstants(getRenderTransform());
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
                     if (selected && !lineScratchValid)
                     {
-                        AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, modelMatrix, viewProj, selectionColor);
+                        AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, getModelMatrix(), viewProj, selectionColor);
                     }
                     break;
                 }
@@ -3366,14 +3386,14 @@ namespace
                                     drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Roughness, false);
                                     drawItem.specularSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Specular, false);
 
-                                    drawItem.constants = makeObjectConstants(renderTransform);
+                                    drawItem.constants = makeObjectConstants(getRenderTransform());
                                     cachedGeometryDrawItems_.push_back(drawItem);
                                 }
                             }
 
                             if (selected && !lineScratchValid)
                             {
-                                AppendWireBounds(sceneLineScratch_, meshEntry->localBounds.valid ? meshEntry->localBounds : cubeMeshBounds_, modelMatrix, viewProj, selectionColor);
+                                AppendWireBounds(sceneLineScratch_, meshEntry->localBounds.valid ? meshEntry->localBounds : cubeMeshBounds_, getModelMatrix(), viewProj, selectionColor);
                             }
                         }
                     }
@@ -3383,23 +3403,23 @@ namespace
                 case SceneNodeKind::SceneCamera:
                     if (!lineScratchValid)
                     {
-                        AppendCameraGlyph(sceneLineScratch_, renderTransform, viewProj, selected ? selectionColor : cameraColor);
+                        AppendCameraGlyph(sceneLineScratch_, getRenderTransform(), viewProj, selected ? selectionColor : cameraColor);
                     }
                     break;
 
                 case SceneNodeKind::DirectionalLight:
-                    addDirectionalLight(node, renderTransform);
+                    addDirectionalLight(node, getRenderTransform());
                     if (!lineScratchValid)
                     {
-                        AppendDirectionalLightGlyph(sceneLineScratch_, renderTransform, viewProj, selected ? selectionColor : directionalLightColor);
+                        AppendDirectionalLightGlyph(sceneLineScratch_, getRenderTransform(), viewProj, selected ? selectionColor : directionalLightColor);
                     }
                     break;
 
                 case SceneNodeKind::PointLight:
-                    addPointLight(node, renderTransform);
+                    addPointLight(node, getRenderTransform());
                     if (!lineScratchValid)
                     {
-                        AppendPointLightGlyph(sceneLineScratch_, renderTransform, node.light.range, viewProj, selected ? selectionColor : pointLightColor);
+                        AppendPointLightGlyph(sceneLineScratch_, getRenderTransform(), node.light.range, viewProj, selected ? selectionColor : pointLightColor);
                     }
                     break;
 
@@ -3423,7 +3443,7 @@ namespace
                     hasSkyAtmosphere = lightingConstants.skyZenith[3] > 0.0f;
                     if (!lineScratchValid)
                     {
-                        AppendDirectionalLightGlyph(sceneLineScratch_, renderTransform, viewProj, selected ? selectionColor : MakeColor(0.40f, 0.66f, 1.0f, 1.0f));
+                        AppendDirectionalLightGlyph(sceneLineScratch_, getRenderTransform(), viewProj, selected ? selectionColor : MakeColor(0.40f, 0.66f, 1.0f, 1.0f));
                     }
                     break;
 
@@ -3438,7 +3458,7 @@ namespace
                     lightingConstants.skyLightGround[3] = std::max(node.light.diffuseStrength, 0.0f);
                     if (!lineScratchValid)
                     {
-                        AppendPointLightGlyph(sceneLineScratch_, renderTransform, 8.0f, viewProj, selected ? selectionColor : MakeColor(0.55f, 0.78f, 1.0f));
+                        AppendPointLightGlyph(sceneLineScratch_, getRenderTransform(), 8.0f, viewProj, selected ? selectionColor : MakeColor(0.55f, 0.78f, 1.0f));
                     }
                     break;
 
@@ -3498,11 +3518,11 @@ namespace
                 ResizeSceneVertexBuffer(sceneOverlayLineVertexBuffer_, sceneOverlayLineMapped_, sceneOverlayLineVertexCapacity_, overlayLineVertexCount);
             }
 
-            if (lineVertexCount > 0)
+            if (!lineScratchValid && lineVertexCount > 0)
             {
                 std::memcpy(sceneLineMapped_, sceneLines.data(), static_cast<std::size_t>(lineVertexCount) * sizeof(SceneVertex));
             }
-            if (overlayLineVertexCount > 0)
+            if (!lineScratchValid && overlayLineVertexCount > 0)
             {
                 std::memcpy(sceneOverlayLineMapped_, sceneOverlayLines.data(), static_cast<std::size_t>(overlayLineVertexCount) * sizeof(SceneVertex));
             }
@@ -3530,7 +3550,7 @@ namespace
             EnsureConstantBufferCapacity(sceneLightingConstantBuffer_, sceneLightingConstantBufferMapped_, sceneLightingConstantBufferCapacity_, AlignConstantBufferSize(sizeof(LightingConstants)));
             const UINT objectStride = AlignConstantBufferSize(sizeof(ObjectConstants));
             const UINT objectCapacityBytes = std::max<UINT>(1u, static_cast<UINT>(geometryDrawItems.size())) * objectStride;
-            EnsureConstantBufferCapacity(sceneObjectConstantBuffer_, sceneObjectConstantBufferMapped_, sceneObjectConstantBufferCapacity_, objectCapacityBytes);
+            const bool objectConstantBufferRecreated = EnsureConstantBufferCapacity(sceneObjectConstantBuffer_, sceneObjectConstantBufferMapped_, sceneObjectConstantBufferCapacity_, objectCapacityBytes);
 
             std::memcpy(sceneFrameConstantBufferMapped_, &sceneFrameConstants, sizeof(sceneFrameConstants));
             std::memcpy(sceneLightingConstantBufferMapped_, &lightingConstants, sizeof(lightingConstants));
@@ -3539,19 +3559,22 @@ namespace
             const UINT defaultWhiteIndex = SceneSrvDescriptorIndex(defaultWhiteTextureSrv_);
             const UINT defaultBlackIndex = SceneSrvDescriptorIndex(defaultBlackTextureSrv_);
             const UINT defaultNormalIndex = SceneSrvDescriptorIndex(defaultNormalTextureSrv_);
-            for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
+            if (!drawItemsValid || objectConstantsDirty || objectConstantBufferRecreated)
             {
-                const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
-                ObjectConstants uploadConstants = drawItem.constants;
-                uploadConstants.textureDescriptorIndices[0] = drawItem.baseColorSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.baseColorSrv) : defaultWhiteIndex;
-                uploadConstants.textureDescriptorIndices[1] = drawItem.normalSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.normalSrv) : defaultNormalIndex;
-                uploadConstants.textureDescriptorIndices[2] = drawItem.metallicSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.metallicSrv) : defaultBlackIndex;
-                uploadConstants.textureDescriptorIndices[3] = drawItem.roughnessSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.roughnessSrv) : defaultWhiteIndex;
-                uploadConstants.textureDescriptorIndices[4] = drawItem.specularSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.specularSrv) : defaultWhiteIndex;
-                std::memcpy(
-                    sceneObjectConstantBufferMapped_ + static_cast<std::size_t>(drawIndex) * objectStride,
-                    &uploadConstants,
-                    sizeof(ObjectConstants));
+                for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
+                {
+                    const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
+                    ObjectConstants uploadConstants = drawItem.constants;
+                    uploadConstants.textureDescriptorIndices[0] = drawItem.baseColorSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.baseColorSrv) : defaultWhiteIndex;
+                    uploadConstants.textureDescriptorIndices[1] = drawItem.normalSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.normalSrv) : defaultNormalIndex;
+                    uploadConstants.textureDescriptorIndices[2] = drawItem.metallicSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.metallicSrv) : defaultBlackIndex;
+                    uploadConstants.textureDescriptorIndices[3] = drawItem.roughnessSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.roughnessSrv) : defaultWhiteIndex;
+                    uploadConstants.textureDescriptorIndices[4] = drawItem.specularSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.specularSrv) : defaultWhiteIndex;
+                    std::memcpy(
+                        sceneObjectConstantBufferMapped_ + static_cast<std::size_t>(drawIndex) * objectStride,
+                        &uploadConstants,
+                        sizeof(ObjectConstants));
+                }
             }
 
             D3D12_VIEWPORT viewport{};
@@ -3670,7 +3693,12 @@ namespace
             const D3D12_RESOURCE_BARRIER finalBarriers[] = { sceneToShaderResource, depthToShaderResource };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(finalBarriers)), finalBarriers);
             UpdateScenePassCache(sceneNodes, selectedSceneNodes, camera, viewportMode);
-            EnforceTextureStreamingBudget();
+            constexpr std::uint64_t kTextureBudgetEnforcementIntervalMs = 250u;
+            if (textureStreamingTickMs_ >= nextTextureBudgetEnforcementTickMs_)
+            {
+                EnforceTextureStreamingBudget();
+                nextTextureBudgetEnforcementTickMs_ = textureStreamingTickMs_ + kTextureBudgetEnforcementIntervalMs;
+            }
         }
 
         void InvalidateTexture(const std::filesystem::path& texturePath)
@@ -4704,7 +4732,7 @@ float4 main(PSInput input) : SV_Target
             return (size + 255u) & ~255u;
         }
 
-        void EnsureConstantBufferCapacity(
+        bool EnsureConstantBufferCapacity(
             ComPtr<ID3D12Resource>& resource,
             std::uint8_t*& mappedBytes,
             UINT& capacityBytes,
@@ -4712,7 +4740,7 @@ float4 main(PSInput input) : SV_Target
         {
             if (requiredBytes <= capacityBytes && resource != nullptr && mappedBytes != nullptr)
             {
-                return;
+                return false;
             }
 
             const UINT newCapacity = std::max(requiredBytes, capacityBytes == 0 ? 256u : capacityBytes * 2u);
@@ -4746,6 +4774,7 @@ float4 main(PSInput input) : SV_Target
             ThrowIfFailed(resource->Map(0, nullptr, &mapped), "Failed to map scene constant buffer.");
             mappedBytes = static_cast<std::uint8_t*>(mapped);
             capacityBytes = newCapacity;
+            return true;
         }
 
         std::string NormalizeAssetKey(const std::filesystem::path& path) const
@@ -7116,6 +7145,7 @@ PSOutput main(VSOutput input)
         std::uint64_t textureStreamingFrame_ = 0;
         std::uint64_t textureStreamingTickMs_ = 0;
         std::uint64_t nextSceneAssetRefreshTickMs_ = 0;
+        std::uint64_t nextTextureBudgetEnforcementTickMs_ = 0;
         std::uint64_t textureStreamingResidentBytes_ = 0;
         std::uint64_t textureStreamingBudgetBytes_ = 96ull * 1024ull * 1024ull;
         ComPtr<IWICImagingFactory> wicFactory_;
