@@ -1647,6 +1647,18 @@ namespace
         return Vec3f{ value.x, value.y, value.z };
     }
 
+    bool TryExtractHomogeneousPoint3(const Vec4f& value, Vec3f& outPoint)
+    {
+        if (std::fabs(value.w) <= 0.000001f)
+        {
+            return false;
+        }
+
+        const float inverseW = 1.0f / value.w;
+        outPoint = Vec3f{ value.x * inverseW, value.y * inverseW, value.z * inverseW };
+        return std::isfinite(outPoint.x) && std::isfinite(outPoint.y) && std::isfinite(outPoint.z);
+    }
+
     std::array<float, 4> BrightenColor(const std::array<float, 4>& color, float factor)
     {
         return MakeColor(
@@ -1700,6 +1712,89 @@ namespace
         bounds.max.x = std::max(bounds.max.x, point.x);
         bounds.max.y = std::max(bounds.max.y, point.y);
         bounds.max.z = std::max(bounds.max.z, point.z);
+    }
+
+    bool RayIntersectsBounds(const Vec3f& origin, const Vec3f& direction, const Bounds3f& bounds, float& outDistance)
+    {
+        if (!bounds.valid)
+        {
+            return false;
+        }
+
+        float tMin = 0.0f;
+        float tMax = FLT_MAX;
+
+        auto intersectAxis = [&](float axisOrigin, float axisDirection, float axisMin, float axisMax) -> bool
+            {
+                if (std::fabs(axisDirection) <= 0.000001f)
+                {
+                    return axisOrigin >= axisMin && axisOrigin <= axisMax;
+                }
+
+                float axisT0 = (axisMin - axisOrigin) / axisDirection;
+                float axisT1 = (axisMax - axisOrigin) / axisDirection;
+                if (axisT0 > axisT1)
+                {
+                    std::swap(axisT0, axisT1);
+                }
+
+                tMin = std::max(tMin, axisT0);
+                tMax = std::min(tMax, axisT1);
+                return tMin <= tMax;
+            };
+
+        if (!intersectAxis(origin.x, direction.x, bounds.min.x, bounds.max.x)
+            || !intersectAxis(origin.y, direction.y, bounds.min.y, bounds.max.y)
+            || !intersectAxis(origin.z, direction.z, bounds.min.z, bounds.max.z))
+        {
+            return false;
+        }
+
+        outDistance = tMin;
+        return outDistance >= 0.0f;
+    }
+
+    bool RayIntersectsTriangle(
+        const Vec3f& origin,
+        const Vec3f& direction,
+        const Vec3f& p0,
+        const Vec3f& p1,
+        const Vec3f& p2,
+        float& outDistance)
+    {
+        constexpr float kEpsilon = 0.000001f;
+        const Vec3f edge01 = p1 - p0;
+        const Vec3f edge02 = p2 - p0;
+        const Vec3f pvec = Cross(direction, edge02);
+        const float determinant = Dot(edge01, pvec);
+        if (std::fabs(determinant) <= kEpsilon)
+        {
+            return false;
+        }
+
+        const float inverseDeterminant = 1.0f / determinant;
+        const Vec3f tvec = origin - p0;
+        const float u = Dot(tvec, pvec) * inverseDeterminant;
+        if (u < 0.0f || u > 1.0f)
+        {
+            return false;
+        }
+
+        const Vec3f qvec = Cross(tvec, edge01);
+        const float v = Dot(direction, qvec) * inverseDeterminant;
+        if (v < 0.0f || u + v > 1.0f)
+        {
+            return false;
+        }
+
+        const float distance = Dot(edge02, qvec) * inverseDeterminant;
+        if (distance < 0.0f)
+        {
+            return false;
+        }
+
+        outDistance = distance;
+        return true;
     }
 
     std::array<Vec3f, 8> BoundsCorners(const Bounds3f& bounds)
@@ -2931,6 +3026,13 @@ namespace
             Bounds3f localBounds{};
         };
 
+        struct CpuPickSubmesh
+        {
+            std::vector<Vec3f> positions{};
+            std::vector<std::uint32_t> indices{};
+            Bounds3f localBounds{};
+        };
+
         struct CachedMeshMaterial
         {
             std::filesystem::path baseColorTexture{};
@@ -2946,6 +3048,7 @@ namespace
             std::filesystem::file_time_type lastWriteTime{};
             std::vector<CachedMeshMaterial> materials{};
             std::vector<GpuSubmesh> submeshes{};
+            std::vector<CpuPickSubmesh> pickSubmeshes{};
             std::vector<Vec3f> selectionOutlinePoints{};
             Bounds3f localBounds{};
             std::string error{};
@@ -3324,6 +3427,79 @@ namespace
             }
 
             outBounds = it->second.localBounds;
+            return true;
+        }
+
+        bool TryRaycastMesh(
+            const std::filesystem::path& contentRoot,
+            const std::string& assetPath,
+            const Vec3f& rayOriginLocal,
+            const Vec3f& rayDirectionLocal,
+            Vec3f& outHitLocal)
+        {
+            const std::filesystem::path resolvedPath = ResolveRuntimeMeshPath(contentRoot, assetPath);
+            if (resolvedPath.empty())
+            {
+                return false;
+            }
+
+            EnsureMeshLoaded(resolvedPath);
+            const auto it = meshCache_.find(NormalizeAssetKey(resolvedPath));
+            if (it == meshCache_.end() || !it->second.loaded || it->second.pickSubmeshes.empty())
+            {
+                return false;
+            }
+
+            const MeshCacheEntry& entry = it->second;
+            float meshBoundsDistance = 0.0f;
+            if (entry.localBounds.valid && !RayIntersectsBounds(rayOriginLocal, rayDirectionLocal, entry.localBounds, meshBoundsDistance))
+            {
+                return false;
+            }
+
+            bool hit = false;
+            float bestDistance = FLT_MAX;
+            for (const CpuPickSubmesh& submesh : entry.pickSubmeshes)
+            {
+                float submeshBoundsDistance = 0.0f;
+                if (submesh.localBounds.valid
+                    && !RayIntersectsBounds(rayOriginLocal, rayDirectionLocal, submesh.localBounds, submeshBoundsDistance))
+                {
+                    continue;
+                }
+
+                for (std::size_t index = 0; index + 2 < submesh.indices.size(); index += 3)
+                {
+                    const std::uint32_t i0 = submesh.indices[index + 0];
+                    const std::uint32_t i1 = submesh.indices[index + 1];
+                    const std::uint32_t i2 = submesh.indices[index + 2];
+                    if (i0 >= submesh.positions.size() || i1 >= submesh.positions.size() || i2 >= submesh.positions.size())
+                    {
+                        continue;
+                    }
+
+                    float triangleDistance = 0.0f;
+                    if (RayIntersectsTriangle(
+                        rayOriginLocal,
+                        rayDirectionLocal,
+                        submesh.positions[i0],
+                        submesh.positions[i1],
+                        submesh.positions[i2],
+                        triangleDistance)
+                        && triangleDistance < bestDistance)
+                    {
+                        bestDistance = triangleDistance;
+                        hit = true;
+                    }
+                }
+            }
+
+            if (!hit)
+            {
+                return false;
+            }
+
+            outHitLocal = rayOriginLocal + rayDirectionLocal * bestDistance;
             return true;
         }
 
@@ -6940,9 +7116,11 @@ float4 main(PSInput input) : SV_Target
             entry.localBounds = Bounds3f{};
             entry.materials.clear();
             entry.submeshes.clear();
+            entry.pickSubmeshes.clear();
             entry.selectionOutlinePoints.clear();
             entry.materials.reserve(importedModel.materials.size());
             entry.submeshes.reserve(importedModel.submeshes.size());
+            entry.pickSubmeshes.reserve(importedModel.submeshes.size());
             entry.selectionOutlinePoints.reserve(kMaxSelectionMeshOutlinePoints);
 
             for (const Neo::Assets::ImportedMaterial& importedMaterial : importedModel.materials)
@@ -6969,10 +7147,16 @@ float4 main(PSInput input) : SV_Target
                 gpuSubmesh.materialIndex = importedSubmesh.materialIndex;
                 gpuSubmesh.localBounds = Bounds3f{};
 
+                CpuPickSubmesh pickSubmesh{};
+                pickSubmesh.positions.reserve(importedSubmesh.vertices.size());
+
                 for (const Neo::Assets::ImportedVertex& importedVertex : importedSubmesh.vertices)
                 {
-                    ExpandBounds(gpuSubmesh.localBounds, Vec3f{ importedVertex.position[0], importedVertex.position[1], importedVertex.position[2] });
-                    ExpandBounds(entry.localBounds, Vec3f{ importedVertex.position[0], importedVertex.position[1], importedVertex.position[2] });
+                    const Vec3f position{ importedVertex.position[0], importedVertex.position[1], importedVertex.position[2] };
+                    ExpandBounds(gpuSubmesh.localBounds, position);
+                    ExpandBounds(pickSubmesh.localBounds, position);
+                    ExpandBounds(entry.localBounds, position);
+                    pickSubmesh.positions.push_back(position);
                 }
 
                 const std::size_t remainingOutlinePoints = kMaxSelectionMeshOutlinePoints > entry.selectionOutlinePoints.size()
@@ -7002,6 +7186,8 @@ float4 main(PSInput input) : SV_Target
                 gpuSubmesh.indexBufferView.Format = DXGI_FORMAT_R32_UINT;
                 gpuSubmesh.indexBufferView.SizeInBytes = static_cast<UINT>(indices.size() * sizeof(std::uint32_t));
                 gpuSubmesh.indexCount = static_cast<UINT>(indices.size());
+                pickSubmesh.indices = std::move(indices);
+                entry.pickSubmeshes.push_back(std::move(pickSubmesh));
                 entry.submeshes.push_back(std::move(gpuSubmesh));
             }
 
@@ -9563,16 +9749,92 @@ PSOutput main(VSOutput input)
             }
         }
 
-        int PickSceneNodeFromViewportClick(const ImVec2& canvasPos, const ImVec2& canvasSize, const ImVec2& clickPosition) const
+        int PickSceneNodeFromViewportClick(const ImVec2& canvasPos, const ImVec2& canvasSize, const ImVec2& clickPosition)
         {
+            if (canvasSize.x <= 1.0f || canvasSize.y <= 1.0f
+                || clickPosition.x < canvasPos.x || clickPosition.y < canvasPos.y
+                || clickPosition.x > canvasPos.x + canvasSize.x || clickPosition.y > canvasPos.y + canvasSize.y)
+            {
+                return -1;
+            }
+
             const Vec3f cameraPosition{ camera_.position[0], camera_.position[1], camera_.position[2] };
             const Vec3f cameraForward = GetCameraForward(camera_.yawDegrees, camera_.pitchDegrees);
             const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraPosition + cameraForward, Vec3f{ 0.0f, 1.0f, 0.0f });
             const Mat4f projectionMatrix = PerspectiveFovLH(65.0f, std::max(0.001f, canvasSize.x) / std::max(0.001f, canvasSize.y), 0.1f, 500.0f);
             const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
+            const Mat4f inverseViewProj = InverseMatrix(viewProj);
+
+            const float ndcX = ((clickPosition.x - canvasPos.x) / canvasSize.x) * 2.0f - 1.0f;
+            const float ndcY = (1.0f - ((clickPosition.y - canvasPos.y) / canvasSize.y)) * 2.0f - 1.0f;
+
+            Vec3f nearPoint{};
+            Vec3f farPoint{};
+            if (!TryExtractHomogeneousPoint3(TransformPoint(Vec3f{ ndcX, ndcY, 0.0f }, inverseViewProj), nearPoint)
+                || !TryExtractHomogeneousPoint3(TransformPoint(Vec3f{ ndcX, ndcY, 1.0f }, inverseViewProj), farPoint))
+            {
+                return -1;
+            }
+
+            const Vec3f rayOriginWorld = cameraPosition;
+            const Vec3f rayDirectionWorld = Normalize(farPoint - nearPoint);
+            if (LengthSquared(rayDirectionWorld) <= 0.000001f)
+            {
+                return -1;
+            }
+
+            Bounds3f unitCubeBounds{};
+            for (const Vec3f& corner : kUnitCubeCorners)
+            {
+                ExpandBounds(unitCubeBounds, corner);
+            }
 
             int bestIndex = -1;
-            float bestDistance = FLT_MAX;
+            float bestDistanceSquared = FLT_MAX;
+
+            auto considerWorldHit = [&](int nodeIndex, const Vec3f& worldHit)
+                {
+                    const float distanceSquared = LengthSquared(worldHit - rayOriginWorld);
+                    if (distanceSquared < bestDistanceSquared)
+                    {
+                        bestDistanceSquared = distanceSquared;
+                        bestIndex = nodeIndex;
+                    }
+                };
+
+            auto makeLocalRay = [&](const Mat4f& inverseModel, Vec3f& outOrigin, Vec3f& outDirection) -> bool
+                {
+                    if (!TryExtractHomogeneousPoint3(TransformPoint(rayOriginWorld, inverseModel), outOrigin))
+                    {
+                        return false;
+                    }
+
+                    outDirection = Normalize(TransformVector(rayDirectionWorld, inverseModel));
+                    return LengthSquared(outDirection) > 0.000001f;
+                };
+
+            auto tryRaycastLocalBounds = [&](int nodeIndex, const Mat4f& modelMatrix, const Bounds3f& localBounds)
+                {
+                    const Mat4f inverseModel = InverseMatrix(modelMatrix);
+                    Vec3f rayOriginLocal{};
+                    Vec3f rayDirectionLocal{};
+                    if (!makeLocalRay(inverseModel, rayOriginLocal, rayDirectionLocal))
+                    {
+                        return;
+                    }
+
+                    float localDistance = 0.0f;
+                    if (!RayIntersectsBounds(rayOriginLocal, rayDirectionLocal, localBounds, localDistance))
+                    {
+                        return;
+                    }
+
+                    Vec3f worldHit{};
+                    if (TryExtractHomogeneousPoint3(TransformPoint(rayOriginLocal + rayDirectionLocal * localDistance, modelMatrix), worldHit))
+                    {
+                        considerWorldHit(nodeIndex, worldHit);
+                    }
+                };
 
             for (std::size_t i = 0; i < sceneNodes_.size(); ++i)
             {
@@ -9583,39 +9845,55 @@ PSOutput main(VSOutput input)
 
                 const SceneNodeState& node = sceneNodes_[i];
                 const TransformState transform = SceneNodeDisplayTransform(static_cast<int>(i), node);
-                ImVec2 boundsMin{};
-                ImVec2 boundsMax{};
-                if (ComputeSceneNodeScreenBounds(node, transform, viewProj, canvasPos, canvasSize, boundsMin, boundsMax))
-                {
-                    float dx = 0.0f;
-                    float dy = 0.0f;
-                    if (clickPosition.x < boundsMin.x)
-                    {
-                        dx = boundsMin.x - clickPosition.x;
-                    }
-                    else if (clickPosition.x > boundsMax.x)
-                    {
-                        dx = clickPosition.x - boundsMax.x;
-                    }
-                    if (clickPosition.y < boundsMin.y)
-                    {
-                        dy = boundsMin.y - clickPosition.y;
-                    }
-                    else if (clickPosition.y > boundsMax.y)
-                    {
-                        dy = clickPosition.y - boundsMax.y;
-                    }
+                const Mat4f modelMatrix = ComposeTransform(transform);
 
-                    const float rectDistance = std::sqrt(dx * dx + dy * dy);
-                    if (rectDistance < bestDistance)
+                if (node.kind == SceneNodeKind::PhysicsFloor
+                    || node.kind == SceneNodeKind::DynamicBox
+                    || node.kind == SceneNodeKind::StaticBox)
+                {
+                    tryRaycastLocalBounds(static_cast<int>(i), modelMatrix, unitCubeBounds);
+                    continue;
+                }
+
+                if (node.kind == SceneNodeKind::StaticMesh)
+                {
+                    const Mat4f inverseModel = InverseMatrix(modelMatrix);
+                    Vec3f rayOriginLocal{};
+                    Vec3f rayDirectionLocal{};
+                    Vec3f hitLocal{};
+                    bool shouldTestTriangles = false;
+                    if (makeLocalRay(inverseModel, rayOriginLocal, rayDirectionLocal)
+                        && !node.assetPath.empty())
                     {
-                        bestDistance = rectDistance;
-                        bestIndex = static_cast<int>(i);
+                        shouldTestTriangles = true;
+
+                        Bounds3f meshBounds{};
+                        if (renderer_.TryGetMeshLocalBounds(currentProject_.ContentPath(), node.assetPath, meshBounds) && meshBounds.valid)
+                        {
+                            float localBoundsDistance = 0.0f;
+                            shouldTestTriangles = RayIntersectsBounds(rayOriginLocal, rayDirectionLocal, meshBounds, localBoundsDistance);
+                            if (shouldTestTriangles)
+                            {
+                                Vec3f boundsWorldHit{};
+                                if (TryExtractHomogeneousPoint3(TransformPoint(rayOriginLocal + rayDirectionLocal * localBoundsDistance, modelMatrix), boundsWorldHit)
+                                    && LengthSquared(boundsWorldHit - rayOriginWorld) >= bestDistanceSquared)
+                                {
+                                    shouldTestTriangles = false;
+                                }
+                            }
+                        }
+
+                        if (shouldTestTriangles
+                            && renderer_.TryRaycastMesh(currentProject_.ContentPath(), node.assetPath, rayOriginLocal, rayDirectionLocal, hitLocal))
+                        {
+                            Vec3f worldHit{};
+                            if (TryExtractHomogeneousPoint3(TransformPoint(hitLocal, modelMatrix), worldHit))
+                            {
+                                considerWorldHit(static_cast<int>(i), worldHit);
+                            }
+                        }
                     }
-                    if (rectDistance <= 0.0f)
-                    {
-                        continue;
-                    }
+                    continue;
                 }
 
                 ImVec2 screenCenter{};
@@ -9658,10 +9936,9 @@ PSOutput main(VSOutput input)
                 const float dx = clickPosition.x - screenCenter.x;
                 const float dy = clickPosition.y - screenCenter.y;
                 const float distance = std::sqrt(dx * dx + dy * dy);
-                if (distance <= threshold && distance < bestDistance)
+                if (distance <= threshold)
                 {
-                    bestDistance = distance;
-                    bestIndex = static_cast<int>(i);
+                    considerWorldHit(static_cast<int>(i), Vec3f{ transform.position[0], transform.position[1], transform.position[2] });
                 }
             }
 
@@ -12624,10 +12901,13 @@ PSOutput main(VSOutput input)
 
                 std::vector<Vec3f> positions;
                 positions.reserve(submesh.vertices.size());
+                std::vector<Vec3f> normals;
+                normals.reserve(submesh.vertices.size());
                 for (const Neo::Assets::ImportedVertex& vertex : submesh.vertices)
                 {
                     Vec3f position{ vertex.position[0], vertex.position[1], vertex.position[2] };
                     positions.push_back(position);
+                    normals.push_back(Normalize(Vec3f{ vertex.normal[0], vertex.normal[1], vertex.normal[2] }));
                     ExpandBounds(preview.bounds, position);
                 }
 
@@ -12647,11 +12927,18 @@ PSOutput main(VSOutput input)
                     {
                         const Vec3f edge01 = positions[i1] - positions[i0];
                         const Vec3f edge02 = positions[i2] - positions[i0];
+                        const Vec3f faceNormal = Normalize(Cross(edge01, edge02));
+                        Vec3f shadingNormal = faceNormal;
+                        const Vec3f averagedNormal = Normalize(normals[i0] + normals[i1] + normals[i2]);
+                        if (LengthSquared(averagedNormal) > 0.000001f)
+                        {
+                            shadingNormal = averagedNormal;
+                        }
                         preview.triangles.push_back(StaticMeshPreviewData::Triangle{
                             positions[i0],
                             positions[i1],
                             positions[i2],
-                            Normalize(Cross(edge01, edge02)) });
+                            shadingNormal });
                     }
 
                     if (preview.edges.size() < kMaxPreviewEdges)
@@ -12940,13 +13227,16 @@ PSOutput main(VSOutput input)
                         return left.depth > right.depth;
                     });
 
+                const ImDrawListFlags previousFlags = drawList->Flags;
+                drawList->Flags &= ~ImDrawListFlags_AntiAliasedFill;
                 for (const ProjectedTriangle& triangle : projectedTriangles)
                 {
                     const int r = static_cast<int>(std::clamp(146.0f * triangle.shade + 22.0f, 0.0f, 255.0f));
                     const int g = static_cast<int>(std::clamp(151.0f * triangle.shade + 24.0f, 0.0f, 255.0f));
                     const int b = static_cast<int>(std::clamp(156.0f * triangle.shade + 28.0f, 0.0f, 255.0f));
-                    drawList->AddTriangleFilled(triangle.p0, triangle.p1, triangle.p2, IM_COL32(r, g, b, 235));
+                    drawList->AddTriangleFilled(triangle.p0, triangle.p1, triangle.p2, IM_COL32(r, g, b, 255));
                 }
+                drawList->Flags = previousFlags;
             }
             else
             {
@@ -13085,7 +13375,8 @@ PSOutput main(VSOutput input)
                 drawCapsule(collisionSettings, IM_COL32(255, 146, 74, 245), 2.5f);
                 collisionTextColor = IM_COL32(255, 176, 112, 255);
             }
-            else if (collisionSettings.mode == MeshCollisionMode::ComplexMesh)
+            else if (collisionSettings.mode == MeshCollisionMode::ComplexMesh
+                && staticMeshPreviewMode_ == StaticMeshPreviewMode::Wireframe)
             {
                 for (const auto& edge : preview.edges)
                 {

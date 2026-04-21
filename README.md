@@ -28,7 +28,7 @@ Launcher-first 3D game engine bootstrap with DX12, ImGui, Jolt, a deferred PBR e
 - Stores per-mesh collision settings for no collision, simple bounds, custom box bounds with center offsets, or complex static mesh collision.
 - Supports importing and loading `.obj`, `.fbx`, `.gltf`, and `.glb` meshes into the project `Content` folder.
 - Builds optimized binary `.neo-mesh` sidecars for imported or existing `.fbx`, `.obj`, `.gltf`, and `.glb` assets so runtime/editor mesh loads skip DCC parsers and use direct binary vertex/index payloads.
-- Opens imported meshes in a docked Static Mesh Editor from the content drawer, with a wireframe preview, collision visualization, mesh stats, and asset-level collision settings.
+- Opens imported meshes in a docked Static Mesh Editor from the content drawer, with solid and wireframe preview modes, collision visualization, mesh stats, and asset-level collision settings.
 - Supports dragging mesh assets from the content drawer into the viewport to add scene instances.
 - Supports importing `.png`, `.jpg`, `.jpeg`, `.tga`, and `.dds` textures into the project `Content` folder.
 - Supports authoring material shaders as `.hlsl` assets in Content instead of requiring a material editor.
@@ -44,6 +44,7 @@ Launcher-first 3D game engine bootstrap with DX12, ImGui, Jolt, a deferred PBR e
 - Supports Unreal-style viewport camera controls: hold `RMB` to look, then use `WASD` to fly.
 - Includes translate, rotate, and scale gizmo modes with toolbar buttons and `W`, `R`, `S` hotkeys.
 - Supports viewport and outliner selection, including multi-select and selection highlighting.
+- Uses geometry-aware viewport picking for mesh-like scene nodes so stacked meshes select by the closest ray hit instead of by broad screen-space bounds.
 - Includes transform controls for position, rotation, and scale in the Inspector.
 - Supports `Play`, `Pause`, and `Stop` controls for the current play-in-editor flow.
 - Supports adding supported scene objects from the outliner `+` menu, including cubes, cameras, lights, sky atmosphere, and sky light.
@@ -87,11 +88,11 @@ This is the first streaming foundation rather than the final asset pipeline. Fut
 
 Mesh-like scene nodes expose `Mobility` and `Simulate Physics` in the Inspector. Mobility describes whether an object is intended to move at runtime; simulation is a separate checkbox that creates a Jolt runtime body during Play. Simulated bodies rebuild cleanly when Play starts and are cleared on Stop so repeated play-in-editor sessions start from the authored scene state.
 
-Imported mesh assets start with no authored collision by default, so importing a mesh no longer silently creates a box collider. Double-click a mesh in the content drawer to inspect a wireframe preview, collision overlay, triangles, vertices, submeshes, bounds, and collision mode, or drag the mesh from the drawer into the viewport to add an instance. Static mesh instances can use no collision, simple bounds, custom box bounds with center offsets, or complex mesh collision. Complex mesh collision is used for static instances; simulated mesh instances fall back to box collision because Jolt mesh shapes must remain static.
+Imported mesh assets start with no authored collision by default, so importing a mesh no longer silently creates a box collider. Double-click a mesh in the content drawer to inspect a solid or wireframe preview, collision overlay, triangles, vertices, submeshes, bounds, and collision mode, or drag the mesh from the drawer into the viewport to add an instance. Static mesh instances can use no collision, simple bounds, custom box bounds with center offsets, or complex mesh collision. Complex mesh collision is used for static instances; simulated mesh instances fall back to box collision because Jolt mesh shapes must remain static.
 
 ## Mesh pipeline
 
-Neo Engine treats `.fbx`, `.obj`, `.gltf`, and `.glb` files as source meshes and builds `.neo-mesh` sidecars for them on import and when existing projects are opened. The sidecar stores the already-triangulated, tangent-ready, cache-local vertex and index buffers in a compact binary layout, so editor rendering, static mesh previews, and physics/collision paths can load optimized mesh payloads without reparsing the original DCC format.
+Neo Engine treats `.fbx`, `.obj`, `.gltf`, and `.glb` files as source meshes and builds `.neo-mesh` sidecars for them on import and when existing projects are opened. The sidecar stores the already-triangulated, tangent-ready, cache-local vertex and index buffers in a compact binary layout, so editor rendering, static mesh previews, viewport picking, and physics/collision paths can load optimized mesh payloads without reparsing the original DCC format.
 
 Existing projects are upgraded in place: source mesh assets under `Content` are queued for conversion during project activation, stale or legacy sidecars are ignored and rebuilt from source, and scenes that still reference a source mesh path resolve to the optimized sidecar instead of reparsing the DCC file. Legacy pre-optimized `.neo-mesh` files without their original source mesh are not supported.
 
