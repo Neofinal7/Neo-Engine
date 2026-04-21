@@ -2051,6 +2051,7 @@ namespace
 
     struct EditorUndoState
     {
+        std::uint64_t sequence = 0;
         std::vector<SceneNodeState> sceneNodes{};
         std::vector<bool> selectedSceneNodes{};
         int selectedSceneNode = -1;
@@ -2061,6 +2062,7 @@ namespace
 
     struct StaticMeshEditorUndoState
     {
+        std::uint64_t sequence = 0;
         std::string assetPath{};
         MeshCollisionSettings settings{};
     };
@@ -2244,7 +2246,8 @@ namespace
     {
         static constexpr ObjectLayer NON_MOVING = 0;
         static constexpr ObjectLayer MOVING = 1;
-        static constexpr ObjectLayer NUM_LAYERS = 2;
+        static constexpr ObjectLayer NO_COLLISION = 2;
+        static constexpr ObjectLayer NUM_LAYERS = 3;
     }
 
     class ObjectLayerPairFilterImpl final : public ObjectLayerPairFilter
@@ -2257,7 +2260,9 @@ namespace
             case PhysicsLayers::NON_MOVING:
                 return object2 == PhysicsLayers::MOVING;
             case PhysicsLayers::MOVING:
-                return true;
+                return object2 != PhysicsLayers::NO_COLLISION;
+            case PhysicsLayers::NO_COLLISION:
+                return false;
             default:
                 JPH_ASSERT(false);
                 return false;
@@ -2279,6 +2284,7 @@ namespace
         {
             mObjectToBroadPhase[PhysicsLayers::NON_MOVING] = BroadPhaseLayers::NON_MOVING;
             mObjectToBroadPhase[PhysicsLayers::MOVING] = BroadPhaseLayers::MOVING;
+            mObjectToBroadPhase[PhysicsLayers::NO_COLLISION] = BroadPhaseLayers::MOVING;
         }
 
         uint GetNumBroadPhaseLayers() const override
@@ -2323,6 +2329,8 @@ namespace
                 return layer2 == BroadPhaseLayers::MOVING;
             case PhysicsLayers::MOVING:
                 return true;
+            case PhysicsLayers::NO_COLLISION:
+                return false;
             default:
                 JPH_ASSERT(false);
                 return false;
@@ -2449,13 +2457,20 @@ namespace
                 }
 
                 const bool dynamicBody = hasSimulatedBody;
+                ObjectLayer objectLayer = dynamicBody ? PhysicsLayers::MOVING : PhysicsLayers::NON_MOVING;
+                if (node.kind == SceneNodeKind::StaticMesh
+                    && dynamicBody
+                    && meshCollision.mode == MeshCollisionMode::None)
+                {
+                    objectLayer = PhysicsLayers::NO_COLLISION;
+                }
 
                 BodyCreationSettings bodySettings(
                     bodyShape,
                     RVec3(node.transform.position[0], node.transform.position[1], node.transform.position[2]),
                     ToPhysicsRotation(node.transform.rotation),
                     dynamicBody ? EMotionType::Dynamic : EMotionType::Static,
-                    dynamicBody ? PhysicsLayers::MOVING : PhysicsLayers::NON_MOVING);
+                    objectLayer);
 
                 bodySettings.mFriction = node.physics.friction;
                 bodySettings.mRestitution = node.physics.restitution;
@@ -9082,6 +9097,7 @@ PSOutput main(VSOutput input)
             }
 
             undoStack_.push_back(EditorUndoState{
+                ++editorUndoSequence_,
                 sceneNodes_,
                 selectedSceneNodes_,
                 selectedSceneNode_,
@@ -9112,7 +9128,7 @@ PSOutput main(VSOutput input)
                 return;
             }
 
-            staticMeshEditorUndoStack_.push_back(StaticMeshEditorUndoState{ relativePath, settings });
+            staticMeshEditorUndoStack_.push_back(StaticMeshEditorUndoState{ ++editorUndoSequence_, relativePath, settings });
             if (staticMeshEditorUndoStack_.size() > 64)
             {
                 staticMeshEditorUndoStack_.erase(staticMeshEditorUndoStack_.begin());
@@ -9199,6 +9215,23 @@ PSOutput main(VSOutput input)
             staticMeshEditorEditTransactionActive_ = false;
             MarkProjectDirty();
             return true;
+        }
+
+        bool UndoMostRecentEditorChange()
+        {
+            const std::uint64_t sceneSequence = undoStack_.empty() ? 0 : undoStack_.back().sequence;
+            const std::uint64_t staticMeshSequence = staticMeshEditorUndoStack_.empty() ? 0 : staticMeshEditorUndoStack_.back().sequence;
+            if (sceneSequence == 0 && staticMeshSequence == 0)
+            {
+                return false;
+            }
+
+            if (staticMeshSequence > sceneSequence)
+            {
+                return UndoLastStaticMeshEditorChange();
+            }
+
+            return UndoLastEditorChange();
         }
 
         void AddSceneNode(SceneNodeKind kind)
@@ -9945,9 +9978,9 @@ PSOutput main(VSOutput input)
             return bestIndex;
         }
 
-        void HandleViewportSelection(const ImVec2& canvasPos, const ImVec2& canvasSize, bool viewportHovered)
+        void HandleViewportSelection(const ImVec2& canvasPos, const ImVec2& canvasSize, bool viewportHovered, bool blockSelection)
         {
-            if (!viewportHovered || viewportCameraActive_ || ImGuizmo::IsUsing())
+            if (!viewportHovered || viewportCameraActive_ || blockSelection || ImGuizmo::IsUsing() || ImGuizmo::IsOver())
             {
                 return;
             }
@@ -11206,10 +11239,7 @@ PSOutput main(VSOutput input)
 
             if (ctrlDown && ImGui::IsKeyPressed(ImGuiKey_Z, false))
             {
-                if (!staticMeshEditorOpen_ || !UndoLastStaticMeshEditorChange())
-                {
-                    UndoLastEditorChange();
-                }
+                UndoMostRecentEditorChange();
             }
 
             if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
@@ -12306,8 +12336,9 @@ PSOutput main(VSOutput input)
 
             const bool selectionModifierDown = IsCtrlModifierDown() || IsShiftModifierDown();
             const bool gizmoUsing = selectionModifierDown ? false : DrawViewportImGuizmo(canvasPos, canvasSize);
-            HandleViewportSelection(canvasPos, canvasSize, viewportHovered);
-            UpdateViewportCamera(deltaSeconds, viewportHovered && !gizmoUsing && !ImGuizmo::IsOver());
+            const bool gizmoHovered = !selectionModifierDown && ImGuizmo::IsOver();
+            HandleViewportSelection(canvasPos, canvasSize, viewportHovered, gizmoUsing || gizmoHovered);
+            UpdateViewportCamera(deltaSeconds, viewportHovered && !gizmoUsing && !gizmoHovered);
 
             const ImVec2 controlsSize(258.0f, 76.0f);
             const ImVec2 controlsPos(
@@ -14413,6 +14444,7 @@ PSOutput main(VSOutput input)
         };
         std::vector<EditorUndoState> undoStack_{};
         std::vector<StaticMeshEditorUndoState> staticMeshEditorUndoStack_{};
+        std::uint64_t editorUndoSequence_ = 0;
         bool sceneEditTransactionActive_ = false;
         bool staticMeshEditorEditTransactionActive_ = false;
         bool createShaderPopupQueued_ = false;
