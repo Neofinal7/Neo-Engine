@@ -2639,6 +2639,7 @@ namespace
         {
             ID3D12PipelineState* pipelineState = nullptr;
             const GpuSubmesh* submesh = nullptr;
+            std::size_t sceneNodeIndex = 0;
             D3D12_GPU_DESCRIPTOR_HANDLE baseColorSrv{};
             D3D12_GPU_DESCRIPTOR_HANDLE normalSrv{};
             D3D12_GPU_DESCRIPTOR_HANDLE metallicSrv{};
@@ -2753,6 +2754,11 @@ namespace
             scenePassValid_ = false;
             cachedGeometryDrawItems_.clear();
             cachedGeometryDrawItemsEpoch_ = std::numeric_limits<std::uint64_t>::max();
+            cachedSceneLineScratch_.clear();
+            cachedSceneOverlayLineScratch_.clear();
+            cachedLineScratchNodes_.clear();
+            cachedLineScratchSelection_.clear();
+            cachedLineScratchEpoch_ = std::numeric_limits<std::uint64_t>::max();
             initialized_ = false;
         }
 
@@ -2997,9 +3003,6 @@ namespace
             const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
             const Mat4f inverseViewProj = InverseMatrix(viewProj);
 
-            sceneLineScratch_.clear();
-            sceneOverlayLineScratch_.clear();
-
             const std::array<float, 4> gridColor = MakeColor(0.18f, 0.24f, 0.30f, 0.95f);
             const std::array<float, 4> gridMajorColor = MakeColor(0.34f, 0.44f, 0.56f, 1.0f);
             const std::array<float, 4> axisXColor = MakeColor(0.95f, 0.30f, 0.25f, 1.0f);
@@ -3029,16 +3032,55 @@ namespace
                     return transform;
                 };
 
-            // Determine whether the cached geometry draw items are still valid.
-            // They are stale when: the dependency epoch changed (texture/shader
-            // reloaded), a node was added or removed, any node's transform or
-            // asset config changed, or physics is running (transforms update
-            // each frame).  A camera-only change is NOT enough to invalidate
-            // them — that was the root cause of the per-frame resolve overhead.
+            bool lineScratchValid = !cachedSceneLineScratch_.empty()
+                && (cachedLineScratchEpoch_ == sceneDependencyEpoch_)
+                && (cachedLineScratchViewportMode_ == viewportMode)
+                && (viewportMode != ViewportMode::Play)
+                && (cachedLineScratchNodes_.size() == sceneNodes.size())
+                && (cachedLineScratchSelection_ == selectedSceneNodes);
+
+            if (lineScratchValid)
+            {
+                for (std::size_t ci = 0; ci < sceneNodes.size(); ++ci)
+                {
+                    const CachedSceneNodeState& c = cachedLineScratchNodes_[ci];
+                    const SceneNodeState& n = sceneNodes[ci];
+                    if (c.kind != n.kind)
+                    {
+                        lineScratchValid = false;
+                        break;
+                    }
+
+                    if (n.kind == SceneNodeKind::EditorCamera)
+                    {
+                        continue;
+                    }
+
+                    if (c.transform.position != n.transform.position
+                        || c.transform.rotation != n.transform.rotation
+                        || c.transform.scale != n.transform.scale
+                        || c.assetPath != n.assetPath
+                        || c.lightRange != n.light.range)
+                    {
+                        lineScratchValid = false;
+                        break;
+                    }
+                }
+            }
+
+            if (!lineScratchValid)
+            {
+                sceneLineScratch_.clear();
+                sceneOverlayLineScratch_.clear();
+            }
+
+            // Keep material/pipeline descriptors cached across transform-only edits.
+            // Those edits only require object constants to be recomputed.
             bool drawItemsValid = !cachedGeometryDrawItems_.empty()
                 && (cachedGeometryDrawItemsEpoch_ == sceneDependencyEpoch_)
                 && (viewportMode != ViewportMode::Play)
                 && (cachedSceneNodes_.size() == sceneNodes.size());
+            bool objectConstantsDirty = !drawItemsValid;
 
             if (drawItemsValid)
             {
@@ -3055,9 +3097,6 @@ namespace
                     const CachedSceneNodeState& c = cachedSceneNodes_[ci];
                     const SceneNodeState& n = sceneNodes[ci];
                     if (c.kind != n.kind
-                        || c.transform.position != n.transform.position
-                        || c.transform.rotation != n.transform.rotation
-                        || c.transform.scale != n.transform.scale
                         || c.shaderPath != n.material.shaderPath
                         || c.assetPath != n.assetPath
                         || c.baseColorTexture != n.material.baseColorTexture
@@ -3067,7 +3106,15 @@ namespace
                         || c.specularTexture != n.material.specularTexture)
                     {
                         drawItemsValid = false;
+                        objectConstantsDirty = true;
                         break;
+                    }
+
+                    if (c.transform.position != n.transform.position
+                        || c.transform.rotation != n.transform.rotation
+                        || c.transform.scale != n.transform.scale)
+                    {
+                        objectConstantsDirty = true;
                     }
                 }
             }
@@ -3170,26 +3217,29 @@ namespace
             constexpr int kGridExtent = 48;
             constexpr int kGridStep = 1;
             constexpr float kGridHeight = 0.015f;
-            for (int x = -kGridExtent; x <= kGridExtent; x += kGridStep)
+            if (!lineScratchValid)
             {
-                const std::array<float, 4>& lineColor = (x % 5 == 0) ? gridMajorColor : gridColor;
-                AppendLine(sceneLineScratch_, Vec3f{ static_cast<float>(x), kGridHeight, static_cast<float>(-kGridExtent) }, Vec3f{ static_cast<float>(x), kGridHeight, static_cast<float>(kGridExtent) }, viewProj, lineColor);
-            }
-            for (int z = -kGridExtent; z <= kGridExtent; z += kGridStep)
-            {
-                const std::array<float, 4>& lineColor = (z % 5 == 0) ? gridMajorColor : gridColor;
-                AppendLine(sceneLineScratch_, Vec3f{ static_cast<float>(-kGridExtent), kGridHeight, static_cast<float>(z) }, Vec3f{ static_cast<float>(kGridExtent), kGridHeight, static_cast<float>(z) }, viewProj, lineColor);
-            }
+                for (int x = -kGridExtent; x <= kGridExtent; x += kGridStep)
+                {
+                    const std::array<float, 4>& lineColor = (x % 5 == 0) ? gridMajorColor : gridColor;
+                    AppendLine(sceneLineScratch_, Vec3f{ static_cast<float>(x), kGridHeight, static_cast<float>(-kGridExtent) }, Vec3f{ static_cast<float>(x), kGridHeight, static_cast<float>(kGridExtent) }, viewProj, lineColor);
+                }
+                for (int z = -kGridExtent; z <= kGridExtent; z += kGridStep)
+                {
+                    const std::array<float, 4>& lineColor = (z % 5 == 0) ? gridMajorColor : gridColor;
+                    AppendLine(sceneLineScratch_, Vec3f{ static_cast<float>(-kGridExtent), kGridHeight, static_cast<float>(z) }, Vec3f{ static_cast<float>(kGridExtent), kGridHeight, static_cast<float>(z) }, viewProj, lineColor);
+                }
 
-            AppendLine(sceneLineScratch_, Vec3f{ -4.0f, kGridHeight, 0.0f }, Vec3f{ 4.0f, kGridHeight, 0.0f }, viewProj, axisXColor);
-            AppendLine(sceneLineScratch_, Vec3f{ 0.0f, 0.0f, 0.0f }, Vec3f{ 0.0f, 4.0f, 0.0f }, viewProj, axisYColor);
-            AppendLine(sceneLineScratch_, Vec3f{ 0.0f, kGridHeight, -4.0f }, Vec3f{ 0.0f, kGridHeight, 4.0f }, viewProj, axisZColor);
+                AppendLine(sceneLineScratch_, Vec3f{ -4.0f, kGridHeight, 0.0f }, Vec3f{ 4.0f, kGridHeight, 0.0f }, viewProj, axisXColor);
+                AppendLine(sceneLineScratch_, Vec3f{ 0.0f, 0.0f, 0.0f }, Vec3f{ 0.0f, 4.0f, 0.0f }, viewProj, axisYColor);
+                AppendLine(sceneLineScratch_, Vec3f{ 0.0f, kGridHeight, -4.0f }, Vec3f{ 0.0f, kGridHeight, 4.0f }, viewProj, axisZColor);
+            }
 
             for (std::size_t i = 0; i < sceneNodes.size(); ++i)
             {
                 const SceneNodeState& node = sceneNodes[i];
                 const TransformState renderTransform = nodeDisplayTransform(i, node);
-                const Mat4f modelMatrix = ComposeTransform(renderTransform);
+                const Mat4f modelMatrix = !lineScratchValid ? ComposeTransform(renderTransform) : Mat4f{};
                 const bool selected = i < selectedSceneNodes.size() ? selectedSceneNodes[i] : false;
 
                 switch (node.kind)
@@ -3202,6 +3252,7 @@ namespace
                         GeometryDrawItem drawItem{};
                         drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
                         drawItem.submesh = &cubeMesh_;
+                        drawItem.sceneNodeIndex = i;
                         drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::BaseColor, true);
                         drawItem.normalSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Normal, false);
                         drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
@@ -3215,7 +3266,7 @@ namespace
                         drawItem.constants = makeObjectConstants(renderTransform);
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
-                    if (selected)
+                    if (selected && !lineScratchValid)
                     {
                         AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, modelMatrix, viewProj, selectionColor);
                     }
@@ -3230,6 +3281,7 @@ namespace
                         GeometryDrawItem drawItem{};
                         drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
                         drawItem.submesh = &cubeMesh_;
+                        drawItem.sceneNodeIndex = i;
                         drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::BaseColor, true);
                         drawItem.normalSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Normal, false);
                         drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
@@ -3243,7 +3295,7 @@ namespace
                         drawItem.constants = makeObjectConstants(renderTransform);
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
-                    if (selected)
+                    if (selected && !lineScratchValid)
                     {
                         AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, modelMatrix, viewProj, BrightenColor(boxSelectedColor, 1.15f));
                     }
@@ -3258,6 +3310,7 @@ namespace
                         GeometryDrawItem drawItem{};
                         drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
                         drawItem.submesh = &cubeMesh_;
+                        drawItem.sceneNodeIndex = i;
                         drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::BaseColor, true);
                         drawItem.normalSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Normal, false);
                         drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
@@ -3271,7 +3324,7 @@ namespace
                         drawItem.constants = makeObjectConstants(renderTransform);
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
-                    if (selected)
+                    if (selected && !lineScratchValid)
                     {
                         AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, modelMatrix, viewProj, selectionColor);
                     }
@@ -3280,60 +3333,74 @@ namespace
 
                 case SceneNodeKind::StaticMesh:
                 {
-                    const std::filesystem::path meshPath = ResolveProjectAssetPath(contentRoot, node.assetPath);
-                    MeshCacheEntry* meshEntry = FindMeshCacheEntry(meshPath);
-                    if (meshEntry != nullptr && meshEntry->loaded)
+                    const bool needsMeshEntry = !drawItemsValid || (selected && !lineScratchValid);
+                    if (needsMeshEntry)
                     {
-                        if (!drawItemsValid)
+                        const std::filesystem::path meshPath = ResolveProjectAssetPath(contentRoot, node.assetPath);
+                        MeshCacheEntry* meshEntry = FindMeshCacheEntry(meshPath);
+                        if (meshEntry != nullptr && meshEntry->loaded)
                         {
-                            ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
-                            if (geometryPipeline == nullptr)
+                            if (!drawItemsValid)
                             {
-                                geometryPipeline = defaultGeometryPso_.Get();
-                            }
-
-                            for (const GpuSubmesh& submesh : meshEntry->submeshes)
-                            {
-                                const CachedMeshMaterial* meshMaterial = nullptr;
-                                if (submesh.materialIndex < meshEntry->materials.size())
+                                ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
+                                if (geometryPipeline == nullptr)
                                 {
-                                    meshMaterial = &meshEntry->materials[submesh.materialIndex];
+                                    geometryPipeline = defaultGeometryPso_.Get();
                                 }
 
-                                GeometryDrawItem drawItem{};
-                                drawItem.pipelineState = geometryPipeline;
-                                drawItem.submesh = &submesh;
-                                drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::BaseColor, true);
-                                drawItem.normalSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Normal, false);
-                                drawItem.metallicSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Metallic, false);
-                                drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Roughness, false);
-                                drawItem.specularSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Specular, false);
+                                for (const GpuSubmesh& submesh : meshEntry->submeshes)
+                                {
+                                    const CachedMeshMaterial* meshMaterial = nullptr;
+                                    if (submesh.materialIndex < meshEntry->materials.size())
+                                    {
+                                        meshMaterial = &meshEntry->materials[submesh.materialIndex];
+                                    }
 
-                                drawItem.constants = makeObjectConstants(renderTransform);
-                                cachedGeometryDrawItems_.push_back(drawItem);
+                                    GeometryDrawItem drawItem{};
+                                    drawItem.pipelineState = geometryPipeline;
+                                    drawItem.submesh = &submesh;
+                                    drawItem.sceneNodeIndex = i;
+                                    drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::BaseColor, true);
+                                    drawItem.normalSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Normal, false);
+                                    drawItem.metallicSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Metallic, false);
+                                    drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Roughness, false);
+                                    drawItem.specularSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Specular, false);
+
+                                    drawItem.constants = makeObjectConstants(renderTransform);
+                                    cachedGeometryDrawItems_.push_back(drawItem);
+                                }
                             }
-                        }
 
-                        if (selected)
-                        {
-                            AppendWireBounds(sceneLineScratch_, meshEntry->localBounds.valid ? meshEntry->localBounds : cubeMeshBounds_, modelMatrix, viewProj, selectionColor);
+                            if (selected && !lineScratchValid)
+                            {
+                                AppendWireBounds(sceneLineScratch_, meshEntry->localBounds.valid ? meshEntry->localBounds : cubeMeshBounds_, modelMatrix, viewProj, selectionColor);
+                            }
                         }
                     }
                     break;
                 }
 
                 case SceneNodeKind::SceneCamera:
-                    AppendCameraGlyph(sceneLineScratch_, renderTransform, viewProj, selected ? selectionColor : cameraColor);
+                    if (!lineScratchValid)
+                    {
+                        AppendCameraGlyph(sceneLineScratch_, renderTransform, viewProj, selected ? selectionColor : cameraColor);
+                    }
                     break;
 
                 case SceneNodeKind::DirectionalLight:
                     addDirectionalLight(node, renderTransform);
-                    AppendDirectionalLightGlyph(sceneLineScratch_, renderTransform, viewProj, selected ? selectionColor : directionalLightColor);
+                    if (!lineScratchValid)
+                    {
+                        AppendDirectionalLightGlyph(sceneLineScratch_, renderTransform, viewProj, selected ? selectionColor : directionalLightColor);
+                    }
                     break;
 
                 case SceneNodeKind::PointLight:
                     addPointLight(node, renderTransform);
-                    AppendPointLightGlyph(sceneLineScratch_, renderTransform, node.light.range, viewProj, selected ? selectionColor : pointLightColor);
+                    if (!lineScratchValid)
+                    {
+                        AppendPointLightGlyph(sceneLineScratch_, renderTransform, node.light.range, viewProj, selected ? selectionColor : pointLightColor);
+                    }
                     break;
 
                 case SceneNodeKind::SkyAtmosphere:
@@ -3354,7 +3421,10 @@ namespace
                     lightingConstants.atmosphereParams[2] = 0.0f;
                     lightingConstants.atmosphereParams[3] = 0.0f;
                     hasSkyAtmosphere = lightingConstants.skyZenith[3] > 0.0f;
-                    AppendDirectionalLightGlyph(sceneLineScratch_, renderTransform, viewProj, selected ? selectionColor : MakeColor(0.40f, 0.66f, 1.0f, 1.0f));
+                    if (!lineScratchValid)
+                    {
+                        AppendDirectionalLightGlyph(sceneLineScratch_, renderTransform, viewProj, selected ? selectionColor : MakeColor(0.40f, 0.66f, 1.0f, 1.0f));
+                    }
                     break;
 
                 case SceneNodeKind::SkyLight:
@@ -3366,11 +3436,44 @@ namespace
                     lightingConstants.skyLightGround[1] = node.sky.groundColor[1];
                     lightingConstants.skyLightGround[2] = node.sky.groundColor[2];
                     lightingConstants.skyLightGround[3] = std::max(node.light.diffuseStrength, 0.0f);
-                    AppendPointLightGlyph(sceneLineScratch_, renderTransform, 8.0f, viewProj, selected ? selectionColor : MakeColor(0.55f, 0.78f, 1.0f, 1.0f));
+                    if (!lineScratchValid)
+                    {
+                        AppendPointLightGlyph(sceneLineScratch_, renderTransform, 8.0f, viewProj, selected ? selectionColor : MakeColor(0.55f, 0.78f, 1.0f));
+                    }
                     break;
 
                 default:
                     break;
+                }
+            }
+
+            if (!lineScratchValid)
+            {
+                cachedSceneLineScratch_ = sceneLineScratch_;
+                cachedSceneOverlayLineScratch_ = sceneOverlayLineScratch_;
+                cachedLineScratchNodes_.resize(sceneNodes.size());
+                for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+                {
+                    cachedLineScratchNodes_[index].kind = sceneNodes[index].kind;
+                    cachedLineScratchNodes_[index].transform = sceneNodes[index].transform;
+                    cachedLineScratchNodes_[index].assetPath = sceneNodes[index].assetPath;
+                    cachedLineScratchNodes_[index].lightRange = sceneNodes[index].light.range;
+                }
+                cachedLineScratchSelection_ = selectedSceneNodes;
+                cachedLineScratchEpoch_ = sceneDependencyEpoch_;
+                cachedLineScratchViewportMode_ = viewportMode;
+            }
+
+            if (drawItemsValid && objectConstantsDirty)
+            {
+                for (GeometryDrawItem& drawItem : cachedGeometryDrawItems_)
+                {
+                    if (drawItem.sceneNodeIndex >= sceneNodes.size())
+                    {
+                        continue;
+                    }
+
+                    drawItem.constants = makeObjectConstants(nodeDisplayTransform(drawItem.sceneNodeIndex, sceneNodes[drawItem.sceneNodeIndex]));
                 }
             }
 
@@ -3380,9 +3483,11 @@ namespace
             }
 
             const std::vector<GeometryDrawItem>& geometryDrawItems = cachedGeometryDrawItems_;
+            const std::vector<SceneVertex>& sceneLines = lineScratchValid ? cachedSceneLineScratch_ : sceneLineScratch_;
+            const std::vector<SceneVertex>& sceneOverlayLines = lineScratchValid ? cachedSceneOverlayLineScratch_ : sceneOverlayLineScratch_;
 
-            const UINT lineVertexCount = static_cast<UINT>(sceneLineScratch_.size());
-            const UINT overlayLineVertexCount = static_cast<UINT>(sceneOverlayLineScratch_.size());
+            const UINT lineVertexCount = static_cast<UINT>(sceneLines.size());
+            const UINT overlayLineVertexCount = static_cast<UINT>(sceneOverlayLines.size());
 
             if (lineVertexCount > sceneLineVertexCapacity_)
             {
@@ -3395,11 +3500,11 @@ namespace
 
             if (lineVertexCount > 0)
             {
-                std::memcpy(sceneLineMapped_, sceneLineScratch_.data(), static_cast<std::size_t>(lineVertexCount) * sizeof(SceneVertex));
+                std::memcpy(sceneLineMapped_, sceneLines.data(), static_cast<std::size_t>(lineVertexCount) * sizeof(SceneVertex));
             }
             if (overlayLineVertexCount > 0)
             {
-                std::memcpy(sceneOverlayLineMapped_, sceneOverlayLineScratch_.data(), static_cast<std::size_t>(overlayLineVertexCount) * sizeof(SceneVertex));
+                std::memcpy(sceneOverlayLineMapped_, sceneOverlayLines.data(), static_cast<std::size_t>(overlayLineVertexCount) * sizeof(SceneVertex));
             }
 
             sceneLineVbv_.BufferLocation = sceneLineVertexBuffer_->GetGPUVirtualAddress();
@@ -6997,6 +7102,8 @@ PSOutput main(VSOutput input)
         UINT sceneHeight_ = 0;
         std::vector<SceneVertex> sceneLineScratch_{};
         std::vector<SceneVertex> sceneOverlayLineScratch_{};
+        std::vector<SceneVertex> cachedSceneLineScratch_{};
+        std::vector<SceneVertex> cachedSceneOverlayLineScratch_{};
         GpuSubmesh cubeMesh_{};
         Bounds3f cubeMeshBounds_{};
         std::array<std::vector<ComPtr<ID3D12Resource>>, kFrameCount> frameUploadGarbage_{};
@@ -7023,13 +7130,18 @@ PSOutput main(VSOutput input)
         std::uint64_t cachedSceneDependencyEpoch_ = 0;
         bool scenePassValid_ = false;
 
-        // Cached geometry draw items — rebuilt only when scene node assets or
-        // transforms change, NOT when only the camera moves.  This prevents
+        // Cached geometry draw items are rebuilt only when scene node assets
+        // or material bindings change, not when transforms or the camera move.
+        // This prevents
         // ResolveGeometryPipeline / ResolveNodeTexture (which allocate strings,
         // probe hash maps, and periodically issue filesystem syscalls) from
         // running on every frame during camera movement.
         std::vector<GeometryDrawItem> cachedGeometryDrawItems_{};
         std::uint64_t cachedGeometryDrawItemsEpoch_ = std::numeric_limits<std::uint64_t>::max();
+        std::vector<CachedSceneNodeState> cachedLineScratchNodes_{};
+        std::vector<bool> cachedLineScratchSelection_{};
+        std::uint64_t cachedLineScratchEpoch_ = std::numeric_limits<std::uint64_t>::max();
+        ViewportMode cachedLineScratchViewportMode_ = ViewportMode::Edit;
     };
 
     class EngineAppImpl
@@ -10671,10 +10783,14 @@ PSOutput main(VSOutput input)
                 return;
             }
 
+            const bool wasDirty = projectDirty_;
             projectDirty_ = true;
             saveStatusMessage_ = "Unsaved changes";
             saveStatusTimer_ = 1.5f;
-            UpdateWindowTitle();
+            if (!wasDirty)
+            {
+                UpdateWindowTitle();
+            }
         }
 
         void DrawViewportWindow(float deltaSeconds)
