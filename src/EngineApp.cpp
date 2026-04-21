@@ -1297,10 +1297,10 @@ namespace
             color });
     }
 
-    void AppendLine(std::vector<SceneVertex>& output, const Vec3f& start, const Vec3f& end, const Mat4f& viewProj, const std::array<float, 4>& color)
+    void AppendLine(std::vector<SceneVertex>& output, const Vec3f& start, const Vec3f& end, const Mat4f& /*viewProj*/, const std::array<float, 4>& color)
     {
-        AppendVertex(output, TransformPoint(start, viewProj), Vec3f{}, color);
-        AppendVertex(output, TransformPoint(end, viewProj), Vec3f{}, color);
+        AppendVertex(output, Vec4f{ start.x, start.y, start.z, 1.0f }, Vec3f{}, color);
+        AppendVertex(output, Vec4f{ end.x, end.y, end.z, 1.0f }, Vec3f{}, color);
     }
 
     void AppendLine(std::vector<SceneVertex>& output, const Vec4f& start, const Vec4f& end, const std::array<float, 4>& color)
@@ -1309,13 +1309,12 @@ namespace
         AppendVertex(output, end, Vec3f{}, color);
     }
 
-    void AppendCube(std::vector<SceneVertex>& output, const Mat4f& model, const Mat4f& viewProj, const std::array<float, 4>& color)
+    void AppendCube(std::vector<SceneVertex>& output, const Mat4f& model, const Mat4f& /*viewProj*/, const std::array<float, 4>& color)
     {
-        const Mat4f mvp = Multiply(viewProj, model);
         std::array<Vec4f, kUnitCubeCorners.size()> transformedCorners{};
         for (std::size_t cornerIndex = 0; cornerIndex < kUnitCubeCorners.size(); ++cornerIndex)
         {
-            transformedCorners[cornerIndex] = TransformPoint(kUnitCubeCorners[cornerIndex], mvp);
+            transformedCorners[cornerIndex] = TransformPoint(kUnitCubeCorners[cornerIndex], model);
         }
 
         std::array<Vec3f, kCubeFaceNormals.size()> transformedNormals{};
@@ -1339,13 +1338,12 @@ namespace
         }
     }
 
-    void AppendWireCube(std::vector<SceneVertex>& output, const Mat4f& model, const Mat4f& viewProj, const std::array<float, 4>& color)
+    void AppendWireCube(std::vector<SceneVertex>& output, const Mat4f& model, const Mat4f& /*viewProj*/, const std::array<float, 4>& color)
     {
-        const Mat4f mvp = Multiply(viewProj, model);
         std::array<Vec4f, kUnitCubeCorners.size()> transformedCorners{};
         for (std::size_t cornerIndex = 0; cornerIndex < kUnitCubeCorners.size(); ++cornerIndex)
         {
-            transformedCorners[cornerIndex] = TransformPoint(kUnitCubeCorners[cornerIndex], mvp);
+            transformedCorners[cornerIndex] = TransformPoint(kUnitCubeCorners[cornerIndex], model);
         }
 
         for (const auto& edge : kCubeEdges)
@@ -1565,19 +1563,18 @@ namespace
         };
     }
 
-    void AppendWireBounds(std::vector<SceneVertex>& output, const Bounds3f& bounds, const Mat4f& model, const Mat4f& viewProj, const std::array<float, 4>& color)
+    void AppendWireBounds(std::vector<SceneVertex>& output, const Bounds3f& bounds, const Mat4f& model, const Mat4f& /*viewProj*/, const std::array<float, 4>& color)
     {
         if (!bounds.valid)
         {
             return;
         }
 
-        const Mat4f mvp = Multiply(viewProj, model);
         const std::array<Vec3f, 8> corners = BoundsCorners(bounds);
         std::array<Vec4f, 8> transformedCorners{};
         for (std::size_t cornerIndex = 0; cornerIndex < corners.size(); ++cornerIndex)
         {
-            transformedCorners[cornerIndex] = TransformPoint(corners[cornerIndex], mvp);
+            transformedCorners[cornerIndex] = TransformPoint(corners[cornerIndex], model);
         }
 
         for (const auto& edge : kCubeEdges)
@@ -1599,13 +1596,13 @@ namespace
         Vec3f{ -0.65f, -0.45f, 1.1f }
     };
 
-    void AppendCameraGlyph(std::vector<SceneVertex>& output, const TransformState& transform, const Mat4f& viewProj, const std::array<float, 4>& color)
+    void AppendCameraGlyph(std::vector<SceneVertex>& output, const TransformState& transform, const Mat4f& /*viewProj*/, const std::array<float, 4>& color)
     {
-        const Mat4f mvp = Multiply(viewProj, ComposeTransform(transform));
+        const Mat4f model = ComposeTransform(transform);
         std::array<Vec4f, 5> transformedPoints{};
         for (std::size_t i = 0; i < kCameraGlyphLocalPoints.size(); ++i)
         {
-            transformedPoints[i] = TransformPoint(kCameraGlyphLocalPoints[i], mvp);
+            transformedPoints[i] = TransformPoint(kCameraGlyphLocalPoints[i], model);
         }
 
         AppendLine(output, transformedPoints[0], transformedPoints[1], color);
@@ -1619,9 +1616,9 @@ namespace
         AppendLine(output, transformedPoints[4], transformedPoints[1], color);
     }
 
-    void AppendDirectionalLightGlyph(std::vector<SceneVertex>& output, const TransformState& transform, const Mat4f& viewProj, const std::array<float, 4>& color)
+    void AppendDirectionalLightGlyph(std::vector<SceneVertex>& output, const TransformState& transform, const Mat4f& /*viewProj*/, const std::array<float, 4>& color)
     {
-        const Mat4f mvp = Multiply(viewProj, ComposeTransform(transform));
+        const Mat4f model = ComposeTransform(transform);
         const std::array<Vec3f, 7> localPoints
         {
             Vec3f{ 0.0f, 0.0f, 0.0f },
@@ -1636,7 +1633,7 @@ namespace
         std::array<Vec4f, 7> transformed{};
         for (std::size_t i = 0; i < localPoints.size(); ++i)
         {
-            transformed[i] = TransformPoint(localPoints[i], mvp);
+            transformed[i] = TransformPoint(localPoints[i], model);
         }
 
         AppendLine(output, transformed[0], transformed[1], color);
@@ -1647,11 +1644,10 @@ namespace
         AppendLine(output, transformed[1], transformed[6], color);
     }
 
-    void AppendPointLightGlyph(std::vector<SceneVertex>& output, const TransformState& transform, float range, const Mat4f& viewProj, const std::array<float, 4>& color)
+    void AppendPointLightGlyph(std::vector<SceneVertex>& output, const TransformState& transform, float range, const Mat4f& /*viewProj*/, const std::array<float, 4>& color)
     {
         const float radius = std::clamp(range * 0.08f, 0.25f, 1.4f);
         const Mat4f model = Multiply(Translation(Vec3f{ transform.position[0], transform.position[1], transform.position[2] }), Scale(Vec3f{ radius, radius, radius }));
-        const Mat4f mvp = Multiply(viewProj, model);
         const std::array<Vec3f, 6> localPoints
         {
             Vec3f{ -1.0f, 0.0f, 0.0f },
@@ -1665,7 +1661,7 @@ namespace
         std::array<Vec4f, 6> transformed{};
         for (std::size_t i = 0; i < localPoints.size(); ++i)
         {
-            transformed[i] = TransformPoint(localPoints[i], mvp);
+            transformed[i] = TransformPoint(localPoints[i], model);
         }
 
         AppendLine(output, transformed[0], transformed[1], color);
@@ -2755,6 +2751,8 @@ namespace
             cachedSceneNodes_.clear();
             cachedSelection_.clear();
             scenePassValid_ = false;
+            cachedGeometryDrawItems_.clear();
+            cachedGeometryDrawItemsEpoch_ = std::numeric_limits<std::uint64_t>::max();
             initialized_ = false;
         }
 
@@ -2961,7 +2959,14 @@ namespace
             EnsureBuiltInMeshes();
             constexpr std::uint64_t kIdleSceneAssetRefreshIntervalMs = 1000u;
             const bool scenePassMatches = ScenePassMatches(sceneNodes, selectedSceneNodes, camera, viewportMode);
-            const bool shouldRefreshSceneAssets = !scenePassMatches || textureStreamingTickMs_ >= nextSceneAssetRefreshTickMs_;
+            // Only refresh assets when actual asset dependencies changed (new shader compiled,
+            // texture invalidated, viewport resized) OR on the periodic hot-reload timer.
+            // Camera/transform changes do NOT require re-running EnsureSceneAssets — doing so
+            // was causing EnsureTextureLoaded, ResolveGeometryPipeline, and
+            // ResolveShaderTextureOverride (all of which involve filesystem syscalls) to fire
+            // on every frame while the camera was moving or any scene field differed.
+            const bool shouldRefreshSceneAssets = (cachedSceneDependencyEpoch_ != sceneDependencyEpoch_)
+                || textureStreamingTickMs_ >= nextSceneAssetRefreshTickMs_;
             if (shouldRefreshSceneAssets)
             {
                 EnsureSceneAssets(sceneNodes, contentRoot);
@@ -3024,8 +3029,54 @@ namespace
                     return transform;
                 };
 
-            std::vector<GeometryDrawItem> geometryDrawItems;
-            geometryDrawItems.reserve(sceneNodes.size() * 4);
+            // Determine whether the cached geometry draw items are still valid.
+            // They are stale when: the dependency epoch changed (texture/shader
+            // reloaded), a node was added or removed, any node's transform or
+            // asset config changed, or physics is running (transforms update
+            // each frame).  A camera-only change is NOT enough to invalidate
+            // them — that was the root cause of the per-frame resolve overhead.
+            bool drawItemsValid = !cachedGeometryDrawItems_.empty()
+                && (cachedGeometryDrawItemsEpoch_ == sceneDependencyEpoch_)
+                && (viewportMode != ViewportMode::Play)
+                && (cachedSceneNodes_.size() == sceneNodes.size());
+
+            if (drawItemsValid)
+            {
+                for (std::size_t ci = 0; ci < sceneNodes.size(); ++ci)
+                {
+                    // EditorCamera never produces geometry draw items; its transform
+                    // changes every frame during camera movement (SyncCameraNodeFromCameraState),
+                    // so including it would invalidate the cache on every camera frame.
+                    if (sceneNodes[ci].kind == SceneNodeKind::EditorCamera)
+                    {
+                        continue;
+                    }
+
+                    const CachedSceneNodeState& c = cachedSceneNodes_[ci];
+                    const SceneNodeState& n = sceneNodes[ci];
+                    if (c.kind != n.kind
+                        || c.transform.position != n.transform.position
+                        || c.transform.rotation != n.transform.rotation
+                        || c.transform.scale != n.transform.scale
+                        || c.shaderPath != n.material.shaderPath
+                        || c.assetPath != n.assetPath
+                        || c.baseColorTexture != n.material.baseColorTexture
+                        || c.normalTexture != n.material.normalTexture
+                        || c.metallicTexture != n.material.metallicTexture
+                        || c.roughnessTexture != n.material.roughnessTexture
+                        || c.specularTexture != n.material.specularTexture)
+                    {
+                        drawItemsValid = false;
+                        break;
+                    }
+                }
+            }
+
+            if (!drawItemsValid)
+            {
+                cachedGeometryDrawItems_.clear();
+                cachedGeometryDrawItems_.reserve(sceneNodes.size() * 4);
+            }
 
             LightingConstants lightingConstants{};
             ToColumnMajorMatrix(inverseViewProj, lightingConstants.inverseViewProj);
@@ -3145,22 +3196,25 @@ namespace
                 {
                 case SceneNodeKind::PhysicsFloor:
                 {
-                    ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
-                    GeometryDrawItem drawItem{};
-                    drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
-                    drawItem.submesh = &cubeMesh_;
-                    drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::BaseColor, true);
-                    drawItem.normalSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Normal, false);
-                    drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
-                    drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Roughness, false);
-                    drawItem.specularSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Specular, false);
-                    if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
-                    if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
-                    if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
-                    if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
-                    if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                    drawItem.constants = makeObjectConstants(renderTransform);
-                    geometryDrawItems.push_back(drawItem);
+                    if (!drawItemsValid)
+                    {
+                        ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
+                        GeometryDrawItem drawItem{};
+                        drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
+                        drawItem.submesh = &cubeMesh_;
+                        drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::BaseColor, true);
+                        drawItem.normalSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Normal, false);
+                        drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
+                        drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Roughness, false);
+                        drawItem.specularSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Specular, false);
+                        if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
+                        if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
+                        if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
+                        if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
+                        if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
+                        drawItem.constants = makeObjectConstants(renderTransform);
+                        cachedGeometryDrawItems_.push_back(drawItem);
+                    }
                     if (selected)
                     {
                         AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, modelMatrix, viewProj, selectionColor);
@@ -3170,22 +3224,25 @@ namespace
 
                 case SceneNodeKind::DynamicBox:
                 {
-                    ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
-                    GeometryDrawItem drawItem{};
-                    drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
-                    drawItem.submesh = &cubeMesh_;
-                    drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::BaseColor, true);
-                    drawItem.normalSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Normal, false);
-                    drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
-                    drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Roughness, false);
-                    drawItem.specularSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Specular, false);
-                    if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
-                    if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
-                    if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
-                    if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
-                    if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                    drawItem.constants = makeObjectConstants(renderTransform);
-                    geometryDrawItems.push_back(drawItem);
+                    if (!drawItemsValid)
+                    {
+                        ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
+                        GeometryDrawItem drawItem{};
+                        drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
+                        drawItem.submesh = &cubeMesh_;
+                        drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::BaseColor, true);
+                        drawItem.normalSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Normal, false);
+                        drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
+                        drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Roughness, false);
+                        drawItem.specularSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Specular, false);
+                        if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
+                        if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
+                        if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
+                        if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
+                        if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
+                        drawItem.constants = makeObjectConstants(renderTransform);
+                        cachedGeometryDrawItems_.push_back(drawItem);
+                    }
                     if (selected)
                     {
                         AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, modelMatrix, viewProj, BrightenColor(boxSelectedColor, 1.15f));
@@ -3195,22 +3252,25 @@ namespace
 
                 case SceneNodeKind::StaticBox:
                 {
-                    ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
-                    GeometryDrawItem drawItem{};
-                    drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
-                    drawItem.submesh = &cubeMesh_;
-                    drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::BaseColor, true);
-                    drawItem.normalSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Normal, false);
-                    drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
-                    drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Roughness, false);
-                    drawItem.specularSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Specular, false);
-                    if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
-                    if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
-                    if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
-                    if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
-                    if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                    drawItem.constants = makeObjectConstants(renderTransform);
-                    geometryDrawItems.push_back(drawItem);
+                    if (!drawItemsValid)
+                    {
+                        ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
+                        GeometryDrawItem drawItem{};
+                        drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
+                        drawItem.submesh = &cubeMesh_;
+                        drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::BaseColor, true);
+                        drawItem.normalSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Normal, false);
+                        drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
+                        drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Roughness, false);
+                        drawItem.specularSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Specular, false);
+                        if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
+                        if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
+                        if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
+                        if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
+                        if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
+                        drawItem.constants = makeObjectConstants(renderTransform);
+                        cachedGeometryDrawItems_.push_back(drawItem);
+                    }
                     if (selected)
                     {
                         AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, modelMatrix, viewProj, selectionColor);
@@ -3224,31 +3284,34 @@ namespace
                     MeshCacheEntry* meshEntry = FindMeshCacheEntry(meshPath);
                     if (meshEntry != nullptr && meshEntry->loaded)
                     {
-                        ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
-                        if (geometryPipeline == nullptr)
+                        if (!drawItemsValid)
                         {
-                            geometryPipeline = defaultGeometryPso_.Get();
-                        }
-
-                        for (const GpuSubmesh& submesh : meshEntry->submeshes)
-                        {
-                            const CachedMeshMaterial* meshMaterial = nullptr;
-                            if (submesh.materialIndex < meshEntry->materials.size())
+                            ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
+                            if (geometryPipeline == nullptr)
                             {
-                                meshMaterial = &meshEntry->materials[submesh.materialIndex];
+                                geometryPipeline = defaultGeometryPso_.Get();
                             }
 
-                            GeometryDrawItem drawItem{};
-                            drawItem.pipelineState = geometryPipeline;
-                            drawItem.submesh = &submesh;
-                            drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::BaseColor, true);
-                            drawItem.normalSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Normal, false);
-                            drawItem.metallicSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Metallic, false);
-                            drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Roughness, false);
-                            drawItem.specularSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Specular, false);
+                            for (const GpuSubmesh& submesh : meshEntry->submeshes)
+                            {
+                                const CachedMeshMaterial* meshMaterial = nullptr;
+                                if (submesh.materialIndex < meshEntry->materials.size())
+                                {
+                                    meshMaterial = &meshEntry->materials[submesh.materialIndex];
+                                }
 
-                            drawItem.constants = makeObjectConstants(renderTransform);
-                            geometryDrawItems.push_back(drawItem);
+                                GeometryDrawItem drawItem{};
+                                drawItem.pipelineState = geometryPipeline;
+                                drawItem.submesh = &submesh;
+                                drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::BaseColor, true);
+                                drawItem.normalSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Normal, false);
+                                drawItem.metallicSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Metallic, false);
+                                drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Roughness, false);
+                                drawItem.specularSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Specular, false);
+
+                                drawItem.constants = makeObjectConstants(renderTransform);
+                                cachedGeometryDrawItems_.push_back(drawItem);
+                            }
                         }
 
                         if (selected)
@@ -3311,6 +3374,13 @@ namespace
                 }
             }
 
+            if (!drawItemsValid)
+            {
+                cachedGeometryDrawItemsEpoch_ = sceneDependencyEpoch_;
+            }
+
+            const std::vector<GeometryDrawItem>& geometryDrawItems = cachedGeometryDrawItems_;
+
             const UINT lineVertexCount = static_cast<UINT>(sceneLineScratch_.size());
             const UINT overlayLineVertexCount = static_cast<UINT>(sceneOverlayLineScratch_.size());
 
@@ -3366,15 +3436,16 @@ namespace
             const UINT defaultNormalIndex = SceneSrvDescriptorIndex(defaultNormalTextureSrv_);
             for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
             {
-                GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
-                drawItem.constants.textureDescriptorIndices[0] = drawItem.baseColorSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.baseColorSrv) : defaultWhiteIndex;
-                drawItem.constants.textureDescriptorIndices[1] = drawItem.normalSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.normalSrv) : defaultNormalIndex;
-                drawItem.constants.textureDescriptorIndices[2] = drawItem.metallicSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.metallicSrv) : defaultBlackIndex;
-                drawItem.constants.textureDescriptorIndices[3] = drawItem.roughnessSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.roughnessSrv) : defaultWhiteIndex;
-                drawItem.constants.textureDescriptorIndices[4] = drawItem.specularSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.specularSrv) : defaultWhiteIndex;
+                const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
+                ObjectConstants uploadConstants = drawItem.constants;
+                uploadConstants.textureDescriptorIndices[0] = drawItem.baseColorSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.baseColorSrv) : defaultWhiteIndex;
+                uploadConstants.textureDescriptorIndices[1] = drawItem.normalSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.normalSrv) : defaultNormalIndex;
+                uploadConstants.textureDescriptorIndices[2] = drawItem.metallicSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.metallicSrv) : defaultBlackIndex;
+                uploadConstants.textureDescriptorIndices[3] = drawItem.roughnessSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.roughnessSrv) : defaultWhiteIndex;
+                uploadConstants.textureDescriptorIndices[4] = drawItem.specularSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.specularSrv) : defaultWhiteIndex;
                 std::memcpy(
                     sceneObjectConstantBufferMapped_ + static_cast<std::size_t>(drawIndex) * objectStride,
-                    &drawItem.constants,
+                    &uploadConstants,
                     sizeof(ObjectConstants));
             }
 
@@ -3466,6 +3537,7 @@ namespace
 
             commandList_->OMSetRenderTargets(1, &sceneColorRtv_, FALSE, &sceneDsvHandle_);
             commandList_->SetGraphicsRootSignature(sceneLineRootSignature_.Get());
+            commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
             if (lineVertexCount > 0)
             {
                 commandList_->SetPipelineState(sceneLinePso_.Get());
@@ -3784,6 +3856,12 @@ namespace
         void CreateScenePipelines()
         {
             static constexpr const char* kLineVertexShaderSource = R"(
+cbuffer SceneFrameConstants : register(b0)
+{
+    float4x4 viewProj;
+    float4 cameraPosition;
+};
+
 struct VSInput
 {
     float4 position : POSITION;
@@ -3800,7 +3878,7 @@ struct VSOutput
 VSOutput main(VSInput input)
 {
     VSOutput output;
-    output.position = input.position;
+    output.position = mul(viewProj, float4(input.position.xyz, 1.0));
     output.color = input.color;
     return output;
 }
@@ -4224,7 +4302,14 @@ float4 main(PSInput input) : SV_Target
                 device_->CreateRootSignature(0, lightingRootSignatureBlob->GetBufferPointer(), lightingRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneLightingRootSignature_)),
                 "Failed to create lighting root signature.");
 
+            D3D12_ROOT_PARAMETER lineRootParameter{};
+            lineRootParameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+            lineRootParameter.Descriptor.ShaderRegister = 0;
+            lineRootParameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+
             D3D12_ROOT_SIGNATURE_DESC lineRootSignatureDesc{};
+            lineRootSignatureDesc.NumParameters = 1;
+            lineRootSignatureDesc.pParameters = &lineRootParameter;
             lineRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
             ComPtr<ID3DBlob> lineRootSignatureBlob;
             ComPtr<ID3DBlob> lineRootSignatureError;
@@ -6937,6 +7022,14 @@ PSOutput main(VSOutput input)
         std::uint64_t sceneDependencyEpoch_ = 1;
         std::uint64_t cachedSceneDependencyEpoch_ = 0;
         bool scenePassValid_ = false;
+
+        // Cached geometry draw items — rebuilt only when scene node assets or
+        // transforms change, NOT when only the camera moves.  This prevents
+        // ResolveGeometryPipeline / ResolveNodeTexture (which allocate strings,
+        // probe hash maps, and periodically issue filesystem syscalls) from
+        // running on every frame during camera movement.
+        std::vector<GeometryDrawItem> cachedGeometryDrawItems_{};
+        std::uint64_t cachedGeometryDrawItemsEpoch_ = std::numeric_limits<std::uint64_t>::max();
     };
 
     class EngineAppImpl
