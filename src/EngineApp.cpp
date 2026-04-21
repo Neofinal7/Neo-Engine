@@ -426,6 +426,34 @@ namespace
         return nativePath;
     }
 
+    std::filesystem::path ResolveAssetPath(const std::filesystem::path& contentRoot, const std::string& assetPath)
+    {
+        if (assetPath.empty())
+        {
+            return {};
+        }
+
+        std::filesystem::path path(assetPath);
+        if (path.is_absolute())
+        {
+            return path.lexically_normal();
+        }
+
+        return contentRoot.empty() ? path.lexically_normal() : (contentRoot / path).lexically_normal();
+    }
+
+    std::filesystem::path ResolveRuntimeMeshPath(const std::filesystem::path& contentRoot, const std::string& assetPath)
+    {
+        const std::filesystem::path resolvedPath = ResolveAssetPath(contentRoot, assetPath);
+        if (resolvedPath.empty() || !IsSourceMeshAssetPath(resolvedPath))
+        {
+            return resolvedPath;
+        }
+
+        const std::filesystem::path nativePath = NativeMeshPathForSource(resolvedPath).lexically_normal();
+        return nativePath;
+    }
+
     bool IsTextureAssetPath(const std::filesystem::path& path)
     {
         static constexpr std::array<std::string_view, 5> kExtensions{ ".png", ".jpg", ".jpeg", ".tga", ".dds" };
@@ -2762,7 +2790,7 @@ namespace
                     return {};
                 }
 
-                const std::filesystem::path meshPath = (contentRoot / std::filesystem::path(node.assetPath)).lexically_normal();
+                const std::filesystem::path meshPath = ResolveRuntimeMeshPath(contentRoot, node.assetPath);
                 if (meshCollision.mode == MeshCollisionMode::ComplexMesh && !node.physics.simulate)
                 {
                     ShapeRefC complexShape = CreateStaticMeshComplexShape(meshPath, node);
@@ -2890,6 +2918,7 @@ namespace
             std::array<float, 4> tangent{};
             std::array<float, 2> uv{};
         };
+        static_assert(sizeof(GpuMeshVertex) == sizeof(Neo::Assets::ImportedVertex));
 
         struct GpuSubmesh
         {
@@ -3282,7 +3311,7 @@ namespace
 
         bool TryGetMeshLocalBounds(const std::filesystem::path& contentRoot, const std::string& assetPath, Bounds3f& outBounds) const
         {
-            const std::filesystem::path resolvedPath = ResolveProjectAssetPath(contentRoot, assetPath);
+            const std::filesystem::path resolvedPath = ResolveRuntimeMeshPath(contentRoot, assetPath);
             if (resolvedPath.empty())
             {
                 return false;
@@ -3304,7 +3333,7 @@ namespace
             const std::vector<Vec3f>*& outPoints) const
         {
             outPoints = nullptr;
-            const std::filesystem::path resolvedPath = ResolveProjectAssetPath(contentRoot, assetPath);
+            const std::filesystem::path resolvedPath = ResolveRuntimeMeshPath(contentRoot, assetPath);
             if (resolvedPath.empty())
             {
                 return false;
@@ -3322,7 +3351,7 @@ namespace
 
         bool TryGetStaticMeshStats(const std::filesystem::path& contentRoot, const std::string& assetPath, StaticMeshAssetStats& outStats)
         {
-            const std::filesystem::path resolvedPath = ResolveProjectAssetPath(contentRoot, assetPath);
+            const std::filesystem::path resolvedPath = ResolveRuntimeMeshPath(contentRoot, assetPath);
             if (resolvedPath.empty())
             {
                 return false;
@@ -3850,7 +3879,8 @@ namespace
                     const bool needsMeshEntry = !drawItemsValid || (selected && !lineScratchValid);
                     if (needsMeshEntry)
                     {
-                        const std::filesystem::path meshPath = ResolveProjectAssetPath(contentRoot, node.assetPath);
+                        const std::filesystem::path meshPath = ResolveRuntimeMeshPath(contentRoot, node.assetPath);
+                        EnsureMeshLoaded(meshPath);
                         MeshCacheEntry* meshEntry = FindMeshCacheEntry(meshPath);
                         if (meshEntry != nullptr && meshEntry->loaded)
                         {
@@ -4222,6 +4252,17 @@ namespace
             {
                 RegisterSceneDependencyChange();
             }
+        }
+
+        void InvalidateMesh(const std::filesystem::path& meshPath)
+        {
+            if (meshPath.empty())
+            {
+                return;
+            }
+
+            meshCache_.erase(NormalizeAssetKey(meshPath.lexically_normal()));
+            RegisterSceneDependencyChange();
         }
 
     private:
@@ -6922,8 +6963,6 @@ float4 main(PSInput input) : SV_Target
                     continue;
                 }
 
-                std::vector<GpuMeshVertex> vertices;
-                vertices.reserve(importedSubmesh.vertices.size());
                 std::vector<std::uint32_t> indices = importedSubmesh.indices;
 
                 GpuSubmesh gpuSubmesh{};
@@ -6932,27 +6971,21 @@ float4 main(PSInput input) : SV_Target
 
                 for (const Neo::Assets::ImportedVertex& importedVertex : importedSubmesh.vertices)
                 {
-                    GpuMeshVertex vertex{};
-                    vertex.position = importedVertex.position;
-                    vertex.normal = importedVertex.normal;
-                    vertex.tangent = importedVertex.tangent;
-                    vertex.uv = importedVertex.uv;
-                    vertices.push_back(vertex);
-                    ExpandBounds(gpuSubmesh.localBounds, Vec3f{ vertex.position[0], vertex.position[1], vertex.position[2] });
-                    ExpandBounds(entry.localBounds, Vec3f{ vertex.position[0], vertex.position[1], vertex.position[2] });
+                    ExpandBounds(gpuSubmesh.localBounds, Vec3f{ importedVertex.position[0], importedVertex.position[1], importedVertex.position[2] });
+                    ExpandBounds(entry.localBounds, Vec3f{ importedVertex.position[0], importedVertex.position[1], importedVertex.position[2] });
                 }
 
                 const std::size_t remainingOutlinePoints = kMaxSelectionMeshOutlinePoints > entry.selectionOutlinePoints.size()
                     ? kMaxSelectionMeshOutlinePoints - entry.selectionOutlinePoints.size()
                     : 0;
-                if (remainingOutlinePoints > 0 && !vertices.empty())
+                if (remainingOutlinePoints > 0 && !importedSubmesh.vertices.empty())
                 {
-                    const std::size_t pointStride = std::max<std::size_t>(1, vertices.size() / remainingOutlinePoints);
+                    const std::size_t pointStride = std::max<std::size_t>(1, importedSubmesh.vertices.size() / remainingOutlinePoints);
                     for (std::size_t vertexIndex = 0;
-                        vertexIndex < vertices.size() && entry.selectionOutlinePoints.size() < kMaxSelectionMeshOutlinePoints;
+                        vertexIndex < importedSubmesh.vertices.size() && entry.selectionOutlinePoints.size() < kMaxSelectionMeshOutlinePoints;
                         vertexIndex += pointStride)
                     {
-                        const GpuMeshVertex& vertex = vertices[vertexIndex];
+                        const Neo::Assets::ImportedVertex& vertex = importedSubmesh.vertices[vertexIndex];
                         entry.selectionOutlinePoints.push_back(Vec3f{
                             vertex.position[0],
                             vertex.position[1],
@@ -6960,11 +6993,11 @@ float4 main(PSInput input) : SV_Target
                     }
                 }
 
-                CreateBufferResource(vertices.data(), static_cast<UINT64>(vertices.size()) * sizeof(GpuMeshVertex), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, gpuSubmesh.vertexBuffer);
+                CreateBufferResource(importedSubmesh.vertices.data(), static_cast<UINT64>(importedSubmesh.vertices.size()) * sizeof(Neo::Assets::ImportedVertex), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, gpuSubmesh.vertexBuffer);
                 CreateBufferResource(indices.data(), static_cast<UINT64>(indices.size()) * sizeof(std::uint32_t), D3D12_RESOURCE_STATE_INDEX_BUFFER, gpuSubmesh.indexBuffer);
                 gpuSubmesh.vertexBufferView.BufferLocation = gpuSubmesh.vertexBuffer->GetGPUVirtualAddress();
-                gpuSubmesh.vertexBufferView.StrideInBytes = sizeof(GpuMeshVertex);
-                gpuSubmesh.vertexBufferView.SizeInBytes = static_cast<UINT>(vertices.size() * sizeof(GpuMeshVertex));
+                gpuSubmesh.vertexBufferView.StrideInBytes = sizeof(Neo::Assets::ImportedVertex);
+                gpuSubmesh.vertexBufferView.SizeInBytes = static_cast<UINT>(importedSubmesh.vertices.size() * sizeof(Neo::Assets::ImportedVertex));
                 gpuSubmesh.indexBufferView.BufferLocation = gpuSubmesh.indexBuffer->GetGPUVirtualAddress();
                 gpuSubmesh.indexBufferView.Format = DXGI_FORMAT_R32_UINT;
                 gpuSubmesh.indexBufferView.SizeInBytes = static_cast<UINT>(indices.size() * sizeof(std::uint32_t));
@@ -7320,7 +7353,7 @@ PSOutput main(VSOutput input)
                     continue;
                 }
 
-                const std::filesystem::path meshPath = ResolveProjectAssetPath(contentRoot, node.assetPath);
+                const std::filesystem::path meshPath = ResolveRuntimeMeshPath(contentRoot, node.assetPath);
                 if (!EnsureMeshLoaded(meshPath))
                 {
                     continue;
@@ -10535,13 +10568,20 @@ PSOutput main(VSOutput input)
             const std::filesystem::path nativePath = NativeMeshPathForSource(sourcePath).lexically_normal();
             std::error_code ec;
             const auto sourceWriteTime = std::filesystem::last_write_time(sourcePath, ec);
+            const bool sourceTimeValid = !ec;
             if (!ec && std::filesystem::exists(nativePath, ec) && !ec)
             {
                 const auto nativeWriteTime = std::filesystem::last_write_time(nativePath, ec);
-                if (!ec && nativeWriteTime >= sourceWriteTime)
+                if (!ec
+                    && nativeWriteTime >= sourceWriteTime
+                    && Neo::Assets::IsOptimizedNativeModel(nativePath))
                 {
                     return;
                 }
+            }
+            else if (!sourceTimeValid)
+            {
+                ec.clear();
             }
 
             if (!meshConversionActive_ && meshConversionQueue_.empty())
@@ -10616,6 +10656,11 @@ PSOutput main(VSOutput input)
             if (!Neo::Assets::ConvertToNativeModel(sourcePath, nativePath, errorMessage))
             {
                 meshConversionError_ = errorMessage.empty() ? "Mesh conversion failed" : errorMessage;
+            }
+            else
+            {
+                renderer_.InvalidateMesh(sourcePath);
+                renderer_.InvalidateMesh(nativePath);
             }
 
             ++meshConversionCompleted_;
@@ -12558,7 +12603,7 @@ PSOutput main(VSOutput input)
             }
 
             StaticMeshPreviewData preview{};
-            const std::filesystem::path meshPath = (currentProject_.ContentPath() / std::filesystem::path(relativePath)).lexically_normal();
+            const std::filesystem::path meshPath = ResolveRuntimeMeshPath(currentProject_.ContentPath(), relativePath);
             Neo::Assets::ImportedModel importedModel;
             std::string errorMessage;
             if (!Neo::Assets::LoadModel(meshPath, importedModel, errorMessage))

@@ -51,5 +51,6 @@ namespace Neo::Assets
     bool LoadModel(const std::filesystem::path& sourcePath, ImportedModel& outModel, std::string& outError);
     bool SaveNativeModel(const std::filesystem::path& destinationPath, const ImportedModel& model, std::string& outError);
     bool ConvertToNativeModel(const std::filesystem::path& sourcePath, const std::filesystem::path& destinationPath, std::string& outError);
+    bool IsOptimizedNativeModel(const std::filesystem::path& sourcePath);
     std::vector<std::filesystem::path> CollectReferencedTexturePaths(const std::filesystem::path& sourcePath, std::string& outError);
 }
