@@ -16,6 +16,7 @@
 #include <memory>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <system_error>
 #include <string>
 #include <string_view>
@@ -139,6 +140,36 @@ namespace
                 return static_cast<char>(std::tolower(ch));
             });
         return lowered;
+    }
+
+    bool EqualsAsciiIgnoreCase(std::string_view left, std::string_view right)
+    {
+        if (left.size() != right.size())
+        {
+            return false;
+        }
+
+        for (std::size_t index = 0; index < left.size(); ++index)
+        {
+            const unsigned char lhs = static_cast<unsigned char>(left[index]);
+            const unsigned char rhs = static_cast<unsigned char>(right[index]);
+            if (std::tolower(lhs) != std::tolower(rhs))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    template <std::size_t N>
+    bool PathExtensionIsAny(const std::filesystem::path& path, const std::array<std::string_view, N>& extensions)
+    {
+        const std::string extension = path.extension().generic_string();
+        return std::any_of(extensions.begin(), extensions.end(),
+            [&](std::string_view candidate)
+            {
+                return EqualsAsciiIgnoreCase(extension, candidate);
+            });
     }
 
     bool PickFolderDialog(HWND owner, std::filesystem::path& outPath)
@@ -297,10 +328,39 @@ namespace
 
     std::filesystem::path MakeUniquePath(const std::filesystem::path& directory, const std::filesystem::path& fileName)
     {
-        std::filesystem::path candidate = directory / fileName;
-        if (!std::filesystem::exists(candidate))
+        std::error_code ec;
+        std::unordered_set<std::string> existingNames;
+        bool directoryEnumerated = false;
+        if (std::filesystem::exists(directory, ec) && !ec && std::filesystem::is_directory(directory, ec) && !ec)
         {
-            return candidate;
+            directoryEnumerated = true;
+            for (std::filesystem::directory_iterator it(directory, std::filesystem::directory_options::skip_permission_denied, ec), end;
+                it != end && !ec;
+                it.increment(ec))
+            {
+                existingNames.insert(ToLowerAsciiCopy(it->path().filename().generic_string()));
+            }
+        }
+        else
+        {
+            ec.clear();
+        }
+
+        auto nameExists = [&](const std::filesystem::path& name)
+            {
+                if (directoryEnumerated)
+                {
+                    return existingNames.find(ToLowerAsciiCopy(name.generic_string())) != existingNames.end();
+                }
+
+                ec.clear();
+                return std::filesystem::exists(directory / name, ec) && !ec;
+            };
+
+        std::filesystem::path candidate = fileName;
+        if (!nameExists(candidate))
+        {
+            return directory / candidate;
         }
 
         const std::filesystem::path stem = fileName.stem();
@@ -310,10 +370,10 @@ namespace
             std::filesystem::path suffix = stem;
             suffix += "_" + std::to_string(index);
             suffix += extension;
-            candidate = directory / suffix;
-            if (!std::filesystem::exists(candidate))
+            candidate = suffix;
+            if (!nameExists(candidate))
             {
-                return candidate;
+                return directory / candidate;
             }
         }
 
@@ -349,18 +409,14 @@ namespace
 
     bool IsMeshAssetPath(const std::filesystem::path& path)
     {
-        const std::string extension = ToLowerAsciiCopy(path.extension().generic_string());
-        return extension == ".neo-mesh"
-            || extension == ".mesh";
+        static constexpr std::array<std::string_view, 2> kExtensions{ ".neo-mesh", ".mesh" };
+        return PathExtensionIsAny(path, kExtensions);
     }
 
     bool IsSourceMeshAssetPath(const std::filesystem::path& path)
     {
-        const std::string extension = ToLowerAsciiCopy(path.extension().generic_string());
-        return extension == ".obj"
-            || extension == ".fbx"
-            || extension == ".gltf"
-            || extension == ".glb";
+        static constexpr std::array<std::string_view, 4> kExtensions{ ".obj", ".fbx", ".gltf", ".glb" };
+        return PathExtensionIsAny(path, kExtensions);
     }
 
     std::filesystem::path NativeMeshPathForSource(const std::filesystem::path& sourcePath)
@@ -372,22 +428,14 @@ namespace
 
     bool IsTextureAssetPath(const std::filesystem::path& path)
     {
-        const std::string extension = ToLowerAsciiCopy(path.extension().generic_string());
-        return extension == ".png"
-            || extension == ".jpg"
-            || extension == ".jpeg"
-            || extension == ".tga"
-            || extension == ".dds";
+        static constexpr std::array<std::string_view, 5> kExtensions{ ".png", ".jpg", ".jpeg", ".tga", ".dds" };
+        return PathExtensionIsAny(path, kExtensions);
     }
 
     bool IsSourceTextureAssetPath(const std::filesystem::path& path)
     {
-        const std::string extension = ToLowerAsciiCopy(path.extension().generic_string());
-        return extension == ".png"
-            || extension == ".jpg"
-            || extension == ".jpeg"
-            || extension == ".tga"
-            || extension == ".dds";
+        static constexpr std::array<std::string_view, 5> kExtensions{ ".png", ".jpg", ".jpeg", ".tga", ".dds" };
+        return PathExtensionIsAny(path, kExtensions);
     }
 
     std::filesystem::path OptimizedTexturePathForSource(const std::filesystem::path& sourcePath)
@@ -1554,11 +1602,12 @@ namespace
 
     float NormalizeDegrees(float degrees)
     {
-        while (degrees > 180.0f)
+        degrees = std::fmod(degrees, 360.0f);
+        if (degrees > 180.0f)
         {
             degrees -= 360.0f;
         }
-        while (degrees < -180.0f)
+        else if (degrees < -180.0f)
         {
             degrees += 360.0f;
         }
@@ -2897,6 +2946,7 @@ namespace
             bool arrayAllocated = false;
             bool loaded = false;
             bool hasTimestamp = false;
+            bool dirty = true;
             bool srgb = false;
             std::string error{};
         };
@@ -2911,7 +2961,16 @@ namespace
             std::string key{};
             ComPtr<ID3D12Resource> resource;
             std::vector<UINT> freeSlices{};
+            std::vector<bool> freeSliceMask{};
             UINT liveSliceCount = 0;
+        };
+
+        struct TextureUploadRing
+        {
+            ComPtr<ID3D12Resource> resource;
+            std::uint8_t* mapped = nullptr;
+            UINT64 capacity = 0;
+            UINT64 offset = 0;
         };
 
         struct ShaderTextureOverrideCacheEntry
@@ -2931,6 +2990,7 @@ namespace
             std::string error{};
             bool compiled = false;
             bool hasTimestamp = false;
+            bool dirty = true;
             std::uint64_t lastValidatedFrame = 0;
         };
 
@@ -3068,6 +3128,14 @@ namespace
             {
                 uploads.clear();
             }
+            for (TextureUploadRing& ring : textureArrayUploadRings_)
+            {
+                if (ring.resource != nullptr && ring.mapped != nullptr)
+                {
+                    ring.resource->Unmap(0, nullptr);
+                }
+                ring = TextureUploadRing{};
+            }
             meshCache_.clear();
             textureCache_.clear();
             textureArrayBatches_.clear();
@@ -3096,11 +3164,13 @@ namespace
             cachedGeometryDrawItemsValid_ = false;
             cachedGeometryNodeStates_.clear();
             cachedSceneDependencyEpoch_ = 0;
+            cachedGridLineScratch_.clear();
             cachedSceneLineScratch_.clear();
             cachedSceneOverlayLineScratch_.clear();
             cachedLineScratchNodes_.clear();
             cachedLineScratchSelection_.clear();
             cachedLineScratchEpoch_ = std::numeric_limits<std::uint64_t>::max();
+            cachedInverseViewProjValid_ = false;
             initialized_ = false;
         }
 
@@ -3153,6 +3223,7 @@ namespace
         {
             WaitForCurrentFrame();
             frameUploadGarbage_[frameIndex_].clear();
+            textureArrayUploadRings_[frameIndex_].offset = 0;
 
             ThrowIfFailed(commandAllocators_[frameIndex_]->Reset(), "Failed to reset command allocator.");
             ThrowIfFailed(commandList_->Reset(commandAllocators_[frameIndex_].Get(), nullptr), "Failed to reset command list.");
@@ -3392,7 +3463,22 @@ namespace
             const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraTarget, Vec3f{ 0.0f, 1.0f, 0.0f });
             const Mat4f projectionMatrix = PerspectiveFovLH(65.0f, static_cast<float>(sceneWidth_) / static_cast<float>(sceneHeight_), 0.1f, 500.0f);
             const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
-            const Mat4f inverseViewProj = InverseMatrix(viewProj);
+            const bool inverseViewProjDirty = !cachedInverseViewProjValid_
+                || cachedInverseViewProjCameraPosition_ != camera.position
+                || cachedInverseViewProjYaw_ != camera.yawDegrees
+                || cachedInverseViewProjPitch_ != camera.pitchDegrees
+                || cachedInverseViewProjWidth_ != sceneWidth_
+                || cachedInverseViewProjHeight_ != sceneHeight_;
+            if (inverseViewProjDirty)
+            {
+                cachedInverseViewProj_ = InverseMatrix(viewProj);
+                cachedInverseViewProjCameraPosition_ = camera.position;
+                cachedInverseViewProjYaw_ = camera.yawDegrees;
+                cachedInverseViewProjPitch_ = camera.pitchDegrees;
+                cachedInverseViewProjWidth_ = sceneWidth_;
+                cachedInverseViewProjHeight_ = sceneHeight_;
+                cachedInverseViewProjValid_ = true;
+            }
 
             const std::array<float, 4> gridColor = MakeColor(0.18f, 0.24f, 0.30f, 0.95f);
             const std::array<float, 4> gridMajorColor = MakeColor(0.34f, 0.44f, 0.56f, 1.0f);
@@ -3529,7 +3615,7 @@ namespace
             }
 
             LightingConstants lightingConstants{};
-            ToColumnMajorMatrix(inverseViewProj, lightingConstants.inverseViewProj);
+            ToColumnMajorMatrix(cachedInverseViewProj_, lightingConstants.inverseViewProj);
             lightingConstants.cameraPosition[0] = cameraPosition.x;
             lightingConstants.cameraPosition[1] = cameraPosition.y;
             lightingConstants.cameraPosition[2] = cameraPosition.z;
@@ -3622,20 +3708,25 @@ namespace
             constexpr float kGridHeight = 0.015f;
             if (!lineScratchValid)
             {
-                for (int x = -kGridExtent; x <= kGridExtent; x += kGridStep)
+                if (cachedGridLineScratch_.empty())
                 {
-                    const std::array<float, 4>& lineColor = (x % 5 == 0) ? gridMajorColor : gridColor;
-                    AppendLine(sceneLineScratch_, Vec3f{ static_cast<float>(x), kGridHeight, static_cast<float>(-kGridExtent) }, Vec3f{ static_cast<float>(x), kGridHeight, static_cast<float>(kGridExtent) }, viewProj, lineColor);
-                }
-                for (int z = -kGridExtent; z <= kGridExtent; z += kGridStep)
-                {
-                    const std::array<float, 4>& lineColor = (z % 5 == 0) ? gridMajorColor : gridColor;
-                    AppendLine(sceneLineScratch_, Vec3f{ static_cast<float>(-kGridExtent), kGridHeight, static_cast<float>(z) }, Vec3f{ static_cast<float>(kGridExtent), kGridHeight, static_cast<float>(z) }, viewProj, lineColor);
-                }
+                    cachedGridLineScratch_.reserve(400);
+                    for (int x = -kGridExtent; x <= kGridExtent; x += kGridStep)
+                    {
+                        const std::array<float, 4>& lineColor = (x % 5 == 0) ? gridMajorColor : gridColor;
+                        AppendLine(cachedGridLineScratch_, Vec3f{ static_cast<float>(x), kGridHeight, static_cast<float>(-kGridExtent) }, Vec3f{ static_cast<float>(x), kGridHeight, static_cast<float>(kGridExtent) }, viewProj, lineColor);
+                    }
+                    for (int z = -kGridExtent; z <= kGridExtent; z += kGridStep)
+                    {
+                        const std::array<float, 4>& lineColor = (z % 5 == 0) ? gridMajorColor : gridColor;
+                        AppendLine(cachedGridLineScratch_, Vec3f{ static_cast<float>(-kGridExtent), kGridHeight, static_cast<float>(z) }, Vec3f{ static_cast<float>(kGridExtent), kGridHeight, static_cast<float>(z) }, viewProj, lineColor);
+                    }
 
-                AppendLine(sceneLineScratch_, Vec3f{ -4.0f, kGridHeight, 0.0f }, Vec3f{ 4.0f, kGridHeight, 0.0f }, viewProj, axisXColor);
-                AppendLine(sceneLineScratch_, Vec3f{ 0.0f, 0.0f, 0.0f }, Vec3f{ 0.0f, 4.0f, 0.0f }, viewProj, axisYColor);
-                AppendLine(sceneLineScratch_, Vec3f{ 0.0f, kGridHeight, -4.0f }, Vec3f{ 0.0f, kGridHeight, 4.0f }, viewProj, axisZColor);
+                    AppendLine(cachedGridLineScratch_, Vec3f{ -4.0f, kGridHeight, 0.0f }, Vec3f{ 4.0f, kGridHeight, 0.0f }, viewProj, axisXColor);
+                    AppendLine(cachedGridLineScratch_, Vec3f{ 0.0f, 0.0f, 0.0f }, Vec3f{ 0.0f, 4.0f, 0.0f }, viewProj, axisYColor);
+                    AppendLine(cachedGridLineScratch_, Vec3f{ 0.0f, kGridHeight, -4.0f }, Vec3f{ 0.0f, kGridHeight, 4.0f }, viewProj, axisZColor);
+                }
+                sceneLineScratch_.insert(sceneLineScratch_.end(), cachedGridLineScratch_.begin(), cachedGridLineScratch_.end());
             }
 
             for (std::size_t i = 0; i < sceneNodes.size(); ++i)
@@ -4120,11 +4211,13 @@ namespace
 
                 ReleaseTextureCacheEntryAllocation(entry);
                 entry.hasTimestamp = false;
+                entry.dirty = true;
                 entry.error.clear();
                 invalidated = true;
             }
 
             shaderTextureOverrideCache_.clear();
+            textureAssetValidationDirty_ = true;
             if (invalidated)
             {
                 RegisterSceneDependencyChange();
@@ -5131,6 +5224,70 @@ float4 main(PSInput input) : SV_Target
             return (size + 255u) & ~255u;
         }
 
+        static UINT64 AlignUploadOffset(UINT64 value, UINT64 alignment)
+        {
+            return (value + alignment - 1u) & ~(alignment - 1u);
+        }
+
+        UINT64 AllocateTextureArrayUploadRange(UINT64 sizeBytes, UINT64 alignment)
+        {
+            TextureUploadRing& ring = textureArrayUploadRings_[frameIndex_];
+            const UINT64 alignedOffset = AlignUploadOffset(ring.offset, alignment);
+            const UINT64 requiredCapacity = alignedOffset + sizeBytes;
+            if (requiredCapacity > ring.capacity || ring.resource == nullptr || ring.mapped == nullptr)
+            {
+                constexpr UINT64 kInitialTextureArrayUploadBytes = 8ull * 1024ull * 1024ull;
+                UINT64 newCapacity = std::max(requiredCapacity, kInitialTextureArrayUploadBytes);
+                if (ring.capacity > 0)
+                {
+                    newCapacity = std::max(newCapacity, ring.capacity * 2u);
+                }
+
+                if (ring.resource != nullptr)
+                {
+                    if (ring.mapped != nullptr)
+                    {
+                        ring.resource->Unmap(0, nullptr);
+                    }
+                    frameUploadGarbage_[frameIndex_].push_back(ring.resource);
+                }
+
+                D3D12_HEAP_PROPERTIES uploadHeap{};
+                uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
+
+                D3D12_RESOURCE_DESC uploadDesc{};
+                uploadDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+                uploadDesc.Width = newCapacity;
+                uploadDesc.Height = 1;
+                uploadDesc.DepthOrArraySize = 1;
+                uploadDesc.MipLevels = 1;
+                uploadDesc.SampleDesc.Count = 1;
+                uploadDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+                ring.resource.Reset();
+                ring.mapped = nullptr;
+                ring.capacity = 0;
+                ring.offset = 0;
+
+                ThrowIfFailed(
+                    device_->CreateCommittedResource(
+                        &uploadHeap,
+                        D3D12_HEAP_FLAG_NONE,
+                        &uploadDesc,
+                        D3D12_RESOURCE_STATE_GENERIC_READ,
+                        nullptr,
+                        IID_PPV_ARGS(&ring.resource)),
+                    "Failed to create texture array upload ring buffer.");
+                ThrowIfFailed(ring.resource->Map(0, nullptr, reinterpret_cast<void**>(&ring.mapped)),
+                    "Failed to map texture array upload ring buffer.");
+                ring.capacity = newCapacity;
+            }
+
+            const UINT64 offset = AlignUploadOffset(ring.offset, alignment);
+            ring.offset = offset + sizeBytes;
+            return offset;
+        }
+
         bool EnsureConstantBufferCapacity(
             ComPtr<ID3D12Resource>& resource,
             std::uint8_t*& mappedBytes,
@@ -5297,6 +5454,10 @@ float4 main(PSInput input) : SV_Target
 
                 outSlice = batch.freeSlices.back();
                 batch.freeSlices.pop_back();
+                if (batch.freeSliceMask.size() == batch.capacity)
+                {
+                    batch.freeSliceMask[outSlice] = false;
+                }
                 ++batch.liveSliceCount;
                 outBatchIndex = batchIndex;
                 return true;
@@ -5310,6 +5471,7 @@ float4 main(PSInput input) : SV_Target
             batch.capacity = EstimateTextureArrayBatchCapacity(estimatedBytesPerTexture);
             batch.key = key;
             batch.freeSlices.reserve(batch.capacity);
+            batch.freeSliceMask.assign(batch.capacity, true);
             for (UINT slice = batch.capacity; slice > 0; --slice)
             {
                 batch.freeSlices.push_back(slice - 1);
@@ -5327,6 +5489,10 @@ float4 main(PSInput input) : SV_Target
             TextureArrayBatch& createdBatch = textureArrayBatches_[createdBatchIndex];
             outSlice = createdBatch.freeSlices.back();
             createdBatch.freeSlices.pop_back();
+            if (createdBatch.freeSliceMask.size() == createdBatch.capacity)
+            {
+                createdBatch.freeSliceMask[outSlice] = false;
+            }
             createdBatch.liveSliceCount = 1;
             outBatchIndex = createdBatchIndex;
             return true;
@@ -5345,9 +5511,22 @@ float4 main(PSInput input) : SV_Target
                 return;
             }
 
-            if (std::find(batch.freeSlices.begin(), batch.freeSlices.end(), slice) == batch.freeSlices.end())
+            if (batch.freeSliceMask.size() != batch.capacity)
+            {
+                batch.freeSliceMask.assign(batch.capacity, false);
+                for (UINT freeSlice : batch.freeSlices)
+                {
+                    if (freeSlice < batch.capacity)
+                    {
+                        batch.freeSliceMask[freeSlice] = true;
+                    }
+                }
+            }
+
+            if (!batch.freeSliceMask[slice])
             {
                 batch.freeSlices.push_back(slice);
+                batch.freeSliceMask[slice] = true;
                 if (batch.liveSliceCount > 0)
                 {
                     --batch.liveSliceCount;
@@ -5378,6 +5557,7 @@ float4 main(PSInput input) : SV_Target
             entry.height = 0;
             entry.mipCount = 0;
             entry.format = DXGI_FORMAT_UNKNOWN;
+            entry.dirty = true;
         }
 
         bool CreateTextureArraySliceView(const TextureCacheEntry& entry, std::string& outError)
@@ -5458,37 +5638,13 @@ float4 main(PSInput input) : SV_Target
             std::vector<UINT64> rowBytes(batch.mipCount);
             device_->GetCopyableFootprints(&stagingDesc, 0, batch.mipCount, 0, footprints.data(), numRows.data(), rowBytes.data(), &uploadBytes);
 
-            D3D12_HEAP_PROPERTIES uploadHeap{};
-            uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
-
-            D3D12_RESOURCE_DESC uploadDesc{};
-            uploadDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-            uploadDesc.Width = uploadBytes;
-            uploadDesc.Height = 1;
-            uploadDesc.DepthOrArraySize = 1;
-            uploadDesc.MipLevels = 1;
-            uploadDesc.SampleDesc.Count = 1;
-            uploadDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-
-            ComPtr<ID3D12Resource> uploadResource;
-            ThrowIfFailed(
-                device_->CreateCommittedResource(
-                    &uploadHeap,
-                    D3D12_HEAP_FLAG_NONE,
-                    &uploadDesc,
-                    D3D12_RESOURCE_STATE_GENERIC_READ,
-                    nullptr,
-                    IID_PPV_ARGS(&uploadResource)),
-                "Failed to create texture array upload buffer.");
-
-            std::uint8_t* mapped = nullptr;
-            ThrowIfFailed(uploadResource->Map(0, nullptr, reinterpret_cast<void**>(&mapped)), "Failed to map texture array upload buffer.");
+            const UINT64 uploadOffset = AllocateTextureArrayUploadRange(uploadBytes, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+            TextureUploadRing& uploadRing = textureArrayUploadRings_[frameIndex_];
             for (UINT mipIndex = 0; mipIndex < batch.mipCount; ++mipIndex)
             {
                 const UploadMipData& mip = mips[mipIndex];
                 if (mip.data == nullptr || mip.rowBytes == 0)
                 {
-                    uploadResource->Unmap(0, nullptr);
                     outError = "Texture mip payload is incomplete.";
                     return false;
                 }
@@ -5497,11 +5653,10 @@ float4 main(PSInput input) : SV_Target
                 for (UINT row = 0; row < numRows[mipIndex]; ++row)
                 {
                     const std::uint8_t* sourceRow = mip.data + static_cast<std::size_t>(row) * mip.rowBytes;
-                    std::uint8_t* destinationRow = mapped + footprint.Offset + static_cast<std::size_t>(row) * footprint.Footprint.RowPitch;
+                    std::uint8_t* destinationRow = uploadRing.mapped + uploadOffset + footprint.Offset + static_cast<std::size_t>(row) * footprint.Footprint.RowPitch;
                     std::memcpy(destinationRow, sourceRow, mip.rowBytes);
                 }
             }
-            uploadResource->Unmap(0, nullptr);
 
             const D3D12_RESOURCE_BARRIER toCopyDest = TransitionBarrier(batch.resource.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
             commandList_->ResourceBarrier(1, &toCopyDest);
@@ -5514,15 +5669,15 @@ float4 main(PSInput input) : SV_Target
                 destination.SubresourceIndex = CalcSubresourceIndex(mipIndex, slice, 0, batch.mipCount, batch.capacity);
 
                 D3D12_TEXTURE_COPY_LOCATION source{};
-                source.pResource = uploadResource.Get();
+                source.pResource = uploadRing.resource.Get();
                 source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
                 source.PlacedFootprint = footprints[mipIndex];
+                source.PlacedFootprint.Offset += uploadOffset;
                 commandList_->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
             }
 
             const D3D12_RESOURCE_BARRIER toShaderResource = TransitionBarrier(batch.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             commandList_->ResourceBarrier(1, &toShaderResource);
-            frameUploadGarbage_[frameIndex_].push_back(uploadResource);
             return true;
         }
 
@@ -6282,26 +6437,27 @@ float4 main(PSInput input) : SV_Target
 
             const std::filesystem::path loadPath = ResolveOptimizedTexturePath(texturePath);
 
-            // Check the validation window BEFORE touching the filesystem.
-            // At high frame rates this is the hot path: the texture is already loaded
-            // and the 1-second window has not expired, so we return with zero syscalls.
-            constexpr std::uint64_t kTextureValidationIntervalMs = 1000u;
             const std::string key = NormalizeAssetKey(loadPath) + (srgb ? "|srgb" : "|linear");
             TextureCacheEntry& entry = textureCache_[key];
             if (entry.loaded
                 && entry.hasTimestamp
-                && entry.lastValidatedFrame + kTextureValidationIntervalMs > textureStreamingTickMs_)
+                && !entry.dirty)
             {
                 entry.lastUsedFrame = textureStreamingFrame_;
                 entry.lastUsedTickMs = textureStreamingTickMs_;
                 return true;
             }
+            if (!entry.dirty && !entry.loaded)
+            {
+                return false;
+            }
 
-            // Validation window expired — now stat the file to detect changes.
             std::error_code ec;
             const std::filesystem::file_time_type lastWriteTime = std::filesystem::last_write_time(loadPath, ec);
             if (ec)
             {
+                entry.dirty = false;
+                entry.error = "Failed to stat texture: " + loadPath.generic_string();
                 return false;
             }
 
@@ -6310,6 +6466,7 @@ float4 main(PSInput input) : SV_Target
                 entry.lastUsedFrame = textureStreamingFrame_;
                 entry.lastUsedTickMs = textureStreamingTickMs_;
                 entry.lastValidatedFrame = textureStreamingTickMs_;
+                entry.dirty = false;
                 return true;
             }
 
@@ -6324,13 +6481,15 @@ float4 main(PSInput input) : SV_Target
                 entry.descriptorAllocated = true;
             }
 
-            if (ToLowerAsciiCopy(loadPath.extension().generic_string()) == ".dds")
+            static constexpr std::array<std::string_view, 1> kDdsExtension{ ".dds" };
+            if (PathExtensionIsAny(loadPath, kDdsExtension))
             {
                 DdsTextureData ddsTexture;
                 if (!LoadDdsDxt1(loadPath, srgb, ddsTexture, errorMessage)
                     || !CreateCompressedTexture(ddsTexture, entry.resource, entry.srvCpu, errorMessage))
                 {
                     entry.loaded = false;
+                    entry.dirty = false;
                     entry.error = errorMessage;
                     return false;
                 }
@@ -6349,6 +6508,7 @@ float4 main(PSInput input) : SV_Target
             {
                 ReleaseTextureCacheEntryAllocation(entry);
                 entry.loaded = false;
+                entry.dirty = false;
                 entry.error = errorMessage;
                 return false;
             }
@@ -6368,8 +6528,10 @@ float4 main(PSInput input) : SV_Target
             entry.lastUsedFrame = textureStreamingFrame_;
             entry.lastUsedTickMs = textureStreamingTickMs_;
             entry.lastValidatedFrame = textureStreamingTickMs_;
+            entry.dirty = false;
             entry.srgb = srgb;
             entry.error.clear();
+            textureAssetValidationDirty_ = false;
             RegisterSceneDependencyChange();
             return true;
         }
@@ -7083,32 +7245,33 @@ PSOutput main(VSOutput input)
                 return defaultGeometryPso_.Get();
             }
 
-            constexpr std::uint64_t kShaderValidationIntervalMs = 1000u;
             ShaderCacheEntry& entry = shaderCache_[NormalizeAssetKey(resolvedShaderPath)];
-            if (entry.compiled
-                && entry.pipelineState != nullptr
-                && entry.hasTimestamp
-                && entry.lastValidatedFrame + kShaderValidationIntervalMs > textureStreamingTickMs_)
+            if (!entry.dirty)
             {
-                return entry.pipelineState.Get();
+                return entry.pipelineState != nullptr ? entry.pipelineState.Get() : defaultGeometryPso_.Get();
             }
 
             std::error_code ec;
             const std::filesystem::file_time_type lastWriteTime = std::filesystem::last_write_time(resolvedShaderPath, ec);
             if (ec)
             {
+                entry.dirty = false;
+                entry.error = "Failed to stat shader: " + resolvedShaderPath.generic_string();
                 return entry.pipelineState != nullptr ? entry.pipelineState.Get() : defaultGeometryPso_.Get();
             }
 
             if (entry.compiled && entry.hasTimestamp && entry.lastWriteTime == lastWriteTime && entry.pipelineState != nullptr)
             {
                 entry.lastValidatedFrame = textureStreamingTickMs_;
+                entry.dirty = false;
                 return entry.pipelineState.Get();
             }
 
             std::ifstream file(resolvedShaderPath, std::ios::binary);
             if (!file)
             {
+                entry.dirty = false;
+                entry.error = "Failed to open shader: " + resolvedShaderPath.generic_string();
                 return entry.pipelineState != nullptr ? entry.pipelineState.Get() : defaultGeometryPso_.Get();
             }
 
@@ -7119,6 +7282,11 @@ PSOutput main(VSOutput input)
             const ComPtr<ID3DBlob> pixelShaderBlob = CompileShaderBlob(fullShaderSource, resolvedShaderPath.string().c_str(), "main", "ps_5_1", &errorMessage);
             if (pixelShaderBlob == nullptr)
             {
+                entry.absolutePath = resolvedShaderPath;
+                entry.lastWriteTime = lastWriteTime;
+                entry.hasTimestamp = true;
+                entry.lastValidatedFrame = textureStreamingTickMs_;
+                entry.dirty = false;
                 entry.error = errorMessage;
                 return entry.pipelineState != nullptr ? entry.pipelineState.Get() : defaultGeometryPso_.Get();
             }
@@ -7128,6 +7296,7 @@ PSOutput main(VSOutput input)
             entry.hasTimestamp = true;
             entry.compiled = true;
             entry.lastValidatedFrame = textureStreamingTickMs_;
+            entry.dirty = false;
             entry.error.clear();
             entry.pipelineState = CreateGeometryPipelineState(pixelShaderBlob.Get());
             RegisterSceneDependencyChange();
@@ -7136,6 +7305,7 @@ PSOutput main(VSOutput input)
 
         void EnsureSceneAssets(const std::vector<SceneNodeState>& sceneNodes, const std::filesystem::path& contentRoot)
         {
+            const bool validateTextures = textureAssetValidationDirty_;
             for (const SceneNodeState& node : sceneNodes)
             {
                 if (!IsMaterialMeshNodeKind(node.kind))
@@ -7145,7 +7315,7 @@ PSOutput main(VSOutput input)
 
                 ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
 
-                if (node.kind != SceneNodeKind::StaticMesh)
+                if (!validateTextures || node.kind != SceneNodeKind::StaticMesh)
                 {
                     continue;
                 }
@@ -7170,6 +7340,10 @@ PSOutput main(VSOutput input)
                     ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Roughness, false);
                     ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Specular, false);
                 }
+            }
+            if (validateTextures)
+            {
+                textureAssetValidationDirty_ = false;
             }
         }
 
@@ -7470,11 +7644,13 @@ PSOutput main(VSOutput input)
         UINT sceneHeight_ = 0;
         std::vector<SceneVertex> sceneLineScratch_{};
         std::vector<SceneVertex> sceneOverlayLineScratch_{};
+        std::vector<SceneVertex> cachedGridLineScratch_{};
         std::vector<SceneVertex> cachedSceneLineScratch_{};
         std::vector<SceneVertex> cachedSceneOverlayLineScratch_{};
         GpuSubmesh cubeMesh_{};
         Bounds3f cubeMeshBounds_{};
         std::array<std::vector<ComPtr<ID3D12Resource>>, kFrameCount> frameUploadGarbage_{};
+        std::array<TextureUploadRing, kFrameCount> textureArrayUploadRings_{};
         std::unordered_map<std::string, MeshCacheEntry> meshCache_{};
         std::unordered_map<std::string, TextureCacheEntry> textureCache_{};
         std::vector<TextureArrayBatch> textureArrayBatches_{};
@@ -7487,10 +7663,18 @@ PSOutput main(VSOutput input)
         std::uint64_t nextTextureBudgetEnforcementTickMs_ = 0;
         std::uint64_t textureStreamingResidentBytes_ = 0;
         std::uint64_t textureStreamingBudgetBytes_ = 96ull * 1024ull * 1024ull;
+        bool textureAssetValidationDirty_ = true;
         ComPtr<IWICImagingFactory> wicFactory_;
         bool rendererComInitialized_ = false;
         std::uint64_t sceneDependencyEpoch_ = 1;
         std::uint64_t cachedSceneDependencyEpoch_ = 0;
+        Mat4f cachedInverseViewProj_{};
+        std::array<float, 3> cachedInverseViewProjCameraPosition_{};
+        float cachedInverseViewProjYaw_ = 0.0f;
+        float cachedInverseViewProjPitch_ = 0.0f;
+        UINT cachedInverseViewProjWidth_ = 0;
+        UINT cachedInverseViewProjHeight_ = 0;
+        bool cachedInverseViewProjValid_ = false;
 
         // Cached geometry draw items are rebuilt only when scene node assets
         // or material bindings change, not when transforms or the camera move.
@@ -11489,6 +11673,11 @@ PSOutput main(VSOutput input)
                 return;
             }
 
+            if (selectionOutlineCache_.size() != sceneNodes_.size())
+            {
+                selectionOutlineCache_.assign(sceneNodes_.size(), CachedSelectionOutline{});
+            }
+
             const Vec3f cameraPosition{ camera_.position[0], camera_.position[1], camera_.position[2] };
             const Vec3f cameraForward = GetCameraForward(camera_.yawDegrees, camera_.pitchDegrees);
             const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraPosition + cameraForward, Vec3f{ 0.0f, 1.0f, 0.0f });
@@ -11508,30 +11697,57 @@ PSOutput main(VSOutput input)
                     continue;
                 }
 
-                const std::vector<Vec3f>* outlinePoints = nullptr;
-                if (!renderer_.TryGetMeshSelectionOutlinePoints(currentProject_.ContentPath(), node.assetPath, outlinePoints)
-                    || outlinePoints == nullptr
-                    || outlinePoints->size() < 3)
-                {
-                    continue;
-                }
-
                 const TransformState transform = SceneNodeDisplayTransform(static_cast<int>(index), node);
-                const Mat4f model = ComposeTransform(transform);
-                selectionOutlineProjectedScratch_.clear();
-                selectionOutlineProjectedScratch_.reserve(outlinePoints->size());
-                for (const Vec3f& localPoint : *outlinePoints)
+                CachedSelectionOutline& cachedOutline = selectionOutlineCache_[index];
+                const bool cacheValid = cachedOutline.valid
+                    && cachedOutline.assetPath == node.assetPath
+                    && cachedOutline.transform.position == transform.position
+                    && cachedOutline.transform.rotation == transform.rotation
+                    && cachedOutline.transform.scale == transform.scale
+                    && cachedOutline.cameraPosition == camera_.position
+                    && cachedOutline.cameraYaw == camera_.yawDegrees
+                    && cachedOutline.cameraPitch == camera_.pitchDegrees
+                    && cachedOutline.canvasPos.x == canvasPos.x
+                    && cachedOutline.canvasPos.y == canvasPos.y
+                    && cachedOutline.canvasSize.x == canvasSize.x
+                    && cachedOutline.canvasSize.y == canvasSize.y;
+
+                if (!cacheValid)
                 {
-                    const Vec3f worldPoint = ExtractPoint3(TransformPoint(localPoint, model));
-                    ImVec2 screenPoint{};
-                    if (ProjectToViewport(worldPoint, viewProj, canvasPos, canvasSize, screenPoint))
+                    const std::vector<Vec3f>* outlinePoints = nullptr;
+                    if (!renderer_.TryGetMeshSelectionOutlinePoints(currentProject_.ContentPath(), node.assetPath, outlinePoints)
+                        || outlinePoints == nullptr
+                        || outlinePoints->size() < 3)
                     {
-                        selectionOutlineProjectedScratch_.push_back(screenPoint);
+                        cachedOutline = CachedSelectionOutline{};
+                        continue;
                     }
+
+                    const Mat4f model = ComposeTransform(transform);
+                    selectionOutlineProjectedScratch_.clear();
+                    selectionOutlineProjectedScratch_.reserve(outlinePoints->size());
+                    for (const Vec3f& localPoint : *outlinePoints)
+                    {
+                        const Vec3f worldPoint = ExtractPoint3(TransformPoint(localPoint, model));
+                        ImVec2 screenPoint{};
+                        if (ProjectToViewport(worldPoint, viewProj, canvasPos, canvasSize, screenPoint))
+                        {
+                            selectionOutlineProjectedScratch_.push_back(screenPoint);
+                        }
+                    }
+
+                    cachedOutline.hull = BuildConvexHull(selectionOutlineProjectedScratch_);
+                    cachedOutline.assetPath = node.assetPath;
+                    cachedOutline.transform = transform;
+                    cachedOutline.cameraPosition = camera_.position;
+                    cachedOutline.cameraYaw = camera_.yawDegrees;
+                    cachedOutline.cameraPitch = camera_.pitchDegrees;
+                    cachedOutline.canvasPos = canvasPos;
+                    cachedOutline.canvasSize = canvasSize;
+                    cachedOutline.valid = cachedOutline.hull.size() >= 3;
                 }
 
-                selectionOutlineHullScratch_ = BuildConvexHull(selectionOutlineProjectedScratch_);
-                if (selectionOutlineHullScratch_.size() < 3)
+                if (!cachedOutline.valid || cachedOutline.hull.size() < 3)
                 {
                     continue;
                 }
@@ -11539,22 +11755,23 @@ PSOutput main(VSOutput input)
                 constexpr ImU32 shadowColor = IM_COL32(0, 0, 0, 230);
                 constexpr ImU32 outerColor = IM_COL32(255, 255, 255, 235);
                 constexpr ImU32 outlineColor = IM_COL32(88, 218, 255, 255);
-                for (std::size_t pointIndex = 0; pointIndex < selectionOutlineHullScratch_.size(); ++pointIndex)
+                const std::vector<ImVec2>& hull = cachedOutline.hull;
+                for (std::size_t pointIndex = 0; pointIndex < hull.size(); ++pointIndex)
                 {
-                    const ImVec2& a = selectionOutlineHullScratch_[pointIndex];
-                    const ImVec2& b = selectionOutlineHullScratch_[(pointIndex + 1) % selectionOutlineHullScratch_.size()];
+                    const ImVec2& a = hull[pointIndex];
+                    const ImVec2& b = hull[(pointIndex + 1) % hull.size()];
                     drawList->AddLine(a, b, shadowColor, 6.0f);
                 }
-                for (std::size_t pointIndex = 0; pointIndex < selectionOutlineHullScratch_.size(); ++pointIndex)
+                for (std::size_t pointIndex = 0; pointIndex < hull.size(); ++pointIndex)
                 {
-                    const ImVec2& a = selectionOutlineHullScratch_[pointIndex];
-                    const ImVec2& b = selectionOutlineHullScratch_[(pointIndex + 1) % selectionOutlineHullScratch_.size()];
+                    const ImVec2& a = hull[pointIndex];
+                    const ImVec2& b = hull[(pointIndex + 1) % hull.size()];
                     drawList->AddLine(a, b, outerColor, 3.0f);
                 }
-                for (std::size_t pointIndex = 0; pointIndex < selectionOutlineHullScratch_.size(); ++pointIndex)
+                for (std::size_t pointIndex = 0; pointIndex < hull.size(); ++pointIndex)
                 {
-                    const ImVec2& a = selectionOutlineHullScratch_[pointIndex];
-                    const ImVec2& b = selectionOutlineHullScratch_[(pointIndex + 1) % selectionOutlineHullScratch_.size()];
+                    const ImVec2& a = hull[pointIndex];
+                    const ImVec2& b = hull[(pointIndex + 1) % hull.size()];
                     drawList->AddLine(a, b, outlineColor, 1.6f);
                 }
             }
@@ -13678,6 +13895,19 @@ PSOutput main(VSOutput input)
             return DefWindowProc(hwnd, message, wParam, lParam);
         }
 
+        struct CachedSelectionOutline
+        {
+            std::string assetPath{};
+            TransformState transform{};
+            std::array<float, 3> cameraPosition{};
+            float cameraYaw = 0.0f;
+            float cameraPitch = 0.0f;
+            ImVec2 canvasPos{};
+            ImVec2 canvasSize{};
+            std::vector<ImVec2> hull{};
+            bool valid = false;
+        };
+
         HWND hwnd_ = nullptr;
         UINT clientWidth_ = 1280;
         UINT clientHeight_ = 720;
@@ -13706,6 +13936,7 @@ PSOutput main(VSOutput input)
         float smoothedFrameFps_ = 0.0f;
         std::vector<ImVec2> selectionOutlineProjectedScratch_{};
         std::vector<ImVec2> selectionOutlineHullScratch_{};
+        std::vector<CachedSelectionOutline> selectionOutlineCache_{};
         bool dockLayoutInitialized_ = false;
         ImGuiID viewportDockId_ = 0;
         float saveStatusTimer_ = 0.0f;

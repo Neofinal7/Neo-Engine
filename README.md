@@ -39,6 +39,7 @@ Launcher-first 3D game engine bootstrap with DX12, ImGui, Jolt, a deferred PBR e
 - Reuses persistent scene SRV descriptors through allocator pooling to reduce descriptor churn and per-frame heap pressure.
 - Renders the editor viewport every frame so idle FPS reflects the real deferred PBR scene cost instead of a cached-frame shortcut.
 - Keeps transform-only scene edits and editor camera redraws on lighter cache paths by avoiding repeated material/texture resolves, unchanged line uploads, unchanged object constant uploads, and unnecessary per-node string copying.
+- Avoids idle editor FPS drains with dirty-gated shader and texture validation, cached inverse view-projection lighting constants, cached selected-mesh screen outlines, reusable texture-array upload buffers, and cheaper editor utility paths.
 - Supports Unreal-style viewport camera controls: hold `RMB` to look, then use `WASD` to fly.
 - Includes translate, rotate, and scale gizmo modes with toolbar buttons and `W`, `R`, `S` hotkeys.
 - Supports viewport and outliner selection, including multi-select and selection highlighting.
