@@ -10009,7 +10009,8 @@ PSOutput main(VSOutput input)
         bool DrawShaderPathSelector(std::string& shaderPath, const char* label, const char* comboId, bool recordSceneUndo)
         {
             bool changed = false;
-            const char* preview = shaderPath.empty() ? "<unset>" : shaderPath.c_str();
+            const std::string engineDefaultPreview = std::string("Engine Default (") + DefaultShaderRelativePath() + ")";
+            const char* preview = shaderPath.empty() ? engineDefaultPreview.c_str() : shaderPath.c_str();
 
             ImGui::TextUnformatted(label);
             ImGui::SetNextItemWidth(-1.0f);
@@ -10066,7 +10067,7 @@ PSOutput main(VSOutput input)
                 }
                 else
                 {
-                    if (ImGui::Selectable("<unset>", shaderPath.empty()))
+                    if (ImGui::Selectable(engineDefaultPreview.c_str(), shaderPath.empty()))
                     {
                         if (recordSceneUndo)
                         {
@@ -12941,11 +12942,10 @@ PSOutput main(VSOutput input)
 
                 for (const ProjectedTriangle& triangle : projectedTriangles)
                 {
-                    const int r = static_cast<int>(std::clamp(72.0f * triangle.shade, 0.0f, 255.0f));
-                    const int g = static_cast<int>(std::clamp(154.0f * triangle.shade, 0.0f, 255.0f));
-                    const int b = static_cast<int>(std::clamp(182.0f * triangle.shade + 36.0f, 0.0f, 255.0f));
+                    const int r = static_cast<int>(std::clamp(146.0f * triangle.shade + 22.0f, 0.0f, 255.0f));
+                    const int g = static_cast<int>(std::clamp(151.0f * triangle.shade + 24.0f, 0.0f, 255.0f));
+                    const int b = static_cast<int>(std::clamp(156.0f * triangle.shade + 28.0f, 0.0f, 255.0f));
                     drawList->AddTriangleFilled(triangle.p0, triangle.p1, triangle.p2, IM_COL32(r, g, b, 235));
-                    drawList->AddTriangle(triangle.p0, triangle.p1, triangle.p2, IM_COL32(16, 38, 46, 80), 1.0f);
                 }
             }
             else
