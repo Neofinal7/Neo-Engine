@@ -2749,11 +2749,11 @@ namespace
                 rendererComInitialized_ = false;
             }
 
-            cachedSceneNodes_.clear();
-            cachedSelection_.clear();
-            scenePassValid_ = false;
             cachedGeometryDrawItems_.clear();
             cachedGeometryDrawItemsEpoch_ = std::numeric_limits<std::uint64_t>::max();
+            cachedGeometryDrawItemsValid_ = false;
+            cachedGeometryNodeStates_.clear();
+            cachedSceneDependencyEpoch_ = 0;
             cachedSceneLineScratch_.clear();
             cachedSceneOverlayLineScratch_.clear();
             cachedLineScratchNodes_.clear();
@@ -2964,7 +2964,6 @@ namespace
             EnsureDefaultTextures();
             EnsureBuiltInMeshes();
             constexpr std::uint64_t kIdleSceneAssetRefreshIntervalMs = 1000u;
-            const bool scenePassMatches = ScenePassMatches(sceneNodes, selectedSceneNodes, camera, viewportMode);
             // Only refresh assets when actual asset dependencies changed (new shader compiled,
             // texture invalidated, viewport resized) OR on the periodic hot-reload timer.
             // Camera/transform changes do NOT require re-running EnsureSceneAssets — doing so
@@ -2976,6 +2975,7 @@ namespace
             if (shouldRefreshSceneAssets)
             {
                 EnsureSceneAssets(sceneNodes, contentRoot);
+                cachedSceneDependencyEpoch_ = sceneDependencyEpoch_;
                 nextSceneAssetRefreshTickMs_ = textureStreamingTickMs_ + kIdleSceneAssetRefreshIntervalMs;
             }
 
@@ -2986,11 +2986,6 @@ namespace
                 || sceneGBufferAlbedoTexture_ == nullptr
                 || sceneGBufferNormalTexture_ == nullptr
                 || sceneGBufferMaterialTexture_ == nullptr)
-            {
-                return;
-            }
-
-            if (scenePassMatches && cachedSceneDependencyEpoch_ == sceneDependencyEpoch_)
             {
                 return;
             }
@@ -3043,7 +3038,7 @@ namespace
             {
                 for (std::size_t ci = 0; ci < sceneNodes.size(); ++ci)
                 {
-                    const CachedSceneNodeState& c = cachedLineScratchNodes_[ci];
+                    const CachedLineSceneNodeState& c = cachedLineScratchNodes_[ci];
                     const SceneNodeState& n = sceneNodes[ci];
                     if (c.kind != n.kind)
                     {
@@ -3076,10 +3071,10 @@ namespace
 
             // Keep material/pipeline descriptors cached across transform-only edits.
             // Those edits only require object constants to be recomputed.
-            bool drawItemsValid = !cachedGeometryDrawItems_.empty()
+            bool drawItemsValid = cachedGeometryDrawItemsValid_
                 && (cachedGeometryDrawItemsEpoch_ == sceneDependencyEpoch_)
                 && (viewportMode != ViewportMode::Play)
-                && (cachedSceneNodes_.size() == sceneNodes.size());
+                && (cachedGeometryNodeStates_.size() == sceneNodes.size());
             bool objectConstantsDirty = !drawItemsValid;
 
             if (drawItemsValid)
@@ -3094,10 +3089,21 @@ namespace
                         continue;
                     }
 
-                    const CachedSceneNodeState& c = cachedSceneNodes_[ci];
+                    const CachedGeometryNodeState& c = cachedGeometryNodeStates_[ci];
                     const SceneNodeState& n = sceneNodes[ci];
-                    if (c.kind != n.kind
-                        || c.shaderPath != n.material.shaderPath
+                    if (c.kind != n.kind)
+                    {
+                        drawItemsValid = false;
+                        objectConstantsDirty = true;
+                        break;
+                    }
+
+                    if (!IsMaterialMeshNodeKind(n.kind))
+                    {
+                        continue;
+                    }
+
+                    if (c.shaderPath != n.material.shaderPath
                         || c.assetPath != n.assetPath
                         || c.baseColorTexture != n.material.baseColorTexture
                         || c.normalTexture != n.material.normalTexture
@@ -3123,6 +3129,7 @@ namespace
             {
                 cachedGeometryDrawItems_.clear();
                 cachedGeometryDrawItems_.reserve(sceneNodes.size() * 4);
+                cachedGeometryDrawItemsValid_ = false;
             }
 
             LightingConstants lightingConstants{};
@@ -3495,11 +3502,14 @@ namespace
 
                     drawItem.constants = makeObjectConstants(nodeDisplayTransform(drawItem.sceneNodeIndex, sceneNodes[drawItem.sceneNodeIndex]));
                 }
+                UpdateCachedGeometryNodeTransforms(sceneNodes);
             }
 
-            if (!drawItemsValid)
+            if (!drawItemsValid && viewportMode != ViewportMode::Play)
             {
                 cachedGeometryDrawItemsEpoch_ = sceneDependencyEpoch_;
+                cachedGeometryDrawItemsValid_ = true;
+                UpdateCachedGeometryNodeState(sceneNodes);
             }
 
             const std::vector<GeometryDrawItem>& geometryDrawItems = cachedGeometryDrawItems_;
@@ -3692,7 +3702,6 @@ namespace
                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             const D3D12_RESOURCE_BARRIER finalBarriers[] = { sceneToShaderResource, depthToShaderResource };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(finalBarriers)), finalBarriers);
-            UpdateScenePassCache(sceneNodes, selectedSceneNodes, camera, viewportMode);
             constexpr std::uint64_t kTextureBudgetEnforcementIntervalMs = 250u;
             if (textureStreamingTickMs_ >= nextTextureBudgetEnforcementTickMs_)
             {
@@ -4723,7 +4732,6 @@ float4 main(PSInput input) : SV_Target
             depthSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             depthSrvDesc.Texture2D.MipLevels = 1;
             device_->CreateShaderResourceView(sceneDepthTexture_.Get(), &depthSrvDesc, sceneDepthSrvCpu_);
-            scenePassValid_ = false;
             ++sceneDependencyEpoch_;
         }
 
@@ -5275,7 +5283,6 @@ float4 main(PSInput input) : SV_Target
         void RegisterSceneDependencyChange()
         {
             ++sceneDependencyEpoch_;
-            scenePassValid_ = false;
         }
 
         bool EnsureWicFactory()
@@ -6802,110 +6809,36 @@ PSOutput main(VSOutput input)
             capacity = newCapacity;
         }
 
-        bool ScenePassMatches(
-            const std::vector<SceneNodeState>& sceneNodes,
-            const std::vector<bool>& selectedSceneNodes,
-            const CameraState& camera,
-            ViewportMode viewportMode) const
+        void UpdateCachedGeometryNodeState(const std::vector<SceneNodeState>& sceneNodes)
         {
-            if (!scenePassValid_ || cachedViewportMode_ != viewportMode || viewportMode == ViewportMode::Play)
-            {
-                return false;
-            }
-
-            if (cachedCameraPosition_ != camera.position
-                || cachedCameraYawDegrees_ != camera.yawDegrees
-                || cachedCameraPitchDegrees_ != camera.pitchDegrees)
-            {
-                return false;
-            }
-
-            if (cachedSceneDependencyEpoch_ != sceneDependencyEpoch_)
-            {
-                return false;
-            }
-
-            if (cachedSelection_ != selectedSceneNodes || cachedSceneNodes_.size() != sceneNodes.size())
-            {
-                return false;
-            }
-
+            cachedGeometryNodeStates_.resize(sceneNodes.size());
             for (std::size_t index = 0; index < sceneNodes.size(); ++index)
             {
-                const CachedSceneNodeState& cachedNode = cachedSceneNodes_[index];
-                const SceneNodeState& currentNode = sceneNodes[index];
-                if (cachedNode.kind != currentNode.kind
-                    || cachedNode.transform.position != currentNode.transform.position
-                    || cachedNode.transform.rotation != currentNode.transform.rotation
-                    || cachedNode.transform.scale != currentNode.transform.scale
-                    || cachedNode.assetPath != currentNode.assetPath
-                    || cachedNode.shaderPath != currentNode.material.shaderPath
-                    || cachedNode.baseColorTexture != currentNode.material.baseColorTexture
-                    || cachedNode.normalTexture != currentNode.material.normalTexture
-                    || cachedNode.metallicTexture != currentNode.material.metallicTexture
-                    || cachedNode.roughnessTexture != currentNode.material.roughnessTexture
-                    || cachedNode.specularTexture != currentNode.material.specularTexture
-                    || cachedNode.lightColor != currentNode.light.color
-                    || cachedNode.lightIntensity != currentNode.light.intensity
-                    || cachedNode.lightRange != currentNode.light.range
-                    || cachedNode.lightSourceRadius != currentNode.light.sourceRadius
-                    || cachedNode.lightFalloff != currentNode.light.falloff
-                    || cachedNode.lightDiffuseStrength != currentNode.light.diffuseStrength
-                    || cachedNode.lightSpecularStrength != currentNode.light.specularStrength
-                    || cachedNode.lightSunIntensity != currentNode.light.sunIntensity
-                    || cachedNode.lightSunSize != currentNode.light.sunSize
-                    || cachedNode.skyHorizonColor != currentNode.sky.horizonColor
-                    || cachedNode.skyGroundColor != currentNode.sky.groundColor
-                    || cachedNode.skyDensity != currentNode.sky.density
-                    || cachedNode.skyHaze != currentNode.sky.haze)
-                {
-                    return false;
-                }
+                const SceneNodeState& node = sceneNodes[index];
+                CachedGeometryNodeState& cachedNode = cachedGeometryNodeStates_[index];
+                cachedNode.kind = node.kind;
+                cachedNode.transform = node.transform;
+                cachedNode.assetPath = node.assetPath;
+                cachedNode.shaderPath = node.material.shaderPath;
+                cachedNode.baseColorTexture = node.material.baseColorTexture;
+                cachedNode.normalTexture = node.material.normalTexture;
+                cachedNode.metallicTexture = node.material.metallicTexture;
+                cachedNode.roughnessTexture = node.material.roughnessTexture;
+                cachedNode.specularTexture = node.material.specularTexture;
             }
-
-            return true;
         }
 
-        void UpdateScenePassCache(
-            const std::vector<SceneNodeState>& sceneNodes,
-            const std::vector<bool>& selectedSceneNodes,
-            const CameraState& camera,
-            ViewportMode viewportMode)
+        void UpdateCachedGeometryNodeTransforms(const std::vector<SceneNodeState>& sceneNodes)
         {
-            cachedSceneNodes_.resize(sceneNodes.size());
-            for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+            if (cachedGeometryNodeStates_.size() != sceneNodes.size())
             {
-                cachedSceneNodes_[index].kind = sceneNodes[index].kind;
-                cachedSceneNodes_[index].transform = sceneNodes[index].transform;
-                cachedSceneNodes_[index].assetPath = sceneNodes[index].assetPath;
-                cachedSceneNodes_[index].shaderPath = sceneNodes[index].material.shaderPath;
-                cachedSceneNodes_[index].baseColorTexture = sceneNodes[index].material.baseColorTexture;
-                cachedSceneNodes_[index].normalTexture = sceneNodes[index].material.normalTexture;
-                cachedSceneNodes_[index].metallicTexture = sceneNodes[index].material.metallicTexture;
-                cachedSceneNodes_[index].roughnessTexture = sceneNodes[index].material.roughnessTexture;
-                cachedSceneNodes_[index].specularTexture = sceneNodes[index].material.specularTexture;
-                cachedSceneNodes_[index].lightColor = sceneNodes[index].light.color;
-                cachedSceneNodes_[index].lightIntensity = sceneNodes[index].light.intensity;
-                cachedSceneNodes_[index].lightRange = sceneNodes[index].light.range;
-                cachedSceneNodes_[index].lightSourceRadius = sceneNodes[index].light.sourceRadius;
-                cachedSceneNodes_[index].lightFalloff = sceneNodes[index].light.falloff;
-                cachedSceneNodes_[index].lightDiffuseStrength = sceneNodes[index].light.diffuseStrength;
-                cachedSceneNodes_[index].lightSpecularStrength = sceneNodes[index].light.specularStrength;
-                cachedSceneNodes_[index].lightSunIntensity = sceneNodes[index].light.sunIntensity;
-                cachedSceneNodes_[index].lightSunSize = sceneNodes[index].light.sunSize;
-                cachedSceneNodes_[index].skyHorizonColor = sceneNodes[index].sky.horizonColor;
-                cachedSceneNodes_[index].skyGroundColor = sceneNodes[index].sky.groundColor;
-                cachedSceneNodes_[index].skyDensity = sceneNodes[index].sky.density;
-                cachedSceneNodes_[index].skyHaze = sceneNodes[index].sky.haze;
+                return;
             }
 
-            cachedSelection_ = selectedSceneNodes;
-            cachedCameraPosition_ = camera.position;
-            cachedCameraYawDegrees_ = camera.yawDegrees;
-            cachedCameraPitchDegrees_ = camera.pitchDegrees;
-            cachedViewportMode_ = viewportMode;
-            cachedSceneDependencyEpoch_ = sceneDependencyEpoch_;
-            scenePassValid_ = true;
+            for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+            {
+                cachedGeometryNodeStates_[index].transform = sceneNodes[index].transform;
+            }
         }
 
         static void AllocateImGuiDescriptor(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE* outCpuHandle, D3D12_GPU_DESCRIPTOR_HANDLE* outGpuHandle)
@@ -7011,7 +6944,15 @@ PSOutput main(VSOutput input)
             WaitForSingleObject(fenceEvent_, INFINITE);
         }
 
-        struct CachedSceneNodeState
+        struct CachedLineSceneNodeState
+        {
+            SceneNodeKind kind = SceneNodeKind::EditorCamera;
+            TransformState transform{};
+            std::string assetPath{};
+            float lightRange = 0.0f;
+        };
+
+        struct CachedGeometryNodeState
         {
             SceneNodeKind kind = SceneNodeKind::EditorCamera;
             TransformState transform{};
@@ -7022,19 +6963,6 @@ PSOutput main(VSOutput input)
             std::string metallicTexture{};
             std::string roughnessTexture{};
             std::string specularTexture{};
-            std::array<float, 3> lightColor{ 1.0f, 1.0f, 1.0f };
-            float lightIntensity = 0.0f;
-            float lightRange = 0.0f;
-            float lightSourceRadius = 1.0f;
-            float lightFalloff = 2.0f;
-            float lightDiffuseStrength = 1.0f;
-            float lightSpecularStrength = 1.0f;
-            float lightSunIntensity = 1.2f;
-            float lightSunSize = 0.006f;
-            std::array<float, 3> skyHorizonColor{ 0.70f, 0.84f, 1.0f };
-            std::array<float, 3> skyGroundColor{ 0.015f, 0.018f, 0.022f };
-            float skyDensity = 1.25f;
-            float skyHaze = 0.35f;
         };
 
         HWND hwnd_ = nullptr;
@@ -7150,15 +7078,8 @@ PSOutput main(VSOutput input)
         std::uint64_t textureStreamingBudgetBytes_ = 96ull * 1024ull * 1024ull;
         ComPtr<IWICImagingFactory> wicFactory_;
         bool rendererComInitialized_ = false;
-        std::vector<CachedSceneNodeState> cachedSceneNodes_{};
-        std::vector<bool> cachedSelection_{};
-        std::array<float, 3> cachedCameraPosition_{ 0.0f, 0.0f, 0.0f };
-        float cachedCameraYawDegrees_ = 0.0f;
-        float cachedCameraPitchDegrees_ = 0.0f;
-        ViewportMode cachedViewportMode_ = ViewportMode::Edit;
         std::uint64_t sceneDependencyEpoch_ = 1;
         std::uint64_t cachedSceneDependencyEpoch_ = 0;
-        bool scenePassValid_ = false;
 
         // Cached geometry draw items are rebuilt only when scene node assets
         // or material bindings change, not when transforms or the camera move.
@@ -7168,7 +7089,9 @@ PSOutput main(VSOutput input)
         // running on every frame during camera movement.
         std::vector<GeometryDrawItem> cachedGeometryDrawItems_{};
         std::uint64_t cachedGeometryDrawItemsEpoch_ = std::numeric_limits<std::uint64_t>::max();
-        std::vector<CachedSceneNodeState> cachedLineScratchNodes_{};
+        bool cachedGeometryDrawItemsValid_ = false;
+        std::vector<CachedGeometryNodeState> cachedGeometryNodeStates_{};
+        std::vector<CachedLineSceneNodeState> cachedLineScratchNodes_{};
         std::vector<bool> cachedLineScratchSelection_{};
         std::uint64_t cachedLineScratchEpoch_ = std::numeric_limits<std::uint64_t>::max();
         ViewportMode cachedLineScratchViewportMode_ = ViewportMode::Edit;
