@@ -1,6 +1,9 @@
 #include "neo/assets/MeshImporter.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cstring>
+#include <fstream>
 #include <string>
 
 #include <assimp/Importer.hpp>
@@ -12,6 +15,8 @@ namespace Neo::Assets
 {
     namespace
     {
+        constexpr char kNativeMeshMagic[8] = { 'N', 'E', 'O', 'M', 'E', 'S', 'H', '1' };
+
         constexpr unsigned int kImportFlags =
             aiProcess_Triangulate |
             aiProcess_GenSmoothNormals |
@@ -172,10 +177,193 @@ namespace Neo::Assets
 
             return result;
         }
+
+        bool IsNativeMeshPath(const std::filesystem::path& path)
+        {
+            std::string extension = path.extension().generic_string();
+            std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char ch)
+                {
+                    return static_cast<char>(std::tolower(ch));
+                });
+            return extension == ".neo-mesh";
+        }
+
+        void WriteU64(std::ofstream& file, std::uint64_t value)
+        {
+            file.write(reinterpret_cast<const char*>(&value), sizeof(value));
+        }
+
+        void WriteU32(std::ofstream& file, std::uint32_t value)
+        {
+            file.write(reinterpret_cast<const char*>(&value), sizeof(value));
+        }
+
+        void WriteFloat(std::ofstream& file, float value)
+        {
+            file.write(reinterpret_cast<const char*>(&value), sizeof(value));
+        }
+
+        void WriteString(std::ofstream& file, const std::string& value)
+        {
+            WriteU64(file, static_cast<std::uint64_t>(value.size()));
+            file.write(value.data(), static_cast<std::streamsize>(value.size()));
+        }
+
+        void WritePath(std::ofstream& file, const std::filesystem::path& path)
+        {
+            WriteString(file, path.generic_string());
+        }
+
+        bool ReadU64(std::ifstream& file, std::uint64_t& value)
+        {
+            file.read(reinterpret_cast<char*>(&value), sizeof(value));
+            return static_cast<bool>(file);
+        }
+
+        bool ReadU32(std::ifstream& file, std::uint32_t& value)
+        {
+            file.read(reinterpret_cast<char*>(&value), sizeof(value));
+            return static_cast<bool>(file);
+        }
+
+        bool ReadFloat(std::ifstream& file, float& value)
+        {
+            file.read(reinterpret_cast<char*>(&value), sizeof(value));
+            return static_cast<bool>(file);
+        }
+
+        bool ReadString(std::ifstream& file, std::string& value)
+        {
+            std::uint64_t size = 0;
+            if (!ReadU64(file, size) || size > 1024ull * 1024ull)
+            {
+                return false;
+            }
+
+            value.assign(static_cast<std::size_t>(size), '\0');
+            if (size > 0)
+            {
+                file.read(value.data(), static_cast<std::streamsize>(size));
+            }
+            return static_cast<bool>(file);
+        }
+
+        bool ReadPath(std::ifstream& file, std::filesystem::path& path)
+        {
+            std::string value;
+            if (!ReadString(file, value))
+            {
+                return false;
+            }
+
+            path = std::filesystem::path(value);
+            return true;
+        }
+
+        bool LoadNativeModel(const std::filesystem::path& sourcePath, ImportedModel& outModel, std::string& outError)
+        {
+            std::ifstream file(sourcePath, std::ios::binary);
+            if (!file)
+            {
+                outError = "Failed to open native mesh: " + sourcePath.generic_string();
+                return false;
+            }
+
+            char magic[8]{};
+            file.read(magic, sizeof(magic));
+            if (!file || std::memcmp(magic, kNativeMeshMagic, sizeof(kNativeMeshMagic)) != 0)
+            {
+                outError = "Invalid native mesh: " + sourcePath.generic_string();
+                return false;
+            }
+
+            ImportedModel model{};
+            std::uint64_t materialCount = 0;
+            std::uint64_t submeshCount = 0;
+            if (!ReadU64(file, materialCount) || !ReadU64(file, submeshCount)
+                || materialCount > 4096ull || submeshCount > 4096ull)
+            {
+                outError = "Corrupt native mesh header: " + sourcePath.generic_string();
+                return false;
+            }
+
+            model.materials.resize(static_cast<std::size_t>(materialCount));
+            for (ImportedMaterial& material : model.materials)
+            {
+                if (!ReadString(file, material.name))
+                {
+                    outError = "Corrupt native mesh material: " + sourcePath.generic_string();
+                    return false;
+                }
+                for (float& channel : material.baseColorFactor)
+                {
+                    if (!ReadFloat(file, channel)) { outError = "Corrupt native mesh material."; return false; }
+                }
+                if (!ReadFloat(file, material.metallicFactor)
+                    || !ReadFloat(file, material.roughnessFactor)
+                    || !ReadFloat(file, material.specularFactor)
+                    || !ReadPath(file, material.textures.baseColor)
+                    || !ReadPath(file, material.textures.normal)
+                    || !ReadPath(file, material.textures.metallic)
+                    || !ReadPath(file, material.textures.roughness)
+                    || !ReadPath(file, material.textures.specular))
+                {
+                    outError = "Corrupt native mesh material: " + sourcePath.generic_string();
+                    return false;
+                }
+            }
+
+            model.submeshes.resize(static_cast<std::size_t>(submeshCount));
+            for (ImportedSubmesh& submesh : model.submeshes)
+            {
+                std::uint64_t vertexCount = 0;
+                std::uint64_t indexCount = 0;
+                std::uint64_t materialIndex = 0;
+                if (!ReadU64(file, materialIndex) || !ReadU64(file, vertexCount) || !ReadU64(file, indexCount)
+                    || vertexCount > 100000000ull || indexCount > 300000000ull)
+                {
+                    outError = "Corrupt native mesh submesh: " + sourcePath.generic_string();
+                    return false;
+                }
+
+                submesh.materialIndex = static_cast<std::size_t>(materialIndex);
+                submesh.vertices.resize(static_cast<std::size_t>(vertexCount));
+                submesh.indices.resize(static_cast<std::size_t>(indexCount));
+                for (ImportedVertex& vertex : submesh.vertices)
+                {
+                    for (float& value : vertex.position) { if (!ReadFloat(file, value)) { outError = "Corrupt native mesh vertex."; return false; } }
+                    for (float& value : vertex.normal) { if (!ReadFloat(file, value)) { outError = "Corrupt native mesh vertex."; return false; } }
+                    for (float& value : vertex.tangent) { if (!ReadFloat(file, value)) { outError = "Corrupt native mesh vertex."; return false; } }
+                    for (float& value : vertex.uv) { if (!ReadFloat(file, value)) { outError = "Corrupt native mesh vertex."; return false; } }
+                }
+                for (std::uint32_t& index : submesh.indices)
+                {
+                    if (!ReadU32(file, index))
+                    {
+                        outError = "Corrupt native mesh indices: " + sourcePath.generic_string();
+                        return false;
+                    }
+                }
+            }
+
+            if (model.submeshes.empty())
+            {
+                outError = "Native mesh contains no submeshes.";
+                return false;
+            }
+
+            outModel = std::move(model);
+            return true;
+        }
     }
 
     bool LoadModel(const std::filesystem::path& sourcePath, ImportedModel& outModel, std::string& outError)
     {
+        if (IsNativeMeshPath(sourcePath))
+        {
+            return LoadNativeModel(sourcePath, outModel, outError);
+        }
+
         Assimp::Importer importer;
         const aiScene* scene = importer.ReadFile(sourcePath.string(), kImportFlags);
         if (scene == nullptr || scene->mRootNode == nullptr)
@@ -211,6 +399,77 @@ namespace Neo::Assets
         }
 
         return true;
+    }
+
+    bool SaveNativeModel(const std::filesystem::path& destinationPath, const ImportedModel& model, std::string& outError)
+    {
+        if (model.submeshes.empty())
+        {
+            outError = "Cannot save an empty native mesh.";
+            return false;
+        }
+
+        std::ofstream file(destinationPath, std::ios::binary | std::ios::trunc);
+        if (!file)
+        {
+            outError = "Failed to create native mesh: " + destinationPath.generic_string();
+            return false;
+        }
+
+        file.write(kNativeMeshMagic, sizeof(kNativeMeshMagic));
+        WriteU64(file, static_cast<std::uint64_t>(model.materials.size()));
+        WriteU64(file, static_cast<std::uint64_t>(model.submeshes.size()));
+
+        for (const ImportedMaterial& material : model.materials)
+        {
+            WriteString(file, material.name);
+            for (float value : material.baseColorFactor) { WriteFloat(file, value); }
+            WriteFloat(file, material.metallicFactor);
+            WriteFloat(file, material.roughnessFactor);
+            WriteFloat(file, material.specularFactor);
+            WritePath(file, material.textures.baseColor);
+            WritePath(file, material.textures.normal);
+            WritePath(file, material.textures.metallic);
+            WritePath(file, material.textures.roughness);
+            WritePath(file, material.textures.specular);
+        }
+
+        for (const ImportedSubmesh& submesh : model.submeshes)
+        {
+            WriteU64(file, static_cast<std::uint64_t>(submesh.materialIndex));
+            WriteU64(file, static_cast<std::uint64_t>(submesh.vertices.size()));
+            WriteU64(file, static_cast<std::uint64_t>(submesh.indices.size()));
+            for (const ImportedVertex& vertex : submesh.vertices)
+            {
+                for (float value : vertex.position) { WriteFloat(file, value); }
+                for (float value : vertex.normal) { WriteFloat(file, value); }
+                for (float value : vertex.tangent) { WriteFloat(file, value); }
+                for (float value : vertex.uv) { WriteFloat(file, value); }
+            }
+            for (std::uint32_t index : submesh.indices)
+            {
+                WriteU32(file, index);
+            }
+        }
+
+        if (!file)
+        {
+            outError = "Failed while writing native mesh: " + destinationPath.generic_string();
+            return false;
+        }
+
+        return true;
+    }
+
+    bool ConvertToNativeModel(const std::filesystem::path& sourcePath, const std::filesystem::path& destinationPath, std::string& outError)
+    {
+        ImportedModel model;
+        if (!LoadModel(sourcePath, model, outError))
+        {
+            return false;
+        }
+
+        return SaveNativeModel(destinationPath, model, outError);
     }
 
     std::vector<std::filesystem::path> CollectReferencedTexturePaths(const std::filesystem::path& sourcePath, std::string& outError)

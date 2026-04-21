@@ -48,6 +48,12 @@ namespace Neo::Core
             return buffer;
         }
 
+        bool HasSuffix(std::string_view text, std::string_view suffix)
+        {
+            return text.size() >= suffix.size()
+                && text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
+        }
+
         std::string BuildSearchKey(const AssetRecord& record)
         {
             std::string key;
@@ -192,9 +198,23 @@ namespace Neo::Core
         {
             return "Texture";
         }
-        if (extension == ".fbx" || extension == ".obj" || extension == ".gltf" || extension == ".glb" || extension == ".mesh")
+        if (extension == ".neo-mesh" || extension == ".mesh")
         {
+            const std::string fileName = ToLowerCopy(path.filename().generic_string());
+            if (HasSuffix(fileName, ".fbx.neo-mesh")
+                || HasSuffix(fileName, ".obj.neo-mesh")
+                || HasSuffix(fileName, ".gltf.neo-mesh")
+                || HasSuffix(fileName, ".glb.neo-mesh")
+                || HasSuffix(fileName, ".mesh.neo-mesh")
+                || HasSuffix(fileName, ".neo-mesh.neo-mesh"))
+            {
+                return "Data";
+            }
             return "Mesh";
+        }
+        if (extension == ".fbx" || extension == ".obj" || extension == ".gltf" || extension == ".glb")
+        {
+            return "Source Mesh";
         }
         if (extension == ".wav" || extension == ".ogg" || extension == ".mp3" || extension == ".flac")
         {

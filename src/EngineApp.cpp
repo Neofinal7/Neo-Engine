@@ -57,6 +57,7 @@
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
@@ -79,6 +80,7 @@ namespace
     constexpr UINT kBindlessTextureDescriptorCount = kSceneSrvDescriptorCount;
     constexpr UINT kSceneRtvDescriptorCount = 4;
     constexpr UINT kSceneVertexCapacity = 8192;
+    constexpr std::size_t kMaxSelectionMeshOutlinePoints = 96;
     constexpr UINT kTextureArrayBatchTargetBytes = 64u * 1024u * 1024u;
     constexpr UINT kTextureArrayBatchMaxSlices = 256;
     constexpr UINT kMaxDirectionalLights = 4;
@@ -348,10 +350,24 @@ namespace
     bool IsMeshAssetPath(const std::filesystem::path& path)
     {
         const std::string extension = ToLowerAsciiCopy(path.extension().generic_string());
+        return extension == ".neo-mesh"
+            || extension == ".mesh";
+    }
+
+    bool IsSourceMeshAssetPath(const std::filesystem::path& path)
+    {
+        const std::string extension = ToLowerAsciiCopy(path.extension().generic_string());
         return extension == ".obj"
             || extension == ".fbx"
             || extension == ".gltf"
             || extension == ".glb";
+    }
+
+    std::filesystem::path NativeMeshPathForSource(const std::filesystem::path& sourcePath)
+    {
+        std::filesystem::path nativePath = sourcePath;
+        nativePath.replace_extension(".neo-mesh");
+        return nativePath;
     }
 
     bool IsTextureAssetPath(const std::filesystem::path& path)
@@ -897,7 +913,7 @@ namespace
         case ContentCategory::All:
             return true;
         case ContentCategory::Meshes:
-            return asset.type == "Mesh";
+            return asset.type == "Mesh" || asset.type == "Source Mesh";
         case ContentCategory::Textures:
             return asset.type == "Texture";
         case ContentCategory::Audio:
@@ -1379,6 +1395,65 @@ namespace
         return true;
     }
 
+    float Cross2D(const ImVec2& origin, const ImVec2& a, const ImVec2& b)
+    {
+        return (a.x - origin.x) * (b.y - origin.y) - (a.y - origin.y) * (b.x - origin.x);
+    }
+
+    std::vector<ImVec2> BuildConvexHull(std::vector<ImVec2> points)
+    {
+        if (points.size() <= 2)
+        {
+            return points;
+        }
+
+        std::sort(points.begin(), points.end(), [](const ImVec2& lhs, const ImVec2& rhs)
+            {
+                if (lhs.x == rhs.x)
+                {
+                    return lhs.y < rhs.y;
+                }
+                return lhs.x < rhs.x;
+            });
+
+        points.erase(std::unique(points.begin(), points.end(), [](const ImVec2& lhs, const ImVec2& rhs)
+            {
+                return std::abs(lhs.x - rhs.x) < 0.5f && std::abs(lhs.y - rhs.y) < 0.5f;
+            }), points.end());
+
+        if (points.size() <= 2)
+        {
+            return points;
+        }
+
+        std::vector<ImVec2> hull;
+        hull.reserve(points.size() * 2);
+        for (const ImVec2& point : points)
+        {
+            while (hull.size() >= 2 && Cross2D(hull[hull.size() - 2], hull.back(), point) <= 0.0f)
+            {
+                hull.pop_back();
+            }
+            hull.push_back(point);
+        }
+
+        const std::size_t lowerSize = hull.size();
+        for (auto it = points.rbegin() + 1; it != points.rend(); ++it)
+        {
+            while (hull.size() > lowerSize && Cross2D(hull[hull.size() - 2], hull.back(), *it) <= 0.0f)
+            {
+                hull.pop_back();
+            }
+            hull.push_back(*it);
+        }
+
+        if (!hull.empty())
+        {
+            hull.pop_back();
+        }
+        return hull;
+    }
+
     struct TransformState
     {
         std::array<float, 3> position{ 0.0f, 0.0f, 0.0f };
@@ -1746,14 +1821,28 @@ namespace
         None = 0,
         SimpleBox = 1,
         CustomBox = 2,
-        ComplexMesh = 3
+        ComplexMesh = 3,
+        CustomSphere = 4,
+        CustomCapsule = 5
+    };
+
+    enum class StaticMeshPreviewMode
+    {
+        Solid = 0,
+        Wireframe = 1
     };
 
     struct MeshCollisionSettings
     {
         MeshCollisionMode mode = MeshCollisionMode::None;
         std::array<float, 3> customBoxCenter{ 0.0f, 0.0f, 0.0f };
+        std::array<float, 3> customShapeRotation{ 0.0f, 0.0f, 0.0f };
         std::array<float, 3> customBoxHalfExtent{ 0.5f, 0.5f, 0.5f };
+        float customSphereRadius = 0.5f;
+        float customCapsuleRadius = 0.35f;
+        float customCapsuleHalfHeight = 0.75f;
+        std::array<float, 3> defaultScale{ 1.0f, 1.0f, 1.0f };
+        std::string defaultShaderPath{};
     };
 
     struct StaticMeshAssetStats
@@ -1796,6 +1885,12 @@ namespace
         int selectionPivotSceneNode = -1;
         CameraState camera{};
         std::vector<TransformState> playSessionTransformBackup{};
+    };
+
+    struct StaticMeshEditorUndoState
+    {
+        std::string assetPath{};
+        MeshCollisionSettings settings{};
     };
 
     enum class AppMode
@@ -2167,8 +2262,10 @@ namespace
                 const bool hasStaticMeshCollision = node.kind == SceneNodeKind::StaticMesh
                     && !node.assetPath.empty()
                     && meshCollision.mode != MeshCollisionMode::None;
+                const bool hasPrimitiveCubeCollision = node.kind == SceneNodeKind::DynamicBox
+                    || node.kind == SceneNodeKind::StaticBox;
                 const bool hasSimulatedBody = IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate;
-                if (!hasSimulatedBody && !hasStaticMeshCollision)
+                if (!hasSimulatedBody && !hasStaticMeshCollision && !hasPrimitiveCubeCollision)
                 {
                     continue;
                 }
@@ -2421,24 +2518,47 @@ namespace
             return result.HasError() ? ShapeRefC{} : result.Get();
         }
 
-        static ShapeRefC CreateTranslatedBoxShapeRef(const Vec3& halfExtent, const Vec3& center)
+        static ShapeRefC CreateSphereShapeRef(float radius)
         {
-            ShapeRefC boxShape = CreateBoxShapeRef(halfExtent);
-            if (boxShape == nullptr)
+            SphereShapeSettings settings(std::max(0.025f, radius));
+            ShapeSettings::ShapeResult result = settings.Create();
+            return result.HasError() ? ShapeRefC{} : result.Get();
+        }
+
+        static ShapeRefC CreateCapsuleShapeRef(float halfHeight, float radius)
+        {
+            CapsuleShapeSettings settings(std::max(0.0f, halfHeight), std::max(0.025f, radius));
+            ShapeSettings::ShapeResult result = settings.Create();
+            return result.HasError() ? ShapeRefC{} : result.Get();
+        }
+
+        static ShapeRefC CreateTransformedShapeRef(const ShapeRefC& shape, const Vec3& center, const Quat& rotation)
+        {
+            if (shape == nullptr)
             {
                 return {};
             }
 
             if (std::abs(center.GetX()) < 0.0001f &&
                 std::abs(center.GetY()) < 0.0001f &&
-                std::abs(center.GetZ()) < 0.0001f)
+                std::abs(center.GetZ()) < 0.0001f &&
+                std::abs(rotation.GetX()) < 0.0001f &&
+                std::abs(rotation.GetY()) < 0.0001f &&
+                std::abs(rotation.GetZ()) < 0.0001f &&
+                std::abs(rotation.GetW() - 1.0f) < 0.0001f)
             {
-                return boxShape;
+                return shape;
             }
 
-            RotatedTranslatedShapeSettings translatedSettings(center, Quat::sIdentity(), boxShape.GetPtr());
-            ShapeSettings::ShapeResult result = translatedSettings.Create();
+            RotatedTranslatedShapeSettings transformedSettings(center, rotation, shape.GetPtr());
+            ShapeSettings::ShapeResult result = transformedSettings.Create();
             return result.HasError() ? ShapeRefC{} : result.Get();
+        }
+
+        static ShapeRefC CreateTranslatedBoxShapeRef(const Vec3& halfExtent, const Vec3& center)
+        {
+            ShapeRefC boxShape = CreateBoxShapeRef(halfExtent);
+            return CreateTransformedShapeRef(boxShape, center, Quat::sIdentity());
         }
 
         static Vec3 ScaledBoxHalfExtent(const Bounds3f& bounds, const TransformState& transform)
@@ -2480,7 +2600,37 @@ namespace
                     settings.customBoxCenter[0] * node.transform.scale[0],
                     settings.customBoxCenter[1] * node.transform.scale[1],
                     settings.customBoxCenter[2] * node.transform.scale[2]);
-                return CreateTranslatedBoxShapeRef(halfExtent, center);
+                return CreateTransformedShapeRef(CreateBoxShapeRef(halfExtent), center, ToPhysicsRotation(settings.customShapeRotation));
+            }
+
+            if (settings.mode == MeshCollisionMode::CustomSphere)
+            {
+                const float instanceScale = std::max({
+                    std::abs(node.transform.scale[0]),
+                    std::abs(node.transform.scale[1]),
+                    std::abs(node.transform.scale[2]) });
+                const Vec3 center(
+                    settings.customBoxCenter[0] * node.transform.scale[0],
+                    settings.customBoxCenter[1] * node.transform.scale[1],
+                    settings.customBoxCenter[2] * node.transform.scale[2]);
+                return CreateTransformedShapeRef(
+                    CreateSphereShapeRef(settings.customSphereRadius * instanceScale),
+                    center,
+                    ToPhysicsRotation(settings.customShapeRotation));
+            }
+
+            if (settings.mode == MeshCollisionMode::CustomCapsule)
+            {
+                const float radiusScale = std::max(std::abs(node.transform.scale[0]), std::abs(node.transform.scale[2]));
+                const float heightScale = std::abs(node.transform.scale[1]);
+                const Vec3 center(
+                    settings.customBoxCenter[0] * node.transform.scale[0],
+                    settings.customBoxCenter[1] * node.transform.scale[1],
+                    settings.customBoxCenter[2] * node.transform.scale[2]);
+                return CreateTransformedShapeRef(
+                    CreateCapsuleShapeRef(settings.customCapsuleHalfHeight * heightScale, settings.customCapsuleRadius * radiusScale),
+                    center,
+                    ToPhysicsRotation(settings.customShapeRotation));
             }
 
             Bounds3f bounds{};
@@ -2558,7 +2708,7 @@ namespace
         {
             if (node.kind == SceneNodeKind::StaticMesh && !node.assetPath.empty())
             {
-                if (meshCollision.mode == MeshCollisionMode::None)
+                if (meshCollision.mode == MeshCollisionMode::None && !node.physics.simulate)
                 {
                     return {};
                 }
@@ -2718,6 +2868,7 @@ namespace
             std::filesystem::file_time_type lastWriteTime{};
             std::vector<CachedMeshMaterial> materials{};
             std::vector<GpuSubmesh> submeshes{};
+            std::vector<Vec3f> selectionOutlinePoints{};
             Bounds3f localBounds{};
             std::string error{};
             std::uint64_t lastValidatedFrame = 0;
@@ -3073,6 +3224,28 @@ namespace
             }
 
             outBounds = it->second.localBounds;
+            return true;
+        }
+
+        bool TryGetMeshSelectionOutlinePoints(
+            const std::filesystem::path& contentRoot,
+            const std::string& assetPath,
+            const std::vector<Vec3f>*& outPoints) const
+        {
+            outPoints = nullptr;
+            const std::filesystem::path resolvedPath = ResolveProjectAssetPath(contentRoot, assetPath);
+            if (resolvedPath.empty())
+            {
+                return false;
+            }
+
+            const auto it = meshCache_.find(NormalizeAssetKey(resolvedPath));
+            if (it == meshCache_.end() || !it->second.loaded || it->second.selectionOutlinePoints.empty())
+            {
+                return false;
+            }
+
+            outPoints = &it->second.selectionOutlinePoints;
             return true;
         }
 
@@ -3619,11 +3792,6 @@ namespace
                                     drawItem.constants = makeObjectConstants(getRenderTransform());
                                     cachedGeometryDrawItems_.push_back(drawItem);
                                 }
-                            }
-
-                            if (selected && !lineScratchValid)
-                            {
-                                AppendWireBounds(sceneLineScratch_, meshEntry->localBounds.valid ? meshEntry->localBounds : cubeMeshBounds_, getModelMatrix(), viewProj, selectionColor);
                             }
                         }
                     }
@@ -6569,8 +6737,10 @@ float4 main(PSInput input) : SV_Target
             entry.localBounds = Bounds3f{};
             entry.materials.clear();
             entry.submeshes.clear();
+            entry.selectionOutlinePoints.clear();
             entry.materials.reserve(importedModel.materials.size());
             entry.submeshes.reserve(importedModel.submeshes.size());
+            entry.selectionOutlinePoints.reserve(kMaxSelectionMeshOutlinePoints);
 
             for (const Neo::Assets::ImportedMaterial& importedMaterial : importedModel.materials)
             {
@@ -6608,6 +6778,24 @@ float4 main(PSInput input) : SV_Target
                     vertices.push_back(vertex);
                     ExpandBounds(gpuSubmesh.localBounds, Vec3f{ vertex.position[0], vertex.position[1], vertex.position[2] });
                     ExpandBounds(entry.localBounds, Vec3f{ vertex.position[0], vertex.position[1], vertex.position[2] });
+                }
+
+                const std::size_t remainingOutlinePoints = kMaxSelectionMeshOutlinePoints > entry.selectionOutlinePoints.size()
+                    ? kMaxSelectionMeshOutlinePoints - entry.selectionOutlinePoints.size()
+                    : 0;
+                if (remainingOutlinePoints > 0 && !vertices.empty())
+                {
+                    const std::size_t pointStride = std::max<std::size_t>(1, vertices.size() / remainingOutlinePoints);
+                    for (std::size_t vertexIndex = 0;
+                        vertexIndex < vertices.size() && entry.selectionOutlinePoints.size() < kMaxSelectionMeshOutlinePoints;
+                        vertexIndex += pointStride)
+                    {
+                        const GpuMeshVertex& vertex = vertices[vertexIndex];
+                        entry.selectionOutlinePoints.push_back(Vec3f{
+                            vertex.position[0],
+                            vertex.position[1],
+                            vertex.position[2] });
+                    }
                 }
 
                 CreateBufferResource(vertices.data(), static_cast<UINT64>(vertices.size()) * sizeof(GpuMeshVertex), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, gpuSubmesh.vertexBuffer);
@@ -7314,10 +7502,10 @@ PSOutput main(VSOutput input)
         std::uint64_t cachedGeometryDrawItemsEpoch_ = std::numeric_limits<std::uint64_t>::max();
         bool cachedGeometryDrawItemsValid_ = false;
         std::vector<CachedGeometryNodeState> cachedGeometryNodeStates_{};
-        std::vector<CachedLineSceneNodeState> cachedLineScratchNodes_{};
-        std::vector<bool> cachedLineScratchSelection_{};
-        std::uint64_t cachedLineScratchEpoch_ = std::numeric_limits<std::uint64_t>::max();
-        ViewportMode cachedLineScratchViewportMode_ = ViewportMode::Edit;
+            std::vector<CachedLineSceneNodeState> cachedLineScratchNodes_{};
+            std::vector<bool> cachedLineScratchSelection_{};
+            std::uint64_t cachedLineScratchEpoch_ = std::numeric_limits<std::uint64_t>::max();
+            ViewportMode cachedLineScratchViewportMode_ = ViewportMode::Edit;
     };
 
     class EngineAppImpl
@@ -7644,10 +7832,14 @@ PSOutput main(VSOutput input)
             contentCategory_ = ContentCategory::All;
             staticMeshEditorOpen_ = false;
             staticMeshEditorAssetPath_.clear();
+            staticMeshEditorUndoStack_.clear();
+            staticMeshEditorEditTransactionActive_ = false;
+            staticMeshEditorGizmoActive_ = false;
             meshCollisionSettings_.clear();
             SyncCameraNodeFromCameraState();
             physics_.ClearSceneBodies();
             QueueExistingProjectTexturesForCompression();
+            QueueExistingProjectMeshesForConversion();
 
             UpdateWindowTitle();
         }
@@ -8510,6 +8702,31 @@ PSOutput main(VSOutput input)
             sceneEditTransactionActive_ = true;
         }
 
+        void PushStaticMeshEditorUndoSnapshot(const std::string& relativePath, const MeshCollisionSettings& settings)
+        {
+            if (relativePath.empty())
+            {
+                return;
+            }
+
+            staticMeshEditorUndoStack_.push_back(StaticMeshEditorUndoState{ relativePath, settings });
+            if (staticMeshEditorUndoStack_.size() > 64)
+            {
+                staticMeshEditorUndoStack_.erase(staticMeshEditorUndoStack_.begin());
+            }
+        }
+
+        void BeginStaticMeshEditorEditTransaction(const std::string& relativePath, const MeshCollisionSettings& settingsBeforeEdit)
+        {
+            if (staticMeshEditorEditTransactionActive_)
+            {
+                return;
+            }
+
+            PushStaticMeshEditorUndoSnapshot(relativePath, settingsBeforeEdit);
+            staticMeshEditorEditTransactionActive_ = true;
+        }
+
         void EndSceneEditTransactionIfIdle()
         {
             if (!sceneEditTransactionActive_)
@@ -8520,6 +8737,19 @@ PSOutput main(VSOutput input)
             if (!ImGui::IsAnyItemActive() && !ImGuizmo::IsUsing())
             {
                 sceneEditTransactionActive_ = false;
+            }
+        }
+
+        void EndStaticMeshEditorEditTransactionIfIdle()
+        {
+            if (!staticMeshEditorEditTransactionActive_)
+            {
+                return;
+            }
+
+            if (!ImGui::IsAnyItemActive() && !ImGuizmo::IsUsing())
+            {
+                staticMeshEditorEditTransactionActive_ = false;
             }
         }
 
@@ -8542,6 +8772,28 @@ PSOutput main(VSOutput input)
             physics_.ClearSceneBodies();
             SyncCameraNodeFromCameraState();
             sceneEditTransactionActive_ = false;
+            MarkProjectDirty();
+            return true;
+        }
+
+        bool UndoLastStaticMeshEditorChange()
+        {
+            if (staticMeshEditorUndoStack_.empty())
+            {
+                return false;
+            }
+
+            const StaticMeshEditorUndoState snapshot = staticMeshEditorUndoStack_.back();
+            staticMeshEditorUndoStack_.pop_back();
+            if (snapshot.assetPath.empty())
+            {
+                return false;
+            }
+
+            meshCollisionSettings_[MeshAssetSettingsKey(snapshot.assetPath)] = snapshot.settings;
+            SaveMeshCollisionSettings(snapshot.assetPath, snapshot.settings);
+            RebuildPhysicsBodiesIfPlaying();
+            staticMeshEditorEditTransactionActive_ = false;
             MarkProjectDirty();
             return true;
         }
@@ -8582,6 +8834,12 @@ PSOutput main(VSOutput input)
             node.transform = DefaultAddedNodeTransform(SceneNodeKind::StaticMesh);
             node.assetPath = assetPath;
             node.material = DefaultMaterialState();
+            const MeshCollisionSettings& meshSettings = MeshCollisionSettingsForAsset(assetPath);
+            node.transform.scale = meshSettings.defaultScale;
+            if (!meshSettings.defaultShaderPath.empty())
+            {
+                node.material.shaderPath = meshSettings.defaultShaderPath;
+            }
             node.mobility = DefaultMobility(SceneNodeKind::StaticMesh);
             node.physics = DefaultPhysicsState(SceneNodeKind::StaticMesh);
             sceneNodes_.push_back(std::move(node));
@@ -9058,6 +9316,36 @@ PSOutput main(VSOutput input)
             }
         }
 
+        void UpdateStaticMeshEditorGizmoHotkeys(bool previewHovered)
+        {
+            if (!previewHovered || staticMeshPreviewCameraActive_)
+            {
+                return;
+            }
+
+            ImGuiIO& io = ImGui::GetIO();
+            if (IsCtrlModifierDown() || io.WantTextInput)
+            {
+                return;
+            }
+
+            if (ImGui::IsKeyPressed(ImGuiKey_W, false) && gizmoMode_ != GizmoMode::Translate)
+            {
+                gizmoMode_ = GizmoMode::Translate;
+                MarkProjectDirty();
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_R, false) && gizmoMode_ != GizmoMode::Rotate)
+            {
+                gizmoMode_ = GizmoMode::Rotate;
+                MarkProjectDirty();
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_S, false) && gizmoMode_ != GizmoMode::Scale)
+            {
+                gizmoMode_ = GizmoMode::Scale;
+                MarkProjectDirty();
+            }
+        }
+
         int PickSceneNodeFromViewportClick(const ImVec2& canvasPos, const ImVec2& canvasSize, const ImVec2& clickPosition) const
         {
             const Vec3f cameraPosition{ camera_.position[0], camera_.position[1], camera_.position[2] };
@@ -9240,7 +9528,6 @@ PSOutput main(VSOutput input)
             ImGuizmo::SetRect(canvasPos.x, canvasPos.y, canvasSize.x, canvasSize.y);
             ImGuizmo::Enable(true);
             ImGuizmo::AllowAxisFlip(false);
-
             ImGuizmo::OPERATION operation = CurrentImGuizmoOperation();
             if (node->kind == SceneNodeKind::PhysicsFloor)
             {
@@ -9259,6 +9546,7 @@ PSOutput main(VSOutput input)
                 return false;
             }
 
+            ImGuizmo::PushID("ViewportGizmo");
             ImGuizmo::Manipulate(view, projection, operation, ImGuizmo::LOCAL, model, delta);
             if (ImGuizmo::IsUsing())
             {
@@ -9299,7 +9587,9 @@ PSOutput main(VSOutput input)
                 MarkProjectDirty();
             }
 
-            return ImGuizmo::IsUsing();
+            const bool usingGizmo = ImGuizmo::IsUsing();
+            ImGuizmo::PopID();
+            return usingGizmo;
         }
 
         bool EnsureDefaultShaderAsset()
@@ -9492,18 +9782,19 @@ PSOutput main(VSOutput input)
             ImGui::EndPopup();
         }
 
-        bool DrawMaterialShaderSelector(SceneNodeState& node)
+        bool DrawShaderPathSelector(std::string& shaderPath, const char* label, const char* comboId, bool recordSceneUndo)
         {
             bool changed = false;
-            const char* preview = node.material.shaderPath.empty() ? "<unset>" : node.material.shaderPath.c_str();
+            const char* preview = shaderPath.empty() ? "<unset>" : shaderPath.c_str();
 
-            ImGui::TextUnformatted("Material Shader");
+            ImGui::TextUnformatted(label);
             ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::BeginCombo("##MaterialShader", preview))
+            if (ImGui::BeginCombo(comboId, preview))
             {
                 ImGui::TextDisabled("Search and select a material shader from the current project's Content folder.");
                 ImGui::SetNextItemWidth(-FLT_MIN);
-                ImGui::InputTextWithHint("##ShaderSearch", "Search material shaders", shaderSearch_.data(), shaderSearch_.size());
+                const std::string searchId = std::string(comboId) + "Search";
+                ImGui::InputTextWithHint(searchId.c_str(), "Search material shaders", shaderSearch_.data(), shaderSearch_.size());
                 ImGui::Separator();
 
                 std::vector<std::pair<std::string, std::string>> shaderAssets;
@@ -9551,31 +9842,37 @@ PSOutput main(VSOutput input)
                 }
                 else
                 {
-                    if (ImGui::Selectable("<unset>", node.material.shaderPath.empty()))
+                    if (ImGui::Selectable("<unset>", shaderPath.empty()))
                     {
-                        BeginSceneEditTransaction();
-                        node.material.shaderPath.clear();
+                        if (recordSceneUndo)
+                        {
+                            BeginSceneEditTransaction();
+                        }
+                        shaderPath.clear();
                         MarkProjectDirty();
                         changed = true;
                     }
 
                     for (const auto& shaderAsset : shaderAssets)
                     {
-                        const std::string& shaderPath = shaderAsset.first;
+                        const std::string& assetShaderPath = shaderAsset.first;
                         const std::string& shaderFileName = shaderAsset.second;
-                        const bool selected = node.material.shaderPath == shaderPath;
-                        std::string label = shaderFileName;
-                        if (shaderPath != shaderFileName)
+                        const bool selected = shaderPath == assetShaderPath;
+                        std::string itemLabel = shaderFileName;
+                        if (assetShaderPath != shaderFileName)
                         {
-                            label += "  [";
-                            label += shaderPath;
-                            label += "]";
+                            itemLabel += "  [";
+                            itemLabel += assetShaderPath;
+                            itemLabel += "]";
                         }
 
-                        if (ImGui::Selectable(label.c_str(), selected))
+                        if (ImGui::Selectable(itemLabel.c_str(), selected))
                         {
-                            BeginSceneEditTransaction();
-                            node.material.shaderPath = shaderPath;
+                            if (recordSceneUndo)
+                            {
+                                BeginSceneEditTransaction();
+                            }
+                            shaderPath = assetShaderPath;
                             MarkProjectDirty();
                             changed = true;
                         }
@@ -9593,6 +9890,11 @@ PSOutput main(VSOutput input)
             ImGui::TextDisabled("Stored under Content/Shaders.");
             DrawCreateShaderPopup();
             return changed;
+        }
+
+        bool DrawMaterialShaderSelector(SceneNodeState& node)
+        {
+            return DrawShaderPathSelector(node.material.shaderPath, "Material Shader", "##MaterialShader", true);
         }
 
         const char* TextureSemanticLabel(TextureSemantic semantic) const
@@ -10032,6 +10334,145 @@ PSOutput main(VSOutput input)
             }
         }
 
+        void QueueMeshNativeConversion(const std::filesystem::path& sourcePath)
+        {
+            if (!IsSourceMeshAssetPath(sourcePath))
+            {
+                return;
+            }
+
+            const std::filesystem::path nativePath = NativeMeshPathForSource(sourcePath).lexically_normal();
+            std::error_code ec;
+            const auto sourceWriteTime = std::filesystem::last_write_time(sourcePath, ec);
+            if (!ec && std::filesystem::exists(nativePath, ec) && !ec)
+            {
+                const auto nativeWriteTime = std::filesystem::last_write_time(nativePath, ec);
+                if (!ec && nativeWriteTime >= sourceWriteTime)
+                {
+                    return;
+                }
+            }
+
+            if (!meshConversionActive_ && meshConversionQueue_.empty())
+            {
+                meshConversionCompleted_ = 0;
+                meshConversionTotal_ = 0;
+            }
+
+            const std::filesystem::path normalizedPath = sourcePath.lexically_normal();
+            const auto duplicate = std::find(meshConversionQueue_.begin(), meshConversionQueue_.end(), normalizedPath);
+            if (duplicate != meshConversionQueue_.end())
+            {
+                return;
+            }
+
+            meshConversionQueue_.push_back(normalizedPath);
+            meshConversionTotal_ = meshConversionCompleted_ + meshConversionQueue_.size();
+            meshConversionActive_ = true;
+            meshConversionError_.clear();
+        }
+
+        void QueueExistingProjectMeshesForConversion()
+        {
+            if (!currentProject_.IsValid())
+            {
+                return;
+            }
+
+            std::error_code ec;
+            const std::filesystem::path contentRoot = currentProject_.ContentPath();
+            if (!std::filesystem::exists(contentRoot, ec) || !std::filesystem::is_directory(contentRoot, ec))
+            {
+                return;
+            }
+
+            for (std::filesystem::recursive_directory_iterator it(contentRoot, std::filesystem::directory_options::skip_permission_denied, ec), end;
+                it != end && !ec;
+                it.increment(ec))
+            {
+                const std::filesystem::directory_entry& entry = *it;
+                if (!entry.is_regular_file(ec) || ec)
+                {
+                    ec.clear();
+                    continue;
+                }
+
+                QueueMeshNativeConversion(entry.path());
+            }
+        }
+
+        void ProcessMeshConversionQueue()
+        {
+            if (meshConversionQueue_.empty())
+            {
+                if (meshConversionActive_)
+                {
+                    meshConversionActive_ = false;
+                    meshConversionCurrent_.clear();
+                    assetDatabase_.Refresh();
+                    saveStatusMessage_ = meshConversionError_.empty() ? "Mesh conversion complete" : meshConversionError_;
+                    saveStatusTimer_ = 3.0f;
+                }
+                return;
+            }
+
+            const std::filesystem::path sourcePath = meshConversionQueue_.front();
+            meshConversionQueue_.erase(meshConversionQueue_.begin());
+            meshConversionCurrent_ = sourcePath.filename().generic_string();
+
+            const std::filesystem::path nativePath = NativeMeshPathForSource(sourcePath).lexically_normal();
+            std::string errorMessage;
+            if (!Neo::Assets::ConvertToNativeModel(sourcePath, nativePath, errorMessage))
+            {
+                meshConversionError_ = errorMessage.empty() ? "Mesh conversion failed" : errorMessage;
+            }
+
+            ++meshConversionCompleted_;
+            if (meshConversionQueue_.empty())
+            {
+                meshConversionActive_ = false;
+                meshConversionCurrent_.clear();
+                assetDatabase_.Refresh();
+                saveStatusMessage_ = meshConversionError_.empty() ? "Mesh conversion complete" : meshConversionError_;
+                saveStatusTimer_ = 3.0f;
+            }
+        }
+
+        bool ExportAssetToFolder(const Neo::Core::AssetRecord& asset)
+        {
+            if (asset.path.empty() || !std::filesystem::is_regular_file(asset.path))
+            {
+                MessageBoxA(hwnd_, "The selected asset file is missing.", "Export Asset", MB_OK | MB_ICONWARNING);
+                return false;
+            }
+
+            std::filesystem::path destinationFolder;
+            if (!PickFolderDialog(hwnd_, destinationFolder))
+            {
+                return false;
+            }
+
+            std::error_code ec;
+            std::filesystem::create_directories(destinationFolder, ec);
+            if (ec)
+            {
+                MessageBoxA(hwnd_, "Failed to open the export destination.", "Export Asset", MB_OK | MB_ICONERROR);
+                return false;
+            }
+
+            const std::filesystem::path destination = MakeUniquePath(destinationFolder, asset.path.filename());
+            std::filesystem::copy_file(asset.path, destination, std::filesystem::copy_options::overwrite_existing, ec);
+            if (ec)
+            {
+                MessageBoxA(hwnd_, "Failed to export the selected asset.", "Export Asset", MB_OK | MB_ICONERROR);
+                return false;
+            }
+
+            saveStatusMessage_ = "Exported asset";
+            saveStatusTimer_ = 2.0f;
+            return true;
+        }
+
         bool ImportFilesIntoProject()
         {
             if (!currentProject_.IsValid())
@@ -10070,8 +10511,10 @@ PSOutput main(VSOutput input)
                     ++importedCount;
                     QueueTextureCompression(destination);
 
-                    if (IsMeshAssetPath(sourcePath))
+                    if (IsSourceMeshAssetPath(sourcePath))
                     {
+                        QueueMeshNativeConversion(destination);
+
                         std::string dependencyError;
                         const std::vector<std::filesystem::path> dependencies = Neo::Assets::CollectReferencedTexturePaths(sourcePath, dependencyError);
                         for (const std::filesystem::path& dependencyPath : dependencies)
@@ -10194,6 +10637,7 @@ PSOutput main(VSOutput input)
             }
 
             SyncRuntimeSceneNodes();
+            ProcessMeshConversionQueue();
             ProcessTextureCompressionQueue();
 
             HandleEditorShortcuts();
@@ -10211,7 +10655,7 @@ PSOutput main(VSOutput input)
 
             BeginEditorDockHost(rootPos, ImVec2(rootSize.x, contentHeight), viewport->ID);
             DrawViewportWindow(deltaSeconds);
-            DrawStaticMeshEditorWindow();
+            DrawStaticMeshEditorWindow(deltaSeconds);
             if (mode_ == AppMode::Launcher)
             {
                 return;
@@ -10221,7 +10665,9 @@ PSOutput main(VSOutput input)
 
             DrawContentDrawer(ImVec2(rootPos.x, rootPos.y + contentHeight), ImVec2(rootSize.x, drawerHeight));
             DrawTextureCompressionOverlay();
+            DrawMeshConversionOverlay();
             EndSceneEditTransactionIfIdle();
+            EndStaticMeshEditorEditTransactionIfIdle();
 
             if (showDemoWindow_)
             {
@@ -10246,7 +10692,10 @@ PSOutput main(VSOutput input)
 
             if (ctrlDown && ImGui::IsKeyPressed(ImGuiKey_Z, false))
             {
-                UndoLastEditorChange();
+                if (!staticMeshEditorOpen_ || !UndoLastStaticMeshEditorChange())
+                {
+                    UndoLastEditorChange();
+                }
             }
 
             if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
@@ -10519,6 +10968,61 @@ PSOutput main(VSOutput input)
             {
                 ImGui::SetCursorScreenPos(ImVec2(panelPos.x + 24.0f, panelPos.y + 144.0f));
                 ImGui::TextDisabled("Current: %s", textureCompressionCurrent_.c_str());
+            }
+
+            ImGui::End();
+        }
+
+        void DrawMeshConversionOverlay()
+        {
+            if (!meshConversionActive_ && meshConversionQueue_.empty())
+            {
+                return;
+            }
+
+            const ImGuiViewport* viewport = ImGui::GetMainViewport();
+            ImGui::SetNextWindowPos(viewport->WorkPos);
+            ImGui::SetNextWindowSize(viewport->WorkSize);
+
+            constexpr ImGuiWindowFlags overlayFlags =
+                ImGuiWindowFlags_NoTitleBar |
+                ImGuiWindowFlags_NoResize |
+                ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_NoCollapse |
+                ImGuiWindowFlags_NoSavedSettings |
+                ImGuiWindowFlags_NoBringToFrontOnFocus |
+                ImGuiWindowFlags_NoNavFocus |
+                ImGuiWindowFlags_NoDocking;
+
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.02f, 0.025f, 0.03f, 0.82f));
+            ImGui::Begin("##MeshConversionOverlay", nullptr, overlayFlags);
+            ImGui::PopStyleColor();
+
+            const ImVec2 available = ImGui::GetContentRegionAvail();
+            const ImVec2 origin = ImGui::GetCursorScreenPos();
+            const ImVec2 panelSize(560.0f, 170.0f);
+            const ImVec2 panelPos(
+                origin.x + (available.x - panelSize.x) * 0.5f,
+                origin.y + (available.y - panelSize.y) * 0.45f);
+
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+            drawList->AddRectFilled(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(12, 16, 22, 245), 14.0f);
+            drawList->AddRect(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(82, 192, 230, 180), 14.0f, 0, 1.25f);
+            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 18.0f), IM_COL32(82, 192, 230, 255), "Converting Meshes");
+            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 46.0f), IM_COL32(226, 233, 239, 255), "Building native .neo-mesh assets for faster editor, collision, and physics use.");
+
+            const float progress = meshConversionTotal_ > 0
+                ? std::clamp(static_cast<float>(meshConversionCompleted_) / static_cast<float>(meshConversionTotal_), 0.0f, 1.0f)
+                : 0.0f;
+            ImGui::SetCursorScreenPos(ImVec2(panelPos.x + 24.0f, panelPos.y + 84.0f));
+            ImGui::ProgressBar(progress, ImVec2(panelSize.x - 48.0f, 24.0f));
+
+            ImGui::SetCursorScreenPos(ImVec2(panelPos.x + 24.0f, panelPos.y + 122.0f));
+            ImGui::TextDisabled("Processed %zu / %zu", meshConversionCompleted_, meshConversionTotal_);
+            if (!meshConversionCurrent_.empty())
+            {
+                ImGui::SetCursorScreenPos(ImVec2(panelPos.x + 24.0f, panelPos.y + 144.0f));
+                ImGui::TextDisabled("Current: %s", meshConversionCurrent_.c_str());
             }
 
             ImGui::End();
@@ -10971,6 +11475,84 @@ PSOutput main(VSOutput input)
             }
         }
 
+        void DrawSelectedStaticMeshScreenOutlines(ImDrawList* drawList, const ImVec2& canvasPos, const ImVec2& canvasSize)
+        {
+            if (drawList == nullptr || canvasSize.x <= 1.0f || canvasSize.y <= 1.0f || !currentProject_.IsValid())
+            {
+                return;
+            }
+
+            const Vec3f cameraPosition{ camera_.position[0], camera_.position[1], camera_.position[2] };
+            const Vec3f cameraForward = GetCameraForward(camera_.yawDegrees, camera_.pitchDegrees);
+            const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraPosition + cameraForward, Vec3f{ 0.0f, 1.0f, 0.0f });
+            const Mat4f projectionMatrix = PerspectiveFovLH(65.0f, std::max(0.001f, canvasSize.x) / std::max(0.001f, canvasSize.y), 0.1f, 500.0f);
+            const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
+
+            for (std::size_t index = 0; index < sceneNodes_.size() && index < selectedSceneNodes_.size(); ++index)
+            {
+                if (!selectedSceneNodes_[index])
+                {
+                    continue;
+                }
+
+                const SceneNodeState& node = sceneNodes_[index];
+                if (node.kind != SceneNodeKind::StaticMesh || node.assetPath.empty())
+                {
+                    continue;
+                }
+
+                const std::vector<Vec3f>* outlinePoints = nullptr;
+                if (!renderer_.TryGetMeshSelectionOutlinePoints(currentProject_.ContentPath(), node.assetPath, outlinePoints)
+                    || outlinePoints == nullptr
+                    || outlinePoints->size() < 3)
+                {
+                    continue;
+                }
+
+                const TransformState transform = SceneNodeDisplayTransform(static_cast<int>(index), node);
+                const Mat4f model = ComposeTransform(transform);
+                selectionOutlineProjectedScratch_.clear();
+                selectionOutlineProjectedScratch_.reserve(outlinePoints->size());
+                for (const Vec3f& localPoint : *outlinePoints)
+                {
+                    const Vec3f worldPoint = ExtractPoint3(TransformPoint(localPoint, model));
+                    ImVec2 screenPoint{};
+                    if (ProjectToViewport(worldPoint, viewProj, canvasPos, canvasSize, screenPoint))
+                    {
+                        selectionOutlineProjectedScratch_.push_back(screenPoint);
+                    }
+                }
+
+                selectionOutlineHullScratch_ = BuildConvexHull(selectionOutlineProjectedScratch_);
+                if (selectionOutlineHullScratch_.size() < 3)
+                {
+                    continue;
+                }
+
+                constexpr ImU32 shadowColor = IM_COL32(0, 0, 0, 230);
+                constexpr ImU32 outerColor = IM_COL32(255, 255, 255, 235);
+                constexpr ImU32 outlineColor = IM_COL32(88, 218, 255, 255);
+                for (std::size_t pointIndex = 0; pointIndex < selectionOutlineHullScratch_.size(); ++pointIndex)
+                {
+                    const ImVec2& a = selectionOutlineHullScratch_[pointIndex];
+                    const ImVec2& b = selectionOutlineHullScratch_[(pointIndex + 1) % selectionOutlineHullScratch_.size()];
+                    drawList->AddLine(a, b, shadowColor, 6.0f);
+                }
+                for (std::size_t pointIndex = 0; pointIndex < selectionOutlineHullScratch_.size(); ++pointIndex)
+                {
+                    const ImVec2& a = selectionOutlineHullScratch_[pointIndex];
+                    const ImVec2& b = selectionOutlineHullScratch_[(pointIndex + 1) % selectionOutlineHullScratch_.size()];
+                    drawList->AddLine(a, b, outerColor, 3.0f);
+                }
+                for (std::size_t pointIndex = 0; pointIndex < selectionOutlineHullScratch_.size(); ++pointIndex)
+                {
+                    const ImVec2& a = selectionOutlineHullScratch_[pointIndex];
+                    const ImVec2& b = selectionOutlineHullScratch_[(pointIndex + 1) % selectionOutlineHullScratch_.size()];
+                    drawList->AddLine(a, b, outlineColor, 1.6f);
+                }
+            }
+        }
+
         void DrawViewportWindow(float deltaSeconds)
         {
             const float instantFrameMs = deltaSeconds * 1000.0f;
@@ -10995,7 +11577,17 @@ PSOutput main(VSOutput input)
             }
 
             bool requestLauncher = false;
-            ImGui::Begin("Viewport");
+            const bool visible = ImGui::Begin("Viewport");
+            if (!visible)
+            {
+                viewportCameraActive_ = false;
+                if (GetCapture() == hwnd_)
+                {
+                    ReleaseCapture();
+                }
+                ImGui::End();
+                return;
+            }
             auto drawToolbarButton = [&](const char* label, bool active, bool enabled, const ImVec2& size)
                 {
                     bool pressed = false;
@@ -11147,6 +11739,9 @@ PSOutput main(VSOutput input)
                 drawList->AddRectFilled(canvasPos, canvasMax, panelBg);
             }
 
+            const bool viewportHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+            DrawSelectedStaticMeshScreenOutlines(drawList, canvasPos, canvasSize);
+
             if (ImGui::BeginDragDropTarget())
             {
                 if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("NEO_MESH_ASSET"))
@@ -11160,7 +11755,6 @@ PSOutput main(VSOutput input)
                 ImGui::EndDragDropTarget();
             }
 
-            const bool viewportHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
             UpdateViewportGizmoHotkeys(viewportHovered);
 
             const bool selectionModifierDown = IsCtrlModifierDown() || IsShiftModifierDown();
@@ -11488,6 +12082,10 @@ PSOutput main(VSOutput input)
                 return "Custom Box";
             case MeshCollisionMode::ComplexMesh:
                 return "Complex Mesh";
+            case MeshCollisionMode::CustomSphere:
+                return "Custom Sphere";
+            case MeshCollisionMode::CustomCapsule:
+                return "Custom Capsule";
             default:
                 return "Simple Box";
             }
@@ -11505,16 +12103,36 @@ PSOutput main(VSOutput input)
                 return {};
             }
 
+            return (currentProject_.ContentPath() / std::filesystem::path(relativePath + ".meta")).lexically_normal();
+        }
+
+        std::filesystem::path LegacyMeshAssetSettingsPath(const std::string& relativePath) const
+        {
+            if (!currentProject_.IsValid() || relativePath.empty())
+            {
+                return {};
+            }
+
             return (currentProject_.ContentPath() / std::filesystem::path(relativePath + ".neo-mesh")).lexically_normal();
         }
 
         MeshCollisionSettings LoadMeshCollisionSettings(const std::string& relativePath) const
         {
             MeshCollisionSettings settings{};
-            const std::filesystem::path settingsPath = MeshAssetSettingsPath(relativePath);
+            std::filesystem::path settingsPath = MeshAssetSettingsPath(relativePath);
             if (settingsPath.empty())
             {
                 return settings;
+            }
+
+            std::error_code ec;
+            if (!std::filesystem::exists(settingsPath, ec))
+            {
+                const std::filesystem::path legacySettingsPath = LegacyMeshAssetSettingsPath(relativePath);
+                if (!legacySettingsPath.empty() && std::filesystem::exists(legacySettingsPath, ec))
+                {
+                    settingsPath = legacySettingsPath;
+                }
             }
 
             std::ifstream file(settingsPath);
@@ -11538,7 +12156,7 @@ PSOutput main(VSOutput input)
                 {
                     if (key == "collisionMode")
                     {
-                        settings.mode = static_cast<MeshCollisionMode>(std::clamp(std::stoi(value), 0, 3));
+                        settings.mode = static_cast<MeshCollisionMode>(std::clamp(std::stoi(value), 0, 5));
                     }
                     else if (key == "customBoxCenter")
                     {
@@ -11547,12 +12165,42 @@ PSOutput main(VSOutput input)
                             &settings.customBoxCenter[1],
                             &settings.customBoxCenter[2]);
                     }
+                    else if (key == "customShapeRotation")
+                    {
+                        std::sscanf(value.c_str(), "%f,%f,%f",
+                            &settings.customShapeRotation[0],
+                            &settings.customShapeRotation[1],
+                            &settings.customShapeRotation[2]);
+                    }
                     else if (key == "customBoxHalfExtent")
                     {
                         std::sscanf(value.c_str(), "%f,%f,%f",
                             &settings.customBoxHalfExtent[0],
                             &settings.customBoxHalfExtent[1],
                             &settings.customBoxHalfExtent[2]);
+                    }
+                    else if (key == "customSphereRadius")
+                    {
+                        settings.customSphereRadius = std::stof(value);
+                    }
+                    else if (key == "customCapsuleRadius")
+                    {
+                        settings.customCapsuleRadius = std::stof(value);
+                    }
+                    else if (key == "customCapsuleHalfHeight")
+                    {
+                        settings.customCapsuleHalfHeight = std::stof(value);
+                    }
+                    else if (key == "defaultScale")
+                    {
+                        std::sscanf(value.c_str(), "%f,%f,%f",
+                            &settings.defaultScale[0],
+                            &settings.defaultScale[1],
+                            &settings.defaultScale[2]);
+                    }
+                    else if (key == "defaultShader")
+                    {
+                        settings.defaultShaderPath = value;
                     }
                 }
                 catch (...)
@@ -11563,6 +12211,13 @@ PSOutput main(VSOutput input)
             for (float& extent : settings.customBoxHalfExtent)
             {
                 extent = std::max(0.025f, extent);
+            }
+            settings.customSphereRadius = std::max(0.025f, settings.customSphereRadius);
+            settings.customCapsuleRadius = std::max(0.025f, settings.customCapsuleRadius);
+            settings.customCapsuleHalfHeight = std::max(0.0f, settings.customCapsuleHalfHeight);
+            for (float& scale : settings.defaultScale)
+            {
+                scale = std::max(0.05f, scale);
             }
             return settings;
         }
@@ -11588,10 +12243,22 @@ PSOutput main(VSOutput input)
                 << settings.customBoxCenter[0] << ','
                 << settings.customBoxCenter[1] << ','
                 << settings.customBoxCenter[2] << '\n';
+            file << "customShapeRotation="
+                << settings.customShapeRotation[0] << ','
+                << settings.customShapeRotation[1] << ','
+                << settings.customShapeRotation[2] << '\n';
             file << "customBoxHalfExtent="
                 << settings.customBoxHalfExtent[0] << ','
                 << settings.customBoxHalfExtent[1] << ','
                 << settings.customBoxHalfExtent[2] << '\n';
+            file << "customSphereRadius=" << settings.customSphereRadius << '\n';
+            file << "customCapsuleRadius=" << settings.customCapsuleRadius << '\n';
+            file << "customCapsuleHalfHeight=" << settings.customCapsuleHalfHeight << '\n';
+            file << "defaultScale="
+                << settings.defaultScale[0] << ','
+                << settings.defaultScale[1] << ','
+                << settings.defaultScale[2] << '\n';
+            file << "defaultShader=" << settings.defaultShaderPath << '\n';
         }
 
         MeshCollisionSettings& MeshCollisionSettingsForAsset(const std::string& relativePath)
@@ -11628,6 +12295,7 @@ PSOutput main(VSOutput input)
             staticMeshEditorAssetPath_ = relativePath;
             staticMeshEditorOpen_ = true;
             (void)MeshCollisionSettingsForAsset(relativePath);
+            FrameStaticMeshEditorCameraToBounds(StaticMeshPreviewForAsset(relativePath).bounds);
         }
 
         void RebuildPhysicsBodiesIfPlaying()
@@ -11641,9 +12309,18 @@ PSOutput main(VSOutput input)
 
         struct StaticMeshPreviewData
         {
+            struct Triangle
+            {
+                Vec3f p0{};
+                Vec3f p1{};
+                Vec3f p2{};
+                Vec3f normal{};
+            };
+
             bool loaded = false;
             Bounds3f bounds{};
             std::vector<std::pair<Vec3f, Vec3f>> edges{};
+            std::vector<Triangle> triangles{};
             std::string error{};
         };
 
@@ -11667,6 +12344,7 @@ PSOutput main(VSOutput input)
             }
 
             constexpr std::size_t kMaxPreviewEdges = 12000;
+            constexpr std::size_t kMaxPreviewTriangles = 6000;
             for (const Neo::Assets::ImportedSubmesh& submesh : importedModel.submeshes)
             {
                 if (submesh.vertices.empty() || submesh.indices.size() < 3)
@@ -11684,8 +12362,8 @@ PSOutput main(VSOutput input)
                 }
 
                 const std::size_t triangleCount = submesh.indices.size() / 3;
-                const std::size_t stride = std::max<std::size_t>(1, (triangleCount * 3) / std::max<std::size_t>(1, kMaxPreviewEdges));
-                for (std::size_t triangle = 0; triangle + 2 < submesh.indices.size() && preview.edges.size() < kMaxPreviewEdges; triangle += 3 * stride)
+                const std::size_t triangleStride = std::max<std::size_t>(1, triangleCount / std::max<std::size_t>(1, kMaxPreviewTriangles));
+                for (std::size_t triangle = 0; triangle + 2 < submesh.indices.size(); triangle += 3 * triangleStride)
                 {
                     const std::uint32_t i0 = submesh.indices[triangle + 0];
                     const std::uint32_t i1 = submesh.indices[triangle + 1];
@@ -11695,9 +12373,23 @@ PSOutput main(VSOutput input)
                         continue;
                     }
 
-                    preview.edges.emplace_back(positions[i0], positions[i1]);
-                    preview.edges.emplace_back(positions[i1], positions[i2]);
-                    preview.edges.emplace_back(positions[i2], positions[i0]);
+                    if (preview.triangles.size() < kMaxPreviewTriangles)
+                    {
+                        const Vec3f edge01 = positions[i1] - positions[i0];
+                        const Vec3f edge02 = positions[i2] - positions[i0];
+                        preview.triangles.push_back(StaticMeshPreviewData::Triangle{
+                            positions[i0],
+                            positions[i1],
+                            positions[i2],
+                            Normalize(Cross(edge01, edge02)) });
+                    }
+
+                    if (preview.edges.size() < kMaxPreviewEdges)
+                    {
+                        preview.edges.emplace_back(positions[i0], positions[i1]);
+                        preview.edges.emplace_back(positions[i1], positions[i2]);
+                        preview.edges.emplace_back(positions[i2], positions[i0]);
+                    }
                 }
             }
 
@@ -11705,100 +12397,229 @@ PSOutput main(VSOutput input)
             return staticMeshPreviewCache_.emplace(key, std::move(preview)).first->second;
         }
 
-        void DrawStaticMeshPreviewPane(const std::string& relativePath, const StaticMeshAssetStats& stats, bool statsReady)
+        static bool IsCustomCollisionMode(MeshCollisionMode mode)
+        {
+            return mode == MeshCollisionMode::CustomBox
+                || mode == MeshCollisionMode::CustomSphere
+                || mode == MeshCollisionMode::CustomCapsule;
+        }
+
+        static TransformState CustomCollisionTransform(const MeshCollisionSettings& settings)
+        {
+            TransformState transform{};
+            transform.position = settings.customBoxCenter;
+            transform.rotation = settings.customShapeRotation;
+
+            if (settings.mode == MeshCollisionMode::CustomSphere)
+            {
+                const float diameter = std::max(0.025f, settings.customSphereRadius) * 2.0f;
+                transform.scale = { diameter, diameter, diameter };
+            }
+            else if (settings.mode == MeshCollisionMode::CustomCapsule)
+            {
+                const float diameter = std::max(0.025f, settings.customCapsuleRadius) * 2.0f;
+                const float height = (std::max(0.0f, settings.customCapsuleHalfHeight) + std::max(0.025f, settings.customCapsuleRadius)) * 2.0f;
+                transform.scale = { diameter, height, diameter };
+            }
+            else
+            {
+                transform.scale =
+                {
+                    std::max(0.025f, settings.customBoxHalfExtent[0]) * 2.0f,
+                    std::max(0.025f, settings.customBoxHalfExtent[1]) * 2.0f,
+                    std::max(0.025f, settings.customBoxHalfExtent[2]) * 2.0f
+                };
+            }
+
+            return transform;
+        }
+
+        static void ApplyCustomCollisionTransform(MeshCollisionSettings& settings, const TransformState& transform)
+        {
+            settings.customBoxCenter = transform.position;
+            settings.customShapeRotation =
+            {
+                NormalizeDegrees(transform.rotation[0]),
+                NormalizeDegrees(transform.rotation[1]),
+                NormalizeDegrees(transform.rotation[2])
+            };
+
+            if (settings.mode == MeshCollisionMode::CustomSphere)
+            {
+                settings.customSphereRadius = std::max({
+                    std::abs(transform.scale[0]),
+                    std::abs(transform.scale[1]),
+                    std::abs(transform.scale[2]) }) * 0.5f;
+            }
+            else if (settings.mode == MeshCollisionMode::CustomCapsule)
+            {
+                settings.customCapsuleRadius = std::max(std::abs(transform.scale[0]), std::abs(transform.scale[2])) * 0.5f;
+                settings.customCapsuleHalfHeight = std::max(0.0f, std::abs(transform.scale[1]) * 0.5f - settings.customCapsuleRadius);
+            }
+            else
+            {
+                settings.customBoxHalfExtent =
+                {
+                    std::max(0.025f, std::abs(transform.scale[0]) * 0.5f),
+                    std::max(0.025f, std::abs(transform.scale[1]) * 0.5f),
+                    std::max(0.025f, std::abs(transform.scale[2]) * 0.5f)
+                };
+            }
+        }
+
+        static const char* StaticMeshPreviewModeLabel(StaticMeshPreviewMode mode)
+        {
+            return mode == StaticMeshPreviewMode::Solid ? "Solid" : "Wireframe";
+        }
+
+        void FrameStaticMeshEditorCameraToBounds(const Bounds3f& bounds)
+        {
+            Vec3f center{};
+            float radius = 1.5f;
+            if (bounds.valid)
+            {
+                center =
+                {
+                    (bounds.min.x + bounds.max.x) * 0.5f,
+                    (bounds.min.y + bounds.max.y) * 0.5f,
+                    (bounds.min.z + bounds.max.z) * 0.5f
+                };
+                const Vec3f extent = bounds.max - bounds.min;
+                radius = std::max(0.75f, std::sqrt(LengthSquared(extent)) * 0.5f);
+            }
+
+            staticMeshEditorCamera_.position = { center.x, center.y + radius * 0.18f, center.z - radius * 2.85f };
+            staticMeshEditorCamera_.yawDegrees = 0.0f;
+            staticMeshEditorCamera_.pitchDegrees = 0.0f;
+        }
+
+        void UpdateStaticMeshPreviewCamera(float deltaSeconds, bool previewHovered)
+        {
+            const bool windowFocused = GetForegroundWindow() == hwnd_;
+            const bool rightMouseDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+
+            if (!staticMeshPreviewCameraActive_)
+            {
+                if (!windowFocused || !previewHovered || !rightMouseDown || viewportCameraActive_)
+                {
+                    return;
+                }
+
+                staticMeshPreviewCameraActive_ = true;
+                SetCapture(hwnd_);
+                GetCursorPos(&staticMeshPreviewCameraAnchorScreen_);
+            }
+
+            if (!windowFocused || !rightMouseDown)
+            {
+                staticMeshPreviewCameraActive_ = false;
+                if (GetCapture() == hwnd_)
+                {
+                    ReleaseCapture();
+                }
+                return;
+            }
+
+            POINT currentCursorScreen{};
+            GetCursorPos(&currentCursorScreen);
+
+            const float mouseDeltaX = static_cast<float>(currentCursorScreen.x - staticMeshPreviewCameraAnchorScreen_.x);
+            const float mouseDeltaY = static_cast<float>(currentCursorScreen.y - staticMeshPreviewCameraAnchorScreen_.y);
+            if (std::fabs(mouseDeltaX) > 0.0f || std::fabs(mouseDeltaY) > 0.0f)
+            {
+                staticMeshEditorCamera_.yawDegrees += mouseDeltaX * staticMeshEditorCamera_.lookSensitivity;
+                staticMeshEditorCamera_.pitchDegrees = std::clamp(staticMeshEditorCamera_.pitchDegrees - mouseDeltaY * staticMeshEditorCamera_.lookSensitivity, -89.0f, 89.0f);
+                SetCursorPos(staticMeshPreviewCameraAnchorScreen_.x, staticMeshPreviewCameraAnchorScreen_.y);
+            }
+
+            const bool fastMove = (GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0 || (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0;
+            const bool slowMove = (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0 || (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
+            float movementSpeed = staticMeshEditorCamera_.moveSpeed;
+            if (fastMove)
+            {
+                movementSpeed *= 3.0f;
+            }
+            else if (slowMove)
+            {
+                movementSpeed *= 0.35f;
+            }
+
+            const Vec3f forward = GetCameraForward(staticMeshEditorCamera_.yawDegrees, staticMeshEditorCamera_.pitchDegrees);
+            const Vec3f worldUp{ 0.0f, 1.0f, 0.0f };
+            Vec3f right = Cross(worldUp, Vec3f{ forward.x, 0.0f, forward.z });
+            if (LengthSquared(right) <= 0.000001f)
+            {
+                constexpr float kPi = 3.14159265358979323846f;
+                const float yawRadians = staticMeshEditorCamera_.yawDegrees * kPi / 180.0f;
+                right = Vec3f{ std::cos(yawRadians), 0.0f, -std::sin(yawRadians) };
+            }
+            right = Normalize(right);
+
+            Vec3f movement{};
+            if ((GetAsyncKeyState('W') & 0x8000) != 0) { movement += forward; }
+            if ((GetAsyncKeyState('S') & 0x8000) != 0) { movement -= forward; }
+            if ((GetAsyncKeyState('D') & 0x8000) != 0) { movement += right; }
+            if ((GetAsyncKeyState('A') & 0x8000) != 0) { movement -= right; }
+            if ((GetAsyncKeyState('E') & 0x8000) != 0) { movement += worldUp; }
+            if ((GetAsyncKeyState('Q') & 0x8000) != 0) { movement -= worldUp; }
+
+            if (LengthSquared(movement) > 0.0001f)
+            {
+                movement = Normalize(movement) * (movementSpeed * deltaSeconds);
+                staticMeshEditorCamera_.position[0] += movement.x;
+                staticMeshEditorCamera_.position[1] += movement.y;
+                staticMeshEditorCamera_.position[2] += movement.z;
+            }
+
+            ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+        }
+
+        void DrawStaticMeshPreviewPane(const std::string& relativePath, const StaticMeshAssetStats& stats, bool statsReady, float deltaSeconds)
         {
             ImGui::TextDisabled("Preview");
+            ImGui::SameLine();
+            if (ImGui::SmallButton(StaticMeshPreviewModeLabel(staticMeshPreviewMode_)))
+            {
+                staticMeshPreviewMode_ = staticMeshPreviewMode_ == StaticMeshPreviewMode::Solid
+                    ? StaticMeshPreviewMode::Wireframe
+                    : StaticMeshPreviewMode::Solid;
+                MarkProjectDirty();
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Frame"))
+            {
+                const StaticMeshPreviewData& framePreview = StaticMeshPreviewForAsset(relativePath);
+                FrameStaticMeshEditorCameraToBounds(framePreview.bounds);
+            }
             ImGui::Separator();
 
             ImVec2 previewSize = ImGui::GetContentRegionAvail();
             previewSize.y = std::max(260.0f, previewSize.y - 4.0f);
             const ImVec2 previewPos = ImGui::GetCursorScreenPos();
-            ImGui::InvisibleButton("##StaticMeshPreviewCanvas", previewSize);
+            ImGui::Dummy(previewSize);
+            const ImVec2 previewMax(previewPos.x + previewSize.x, previewPos.y + previewSize.y);
+            const bool previewHovered = ImGui::IsMouseHoveringRect(previewPos, previewMax, true);
+            UpdateStaticMeshEditorGizmoHotkeys(previewHovered);
+            UpdateStaticMeshPreviewCamera(deltaSeconds, previewHovered && !ImGuizmo::IsUsing() && !ImGuizmo::IsOver());
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
-            const ImVec2 previewMax(previewPos.x + previewSize.x, previewPos.y + previewSize.y);
             drawList->AddRectFilled(previewPos, previewMax, IM_COL32(7, 10, 14, 255), 6.0f);
             drawList->AddRect(previewPos, previewMax, IM_COL32(58, 76, 94, 255), 6.0f);
 
             const StaticMeshPreviewData& preview = StaticMeshPreviewForAsset(relativePath);
-            if (!preview.loaded || preview.edges.empty() || !preview.bounds.valid)
+            if (!preview.loaded || !preview.bounds.valid)
             {
                 const char* message = preview.error.empty() ? "No preview geometry loaded." : preview.error.c_str();
                 drawList->AddText(ImVec2(previewPos.x + 16.0f, previewPos.y + 16.0f), IM_COL32(180, 192, 202, 255), message);
                 return;
             }
 
-            const Vec3f center
-            {
-                (preview.bounds.min.x + preview.bounds.max.x) * 0.5f,
-                (preview.bounds.min.y + preview.bounds.max.y) * 0.5f,
-                (preview.bounds.min.z + preview.bounds.max.z) * 0.5f
-            };
-
-            auto projectRaw = [&](const Vec3f& point) -> ImVec2
-                {
-                    const float x = point.x - center.x;
-                    const float y = point.y - center.y;
-                    const float z = point.z - center.z;
-                    return ImVec2(x - z * 0.72f, -y + (x + z) * 0.22f);
-                };
-
-            auto makeBoxBounds = [](const std::array<float, 3>& centerValue, const std::array<float, 3>& halfExtentValue)
-                {
-                    Bounds3f bounds{};
-                    bounds.valid = true;
-                    bounds.min = Vec3f
-                    {
-                        centerValue[0] - halfExtentValue[0],
-                        centerValue[1] - halfExtentValue[1],
-                        centerValue[2] - halfExtentValue[2]
-                    };
-                    bounds.max = Vec3f
-                    {
-                        centerValue[0] + halfExtentValue[0],
-                        centerValue[1] + halfExtentValue[1],
-                        centerValue[2] + halfExtentValue[2]
-                    };
-                    return bounds;
-                };
-
             MeshCollisionSettings& collisionSettings = MeshCollisionSettingsForAsset(relativePath);
-            ImVec2 rawMin(FLT_MAX, FLT_MAX);
-            ImVec2 rawMax(-FLT_MAX, -FLT_MAX);
-            auto includeRawBounds = [&](const Bounds3f& bounds)
-                {
-                    if (!bounds.valid)
-                    {
-                        return;
-                    }
-
-                    for (const Vec3f& corner : BoundsCorners(bounds))
-                    {
-                        const ImVec2 p = projectRaw(corner);
-                        rawMin.x = std::min(rawMin.x, p.x);
-                        rawMin.y = std::min(rawMin.y, p.y);
-                        rawMax.x = std::max(rawMax.x, p.x);
-                        rawMax.y = std::max(rawMax.y, p.y);
-                    }
-                };
-            includeRawBounds(preview.bounds);
-            if (collisionSettings.mode == MeshCollisionMode::CustomBox)
-            {
-                includeRawBounds(makeBoxBounds(collisionSettings.customBoxCenter, collisionSettings.customBoxHalfExtent));
-            }
-
-            const float rawWidth = std::max(0.001f, rawMax.x - rawMin.x);
-            const float rawHeight = std::max(0.001f, rawMax.y - rawMin.y);
-            const float margin = 28.0f;
-            const float scale = std::min((previewSize.x - margin * 2.0f) / rawWidth, (previewSize.y - margin * 2.0f) / rawHeight);
-            const ImVec2 previewCenter(previewPos.x + previewSize.x * 0.5f, previewPos.y + previewSize.y * 0.54f);
-            auto project = [&](const Vec3f& point) -> ImVec2
-                {
-                    const ImVec2 raw = projectRaw(point);
-                    return ImVec2(
-                        previewCenter.x + raw.x * scale,
-                        previewCenter.y + raw.y * scale);
-                };
+            const Vec3f cameraPosition{ staticMeshEditorCamera_.position[0], staticMeshEditorCamera_.position[1], staticMeshEditorCamera_.position[2] };
+            const Vec3f cameraForward = GetCameraForward(staticMeshEditorCamera_.yawDegrees, staticMeshEditorCamera_.pitchDegrees);
+            const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraPosition + cameraForward, Vec3f{ 0.0f, 1.0f, 0.0f });
+            const Mat4f projectionMatrix = PerspectiveFovLH(65.0f, std::max(0.001f, previewSize.x) / std::max(0.001f, previewSize.y), 0.02f, 1000.0f);
+            const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
 
             for (float t = 0.2f; t < 1.0f; t += 0.2f)
             {
@@ -11808,49 +12629,251 @@ PSOutput main(VSOutput input)
                 drawList->AddLine(ImVec2(previewPos.x, y), ImVec2(previewMax.x, y), IM_COL32(22, 30, 38, 255));
             }
 
-            for (const auto& edge : preview.edges)
-            {
-                drawList->AddLine(project(edge.first), project(edge.second), IM_COL32(97, 205, 236, 190), 1.0f);
-            }
-
-            auto drawBox = [&](const Bounds3f& bounds, ImU32 color, float thickness)
+            auto project = [&](const Vec3f& point, ImVec2& out) -> bool
                 {
-                    if (!bounds.valid)
+                    return ProjectToViewport(point, viewProj, previewPos, previewSize, out);
+                };
+
+            if (staticMeshPreviewMode_ == StaticMeshPreviewMode::Solid && !preview.triangles.empty())
+            {
+                struct ProjectedTriangle
+                {
+                    ImVec2 p0{};
+                    ImVec2 p1{};
+                    ImVec2 p2{};
+                    float depth = 0.0f;
+                    float shade = 1.0f;
+                };
+
+                std::vector<ProjectedTriangle> projectedTriangles;
+                projectedTriangles.reserve(preview.triangles.size());
+                const Vec3f lightDir = Normalize(Vec3f{ -0.35f, 0.75f, -0.50f });
+                for (const StaticMeshPreviewData::Triangle& triangle : preview.triangles)
+                {
+                    ImVec2 p0{};
+                    ImVec2 p1{};
+                    ImVec2 p2{};
+                    if (!project(triangle.p0, p0) || !project(triangle.p1, p1) || !project(triangle.p2, p2))
                     {
-                        return;
+                        continue;
                     }
 
-                    const std::array<Vec3f, 8> corners = BoundsCorners(bounds);
-                    for (const auto& edge : kCubeEdges)
+                    const Vec4f viewP0 = TransformPoint(triangle.p0, viewMatrix);
+                    const Vec4f viewP1 = TransformPoint(triangle.p1, viewMatrix);
+                    const Vec4f viewP2 = TransformPoint(triangle.p2, viewMatrix);
+                    const float shade = 0.26f + std::max(0.0f, Dot(triangle.normal, lightDir)) * 0.74f;
+                    projectedTriangles.push_back(ProjectedTriangle{ p0, p1, p2, (viewP0.z + viewP1.z + viewP2.z) / 3.0f, shade });
+                }
+
+                std::sort(projectedTriangles.begin(), projectedTriangles.end(), [](const ProjectedTriangle& left, const ProjectedTriangle& right)
                     {
-                        drawList->AddLine(project(corners[edge[0]]), project(corners[edge[1]]), color, thickness);
+                        return left.depth > right.depth;
+                    });
+
+                for (const ProjectedTriangle& triangle : projectedTriangles)
+                {
+                    const int r = static_cast<int>(std::clamp(72.0f * triangle.shade, 0.0f, 255.0f));
+                    const int g = static_cast<int>(std::clamp(154.0f * triangle.shade, 0.0f, 255.0f));
+                    const int b = static_cast<int>(std::clamp(182.0f * triangle.shade + 36.0f, 0.0f, 255.0f));
+                    drawList->AddTriangleFilled(triangle.p0, triangle.p1, triangle.p2, IM_COL32(r, g, b, 235));
+                    drawList->AddTriangle(triangle.p0, triangle.p1, triangle.p2, IM_COL32(16, 38, 46, 80), 1.0f);
+                }
+            }
+            else
+            {
+                for (const auto& edge : preview.edges)
+                {
+                    ImVec2 p0{};
+                    ImVec2 p1{};
+                    if (project(edge.first, p0) && project(edge.second, p1))
+                    {
+                        drawList->AddLine(p0, p1, IM_COL32(97, 205, 236, 190), 1.0f);
+                    }
+                }
+            }
+
+            auto drawLine3D = [&](const Vec3f& start, const Vec3f& end, ImU32 color, float thickness)
+                {
+                    ImVec2 p0{};
+                    ImVec2 p1{};
+                    if (project(start, p0) && project(end, p1))
+                    {
+                        drawList->AddLine(p0, p1, color, thickness);
                     }
                 };
 
-            if (statsReady && stats.localBounds.valid)
-            {
-                drawBox(stats.localBounds, IM_COL32(240, 190, 92, 180), 1.25f);
-            }
+            auto drawBox = [&](const TransformState& transform, ImU32 color, float thickness)
+                {
+                    const Mat4f model = ComposeTransform(transform);
+                    std::array<Vec3f, 8> corners{};
+                    for (std::size_t index = 0; index < kUnitCubeCorners.size(); ++index)
+                    {
+                        corners[index] = ExtractPoint3(TransformPoint(kUnitCubeCorners[index], model));
+                    }
+                    for (const auto& edge : kCubeEdges)
+                    {
+                        drawLine3D(corners[edge[0]], corners[edge[1]], color, thickness);
+                    }
+                };
 
-            const Bounds3f& meshBounds = statsReady && stats.localBounds.valid ? stats.localBounds : preview.bounds;
+            auto drawSphere = [&](const TransformState& transform, ImU32 color, float thickness)
+                {
+                    const Mat4f model = ComposeTransform(transform);
+                    constexpr int segments = 48;
+                    auto pointOnCircle = [&](int axis, float angle) -> Vec3f
+                        {
+                            const float c = std::cos(angle) * 0.5f;
+                            const float s = std::sin(angle) * 0.5f;
+                            if (axis == 0) { return Vec3f{ 0.0f, c, s }; }
+                            if (axis == 1) { return Vec3f{ c, 0.0f, s }; }
+                            return Vec3f{ c, s, 0.0f };
+                        };
+
+                    for (int axis = 0; axis < 3; ++axis)
+                    {
+                        Vec3f previous = ExtractPoint3(TransformPoint(pointOnCircle(axis, 0.0f), model));
+                        for (int segment = 1; segment <= segments; ++segment)
+                        {
+                            const float angle = (static_cast<float>(segment) / static_cast<float>(segments)) * 6.28318530718f;
+                            const Vec3f current = ExtractPoint3(TransformPoint(pointOnCircle(axis, angle), model));
+                            drawLine3D(previous, current, color, thickness);
+                            previous = current;
+                        }
+                    }
+                };
+
+            auto drawCapsule = [&](const MeshCollisionSettings& settings, ImU32 color, float thickness)
+                {
+                    TransformState transform{};
+                    transform.position = settings.customBoxCenter;
+                    transform.rotation = settings.customShapeRotation;
+                    transform.scale = { 1.0f, 1.0f, 1.0f };
+                    const Mat4f model = ComposeTransform(transform);
+                    const float radius = std::max(0.025f, settings.customCapsuleRadius);
+                    const float halfHeight = std::max(0.0f, settings.customCapsuleHalfHeight);
+                    constexpr int segments = 32;
+
+                    auto tx = [&](const Vec3f& point)
+                        {
+                            return ExtractPoint3(TransformPoint(point, model));
+                        };
+
+                    for (int segment = 0; segment < segments; ++segment)
+                    {
+                        const float a0 = (static_cast<float>(segment) / static_cast<float>(segments)) * 6.28318530718f;
+                        const float a1 = (static_cast<float>(segment + 1) / static_cast<float>(segments)) * 6.28318530718f;
+                        drawLine3D(tx(Vec3f{ std::cos(a0) * radius, halfHeight, std::sin(a0) * radius }),
+                            tx(Vec3f{ std::cos(a1) * radius, halfHeight, std::sin(a1) * radius }), color, thickness);
+                        drawLine3D(tx(Vec3f{ std::cos(a0) * radius, -halfHeight, std::sin(a0) * radius }),
+                            tx(Vec3f{ std::cos(a1) * radius, -halfHeight, std::sin(a1) * radius }), color, thickness);
+                    }
+
+                    for (int side = 0; side < 4; ++side)
+                    {
+                        const float angle = (static_cast<float>(side) / 4.0f) * 6.28318530718f;
+                        drawLine3D(tx(Vec3f{ std::cos(angle) * radius, -halfHeight, std::sin(angle) * radius }),
+                            tx(Vec3f{ std::cos(angle) * radius, halfHeight, std::sin(angle) * radius }), color, thickness);
+                    }
+
+                    const Vec3f topCenter = tx(Vec3f{ 0.0f, halfHeight, 0.0f });
+                    const Vec3f bottomCenter = tx(Vec3f{ 0.0f, -halfHeight, 0.0f });
+                    drawSphere(TransformState{ { topCenter.x, topCenter.y, topCenter.z }, settings.customShapeRotation, { radius * 2.0f, radius * 2.0f, radius * 2.0f } }, color, thickness);
+                    drawSphere(TransformState{ { bottomCenter.x, bottomCenter.y, bottomCenter.z }, settings.customShapeRotation, { radius * 2.0f, radius * 2.0f, radius * 2.0f } }, color, thickness);
+                };
+
             ImU32 collisionTextColor = IM_COL32(154, 168, 180, 255);
             if (collisionSettings.mode == MeshCollisionMode::SimpleBox)
             {
-                drawBox(meshBounds, IM_COL32(86, 235, 158, 245), 2.5f);
+                const Bounds3f& meshBounds = statsReady && stats.localBounds.valid ? stats.localBounds : preview.bounds;
+                TransformState boundsTransform{};
+                boundsTransform.position =
+                {
+                    (meshBounds.min.x + meshBounds.max.x) * 0.5f,
+                    (meshBounds.min.y + meshBounds.max.y) * 0.5f,
+                    (meshBounds.min.z + meshBounds.max.z) * 0.5f
+                };
+                boundsTransform.scale =
+                {
+                    std::max(0.05f, meshBounds.max.x - meshBounds.min.x),
+                    std::max(0.05f, meshBounds.max.y - meshBounds.min.y),
+                    std::max(0.05f, meshBounds.max.z - meshBounds.min.z)
+                };
+                drawBox(boundsTransform, IM_COL32(86, 235, 158, 245), 2.5f);
                 collisionTextColor = IM_COL32(130, 245, 182, 255);
             }
             else if (collisionSettings.mode == MeshCollisionMode::CustomBox)
             {
-                drawBox(makeBoxBounds(collisionSettings.customBoxCenter, collisionSettings.customBoxHalfExtent), IM_COL32(255, 146, 74, 245), 2.5f);
+                drawBox(CustomCollisionTransform(collisionSettings), IM_COL32(255, 146, 74, 245), 2.5f);
+                collisionTextColor = IM_COL32(255, 176, 112, 255);
+            }
+            else if (collisionSettings.mode == MeshCollisionMode::CustomSphere)
+            {
+                drawSphere(CustomCollisionTransform(collisionSettings), IM_COL32(255, 146, 74, 245), 2.5f);
+                collisionTextColor = IM_COL32(255, 176, 112, 255);
+            }
+            else if (collisionSettings.mode == MeshCollisionMode::CustomCapsule)
+            {
+                drawCapsule(collisionSettings, IM_COL32(255, 146, 74, 245), 2.5f);
                 collisionTextColor = IM_COL32(255, 176, 112, 255);
             }
             else if (collisionSettings.mode == MeshCollisionMode::ComplexMesh)
             {
                 for (const auto& edge : preview.edges)
                 {
-                    drawList->AddLine(project(edge.first), project(edge.second), IM_COL32(82, 240, 146, 210), 1.8f);
+                    ImVec2 p0{};
+                    ImVec2 p1{};
+                    if (project(edge.first, p0) && project(edge.second, p1))
+                    {
+                        drawList->AddLine(p0, p1, IM_COL32(82, 240, 146, 210), 1.8f);
+                    }
                 }
                 collisionTextColor = IM_COL32(130, 245, 182, 255);
+            }
+
+            bool collisionChanged = false;
+            const bool canSubmitStaticMeshGizmo = previewHovered || staticMeshEditorGizmoActive_;
+            if (canSubmitStaticMeshGizmo && IsCustomCollisionMode(collisionSettings.mode))
+            {
+                const MeshCollisionSettings settingsBeforeGizmo = collisionSettings;
+                float view[16]{};
+                float projection[16]{};
+                float model[16]{};
+                ToColumnMajorMatrix(viewMatrix, view);
+                ToColumnMajorMatrix(projectionMatrix, projection);
+                ToColumnMajorMatrix(ComposeTransform(CustomCollisionTransform(collisionSettings)), model);
+
+                ImGuizmo::SetOrthographic(false);
+                ImGuizmo::SetDrawlist(drawList);
+                ImGuizmo::SetRect(previewPos.x, previewPos.y, previewSize.x, previewSize.y);
+                ImGuizmo::Enable(true);
+                ImGuizmo::AllowAxisFlip(false);
+                ImGuizmo::PushID("StaticMeshEditorGizmo");
+                ImGuizmo::PushID(relativePath.c_str());
+                ImGuizmo::Manipulate(view, projection, CurrentImGuizmoOperation(), ImGuizmo::LOCAL, model);
+                if (ImGuizmo::IsUsing())
+                {
+                    staticMeshEditorGizmoActive_ = true;
+                    BeginStaticMeshEditorEditTransaction(relativePath, settingsBeforeGizmo);
+                    ApplyCustomCollisionTransform(collisionSettings, TransformFromColumnMajorMatrix(model));
+                    collisionChanged = true;
+                }
+                else
+                {
+                    staticMeshEditorGizmoActive_ = false;
+                }
+                ImGuizmo::PopID();
+                ImGuizmo::PopID();
+            }
+            else
+            {
+                staticMeshEditorGizmoActive_ = false;
+            }
+
+            if (collisionChanged)
+            {
+                SaveMeshCollisionSettings(relativePath, collisionSettings);
+                RebuildPhysicsBodiesIfPlaying();
+                MarkProjectDirty();
             }
 
             char label[160];
@@ -11889,6 +12912,25 @@ PSOutput main(VSOutput input)
                 }
             }
 
+            MeshCollisionSettings& collisionSettings = MeshCollisionSettingsForAsset(relativePath);
+            const MeshCollisionSettings settingsBeforeEdit = collisionSettings;
+            bool settingsChanged = false;
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::TextDisabled("Defaults");
+            settingsChanged = DrawShaderPathSelector(collisionSettings.defaultShaderPath, "Default Shader", "##StaticMeshDefaultShader", false) || settingsChanged;
+            ImGui::TextUnformatted("Default Scale");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragFloat3("##StaticMeshDefaultScale", collisionSettings.defaultScale.data(), 0.02f, 0.05f, 100.0f, "%.2f"))
+            {
+                for (float& scale : collisionSettings.defaultScale)
+                {
+                    scale = std::max(0.05f, scale);
+                }
+                settingsChanged = true;
+            }
+
             ImGui::Spacing();
             ImGui::Separator();
             ImGui::TextDisabled("Scene");
@@ -11900,7 +12942,6 @@ PSOutput main(VSOutput input)
             ImGui::Spacing();
             ImGui::Separator();
             ImGui::TextDisabled("Collision");
-            MeshCollisionSettings& collisionSettings = MeshCollisionSettingsForAsset(relativePath);
             bool collisionChanged = false;
 
             auto setCollisionMode = [&](MeshCollisionMode mode)
@@ -11926,6 +12967,15 @@ PSOutput main(VSOutput input)
                 setCollisionMode(MeshCollisionMode::CustomBox);
             }
             ImGui::SameLine();
+            if (ImGui::Button("Custom Sphere"))
+            {
+                setCollisionMode(MeshCollisionMode::CustomSphere);
+            }
+            if (ImGui::Button("Custom Capsule"))
+            {
+                setCollisionMode(MeshCollisionMode::CustomCapsule);
+            }
+            ImGui::SameLine();
             if (ImGui::Button("Complex Mesh"))
             {
                 setCollisionMode(MeshCollisionMode::ComplexMesh);
@@ -11933,7 +12983,7 @@ PSOutput main(VSOutput input)
 
             if (ImGui::BeginCombo("Collision Mode", MeshCollisionModeLabel(collisionSettings.mode)))
             {
-                for (int option = 0; option <= 3; ++option)
+                for (int option = 0; option <= 5; ++option)
                 {
                     const MeshCollisionMode mode = static_cast<MeshCollisionMode>(option);
                     const bool selected = collisionSettings.mode == mode;
@@ -11968,15 +13018,25 @@ PSOutput main(VSOutput input)
                 collisionChanged = true;
             }
 
-            if (collisionSettings.mode == MeshCollisionMode::CustomBox)
+            if (IsCustomCollisionMode(collisionSettings.mode))
             {
-                ImGui::TextUnformatted("Custom Box Center Offset");
+                ImGui::TextUnformatted("Custom Shape Center Offset");
                 ImGui::SetNextItemWidth(-1.0f);
-                if (ImGui::DragFloat3("##CustomBoxCenter", collisionSettings.customBoxCenter.data(), 0.025f, -10000.0f, 10000.0f, "%.3f"))
+                if (ImGui::DragFloat3("##CustomShapeCenter", collisionSettings.customBoxCenter.data(), 0.025f, -10000.0f, 10000.0f, "%.3f"))
                 {
                     collisionChanged = true;
                 }
 
+                ImGui::TextUnformatted("Custom Shape Rotation");
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::DragFloat3("##CustomShapeRotation", collisionSettings.customShapeRotation.data(), 0.25f, -360.0f, 360.0f, "%.1f deg"))
+                {
+                    collisionChanged = true;
+                }
+            }
+
+            if (collisionSettings.mode == MeshCollisionMode::CustomBox)
+            {
                 ImGui::TextUnformatted("Custom Box Half Extent");
                 ImGui::SetNextItemWidth(-1.0f);
                 if (ImGui::DragFloat3("##CustomBoxHalfExtent", collisionSettings.customBoxHalfExtent.data(), 0.025f, 0.025f, 10000.0f, "%.3f"))
@@ -12012,6 +13072,34 @@ PSOutput main(VSOutput input)
                     collisionChanged = true;
                 }
             }
+            else if (collisionSettings.mode == MeshCollisionMode::CustomSphere)
+            {
+                ImGui::TextUnformatted("Custom Sphere Radius");
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::DragFloat("##CustomSphereRadius", &collisionSettings.customSphereRadius, 0.025f, 0.025f, 10000.0f, "%.3f"))
+                {
+                    collisionSettings.customSphereRadius = std::max(0.025f, collisionSettings.customSphereRadius);
+                    collisionChanged = true;
+                }
+            }
+            else if (collisionSettings.mode == MeshCollisionMode::CustomCapsule)
+            {
+                ImGui::TextUnformatted("Custom Capsule Radius");
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::DragFloat("##CustomCapsuleRadius", &collisionSettings.customCapsuleRadius, 0.025f, 0.025f, 10000.0f, "%.3f"))
+                {
+                    collisionSettings.customCapsuleRadius = std::max(0.025f, collisionSettings.customCapsuleRadius);
+                    collisionChanged = true;
+                }
+
+                ImGui::TextUnformatted("Custom Capsule Half Height");
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::DragFloat("##CustomCapsuleHalfHeight", &collisionSettings.customCapsuleHalfHeight, 0.025f, 0.0f, 10000.0f, "%.3f"))
+                {
+                    collisionSettings.customCapsuleHalfHeight = std::max(0.0f, collisionSettings.customCapsuleHalfHeight);
+                    collisionChanged = true;
+                }
+            }
 
             if (collisionSettings.mode == MeshCollisionMode::ComplexMesh)
             {
@@ -12029,16 +13117,28 @@ PSOutput main(VSOutput input)
             {
                 ImGui::TextWrapped("Custom boxes use the center offset and half extent above, then scale with each placed instance.");
             }
-
-            if (collisionChanged)
+            else if (collisionSettings.mode == MeshCollisionMode::CustomSphere)
             {
+                ImGui::TextWrapped("Custom spheres use the center, rotation, and radius above, then scale with each placed instance.");
+            }
+            else if (collisionSettings.mode == MeshCollisionMode::CustomCapsule)
+            {
+                ImGui::TextWrapped("Custom capsules use the center, rotation, radius, and half height above, then scale with each placed instance.");
+            }
+
+            if (collisionChanged || settingsChanged)
+            {
+                BeginStaticMeshEditorEditTransaction(relativePath, settingsBeforeEdit);
                 SaveMeshCollisionSettings(relativePath, collisionSettings);
-                RebuildPhysicsBodiesIfPlaying();
+                if (collisionChanged)
+                {
+                    RebuildPhysicsBodiesIfPlaying();
+                }
                 MarkProjectDirty();
             }
         }
 
-        void DrawStaticMeshEditorWindow()
+        void DrawStaticMeshEditorWindow(float deltaSeconds)
         {
             if (!staticMeshEditorOpen_)
             {
@@ -12055,6 +13155,12 @@ PSOutput main(VSOutput input)
             staticMeshEditorOpen_ = open;
             if (!staticMeshEditorOpen_ || !visible)
             {
+                staticMeshPreviewCameraActive_ = false;
+                staticMeshEditorGizmoActive_ = false;
+                if (GetCapture() == hwnd_)
+                {
+                    ReleaseCapture();
+                }
                 ImGui::End();
                 return;
             }
@@ -12081,7 +13187,7 @@ PSOutput main(VSOutput input)
             const float paneHeight = std::max(360.0f, ImGui::GetContentRegionAvail().y);
 
             ImGui::BeginChild("##StaticMeshPreviewPane", ImVec2(previewWidth, paneHeight), true);
-            DrawStaticMeshPreviewPane(staticMeshEditorAssetPath_, stats, statsReady);
+            DrawStaticMeshPreviewPane(staticMeshEditorAssetPath_, stats, statsReady, deltaSeconds);
             ImGui::EndChild();
 
             ImGui::SameLine();
@@ -12443,15 +13549,45 @@ PSOutput main(VSOutput input)
                             {
                                 OpenStaticMeshEditor(asset.relativePath);
                             }
-                            if (asset.type == "Mesh" && ImGui::BeginPopupContextItem("##MeshAssetContext"))
+                            if (ImGui::BeginPopupContextItem("##AssetContext"))
                             {
-                                if (ImGui::MenuItem("Open Static Mesh Editor"))
+                                if (asset.type == "Mesh")
                                 {
-                                    OpenStaticMeshEditor(asset.relativePath);
+                                    if (ImGui::MenuItem("Open Static Mesh Editor"))
+                                    {
+                                        OpenStaticMeshEditor(asset.relativePath);
+                                    }
+                                    if (ImGui::MenuItem("Add Instance To Scene"))
+                                    {
+                                        AddStaticMeshNode(asset.relativePath);
+                                    }
                                 }
-                                if (ImGui::MenuItem("Add Instance To Scene"))
+                                else if (asset.type == "Source Mesh")
                                 {
-                                    AddStaticMeshNode(asset.relativePath);
+                                    if (ImGui::MenuItem("Convert To .neo-mesh"))
+                                    {
+                                        QueueMeshNativeConversion(asset.path);
+                                    }
+                                    if (ImGui::MenuItem("Export Source Mesh..."))
+                                    {
+                                        ExportAssetToFolder(asset);
+                                    }
+                                }
+                                else
+                                {
+                                    if (ImGui::MenuItem("Export Asset..."))
+                                    {
+                                        ExportAssetToFolder(asset);
+                                    }
+                                }
+
+                                if (asset.type == "Mesh")
+                                {
+                                    ImGui::Separator();
+                                    if (ImGui::MenuItem("Export Native Mesh..."))
+                                    {
+                                        ExportAssetToFolder(asset);
+                                    }
                                 }
                                 ImGui::EndPopup();
                             }
@@ -12561,6 +13697,8 @@ PSOutput main(VSOutput input)
         StatsDisplayMode statsDisplayMode_ = StatsDisplayMode::Fps;
         float smoothedFrameMs_ = 0.0f;
         float smoothedFrameFps_ = 0.0f;
+        std::vector<ImVec2> selectionOutlineProjectedScratch_{};
+        std::vector<ImVec2> selectionOutlineHullScratch_{};
         bool dockLayoutInitialized_ = false;
         ImGuiID viewportDockId_ = 0;
         float saveStatusTimer_ = 0.0f;
@@ -12583,6 +13721,11 @@ PSOutput main(VSOutput input)
         std::string contentFolder_{};
         bool staticMeshEditorOpen_ = false;
         std::string staticMeshEditorAssetPath_{};
+        StaticMeshPreviewMode staticMeshPreviewMode_ = StaticMeshPreviewMode::Solid;
+        CameraState staticMeshEditorCamera_{ { 0.0f, 1.5f, -6.0f }, 0.0f, 0.0f, 7.5f, 0.12f };
+        bool staticMeshPreviewCameraActive_ = false;
+        bool staticMeshEditorGizmoActive_ = false;
+        POINT staticMeshPreviewCameraAnchorScreen_{};
         std::vector<std::pair<std::string, std::string>> visibleContentFolders_{};
         std::vector<std::pair<std::size_t, Neo::Core::AssetRecord>> visibleContentAssets_{};
         std::unordered_map<std::string, MeshCollisionSettings> meshCollisionSettings_{};
@@ -12593,7 +13736,9 @@ PSOutput main(VSOutput input)
             SceneNodeState{ SceneNodeKind::DynamicBox, "Cube", TransformState{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } }
         };
         std::vector<EditorUndoState> undoStack_{};
+        std::vector<StaticMeshEditorUndoState> staticMeshEditorUndoStack_{};
         bool sceneEditTransactionActive_ = false;
+        bool staticMeshEditorEditTransactionActive_ = false;
         bool createShaderPopupQueued_ = false;
         bool createFolderPopupQueued_ = false;
         bool textureCompressionActive_ = false;
@@ -12602,6 +13747,12 @@ PSOutput main(VSOutput input)
         std::string textureCompressionCurrent_{};
         std::string textureCompressionError_{};
         std::vector<std::filesystem::path> textureCompressionQueue_{};
+        bool meshConversionActive_ = false;
+        std::size_t meshConversionCompleted_ = 0;
+        std::size_t meshConversionTotal_ = 0;
+        std::string meshConversionCurrent_{};
+        std::string meshConversionError_{};
+        std::vector<std::filesystem::path> meshConversionQueue_{};
         std::vector<TransformState> playSessionTransformBackup_{};
         CameraState camera_{};
         Neo::Core::JobSystem engineJobSystem_{};
