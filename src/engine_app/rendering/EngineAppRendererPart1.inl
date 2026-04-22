@@ -2337,10 +2337,17 @@ Texture2D<float4> historyTexture : register(t4);
 RWTexture2D<float4> outputTexture : register(u0);
 SamplerState linearClampSampler : register(s0);
 
+float RGBToLuminance(float3 x)
+{
+    return dot(x, float3(0.212671f, 0.715160f, 0.072169f));
+}
+
 float3 ClampHistoryColor(float3 currentColor, float3 historyColor, int2 pixel, int2 resolution)
 {
     float3 minColor = currentColor;
     float3 maxColor = currentColor;
+    float minLuma = RGBToLuminance(currentColor);
+    float maxLuma = minLuma;
     [unroll]
     for (int y = -1; y <= 1; ++y)
     {
@@ -2351,9 +2358,16 @@ float3 ClampHistoryColor(float3 currentColor, float3 historyColor, int2 pixel, i
             float3 sampleColor = currentColorTexture.Load(int3(samplePixel, 0)).rgb;
             minColor = min(minColor, sampleColor);
             maxColor = max(maxColor, sampleColor);
+            float sampleLuma = RGBToLuminance(sampleColor);
+            minLuma = min(minLuma, sampleLuma);
+            maxLuma = max(maxLuma, sampleLuma);
         }
     }
-    return clamp(historyColor, minColor, maxColor);
+
+    float3 clampedColor = clamp(historyColor, minColor, maxColor);
+    float clampedLuma = clamp(RGBToLuminance(clampedColor), minLuma, maxLuma);
+    float clampedColorLuma = max(RGBToLuminance(clampedColor), 1e-5f);
+    return clampedColor * (clampedLuma / clampedColorLuma);
 }
 
 [numthreads(8, 8, 1)]
