@@ -765,11 +765,16 @@ cbuffer SceneFrameConstants : register(b0)
 {
     float4x4 viewProj;
     float4 cameraPosition;
+    float4x4 prevViewProj;
+    float4 viewportSize;
+    float4 postProcess;
+    float4 taaSettings;
 };
 
 cbuffer ObjectConstants : register(b1)
 {
     float4x4 model;
+    float4x4 prevModel;
     float4x4 normalMatrix;
     uint4 textureDescriptorIndices0;
     uint4 textureDescriptorIndices1;
@@ -824,6 +829,8 @@ struct VSOutput
     float3 worldNormal : TEXCOORD1;
     float4 worldTangent : TEXCOORD2;
     float2 uv : TEXCOORD3;
+    float4 currentClipPosition : TEXCOORD4;
+    float4 previousClipPosition : TEXCOORD5;
 };
 
 struct MaterialInput
@@ -878,6 +885,7 @@ struct PSOutput
     float4 albedo : SV_Target0;
     float4 normalRoughness : SV_Target1;
     float4 material : SV_Target2;
+    float2 velocity : SV_Target3;
 };
 
 PSOutput main(VSOutput input)
@@ -900,6 +908,9 @@ PSOutput main(VSOutput input)
     output.albedo = float4(surface.baseColor, 1.0);
     output.normalRoughness = float4(surface.normal * 0.5 + 0.5, surface.roughness);
     output.material = float4(surface.metallic, surface.specular, 0.0, 1.0);
+    float2 currentUv = (input.currentClipPosition.xy / max(input.currentClipPosition.w, 0.0001)) * float2(0.5, -0.5) + 0.5;
+    float2 previousUv = (input.previousClipPosition.xy / max(input.previousClipPosition.w, 0.0001)) * float2(0.5, -0.5) + 0.5;
+    output.velocity = (currentUv - previousUv) * viewportSize.xy;
     return output;
 }
 )";
@@ -1382,6 +1393,7 @@ PSOutput main(VSOutput input)
             {
                 psoDesc.BlendState.RenderTarget[index].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
             }
+            psoDesc.BlendState.RenderTarget[3].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
             psoDesc.SampleMask = UINT_MAX;
             psoDesc.RasterizerState = {};
             psoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
@@ -1393,10 +1405,11 @@ PSOutput main(VSOutput input)
             psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
             psoDesc.InputLayout = { kGeometryInputLayout, static_cast<UINT>(std::size(kGeometryInputLayout)) };
             psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-            psoDesc.NumRenderTargets = 3;
+            psoDesc.NumRenderTargets = 4;
             psoDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
             psoDesc.RTVFormats[1] = DXGI_FORMAT_R8G8B8A8_UNORM;
             psoDesc.RTVFormats[2] = DXGI_FORMAT_R8G8B8A8_UNORM;
+            psoDesc.RTVFormats[3] = DXGI_FORMAT_R16G16_FLOAT;
             psoDesc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
             psoDesc.SampleDesc.Count = 1;
 
@@ -1565,12 +1578,14 @@ PSOutput main(VSOutput input)
 
         void UpdateCachedGeometryNodeState(const std::vector<SceneNodeState>& sceneNodes)
         {
+            const std::size_t previousSize = cachedGeometryNodeStates_.size();
             cachedGeometryNodeStates_.resize(sceneNodes.size());
             for (std::size_t index = 0; index < sceneNodes.size(); ++index)
             {
                 const SceneNodeState& node = sceneNodes[index];
                 CachedGeometryNodeState& cachedNode = cachedGeometryNodeStates_[index];
                 cachedNode.kind = node.kind;
+                cachedNode.previousTransform = index < previousSize ? cachedNode.transform : node.transform;
                 cachedNode.transform = node.transform;
                 cachedNode.assetPath = node.assetPath;
                 cachedNode.shaderPath = node.material.shaderPath;
@@ -1591,6 +1606,7 @@ PSOutput main(VSOutput input)
 
             for (std::size_t index = 0; index < sceneNodes.size(); ++index)
             {
+                cachedGeometryNodeStates_[index].previousTransform = cachedGeometryNodeStates_[index].transform;
                 cachedGeometryNodeStates_[index].transform = sceneNodes[index].transform;
             }
         }
@@ -1710,6 +1726,7 @@ PSOutput main(VSOutput input)
         {
             SceneNodeKind kind = SceneNodeKind::EditorCamera;
             TransformState transform{};
+            TransformState previousTransform{};
             std::string assetPath{};
             std::string shaderPath{};
             std::string baseColorTexture{};
@@ -1752,19 +1769,24 @@ PSOutput main(VSOutput input)
         ComPtr<ID3D12RootSignature> sceneGeometryRootSignature_;
         ComPtr<ID3D12RootSignature> sceneLightingRootSignature_;
         ComPtr<ID3D12RootSignature> sceneLineRootSignature_;
+        ComPtr<ID3D12RootSignature> sceneTemporalRootSignature_;
         ComPtr<ID3D12PipelineState> defaultGeometryPso_;
         ComPtr<ID3D12PipelineState> sceneLightingPso_;
         ComPtr<ID3D12PipelineState> sceneLinePso_;
         ComPtr<ID3D12PipelineState> sceneOverlayLinePso_;
+        ComPtr<ID3D12PipelineState> sceneTemporalPso_;
         ComPtr<IDxcBlob> sceneGeometryVertexShader_;
         ComPtr<ID3D12DescriptorHeap> sceneSrvHeap_;
         ComPtr<ID3D12DescriptorHeap> sceneRtvHeap_;
         ComPtr<ID3D12DescriptorHeap> sceneDsvHeap_;
         ComPtr<ID3D12Resource> sceneColorTexture_;
         ComPtr<ID3D12Resource> sceneDepthTexture_;
+        ComPtr<ID3D12Resource> scenePreviousDepthTexture_;
         ComPtr<ID3D12Resource> sceneGBufferAlbedoTexture_;
         ComPtr<ID3D12Resource> sceneGBufferNormalTexture_;
         ComPtr<ID3D12Resource> sceneGBufferMaterialTexture_;
+        ComPtr<ID3D12Resource> sceneVelocityTexture_;
+        std::array<ComPtr<ID3D12Resource>, 2> sceneTemporalTextures_{};
         ComPtr<ID3D12Resource> sceneFrameConstantBuffer_;
         ComPtr<ID3D12Resource> sceneObjectConstantBuffer_;
         ComPtr<ID3D12Resource> sceneLightingConstantBuffer_;
@@ -1790,12 +1812,24 @@ PSOutput main(VSOutput input)
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferAlbedoRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferNormalRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferMaterialRtv_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneVelocityRtv_{};
+        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneTemporalRtvs_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDsvHandle_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneColorSceneSrvCpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneColorSceneSrvGpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferAlbedoSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferNormalSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferMaterialSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthSrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE scenePreviousDepthSrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneVelocitySrvCpu_{};
+        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneTemporalSrvCpu_{};
+        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneTemporalUavCpu_{};
+        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneTemporalDisplaySrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthDisplaySrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE scenePreviousDepthDisplaySrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneVelocityDisplaySrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE defaultWhiteTextureSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE defaultBlackTextureSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE defaultNormalTextureSrvCpu_{};
@@ -1804,10 +1838,19 @@ PSOutput main(VSOutput input)
         D3D12_GPU_DESCRIPTOR_HANDLE sceneGBufferNormalSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneGBufferMaterialSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneDepthSrvGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE scenePreviousDepthSrvGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneVelocitySrvGpu_{};
+        std::array<D3D12_GPU_DESCRIPTOR_HANDLE, 2> sceneTemporalSrvGpu_{};
+        std::array<D3D12_GPU_DESCRIPTOR_HANDLE, 2> sceneTemporalUavGpu_{};
+        std::array<D3D12_GPU_DESCRIPTOR_HANDLE, 2> sceneTemporalDisplaySrvGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneDepthDisplaySrvGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE scenePreviousDepthDisplaySrvGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneVelocityDisplaySrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE defaultWhiteTextureSrv_{};
         D3D12_GPU_DESCRIPTOR_HANDLE defaultBlackTextureSrv_{};
         D3D12_GPU_DESCRIPTOR_HANDLE defaultNormalTextureSrv_{};
-        bool sceneSrvAllocated_ = false;
+        bool sceneColorDisplaySrvAllocated_ = false;
+        std::array<bool, 2> sceneTemporalDisplaySrvAllocated_{};
         ImTextureID sceneTextureId_ = 0;
         UINT sceneWidth_ = 0;
         UINT sceneHeight_ = 0;
@@ -1844,6 +1887,10 @@ PSOutput main(VSOutput input)
         UINT cachedInverseViewProjWidth_ = 0;
         UINT cachedInverseViewProjHeight_ = 0;
         bool cachedInverseViewProjValid_ = false;
+        Mat4f cachedViewProj_{};
+        bool cachedViewProjValid_ = false;
+        std::uint64_t taaFrameIndex_ = 0;
+        bool taaHistoryValid_ = false;
 
         // Cached geometry draw items are rebuilt only when scene node assets
         // or material bindings change, not when transforms or the camera move.

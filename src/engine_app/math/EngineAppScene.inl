@@ -426,6 +426,19 @@
         float haze = 0.35f;
     };
 
+    struct PostProcessVolumeState
+    {
+        bool unbound = true;
+        float exposure = 1.0f;
+        bool taaEnabled = false;
+        float taaHistoryWeight = 0.90f;
+        float taaVelocityScale = 0.05f;
+        float taaDepthScale = 64.0f;
+        float taaJitterScale = 1.0f;
+        float taaClampStrength = 1.0f;
+        float taaReactiveFactor = 0.0f;
+    };
+
     enum class SceneNodeKind
     {
         EditorCamera = 0,
@@ -437,7 +450,8 @@
         DirectionalLight = 6,
         PointLight = 7,
         SkyAtmosphere = 8,
-        SkyLight = 9
+        SkyLight = 9,
+        PostProcessVolume = 10
     };
 
     enum class NodeMobility
@@ -504,6 +518,7 @@
         MaterialState material{};
         LightState light{};
         SkyState sky{};
+        PostProcessVolumeState postProcess{};
         NodeMobility mobility = NodeMobility::Static;
         PhysicsState physics{};
     };
@@ -555,6 +570,17 @@
         FpsAndMs = 2
     };
 
+    enum class TaaDebugView
+    {
+        Final = 0,
+        CurrentColor = 1,
+        History = 2,
+        Velocity = 3,
+        Depth = 4,
+        PreviousDepth = 5,
+        HistoryDelta = 6
+    };
+
     enum class ViewportMode
     {
         Edit = 0,
@@ -588,6 +614,29 @@
             return "FPS + ms";
         default:
             return "FPS";
+        }
+    }
+
+    const char* TaaDebugViewLabel(TaaDebugView view)
+    {
+        switch (view)
+        {
+        case TaaDebugView::Final:
+            return "Final";
+        case TaaDebugView::CurrentColor:
+            return "Current Color";
+        case TaaDebugView::History:
+            return "History";
+        case TaaDebugView::Velocity:
+            return "Velocity";
+        case TaaDebugView::Depth:
+            return "Depth";
+        case TaaDebugView::PreviousDepth:
+            return "Previous Depth";
+        case TaaDebugView::HistoryDelta:
+            return "History Delta";
+        default:
+            return "Final";
         }
     }
 
@@ -627,6 +676,8 @@
             return "Sky Atmosphere";
         case SceneNodeKind::SkyLight:
             return "Sky Light";
+        case SceneNodeKind::PostProcessVolume:
+            return "Post Process Volume";
         default:
             return "Runtime Object";
         }

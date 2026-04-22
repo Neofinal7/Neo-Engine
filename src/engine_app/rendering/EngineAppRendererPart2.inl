@@ -5,9 +5,13 @@
 
             if (sceneColorTexture_ != nullptr
                 && sceneDepthTexture_ != nullptr
+                && scenePreviousDepthTexture_ != nullptr
                 && sceneGBufferAlbedoTexture_ != nullptr
                 && sceneGBufferNormalTexture_ != nullptr
                 && sceneGBufferMaterialTexture_ != nullptr
+                && sceneVelocityTexture_ != nullptr
+                && sceneTemporalTextures_[0] != nullptr
+                && sceneTemporalTextures_[1] != nullptr
                 && sceneWidth_ == width
                 && sceneHeight_ == height)
             {
@@ -16,42 +20,78 @@
 
             WaitForGpu();
 
-            if (sceneSrvAllocated_)
+            if (sceneColorDisplaySrvAllocated_)
             {
                 descriptorAllocator_.Free(sceneSrvCpu_);
-                sceneSrvAllocated_ = false;
+                sceneSrvCpu_ = {};
+                sceneSrvGpu_ = {};
+                sceneColorDisplaySrvAllocated_ = false;
+            }
+
+            for (std::size_t index = 0; index < sceneTemporalDisplaySrvAllocated_.size(); ++index)
+            {
+                if (sceneTemporalDisplaySrvAllocated_[index])
+                {
+                    descriptorAllocator_.Free(sceneTemporalDisplaySrvCpu_[index]);
+                    sceneTemporalDisplaySrvCpu_[index] = {};
+                    sceneTemporalDisplaySrvGpu_[index] = {};
+                    sceneTemporalDisplaySrvAllocated_[index] = false;
+                }
+            }
+
+            if (sceneDepthDisplaySrvCpu_.ptr != 0)
+            {
+                descriptorAllocator_.Free(sceneDepthDisplaySrvCpu_);
+                sceneDepthDisplaySrvCpu_ = {};
+                sceneDepthDisplaySrvGpu_ = {};
+            }
+            if (scenePreviousDepthDisplaySrvCpu_.ptr != 0)
+            {
+                descriptorAllocator_.Free(scenePreviousDepthDisplaySrvCpu_);
+                scenePreviousDepthDisplaySrvCpu_ = {};
+                scenePreviousDepthDisplaySrvGpu_ = {};
+            }
+            if (sceneVelocityDisplaySrvCpu_.ptr != 0)
+            {
+                descriptorAllocator_.Free(sceneVelocityDisplaySrvCpu_);
+                sceneVelocityDisplaySrvCpu_ = {};
+                sceneVelocityDisplaySrvGpu_ = {};
+            }
+
+            auto releaseSceneDescriptor = [&](D3D12_CPU_DESCRIPTOR_HANDLE& cpuHandle, D3D12_GPU_DESCRIPTOR_HANDLE& gpuHandle)
+                {
+                    if (cpuHandle.ptr != 0)
+                    {
+                        sceneDescriptorAllocator_.Free(cpuHandle);
+                        cpuHandle = {};
+                        gpuHandle = {};
+                    }
+                };
+
+            releaseSceneDescriptor(sceneColorSceneSrvCpu_, sceneColorSceneSrvGpu_);
+            releaseSceneDescriptor(sceneGBufferAlbedoSrvCpu_, sceneGBufferAlbedoSrvGpu_);
+            releaseSceneDescriptor(sceneGBufferNormalSrvCpu_, sceneGBufferNormalSrvGpu_);
+            releaseSceneDescriptor(sceneGBufferMaterialSrvCpu_, sceneGBufferMaterialSrvGpu_);
+            releaseSceneDescriptor(sceneDepthSrvCpu_, sceneDepthSrvGpu_);
+            releaseSceneDescriptor(scenePreviousDepthSrvCpu_, scenePreviousDepthSrvGpu_);
+            releaseSceneDescriptor(sceneVelocitySrvCpu_, sceneVelocitySrvGpu_);
+            for (std::size_t index = 0; index < sceneTemporalSrvCpu_.size(); ++index)
+            {
+                releaseSceneDescriptor(sceneTemporalSrvCpu_[index], sceneTemporalSrvGpu_[index]);
+                releaseSceneDescriptor(sceneTemporalUavCpu_[index], sceneTemporalUavGpu_[index]);
             }
 
             sceneTextureId_ = 0;
             sceneColorTexture_.Reset();
             sceneDepthTexture_.Reset();
+            scenePreviousDepthTexture_.Reset();
             sceneGBufferAlbedoTexture_.Reset();
             sceneGBufferNormalTexture_.Reset();
             sceneGBufferMaterialTexture_.Reset();
-
-            if (sceneGBufferAlbedoSrvCpu_.ptr != 0)
+            sceneVelocityTexture_.Reset();
+            for (auto& temporalTexture : sceneTemporalTextures_)
             {
-                sceneDescriptorAllocator_.Free(sceneGBufferAlbedoSrvCpu_);
-                sceneGBufferAlbedoSrvCpu_ = {};
-                sceneGBufferAlbedoSrvGpu_ = {};
-            }
-            if (sceneGBufferNormalSrvCpu_.ptr != 0)
-            {
-                sceneDescriptorAllocator_.Free(sceneGBufferNormalSrvCpu_);
-                sceneGBufferNormalSrvCpu_ = {};
-                sceneGBufferNormalSrvGpu_ = {};
-            }
-            if (sceneGBufferMaterialSrvCpu_.ptr != 0)
-            {
-                sceneDescriptorAllocator_.Free(sceneGBufferMaterialSrvCpu_);
-                sceneGBufferMaterialSrvCpu_ = {};
-                sceneGBufferMaterialSrvGpu_ = {};
-            }
-            if (sceneDepthSrvCpu_.ptr != 0)
-            {
-                sceneDescriptorAllocator_.Free(sceneDepthSrvCpu_);
-                sceneDepthSrvCpu_ = {};
-                sceneDepthSrvGpu_ = {};
+                temporalTexture.Reset();
             }
 
             if (sceneDsvHeap_ == nullptr)
@@ -78,6 +118,9 @@
             colorDesc.SampleDesc.Count = 1;
             colorDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
             colorDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+
+            D3D12_RESOURCE_DESC colorUavDesc = colorDesc;
+            colorUavDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 
             D3D12_CLEAR_VALUE colorClear{};
             colorClear.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -106,6 +149,12 @@
             sceneGBufferNormalRtv_ = sceneRtvHandle;
             sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
             sceneGBufferMaterialRtv_ = sceneRtvHandle;
+            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
+            sceneVelocityRtv_ = sceneRtvHandle;
+            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
+            sceneTemporalRtvs_[0] = sceneRtvHandle;
+            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
+            sceneTemporalRtvs_[1] = sceneRtvHandle;
 
             ThrowIfFailed(
                 device_->CreateCommittedResource(
@@ -140,6 +189,50 @@
                 "Failed to create scene material texture.");
             device_->CreateRenderTargetView(sceneGBufferMaterialTexture_.Get(), nullptr, sceneGBufferMaterialRtv_);
 
+            D3D12_RESOURCE_DESC velocityDesc = colorDesc;
+            velocityDesc.Format = DXGI_FORMAT_R16G16_FLOAT;
+            D3D12_CLEAR_VALUE velocityClear{};
+            velocityClear.Format = DXGI_FORMAT_R16G16_FLOAT;
+            velocityClear.Color[0] = 0.0f;
+            velocityClear.Color[1] = 0.0f;
+            velocityClear.Color[2] = 0.0f;
+            velocityClear.Color[3] = 0.0f;
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &velocityDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &velocityClear,
+                    IID_PPV_ARGS(&sceneVelocityTexture_)),
+                "Failed to create scene velocity texture.");
+            D3D12_RENDER_TARGET_VIEW_DESC velocityRtvDesc{};
+            velocityRtvDesc.Format = DXGI_FORMAT_R16G16_FLOAT;
+            velocityRtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+            device_->CreateRenderTargetView(sceneVelocityTexture_.Get(), &velocityRtvDesc, sceneVelocityRtv_);
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &colorUavDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &colorClear,
+                    IID_PPV_ARGS(&sceneTemporalTextures_[0])),
+                "Failed to create scene temporal texture 0.");
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &colorUavDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &colorClear,
+                    IID_PPV_ARGS(&sceneTemporalTextures_[1])),
+                "Failed to create scene temporal texture 1.");
+            device_->CreateRenderTargetView(sceneTemporalTextures_[0].Get(), nullptr, sceneTemporalRtvs_[0]);
+            device_->CreateRenderTargetView(sceneTemporalTextures_[1].Get(), nullptr, sceneTemporalRtvs_[1]);
+
             D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
             dsvDesc.Format = DXGI_FORMAT_D32_FLOAT;
             dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
@@ -173,6 +266,16 @@
             sceneDsvHandle_ = sceneDsvHeap_->GetCPUDescriptorHandleForHeapStart();
             device_->CreateDepthStencilView(sceneDepthTexture_.Get(), &dsvDesc, sceneDsvHandle_);
 
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &depthDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &depthClear,
+                    IID_PPV_ARGS(&scenePreviousDepthTexture_)),
+                "Failed to create previous depth texture.");
+
             descriptorAllocator_.Allocate(&sceneSrvCpu_, &sceneSrvGpu_);
             D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
             srvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -181,7 +284,38 @@
             srvDesc.Texture2D.MipLevels = 1;
             device_->CreateShaderResourceView(sceneColorTexture_.Get(), &srvDesc, sceneSrvCpu_);
             sceneTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
-            sceneSrvAllocated_ = true;
+            sceneColorDisplaySrvAllocated_ = true;
+
+            for (std::size_t index = 0; index < sceneTemporalDisplaySrvCpu_.size(); ++index)
+            {
+                descriptorAllocator_.Allocate(&sceneTemporalDisplaySrvCpu_[index], &sceneTemporalDisplaySrvGpu_[index]);
+                device_->CreateShaderResourceView(sceneTemporalTextures_[index].Get(), &srvDesc, sceneTemporalDisplaySrvCpu_[index]);
+                sceneTemporalDisplaySrvAllocated_[index] = true;
+            }
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC depthDisplaySrvDesc{};
+            depthDisplaySrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+            depthDisplaySrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            depthDisplaySrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            depthDisplaySrvDesc.Texture2D.MipLevels = 1;
+
+            descriptorAllocator_.Allocate(&sceneDepthDisplaySrvCpu_, &sceneDepthDisplaySrvGpu_);
+            device_->CreateShaderResourceView(sceneDepthTexture_.Get(), &depthDisplaySrvDesc, sceneDepthDisplaySrvCpu_);
+
+            descriptorAllocator_.Allocate(&scenePreviousDepthDisplaySrvCpu_, &scenePreviousDepthDisplaySrvGpu_);
+            device_->CreateShaderResourceView(scenePreviousDepthTexture_.Get(), &depthDisplaySrvDesc, scenePreviousDepthDisplaySrvCpu_);
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC velocityDisplaySrvDesc{};
+            velocityDisplaySrvDesc.Format = DXGI_FORMAT_R16G16_FLOAT;
+            velocityDisplaySrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            velocityDisplaySrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            velocityDisplaySrvDesc.Texture2D.MipLevels = 1;
+
+            descriptorAllocator_.Allocate(&sceneVelocityDisplaySrvCpu_, &sceneVelocityDisplaySrvGpu_);
+            device_->CreateShaderResourceView(sceneVelocityTexture_.Get(), &velocityDisplaySrvDesc, sceneVelocityDisplaySrvCpu_);
+
+            sceneDescriptorAllocator_.Allocate(&sceneColorSceneSrvCpu_, &sceneColorSceneSrvGpu_);
+            device_->CreateShaderResourceView(sceneColorTexture_.Get(), &srvDesc, sceneColorSceneSrvCpu_);
 
             sceneDescriptorAllocator_.Allocate(&sceneGBufferAlbedoSrvCpu_, &sceneGBufferAlbedoSrvGpu_);
             device_->CreateShaderResourceView(sceneGBufferAlbedoTexture_.Get(), &srvDesc, sceneGBufferAlbedoSrvCpu_);
@@ -199,6 +333,28 @@
             depthSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             depthSrvDesc.Texture2D.MipLevels = 1;
             device_->CreateShaderResourceView(sceneDepthTexture_.Get(), &depthSrvDesc, sceneDepthSrvCpu_);
+
+            sceneDescriptorAllocator_.Allocate(&scenePreviousDepthSrvCpu_, &scenePreviousDepthSrvGpu_);
+            device_->CreateShaderResourceView(scenePreviousDepthTexture_.Get(), &depthSrvDesc, scenePreviousDepthSrvCpu_);
+
+            sceneDescriptorAllocator_.Allocate(&sceneVelocitySrvCpu_, &sceneVelocitySrvGpu_);
+            D3D12_SHADER_RESOURCE_VIEW_DESC velocitySrvDesc{};
+            velocitySrvDesc.Format = DXGI_FORMAT_R16G16_FLOAT;
+            velocitySrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            velocitySrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            velocitySrvDesc.Texture2D.MipLevels = 1;
+            device_->CreateShaderResourceView(sceneVelocityTexture_.Get(), &velocitySrvDesc, sceneVelocitySrvCpu_);
+
+            for (std::size_t index = 0; index < sceneTemporalTextures_.size(); ++index)
+            {
+                sceneDescriptorAllocator_.Allocate(&sceneTemporalSrvCpu_[index], &sceneTemporalSrvGpu_[index]);
+                device_->CreateShaderResourceView(sceneTemporalTextures_[index].Get(), &srvDesc, sceneTemporalSrvCpu_[index]);
+                sceneDescriptorAllocator_.Allocate(&sceneTemporalUavCpu_[index], &sceneTemporalUavGpu_[index]);
+                device_->CreateUnorderedAccessView(sceneTemporalTextures_[index].Get(), nullptr, nullptr, sceneTemporalUavCpu_[index]);
+            }
+
+            sceneTextureId_ = static_cast<ImTextureID>(sceneTemporalDisplaySrvGpu_[0].ptr);
+            ResetTemporalHistory();
             ++sceneDependencyEpoch_;
         }
 
@@ -812,6 +968,14 @@
         void RegisterSceneDependencyChange()
         {
             ++sceneDependencyEpoch_;
+            taaHistoryValid_ = false;
+        }
+
+        void ResetTemporalHistoryImpl()
+        {
+            taaHistoryValid_ = false;
+            cachedViewProjValid_ = false;
+            taaFrameIndex_ = 0;
         }
 
         bool EnsureWicFactory()

@@ -3,7 +3,7 @@
     constexpr UINT kImGuiDescriptorCount = 32;
     constexpr UINT kSceneSrvDescriptorCount = 8192;
     constexpr UINT kBindlessTextureDescriptorCount = kSceneSrvDescriptorCount;
-    constexpr UINT kSceneRtvDescriptorCount = 4;
+    constexpr UINT kSceneRtvDescriptorCount = 7;
     constexpr UINT kSceneVertexCapacity = 8192;
     constexpr std::size_t kMaxSelectionMeshOutlinePoints = 96;
     constexpr UINT kTextureArrayBatchTargetBytes = 64u * 1024u * 1024u;

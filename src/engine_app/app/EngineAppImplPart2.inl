@@ -823,6 +823,108 @@
                     ImGui::EndDisabled();
                     break;
                 }
+                case SceneNodeKind::PostProcessVolume:
+                {
+                    ImGui::TextDisabled("Post Process Volume");
+                    ImGui::Separator();
+                    ImGui::TextWrapped("This volume only affects the scene when it is active. Exposure always comes from the active volume, and TAA stays off unless Enabled is checked.");
+                    ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
+                    bool postProcessChanged = false;
+
+                    if (ImGui::Checkbox("Unbound", &node.postProcess.unbound))
+                    {
+                        postProcessChanged = true;
+                    }
+
+                    if (!node.postProcess.unbound)
+                    {
+                        ImGui::TextUnformatted("Center");
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::DragFloat3("##PostProcessCenter", node.transform.position.data(), 0.05f, -100000.0f, 100000.0f, "%.2f"))
+                        {
+                            postProcessChanged = true;
+                        }
+
+                        ImGui::TextUnformatted("Extent");
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::DragFloat3("##PostProcessExtent", node.transform.scale.data(), 0.05f, 0.01f, 100000.0f, "%.2f"))
+                        {
+                            postProcessChanged = true;
+                        }
+                    }
+
+                    ImGui::TextUnformatted("Exposure");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##PostProcessExposure", &node.postProcess.exposure, 0.01f, 0.0f, 32.0f, "%.2f"))
+                    {
+                        postProcessChanged = true;
+                    }
+
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("TAA");
+                    ImGui::Separator();
+                    if (ImGui::Checkbox("Enabled", &node.postProcess.taaEnabled))
+                    {
+                        postProcessChanged = true;
+                    }
+                    ImGui::TextWrapped("When disabled, the renderer uses a normal non-jittered frame with no temporal accumulation.");
+                    ImGui::TextUnformatted("History Weight");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##TaaHistoryWeight", &node.postProcess.taaHistoryWeight, 0.005f, 0.0f, 0.98f, "%.3f"))
+                    {
+                        postProcessChanged = true;
+                    }
+                    ImGui::TextUnformatted("Velocity Scale");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##TaaVelocityScale", &node.postProcess.taaVelocityScale, 0.0025f, 0.0f, 1.0f, "%.4f"))
+                    {
+                        postProcessChanged = true;
+                    }
+                    ImGui::TextUnformatted("Depth Scale");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##TaaDepthScale", &node.postProcess.taaDepthScale, 0.5f, 0.0f, 1024.0f, "%.1f"))
+                    {
+                        postProcessChanged = true;
+                    }
+                    ImGui::TextUnformatted("Jitter Scale");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##TaaJitterScale", &node.postProcess.taaJitterScale, 0.01f, 0.0f, 2.0f, "%.2f"))
+                    {
+                        postProcessChanged = true;
+                    }
+                    ImGui::TextUnformatted("History Clamp");
+                    if (ImGui::IsItemHovered())
+                    {
+                        ImGui::SetTooltip("How aggressively the reprojected history is clamped to the local neighborhood. Higher values reject more ghosting; lower values preserve more history.");
+                    }
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##TaaClampStrength", &node.postProcess.taaClampStrength, 0.01f, 0.0f, 1.0f, "%.2f"))
+                    {
+                        postProcessChanged = true;
+                    }
+                    ImGui::TextUnformatted("Reactive Factor");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##TaaReactiveFactor", &node.postProcess.taaReactiveFactor, 0.01f, 0.0f, 1.0f, "%.2f"))
+                    {
+                        postProcessChanged = true;
+                    }
+
+                    if (postProcessChanged)
+                    {
+                        node.postProcess.exposure = std::max(node.postProcess.exposure, 0.0f);
+                        node.postProcess.taaHistoryWeight = std::clamp(node.postProcess.taaHistoryWeight, 0.0f, 0.98f);
+                        node.postProcess.taaVelocityScale = std::max(node.postProcess.taaVelocityScale, 0.0f);
+                        node.postProcess.taaDepthScale = std::max(node.postProcess.taaDepthScale, 0.0f);
+                        node.postProcess.taaJitterScale = std::clamp(node.postProcess.taaJitterScale, 0.0f, 2.0f);
+                        node.postProcess.taaClampStrength = std::clamp(node.postProcess.taaClampStrength, 0.0f, 1.0f);
+                        node.postProcess.taaReactiveFactor = std::clamp(node.postProcess.taaReactiveFactor, 0.0f, 1.0f);
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::EndDisabled();
+                    break;
+                }
                 }
 
                 ImGui::Spacing();
@@ -1113,6 +1215,36 @@
             ImGui::SameLine();
             ImGui::TextDisabled("%s", StatsDisplayModeLabel(statsDisplayMode_));
             ImGui::SameLine();
+            if (ImGui::Button("Debug", ImVec2(64.0f, 0.0f)))
+            {
+                ImGui::OpenPopup("##ViewportTaaDebugPopup");
+            }
+            if (ImGui::BeginPopup("##ViewportTaaDebugPopup"))
+            {
+                ImGui::TextDisabled("TAA View");
+                ImGui::Separator();
+                for (int viewIndex = 0; viewIndex <= static_cast<int>(TaaDebugView::HistoryDelta); ++viewIndex)
+                {
+                    const TaaDebugView view = static_cast<TaaDebugView>(viewIndex);
+                    if (ImGui::Selectable(TaaDebugViewLabel(view), taaDebugView_ == view))
+                    {
+                        if (taaDebugView_ != view)
+                        {
+                            taaDebugView_ = view;
+                            MarkProjectDirty();
+                        }
+                    }
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Reset Temporal History"))
+                {
+                    renderer_.ResetTemporalHistory();
+                }
+                ImGui::EndPopup();
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", TaaDebugViewLabel(taaDebugView_));
+            ImGui::SameLine();
             if (ImGui::Button("Launcher", ImVec2(78.0f, 0.0f)))
             {
                 requestLauncher = true;
@@ -1128,6 +1260,7 @@
                 sceneNodes_,
                 selectedSceneNodes_,
                 camera_,
+                taaDebugView_,
                 physics_,
                 currentProject_.ContentPath(),
                 viewportMode_,
@@ -1293,6 +1426,10 @@
                 if (ImGui::Selectable("Sky Light"))
                 {
                     AddSceneNode(SceneNodeKind::SkyLight);
+                }
+                if (ImGui::Selectable("Post Process Volume"))
+                {
+                    AddSceneNode(SceneNodeKind::PostProcessVolume);
                 }
                 ImGui::EndPopup();
             }
@@ -3238,6 +3375,7 @@
         float rightSidebarWidth_ = 430.0f;
         float inspectorHeight_ = 280.0f;
         StatsDisplayMode statsDisplayMode_ = StatsDisplayMode::Fps;
+        TaaDebugView taaDebugView_ = TaaDebugView::Final;
         float smoothedFrameMs_ = 0.0f;
         float smoothedFrameFps_ = 0.0f;
         std::vector<ImVec2> selectionOutlineProjectedScratch_{};
