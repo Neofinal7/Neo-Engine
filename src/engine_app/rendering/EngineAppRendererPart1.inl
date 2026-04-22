@@ -804,7 +804,8 @@
             const PostProcessVolumeState activeVolumeSettings = activePostProcessVolume != nullptr ? activePostProcessVolume->postProcess : PostProcessVolumeState{};
             const bool postProcessVolumeActive = activePostProcessVolume != nullptr;
             const bool useTemporalAA = postProcessVolumeActive && activeVolumeSettings.taaEnabled;
-            const float exposure = postProcessVolumeActive ? std::max(activeVolumeSettings.exposure, 0.0f) : 1.0f;
+            // Softly compress authored exposure so tiny edits around 1.0 are less twitchy.
+            const float exposure = postProcessVolumeActive ? std::sqrt(std::max(activeVolumeSettings.exposure, 0.0f)) : 1.0f;
             const float taaEnabled = useTemporalAA ? 1.0f : 0.0f;
             const float taaHistoryWeight = std::clamp(activeVolumeSettings.taaHistoryWeight, 0.0f, 1.0f);
             const float taaVelocityScale = std::max(activeVolumeSettings.taaVelocityScale, 0.0f);

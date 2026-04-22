@@ -855,7 +855,7 @@
 
                     ImGui::TextUnformatted("Exposure");
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessExposure", &node.postProcess.exposure, 0.01f, 0.0f, 32.0f, "%.2f"))
+                    if (ImGui::DragFloat("##PostProcessExposure", &node.postProcess.exposure, 0.005f, 0.0f, 32.0f, "%.3f"))
                     {
                         postProcessChanged = true;
                     }
