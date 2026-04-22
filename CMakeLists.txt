@@ -82,7 +82,7 @@ target_link_libraries(imgui PUBLIC
     d3dcompiler
 )
 
-add_subdirectory(third_party/JoltPhysics/Build EXCLUDE_FROM_ALL)
+add_subdirectory(third_party/JoltPhysics/Build _EXCLUDE_FROM_ALL)
 
 add_executable(NeoEngine WIN32
     src/EngineApp.cpp
