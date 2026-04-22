@@ -79,6 +79,11 @@
                 UndoMostRecentEditorChange();
             }
 
+            if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_G, false))
+            {
+                showEditorOverlays_ = !showEditorOverlays_;
+            }
+
             if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
             {
                 DeleteSelectedSceneNodes();
@@ -1264,6 +1269,7 @@
                 physics_,
                 currentProject_.ContentPath(),
                 viewportMode_,
+                showEditorOverlays_,
                 gizmoMode_,
                 PrimarySelectedSceneNodeIndex(),
                 GizmoAxis::None,
@@ -1287,7 +1293,10 @@
             }
 
             const bool viewportHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-            DrawSelectedStaticMeshScreenOutlines(drawList, canvasPos, canvasSize);
+            if (showEditorOverlays_)
+            {
+                DrawSelectedStaticMeshScreenOutlines(drawList, canvasPos, canvasSize);
+            }
 
             if (ImGui::BeginDragDropTarget())
             {
@@ -1306,7 +1315,7 @@
 
             const bool selectionModifierDown = IsCtrlModifierDown() || IsShiftModifierDown();
             const bool gizmoUsing = selectionModifierDown ? false : DrawViewportImGuizmo(canvasPos, canvasSize);
-            const bool gizmoHovered = !selectionModifierDown && ImGuizmo::IsOver();
+            const bool gizmoHovered = showEditorOverlays_ && !selectionModifierDown && ImGuizmo::IsOver();
             HandleViewportSelection(canvasPos, canvasSize, viewportHovered, gizmoUsing || gizmoHovered);
             UpdateViewportCamera(deltaSeconds, viewportHovered && !gizmoUsing && !gizmoHovered);
 
@@ -1314,25 +1323,28 @@
             const ImVec2 controlsPos(
                 std::max(canvasPos.x + 16.0f, canvasMax.x - controlsSize.x - 16.0f),
                 canvasPos.y + 16.0f);
-            drawList->AddRectFilled(
-                controlsPos,
-                ImVec2(controlsPos.x + controlsSize.x, controlsPos.y + controlsSize.y),
-                IM_COL32(7, 10, 14, 210),
-                10.0f);
-            drawList->AddRect(
-                controlsPos,
-                ImVec2(controlsPos.x + controlsSize.x, controlsPos.y + controlsSize.y),
-                IM_COL32(78, 96, 114, 180),
-                10.0f,
-                0,
-                1.0f);
-            drawList->AddText(ImVec2(controlsPos.x + 12.0f, controlsPos.y + 10.0f), accent, "Viewport Controls");
-            drawList->AddText(ImVec2(controlsPos.x + 12.0f, controlsPos.y + 30.0f), subtle, "RMB look | RMB + WASD fly");
-            drawList->AddText(ImVec2(controlsPos.x + 12.0f, controlsPos.y + 48.0f), subtle, "Shift fast | Alt slow");
-            drawList->AddText(ImVec2(controlsPos.x + 12.0f, controlsPos.y + 64.0f), subtle, "W/R/S tool | Ctrl toggle | Shift add");
+            if (showEditorOverlays_)
+            {
+                drawList->AddRectFilled(
+                    controlsPos,
+                    ImVec2(controlsPos.x + controlsSize.x, controlsPos.y + controlsSize.y),
+                    IM_COL32(7, 10, 14, 210),
+                    10.0f);
+                drawList->AddRect(
+                    controlsPos,
+                    ImVec2(controlsPos.x + controlsSize.x, controlsPos.y + controlsSize.y),
+                    IM_COL32(78, 96, 114, 180),
+                    10.0f,
+                    0,
+                    1.0f);
+                drawList->AddText(ImVec2(controlsPos.x + 12.0f, controlsPos.y + 10.0f), accent, "Viewport Controls");
+                drawList->AddText(ImVec2(controlsPos.x + 12.0f, controlsPos.y + 30.0f), subtle, "RMB look | RMB + WASD fly");
+                drawList->AddText(ImVec2(controlsPos.x + 12.0f, controlsPos.y + 48.0f), subtle, "Shift fast | Alt slow");
+                drawList->AddText(ImVec2(controlsPos.x + 12.0f, controlsPos.y + 64.0f), subtle, "W/R/S tool | Ctrl toggle | Shift add");
 
-            const std::string footerText = std::string(SimulationStatusLabel()) + " | " + GizmoModeLabel(gizmoMode_);
-            drawList->AddText(ImVec2(canvasPos.x + 16.0f, canvasMax.y - 24.0f), subtle, footerText.c_str());
+                const std::string footerText = std::string(SimulationStatusLabel()) + " | " + GizmoModeLabel(gizmoMode_);
+                drawList->AddText(ImVec2(canvasPos.x + 16.0f, canvasMax.y - 24.0f), subtle, footerText.c_str());
+            }
 
             std::string statsText;
             switch (statsDisplayMode_)
@@ -1360,7 +1372,7 @@
             }
             }
 
-            if (!statsText.empty())
+            if (showEditorOverlays_ && !statsText.empty())
             {
                 const ImVec2 statsTextSize = ImGui::CalcTextSize(statsText.c_str());
                 const ImVec2 statsBadgeSize(statsTextSize.x + 24.0f, statsTextSize.y + 12.0f);
@@ -2243,7 +2255,7 @@
             const ImVec2 previewMax(previewPos.x + previewSize.x, previewPos.y + previewSize.y);
             const bool previewHovered = ImGui::IsMouseHoveringRect(previewPos, previewMax, true);
             UpdateStaticMeshEditorGizmoHotkeys(previewHovered);
-            UpdateStaticMeshPreviewCamera(deltaSeconds, previewHovered && !ImGuizmo::IsUsing() && !ImGuizmo::IsOver());
+            UpdateStaticMeshPreviewCamera(deltaSeconds, previewHovered && (!showEditorOverlays_ || (!ImGuizmo::IsUsing() && !ImGuizmo::IsOver())));
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
             drawList->AddRectFilled(previewPos, previewMax, IM_COL32(7, 10, 14, 255), 6.0f);
@@ -2264,12 +2276,15 @@
             const Mat4f projectionMatrix = PerspectiveFovLH(65.0f, std::max(0.001f, previewSize.x) / std::max(0.001f, previewSize.y), 0.02f, 1000.0f);
             const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
 
-            for (float t = 0.2f; t < 1.0f; t += 0.2f)
+            if (showEditorOverlays_)
             {
-                const float x = previewPos.x + previewSize.x * t;
-                const float y = previewPos.y + previewSize.y * t;
-                drawList->AddLine(ImVec2(x, previewPos.y), ImVec2(x, previewMax.y), IM_COL32(22, 30, 38, 255));
-                drawList->AddLine(ImVec2(previewPos.x, y), ImVec2(previewMax.x, y), IM_COL32(22, 30, 38, 255));
+                for (float t = 0.2f; t < 1.0f; t += 0.2f)
+                {
+                    const float x = previewPos.x + previewSize.x * t;
+                    const float y = previewPos.y + previewSize.y * t;
+                    drawList->AddLine(ImVec2(x, previewPos.y), ImVec2(x, previewMax.y), IM_COL32(22, 30, 38, 255));
+                    drawList->AddLine(ImVec2(previewPos.x, y), ImVec2(previewMax.x, y), IM_COL32(22, 30, 38, 255));
+                }
             }
 
             auto project = [&](const Vec3f& point, ImVec2& out) -> bool
@@ -2498,7 +2513,7 @@
             }
 
             bool collisionChanged = false;
-            const bool canSubmitStaticMeshGizmo = previewHovered || staticMeshEditorGizmoActive_;
+            const bool canSubmitStaticMeshGizmo = showEditorOverlays_ && (previewHovered || staticMeshEditorGizmoActive_);
             if (canSubmitStaticMeshGizmo && IsCustomCollisionMode(collisionSettings.mode))
             {
                 const MeshCollisionSettings settingsBeforeGizmo = collisionSettings;
@@ -3368,6 +3383,7 @@
         bool projectDirty_ = false;
         ViewportMode viewportMode_ = ViewportMode::Edit;
         GizmoMode gizmoMode_ = GizmoMode::Translate;
+        bool showEditorOverlays_ = true;
         bool viewportCameraActive_ = false;
         POINT viewportCameraAnchorScreen_{};
         bool simulationPaused_ = false;

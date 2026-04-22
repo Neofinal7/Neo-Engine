@@ -310,6 +310,7 @@
         void ActivateProject()
         {
             mode_ = AppMode::Editor;
+            showEditorOverlays_ = true;
             projectDirty_ = false;
             saveStatusTimer_ = 0.0f;
             saveStatusMessage_ = "Loaded project";
@@ -1297,7 +1298,7 @@
                 return;
             }
 
-            if (!ImGui::IsAnyItemActive() && !ImGuizmo::IsUsing())
+            if (!ImGui::IsAnyItemActive() && (!showEditorOverlays_ || !ImGuizmo::IsUsing()))
             {
                 sceneEditTransactionActive_ = false;
             }
@@ -1310,7 +1311,7 @@
                 return;
             }
 
-            if (!ImGui::IsAnyItemActive() && !ImGuizmo::IsUsing())
+            if (!ImGui::IsAnyItemActive() && (!showEditorOverlays_ || !ImGuizmo::IsUsing()))
             {
                 staticMeshEditorEditTransactionActive_ = false;
             }
@@ -2017,6 +2018,48 @@
                     }
                 };
 
+            auto tryPickWireframeBounds = [&](int nodeIndex, const Mat4f& modelMatrix, const Bounds3f& localBounds, float screenThreshold) -> bool
+                {
+                    const std::array<Vec3f, 8> corners = BoundsCorners(localBounds);
+                    std::array<ImVec2, 8> projectedCorners{};
+                    std::array<bool, 8> cornerVisible{};
+                    std::size_t visibleCornerCount = 0;
+
+                    for (std::size_t cornerIndex = 0; cornerIndex < corners.size(); ++cornerIndex)
+                    {
+                        const Vec3f worldCorner = ExtractPoint3(TransformPoint(corners[cornerIndex], modelMatrix));
+                        if (ProjectToViewport(worldCorner, viewProj, canvasPos, canvasSize, projectedCorners[cornerIndex]))
+                        {
+                            cornerVisible[cornerIndex] = true;
+                            ++visibleCornerCount;
+                        }
+                    }
+
+                    if (visibleCornerCount < 2)
+                    {
+                        return false;
+                    }
+
+                    const float thresholdSquared = screenThreshold * screenThreshold;
+                    for (const auto& edge : kCubeEdges)
+                    {
+                        const std::size_t startIndex = static_cast<std::size_t>(edge[0]);
+                        const std::size_t endIndex = static_cast<std::size_t>(edge[1]);
+                        if (!cornerVisible[startIndex] || !cornerVisible[endIndex])
+                        {
+                            continue;
+                        }
+
+                        if (DistanceToSegmentSquared(clickPosition, projectedCorners[startIndex], projectedCorners[endIndex]) <= thresholdSquared)
+                        {
+                            bestIndex = nodeIndex;
+                            return true;
+                        }
+                    }
+
+                    return false;
+                };
+
             for (std::size_t i = 0; i < sceneNodes_.size(); ++i)
             {
                 if (!IsUserFacingSceneNodeIndex(static_cast<int>(i)))
@@ -2033,6 +2076,19 @@
                     || node.kind == SceneNodeKind::StaticBox)
                 {
                     tryRaycastLocalBounds(static_cast<int>(i), modelMatrix, unitCubeBounds);
+                    continue;
+                }
+
+                if (node.kind == SceneNodeKind::PostProcessVolume && showEditorOverlays_)
+                {
+                    if (tryPickWireframeBounds(static_cast<int>(i), modelMatrix, unitCubeBounds, 10.0f))
+                    {
+                        return bestIndex;
+                    }
+                }
+
+                if (node.kind == SceneNodeKind::PostProcessVolume)
+                {
                     continue;
                 }
 
@@ -2128,7 +2184,7 @@
 
         void HandleViewportSelection(const ImVec2& canvasPos, const ImVec2& canvasSize, bool viewportHovered, bool blockSelection)
         {
-            if (!viewportHovered || viewportCameraActive_ || blockSelection || ImGuizmo::IsUsing() || ImGuizmo::IsOver())
+            if (!viewportHovered || viewportCameraActive_ || blockSelection || (showEditorOverlays_ && (ImGuizmo::IsUsing() || ImGuizmo::IsOver())))
             {
                 return;
             }
@@ -2168,7 +2224,7 @@
 
         bool DrawViewportImGuizmo(const ImVec2& canvasPos, const ImVec2& canvasSize)
         {
-            if (viewportMode_ == ViewportMode::Play || SelectedSceneNodeCount() != 1)
+            if (!showEditorOverlays_ || viewportMode_ == ViewportMode::Play || SelectedSceneNodeCount() != 1)
             {
                 return false;
             }

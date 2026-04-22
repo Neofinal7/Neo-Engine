@@ -1906,5 +1906,6 @@ PSOutput main(VSOutput input)
         std::vector<bool> cachedLineScratchSelection_{};
         std::uint64_t cachedLineScratchEpoch_ = std::numeric_limits<std::uint64_t>::max();
         ViewportMode cachedLineScratchViewportMode_ = ViewportMode::Edit;
+        bool cachedLineScratchShowEditorOverlays_ = true;
     };
 

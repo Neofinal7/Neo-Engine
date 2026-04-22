@@ -725,6 +725,7 @@
             const PhysicsWorld& physics,
             const std::filesystem::path& contentRoot,
             ViewportMode viewportMode,
+            bool showEditorOverlays,
             GizmoMode gizmoMode,
             int selectedSceneNode,
             GizmoAxis gizmoAxisHighlight,
@@ -784,17 +785,20 @@
                     continue;
                 }
 
-                const Vec3f volumeCenter{ node.transform.position[0], node.transform.position[1], node.transform.position[2] };
-                const Vec3f volumeExtent
+                if (node.postProcess.unbound)
                 {
-                    std::max(std::fabs(node.transform.scale[0]), 0.0f),
-                    std::max(std::fabs(node.transform.scale[1]), 0.0f),
-                    std::max(std::fabs(node.transform.scale[2]), 0.0f)
-                };
-                if (node.postProcess.unbound
-                    || (std::fabs(cameraPosition.x - volumeCenter.x) <= volumeExtent.x
-                        && std::fabs(cameraPosition.y - volumeCenter.y) <= volumeExtent.y
-                        && std::fabs(cameraPosition.z - volumeCenter.z) <= volumeExtent.z))
+                    activePostProcessVolume = &node;
+                    break;
+                }
+
+                const Mat4f volumeModel = ComposeTransform(node.transform);
+                const Mat4f inverseVolumeModel = InverseMatrix(volumeModel);
+                Vec3f localCameraPosition{};
+                if (TryExtractHomogeneousPoint3(TransformPoint(cameraPosition, inverseVolumeModel), localCameraPosition)
+                    && cubeMeshBounds_.valid
+                    && localCameraPosition.x >= cubeMeshBounds_.min.x && localCameraPosition.x <= cubeMeshBounds_.max.x
+                    && localCameraPosition.y >= cubeMeshBounds_.min.y && localCameraPosition.y <= cubeMeshBounds_.max.y
+                    && localCameraPosition.z >= cubeMeshBounds_.min.z && localCameraPosition.z <= cubeMeshBounds_.max.z)
                 {
                     activePostProcessVolume = &node;
                     break;
@@ -873,6 +877,7 @@
             bool lineScratchValid = !cachedSceneLineScratch_.empty()
                 && (cachedLineScratchEpoch_ == sceneDependencyEpoch_)
                 && (cachedLineScratchViewportMode_ == viewportMode)
+                && (cachedLineScratchShowEditorOverlays_ == showEditorOverlays)
                 && (viewportMode != ViewportMode::Play)
                 && (cachedLineScratchNodes_.size() == sceneNodes.size())
                 && (cachedLineScratchSelection_ == selectedSceneNodes);
@@ -1068,7 +1073,7 @@
             constexpr int kGridExtent = 48;
             constexpr int kGridStep = 1;
             constexpr float kGridHeight = 0.015f;
-            if (!lineScratchValid)
+            if (showEditorOverlays && !lineScratchValid)
             {
                 if (cachedGridLineScratch_.empty())
                 {
@@ -1150,7 +1155,7 @@
                         drawItem.constants = makeObjectConstants(getRenderTransform(), getPreviousTransform());
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
-                    if (selected && !lineScratchValid)
+                    if (showEditorOverlays && selected && !lineScratchValid)
                     {
                         AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, getModelMatrix(), viewProj, selectionColor);
                     }
@@ -1179,7 +1184,7 @@
                         drawItem.constants = makeObjectConstants(getRenderTransform(), getPreviousTransform());
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
-                    if (selected && !lineScratchValid)
+                    if (showEditorOverlays && selected && !lineScratchValid)
                     {
                         AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, getModelMatrix(), viewProj, BrightenColor(boxSelectedColor, 1.15f));
                     }
@@ -1208,7 +1213,7 @@
                         drawItem.constants = makeObjectConstants(getRenderTransform(), getPreviousTransform());
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
-                    if (selected && !lineScratchValid)
+                    if (showEditorOverlays && selected && !lineScratchValid)
                     {
                         AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, getModelMatrix(), viewProj, selectionColor);
                     }
@@ -1260,8 +1265,15 @@
                     break;
                 }
 
+                case SceneNodeKind::PostProcessVolume:
+                    if (showEditorOverlays && !lineScratchValid)
+                    {
+                        AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, getModelMatrix(), viewProj, selected ? selectionColor : boxColor);
+                    }
+                    break;
+
                 case SceneNodeKind::SceneCamera:
-                    if (!lineScratchValid)
+                    if (showEditorOverlays && !lineScratchValid)
                     {
                         AppendCameraGlyph(sceneLineScratch_, getRenderTransform(), viewProj, selected ? selectionColor : cameraColor);
                     }
@@ -1269,7 +1281,7 @@
 
                 case SceneNodeKind::DirectionalLight:
                     addDirectionalLight(node, getRenderTransform());
-                    if (!lineScratchValid)
+                    if (showEditorOverlays && !lineScratchValid)
                     {
                         AppendDirectionalLightGlyph(sceneLineScratch_, getRenderTransform(), viewProj, selected ? selectionColor : directionalLightColor);
                     }
@@ -1277,7 +1289,7 @@
 
                 case SceneNodeKind::PointLight:
                     addPointLight(node, getRenderTransform());
-                    if (!lineScratchValid)
+                    if (showEditorOverlays && !lineScratchValid)
                     {
                         AppendPointLightGlyph(sceneLineScratch_, getRenderTransform(), node.light.range, viewProj, selected ? selectionColor : pointLightColor);
                     }
@@ -1301,7 +1313,7 @@
                     lightingConstants.atmosphereParams[2] = 0.0f;
                     lightingConstants.atmosphereParams[3] = 0.0f;
                     hasSkyAtmosphere = lightingConstants.skyZenith[3] > 0.0f;
-                    if (!lineScratchValid)
+                    if (showEditorOverlays && !lineScratchValid)
                     {
                         AppendDirectionalLightGlyph(sceneLineScratch_, getRenderTransform(), viewProj, selected ? selectionColor : MakeColor(0.40f, 0.66f, 1.0f, 1.0f));
                     }
@@ -1316,7 +1328,7 @@
                     lightingConstants.skyLightGround[1] = node.sky.groundColor[1];
                     lightingConstants.skyLightGround[2] = node.sky.groundColor[2];
                     lightingConstants.skyLightGround[3] = std::max(node.light.diffuseStrength, 0.0f);
-                    if (!lineScratchValid)
+                    if (showEditorOverlays && !lineScratchValid)
                     {
                         AppendPointLightGlyph(sceneLineScratch_, getRenderTransform(), 8.0f, viewProj, selected ? selectionColor : MakeColor(0.55f, 0.78f, 1.0f));
                     }
@@ -1342,6 +1354,7 @@
                 cachedLineScratchSelection_ = selectedSceneNodes;
                 cachedLineScratchEpoch_ = sceneDependencyEpoch_;
                 cachedLineScratchViewportMode_ = viewportMode;
+                cachedLineScratchShowEditorOverlays_ = showEditorOverlays;
             }
 
             if (drawItemsValid && objectConstantsDirty)
