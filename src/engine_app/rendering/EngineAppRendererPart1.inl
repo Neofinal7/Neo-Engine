@@ -1547,38 +1547,83 @@
 
             const std::size_t temporalWriteIndex = static_cast<std::size_t>(taaFrameIndex_ & 1ull);
             const std::size_t temporalReadIndex = temporalWriteIndex ^ 1ull;
-            const D3D12_RESOURCE_BARRIER temporalToUavBarrier = TransitionBarrier(
-                sceneTemporalTextures_[temporalWriteIndex].Get(),
-                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            commandList_->ResourceBarrier(1, &temporalToUavBarrier);
-
-            commandList_->SetComputeRootSignature(sceneTemporalRootSignature_.Get());
-            commandList_->SetPipelineState(sceneTemporalPso_.Get());
-            commandList_->SetComputeRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
-            commandList_->SetComputeRootDescriptorTable(1, sceneColorSceneSrvGpu_);
-            commandList_->SetComputeRootDescriptorTable(2, sceneDepthSrvGpu_);
-            commandList_->SetComputeRootDescriptorTable(3, scenePreviousDepthSrvGpu_);
-            commandList_->SetComputeRootDescriptorTable(4, sceneVelocitySrvGpu_);
-            commandList_->SetComputeRootDescriptorTable(5, sceneTemporalSrvGpu_[temporalReadIndex]);
-            commandList_->SetComputeRootDescriptorTable(6, sceneTemporalUavGpu_[temporalWriteIndex]);
-            commandList_->Dispatch((sceneWidth_ + 7u) / 8u, (sceneHeight_ + 7u) / 8u, 1u);
-
-            const D3D12_RESOURCE_BARRIER depthCopyBarriers[] =
+            const bool temporalAAReady = useTemporalAA && taaHistoryValid_ && cachedViewProjValid_;
+            if (temporalAAReady)
             {
-                TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE),
-                TransitionBarrier(scenePreviousDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)
-            };
-            commandList_->ResourceBarrier(static_cast<UINT>(std::size(depthCopyBarriers)), depthCopyBarriers);
-            commandList_->CopyResource(scenePreviousDepthTexture_.Get(), sceneDepthTexture_.Get());
+                const D3D12_RESOURCE_BARRIER temporalToUavBarrier = TransitionBarrier(
+                    sceneTemporalTextures_[temporalWriteIndex].Get(),
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                commandList_->ResourceBarrier(1, &temporalToUavBarrier);
 
-            const D3D12_RESOURCE_BARRIER temporalAndDepthRestoreBarriers[] =
+                commandList_->SetComputeRootSignature(sceneTemporalRootSignature_.Get());
+                commandList_->SetPipelineState(sceneTemporalPso_.Get());
+                commandList_->SetComputeRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
+                commandList_->SetComputeRootDescriptorTable(1, sceneColorSceneSrvGpu_);
+                commandList_->SetComputeRootDescriptorTable(2, sceneDepthSrvGpu_);
+                commandList_->SetComputeRootDescriptorTable(3, scenePreviousDepthSrvGpu_);
+                commandList_->SetComputeRootDescriptorTable(4, sceneVelocitySrvGpu_);
+                commandList_->SetComputeRootDescriptorTable(5, sceneTemporalSrvGpu_[temporalReadIndex]);
+                commandList_->SetComputeRootDescriptorTable(6, sceneTemporalUavGpu_[temporalWriteIndex]);
+                commandList_->Dispatch((sceneWidth_ + 7u) / 8u, (sceneHeight_ + 7u) / 8u, 1u);
+
+                const D3D12_RESOURCE_BARRIER depthCopyBarriers[] =
+                {
+                    TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                    TransitionBarrier(scenePreviousDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)
+                };
+                commandList_->ResourceBarrier(static_cast<UINT>(std::size(depthCopyBarriers)), depthCopyBarriers);
+                commandList_->CopyResource(scenePreviousDepthTexture_.Get(), sceneDepthTexture_.Get());
+
+                const D3D12_RESOURCE_BARRIER temporalAndDepthRestoreBarriers[] =
+                {
+                    TransitionBarrier(sceneTemporalTextures_[temporalWriteIndex].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                    TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE),
+                    TransitionBarrier(scenePreviousDepthTexture_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                    TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+                };
+                commandList_->ResourceBarrier(static_cast<UINT>(std::size(temporalAndDepthRestoreBarriers)), temporalAndDepthRestoreBarriers);
+            }
+            else
             {
-                TransitionBarrier(sceneTemporalTextures_[temporalWriteIndex].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_RENDER_TARGET),
-                TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE),
-                TransitionBarrier(scenePreviousDepthTexture_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
-            };
-            commandList_->ResourceBarrier(static_cast<UINT>(std::size(temporalAndDepthRestoreBarriers)), temporalAndDepthRestoreBarriers);
+                const D3D12_RESOURCE_BARRIER copyBarriers[] =
+                {
+                    TransitionBarrier(sceneTemporalTextures_[temporalWriteIndex].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
+                    TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE)
+                };
+                commandList_->ResourceBarrier(static_cast<UINT>(std::size(copyBarriers)), copyBarriers);
+                commandList_->CopyResource(sceneTemporalTextures_[temporalWriteIndex].Get(), sceneColorTexture_.Get());
+
+                if (useTemporalAA)
+                {
+                    const D3D12_RESOURCE_BARRIER depthCopyBarriers[] =
+                    {
+                        TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                        TransitionBarrier(scenePreviousDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)
+                    };
+                    commandList_->ResourceBarrier(static_cast<UINT>(std::size(depthCopyBarriers)), depthCopyBarriers);
+                    commandList_->CopyResource(scenePreviousDepthTexture_.Get(), sceneDepthTexture_.Get());
+
+                    const D3D12_RESOURCE_BARRIER copyPathRestoreBarriers[] =
+                    {
+                        TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE),
+                        TransitionBarrier(scenePreviousDepthTexture_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                        TransitionBarrier(sceneTemporalTextures_[temporalWriteIndex].Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                        TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+                    };
+                    commandList_->ResourceBarrier(static_cast<UINT>(std::size(copyPathRestoreBarriers)), copyPathRestoreBarriers);
+                }
+                else
+                {
+                    const D3D12_RESOURCE_BARRIER copyPathRestoreBarriers[] =
+                    {
+                        TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE),
+                        TransitionBarrier(sceneTemporalTextures_[temporalWriteIndex].Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                        TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+                    };
+                    commandList_->ResourceBarrier(static_cast<UINT>(std::size(copyPathRestoreBarriers)), copyPathRestoreBarriers);
+                }
+            }
 
             const D3D12_CPU_DESCRIPTOR_HANDLE finalSceneRtv = sceneTemporalRtvs_[temporalWriteIndex];
             commandList_->OMSetRenderTargets(1, &finalSceneRtv, FALSE, &sceneDsvHandle_);
@@ -1607,7 +1652,7 @@
             };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(finalBarriers)), finalBarriers);
             sceneTextureId_ = static_cast<ImTextureID>(sceneTemporalDisplaySrvGpu_[temporalWriteIndex].ptr);
-            taaHistoryValid_ = true;
+            taaHistoryValid_ = useTemporalAA;
             cachedViewProj_ = viewProj;
             cachedViewProjValid_ = true;
             ++taaFrameIndex_;
