@@ -489,7 +489,6 @@
             file << "cameraPitch=" << camera_.pitchDegrees << '\n';
             file << "contentCategory=" << static_cast<int>(contentCategory_) << '\n';
             file << "statsDisplayMode=" << static_cast<int>(statsDisplayMode_) << '\n';
-            file << "taaDebugView=" << static_cast<int>(taaDebugView_) << '\n';
             file << "viewportMode=" << static_cast<int>(viewportMode_) << '\n';
             file << "gizmoMode=" << static_cast<int>(gizmoMode_) << '\n';
             file << "sceneCount=" << sceneNodes_.size() << '\n';
@@ -527,12 +526,6 @@
                 file << "scene." << i << ".ppUnbound=" << (node.postProcess.unbound ? 1 : 0) << '\n';
                 file << "scene." << i << ".ppExposure=" << node.postProcess.exposure << '\n';
                 file << "scene." << i << ".ppTaaEnabled=" << (node.postProcess.taaEnabled ? 1 : 0) << '\n';
-                file << "scene." << i << ".ppTaaHistoryWeight=" << node.postProcess.taaHistoryWeight << '\n';
-                file << "scene." << i << ".ppTaaVelocityScale=" << node.postProcess.taaVelocityScale << '\n';
-                file << "scene." << i << ".ppTaaDepthScale=" << node.postProcess.taaDepthScale << '\n';
-                file << "scene." << i << ".ppTaaJitterScale=" << node.postProcess.taaJitterScale << '\n';
-                file << "scene." << i << ".ppTaaClampStrength=" << node.postProcess.taaClampStrength << '\n';
-                file << "scene." << i << ".ppTaaReactiveFactor=" << node.postProcess.taaReactiveFactor << '\n';
             }
 
             return static_cast<bool>(file);
@@ -620,10 +613,6 @@
                     else if (key == "statsDisplayMode")
                     {
                         statsDisplayMode_ = static_cast<StatsDisplayMode>(std::clamp(std::stoi(value), 0, 2));
-                    }
-                    else if (key == "taaDebugView")
-                    {
-                        taaDebugView_ = static_cast<TaaDebugView>(std::clamp(std::stoi(value), 0, 6));
                     }
                     else if (key == "viewportMode")
                     {
@@ -784,30 +773,6 @@
                         else if (field == "ppTaaEnabled")
                         {
                             node.postProcess.taaEnabled = std::stoi(value) != 0;
-                        }
-                        else if (field == "ppTaaHistoryWeight")
-                        {
-                            node.postProcess.taaHistoryWeight = std::stof(value);
-                        }
-                        else if (field == "ppTaaVelocityScale")
-                        {
-                            node.postProcess.taaVelocityScale = std::stof(value);
-                        }
-                        else if (field == "ppTaaDepthScale")
-                        {
-                            node.postProcess.taaDepthScale = std::stof(value);
-                        }
-                        else if (field == "ppTaaJitterScale")
-                        {
-                            node.postProcess.taaJitterScale = std::stof(value);
-                        }
-                        else if (field == "ppTaaClampStrength")
-                        {
-                            node.postProcess.taaClampStrength = std::stof(value);
-                        }
-                        else if (field == "ppTaaReactiveFactor")
-                        {
-                            node.postProcess.taaReactiveFactor = std::stof(value);
                         }
                     }
                 }
@@ -1190,13 +1155,7 @@
             PostProcessVolumeState state{};
             state.unbound = true;
             state.exposure = 1.0f;
-            state.taaEnabled = false;
-            state.taaHistoryWeight = 0.90f;
-            state.taaVelocityScale = 0.05f;
-            state.taaDepthScale = 64.0f;
-            state.taaJitterScale = 1.0f;
-            state.taaClampStrength = 1.0f;
-            state.taaReactiveFactor = 0.0f;
+            state.taaEnabled = true;
             return state;
         }
 

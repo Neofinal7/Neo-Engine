@@ -32,6 +32,59 @@
                 outGpu->ptr += static_cast<UINT64>(index) * static_cast<UINT64>(descriptorSize_);
             }
 
+            void AllocateRange(UINT count, D3D12_CPU_DESCRIPTOR_HANDLE* outCpu, D3D12_GPU_DESCRIPTOR_HANDLE* outGpu)
+            {
+                if (count == 0 || count > allocated_.size())
+                {
+                    throw std::runtime_error("Invalid SRV descriptor range size.");
+                }
+
+                UINT first = std::numeric_limits<UINT>::max();
+                for (UINT candidate = 0; candidate + count <= static_cast<UINT>(allocated_.size()); ++candidate)
+                {
+                    bool available = true;
+                    for (UINT offset = 0; offset < count; ++offset)
+                    {
+                        if (allocated_[candidate + offset])
+                        {
+                            available = false;
+                            break;
+                        }
+                    }
+
+                    if (available)
+                    {
+                        first = candidate;
+                        break;
+                    }
+                }
+
+                if (first == std::numeric_limits<UINT>::max())
+                {
+                    throw std::runtime_error("SRV descriptor heap does not have a contiguous free range.");
+                }
+
+                for (UINT offset = 0; offset < count; ++offset)
+                {
+                    allocated_[first + offset] = true;
+                }
+
+                freeList_.erase(
+                    std::remove_if(
+                        freeList_.begin(),
+                        freeList_.end(),
+                        [&](UINT index)
+                        {
+                            return index >= first && index < first + count;
+                        }),
+                    freeList_.end());
+
+                *outCpu = heap_->GetCPUDescriptorHandleForHeapStart();
+                *outGpu = heap_->GetGPUDescriptorHandleForHeapStart();
+                outCpu->ptr += static_cast<SIZE_T>(first) * static_cast<SIZE_T>(descriptorSize_);
+                outGpu->ptr += static_cast<UINT64>(first) * static_cast<UINT64>(descriptorSize_);
+            }
+
             void Free(D3D12_CPU_DESCRIPTOR_HANDLE cpuHandle)
             {
                 if (heap_ == nullptr || descriptorSize_ == 0)
@@ -51,6 +104,31 @@
                 {
                     allocated_[index] = false;
                     freeList_.push_back(index);
+                }
+            }
+
+            void FreeRange(D3D12_CPU_DESCRIPTOR_HANDLE cpuHandle, UINT count)
+            {
+                if (heap_ == nullptr || descriptorSize_ == 0 || count == 0)
+                {
+                    return;
+                }
+
+                const D3D12_CPU_DESCRIPTOR_HANDLE heapStart = heap_->GetCPUDescriptorHandleForHeapStart();
+                if (cpuHandle.ptr < heapStart.ptr)
+                {
+                    return;
+                }
+
+                const SIZE_T offset = cpuHandle.ptr - heapStart.ptr;
+                const UINT first = static_cast<UINT>(offset / descriptorSize_);
+                for (UINT index = first; index < first + count && index < allocated_.size(); ++index)
+                {
+                    if (allocated_[index])
+                    {
+                        allocated_[index] = false;
+                        freeList_.push_back(index);
+                    }
                 }
             }
 
@@ -221,8 +299,14 @@
             float prevViewProj[16]{};
             float viewportSize[4]{};
             float postProcess[4]{};
-            float taaSettings[4]{};
-            float taaSettings2[4]{};
+        };
+
+        struct TemporalResolveConstants
+        {
+            float resolution[4]{};
+            float jitter[2]{};
+            std::uint32_t frameNumber = 0;
+            std::uint32_t debugFlags = 0;
         };
 
         struct ObjectConstants
@@ -374,6 +458,7 @@
             defaultNormalTexture_.Reset();
             sceneColorTexture_.Reset();
             sceneDepthTexture_.Reset();
+            sceneLinearDepthTexture_.Reset();
             scenePreviousDepthTexture_.Reset();
             sceneGBufferAlbedoTexture_.Reset();
             sceneGBufferNormalTexture_.Reset();
@@ -386,6 +471,9 @@
             sceneFrameConstantBuffer_.Reset();
             sceneObjectConstantBuffer_.Reset();
             sceneLightingConstantBuffer_.Reset();
+            sceneTemporalConstantBuffer_.Reset();
+            sceneTemporalConstantBufferMapped_ = nullptr;
+            sceneTemporalConstantBufferCapacity_ = 0;
             wicFactory_.Reset();
             if (rendererComInitialized_)
             {
@@ -721,7 +809,6 @@
             const std::vector<SceneNodeState>& sceneNodes,
             const std::vector<bool>& selectedSceneNodes,
             const CameraState& camera,
-            TaaDebugView taaDebugView,
             const PhysicsWorld& physics,
             const std::filesystem::path& contentRoot,
             ViewportMode viewportMode,
@@ -807,34 +894,45 @@
 
             const PostProcessVolumeState activeVolumeSettings = activePostProcessVolume != nullptr ? activePostProcessVolume->postProcess : PostProcessVolumeState{};
             const bool postProcessVolumeActive = activePostProcessVolume != nullptr;
-            const bool useTemporalAA = postProcessVolumeActive && activeVolumeSettings.taaEnabled;
+            const bool useTemporalAA = activeVolumeSettings.taaEnabled;
             // Softly compress authored exposure so tiny edits around 1.0 are less twitchy.
             const float exposure = postProcessVolumeActive ? std::sqrt(std::max(activeVolumeSettings.exposure, 0.0f)) : 1.0f;
-            const float taaEnabled = useTemporalAA ? 1.0f : 0.0f;
-            const float taaHistoryWeight = std::clamp(activeVolumeSettings.taaHistoryWeight, 0.0f, 1.0f);
-            const float taaVelocityScale = std::max(activeVolumeSettings.taaVelocityScale, 0.0f);
-            const float taaDepthScale = std::max(activeVolumeSettings.taaDepthScale, 0.0f);
-            const float taaJitterScale = useTemporalAA ? std::clamp(activeVolumeSettings.taaJitterScale, 0.0f, 2.0f) : 0.0f;
-            const float taaClampStrength = std::max(activeVolumeSettings.taaClampStrength, 0.0f);
-            const float taaReactiveFactor = std::clamp(activeVolumeSettings.taaReactiveFactor, 0.0f, 1.0f);
-            static constexpr std::array<std::array<float, 2>, 8> kTemporalJitterSamples
+            static constexpr std::array<std::array<float, 2>, 16> kTemporalJitterSamples
             {
-                std::array<float, 2>{ 0.0f / 8.0f, 0.0f / 9.0f },
-                std::array<float, 2>{ 4.0f / 8.0f, 3.0f / 9.0f },
-                std::array<float, 2>{ 2.0f / 8.0f, 6.0f / 9.0f },
-                std::array<float, 2>{ 6.0f / 8.0f, 1.0f / 9.0f },
-                std::array<float, 2>{ 1.0f / 8.0f, 4.0f / 9.0f },
-                std::array<float, 2>{ 5.0f / 8.0f, 7.0f / 9.0f },
-                std::array<float, 2>{ 3.0f / 8.0f, 2.0f / 9.0f },
-                std::array<float, 2>{ 7.0f / 8.0f, 5.0f / 9.0f }
+                std::array<float, 2>{ 0.0f, 0.0f },
+                std::array<float, 2>{ 0.5f, 0.333333f },
+                std::array<float, 2>{ 0.25f, 0.666667f },
+                std::array<float, 2>{ 0.75f, 0.111111f },
+                std::array<float, 2>{ 0.125f, 0.444444f },
+                std::array<float, 2>{ 0.625f, 0.777778f },
+                std::array<float, 2>{ 0.375f, 0.222222f },
+                std::array<float, 2>{ 0.875f, 0.555556f },
+                std::array<float, 2>{ 0.0625f, 0.888889f },
+                std::array<float, 2>{ 0.562500f, 0.037037f },
+                std::array<float, 2>{ 0.3125f, 0.37037f },
+                std::array<float, 2>{ 0.8125f, 0.703704f },
+                std::array<float, 2>{ 0.1875f, 0.148148f },
+                std::array<float, 2>{ 0.6875f, 0.481481f },
+                std::array<float, 2>{ 0.4375f, 0.814815f },
+                std::array<float, 2>{ 0.9375f, 0.259259f }
             };
-            const std::array<float, 2>& jitterSample = kTemporalJitterSamples[static_cast<std::size_t>(taaFrameIndex_ % kTemporalJitterSamples.size())];
-            const float jitterX = jitterSample[0] - 0.5f;
-            const float jitterY = jitterSample[1] - 0.5f;
-            Mat4f jitteredProjection = projectionMatrix;
-            jitteredProjection.m[0][2] += jitterX * 2.0f * taaJitterScale / static_cast<float>(sceneWidth_);
-            jitteredProjection.m[1][2] -= jitterY * 2.0f * taaJitterScale / static_cast<float>(sceneHeight_);
-            const Mat4f viewProj = Multiply(jitteredProjection, viewMatrix);
+            if (useTemporalAA)
+            {
+                const std::array<float, 2>& jitterSample = kTemporalJitterSamples[static_cast<std::size_t>(taaFrameIndex_ % kTemporalJitterSamples.size())];
+                taaJitterDeltaX_ = taaJitterX_ - jitterSample[0];
+                taaJitterDeltaY_ = taaJitterY_ - jitterSample[1];
+                taaJitterX_ = jitterSample[0];
+                taaJitterY_ = jitterSample[1];
+            }
+            else
+            {
+                taaJitterDeltaX_ = taaJitterX_ - 0.5f;
+                taaJitterDeltaY_ = taaJitterY_ - 0.5f;
+                taaJitterX_ = 0.5f;
+                taaJitterY_ = 0.5f;
+            }
+
+            const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
             const Mat4f previousViewProj = cachedViewProjValid_ ? cachedViewProj_ : viewProj;
             cachedInverseViewProj_ = InverseMatrix(viewProj);
             cachedInverseViewProjCameraPosition_ = camera.position;
@@ -1431,26 +1529,36 @@
             sceneFrameConstants.viewportSize[2] = sceneWidth_ > 0 ? 1.0f / static_cast<float>(sceneWidth_) : 0.0f;
             sceneFrameConstants.viewportSize[3] = sceneHeight_ > 0 ? 1.0f / static_cast<float>(sceneHeight_) : 0.0f;
             sceneFrameConstants.postProcess[0] = exposure;
-            sceneFrameConstants.postProcess[1] = taaEnabled;
+            sceneFrameConstants.postProcess[1] = useTemporalAA ? 1.0f : 0.0f;
             sceneFrameConstants.postProcess[2] = postProcessVolumeActive ? 1.0f : 0.0f;
-            sceneFrameConstants.postProcess[3] = static_cast<float>(taaDebugView);
-            sceneFrameConstants.taaSettings[0] = taaHistoryWeight;
-            sceneFrameConstants.taaSettings[1] = taaVelocityScale;
-            sceneFrameConstants.taaSettings[2] = taaDepthScale;
-            sceneFrameConstants.taaSettings[3] = taaJitterScale;
-            sceneFrameConstants.taaSettings2[0] = taaClampStrength;
-            sceneFrameConstants.taaSettings2[1] = taaReactiveFactor;
-            sceneFrameConstants.taaSettings2[2] = 0.0f;
-            sceneFrameConstants.taaSettings2[3] = 0.0f;
+            sceneFrameConstants.postProcess[3] = 500.0f;
+
+            TemporalResolveConstants temporalResolveConstants{};
+            temporalResolveConstants.resolution[0] = static_cast<float>(sceneWidth_);
+            temporalResolveConstants.resolution[1] = static_cast<float>(sceneHeight_);
+            temporalResolveConstants.resolution[2] = sceneWidth_ > 0 ? 1.0f / static_cast<float>(sceneWidth_) : 0.0f;
+            temporalResolveConstants.resolution[3] = sceneHeight_ > 0 ? 1.0f / static_cast<float>(sceneHeight_) : 0.0f;
+            temporalResolveConstants.jitter[0] = taaJitterDeltaX_;
+            temporalResolveConstants.jitter[1] = taaJitterDeltaY_;
+            temporalResolveConstants.frameNumber = static_cast<std::uint32_t>(taaFrameIndex_ & 1ull);
+            temporalResolveConstants.debugFlags =
+                (1u << 6) | // AllowLongestVelocityVector
+                (1u << 5) | // AllowNeighbourhoodSampling
+                (1u << 4) | // AllowYCoCg
+                (1u << 3) | // AllowVarianceClipping
+                (1u << 2) | // AllowBicubicFilter
+                (1u << 1);  // AllowDepthThreshold
 
             EnsureConstantBufferCapacity(sceneFrameConstantBuffer_, sceneFrameConstantBufferMapped_, sceneFrameConstantBufferCapacity_, AlignConstantBufferSize(sizeof(SceneFrameConstants)));
             EnsureConstantBufferCapacity(sceneLightingConstantBuffer_, sceneLightingConstantBufferMapped_, sceneLightingConstantBufferCapacity_, AlignConstantBufferSize(sizeof(LightingConstants)));
+            EnsureConstantBufferCapacity(sceneTemporalConstantBuffer_, sceneTemporalConstantBufferMapped_, sceneTemporalConstantBufferCapacity_, AlignConstantBufferSize(sizeof(TemporalResolveConstants)));
             const UINT objectStride = AlignConstantBufferSize(sizeof(ObjectConstants));
             const UINT objectCapacityBytes = std::max<UINT>(1u, static_cast<UINT>(geometryDrawItems.size())) * objectStride;
             const bool objectConstantBufferRecreated = EnsureConstantBufferCapacity(sceneObjectConstantBuffer_, sceneObjectConstantBufferMapped_, sceneObjectConstantBufferCapacity_, objectCapacityBytes);
 
             std::memcpy(sceneFrameConstantBufferMapped_, &sceneFrameConstants, sizeof(sceneFrameConstants));
             std::memcpy(sceneLightingConstantBufferMapped_, &lightingConstants, sizeof(lightingConstants));
+            std::memcpy(sceneTemporalConstantBufferMapped_, &temporalResolveConstants, sizeof(temporalResolveConstants));
 
             const D3D12_GPU_VIRTUAL_ADDRESS objectBufferBaseAddress = sceneObjectConstantBuffer_->GetGPUVirtualAddress();
             const UINT defaultWhiteIndex = SceneSrvDescriptorIndex(defaultWhiteTextureSrv_);
@@ -1475,12 +1583,15 @@
             }
 
             D3D12_VIEWPORT viewport{};
-            viewport.TopLeftX = 0.0f;
-            viewport.TopLeftY = 0.0f;
+            viewport.TopLeftX = taaJitterX_;
+            viewport.TopLeftY = taaJitterY_;
             viewport.Width = static_cast<float>(sceneWidth_);
             viewport.Height = static_cast<float>(sceneHeight_);
             viewport.MinDepth = 0.0f;
             viewport.MaxDepth = 1.0f;
+            D3D12_VIEWPORT fullScreenViewport = viewport;
+            fullScreenViewport.TopLeftX = 0.0f;
+            fullScreenViewport.TopLeftY = 0.0f;
             commandList_->RSSetViewports(1, &viewport);
 
             D3D12_RECT scissor{};
@@ -1496,6 +1607,7 @@
                 TransitionBarrier(sceneGBufferNormalTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneGBufferMaterialTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneVelocityTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                TransitionBarrier(sceneLinearDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE)
             };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(geometryBarriers)), geometryBarriers);
@@ -1505,13 +1617,16 @@
                 sceneGBufferAlbedoRtv_,
                 sceneGBufferNormalRtv_,
                 sceneGBufferMaterialRtv_,
-                sceneVelocityRtv_
+                sceneVelocityRtv_,
+                sceneLinearDepthRtv_
             };
             commandList_->OMSetRenderTargets(static_cast<UINT>(std::size(geometryRtvs)), geometryRtvs, FALSE, &sceneDsvHandle_);
             commandList_->ClearRenderTargetView(sceneGBufferAlbedoRtv_, clearColor_.data(), 0, nullptr);
             commandList_->ClearRenderTargetView(sceneGBufferNormalRtv_, kClearNormal_.data(), 0, nullptr);
             commandList_->ClearRenderTargetView(sceneGBufferMaterialRtv_, kClearMaterial_.data(), 0, nullptr);
             commandList_->ClearRenderTargetView(sceneVelocityRtv_, zeroVelocityColor.data(), 0, nullptr);
+            const std::array<float, 4> clearLinearDepth = MakeColor(1.0f, 1.0f, 1.0f, 1.0f);
+            commandList_->ClearRenderTargetView(sceneLinearDepthRtv_, clearLinearDepth.data(), 0, nullptr);
             commandList_->ClearDepthStencilView(sceneDsvHandle_, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
 
             ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
@@ -1542,11 +1657,13 @@
                 TransitionBarrier(sceneGBufferNormalTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneGBufferMaterialTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneVelocityTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                TransitionBarrier(sceneLinearDepthTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)
             };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(lightingBarriers)), lightingBarriers);
 
+            commandList_->RSSetViewports(1, &fullScreenViewport);
             commandList_->OMSetRenderTargets(1, &sceneColorRtv_, FALSE, nullptr);
             commandList_->SetGraphicsRootSignature(sceneLightingRootSignature_.Get());
             commandList_->SetPipelineState(sceneLightingPso_.Get());
@@ -1558,87 +1675,94 @@
             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             commandList_->DrawInstanced(3, 1, 0, 0);
 
-            const std::size_t temporalWriteIndex = static_cast<std::size_t>(taaFrameIndex_ & 1ull);
-            const std::size_t temporalReadIndex = temporalWriteIndex ^ 1ull;
-            const bool temporalAAReady = useTemporalAA && taaHistoryValid_ && cachedViewProjValid_;
-            if (temporalAAReady)
+            const std::size_t temporalReadIndex = static_cast<std::size_t>(taaFrameIndex_ & 1ull);
+            const std::size_t temporalWriteIndex = temporalReadIndex ^ 1ull;
+            if (useTemporalAA)
             {
-                const D3D12_RESOURCE_BARRIER temporalToUavBarrier = TransitionBarrier(
-                    sceneTemporalTextures_[temporalWriteIndex].Get(),
-                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                commandList_->ResourceBarrier(1, &temporalToUavBarrier);
+                if (!taaHistoryValid_)
+                {
+                    const D3D12_RESOURCE_BARRIER clearTemporalBarriers[] =
+                    {
+                        TransitionBarrier(sceneTemporalTextures_[0].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                        TransitionBarrier(sceneTemporalTextures_[1].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)
+                    };
+                    commandList_->ResourceBarrier(static_cast<UINT>(std::size(clearTemporalBarriers)), clearTemporalBarriers);
+                    const std::array<float, 4> clearTemporalColor = MakeColor(0.0f, 0.0f, 0.0f, 0.0f);
+                    commandList_->ClearRenderTargetView(sceneTemporalRtvs_[0], clearTemporalColor.data(), 0, nullptr);
+                    commandList_->ClearRenderTargetView(sceneTemporalRtvs_[1], clearTemporalColor.data(), 0, nullptr);
+                    const D3D12_RESOURCE_BARRIER restoreTemporalBarriers[] =
+                    {
+                        TransitionBarrier(sceneTemporalTextures_[0].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                        TransitionBarrier(sceneTemporalTextures_[1].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+                    };
+                    commandList_->ResourceBarrier(static_cast<UINT>(std::size(restoreTemporalBarriers)), restoreTemporalBarriers);
+                }
 
+                const D3D12_RESOURCE_BARRIER temporalResolveBarriers[] =
+                {
+                    TransitionBarrier(sceneVelocityTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                    TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                    TransitionBarrier(sceneTemporalTextures_[temporalReadIndex].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                    TransitionBarrier(sceneLinearDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                    TransitionBarrier(scenePreviousDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                    TransitionBarrier(sceneTemporalTextures_[temporalWriteIndex].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+                };
+                commandList_->ResourceBarrier(static_cast<UINT>(std::size(temporalResolveBarriers)), temporalResolveBarriers);
+
+                const std::array<std::uint32_t, 4> zeroTemporalConstants{};
                 commandList_->SetComputeRootSignature(sceneTemporalRootSignature_.Get());
                 commandList_->SetPipelineState(sceneTemporalPso_.Get());
-                commandList_->SetComputeRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
-                commandList_->SetComputeRootDescriptorTable(1, sceneColorSceneSrvGpu_);
-                commandList_->SetComputeRootDescriptorTable(2, sceneDepthSrvGpu_);
-                commandList_->SetComputeRootDescriptorTable(3, scenePreviousDepthSrvGpu_);
-                commandList_->SetComputeRootDescriptorTable(4, sceneVelocitySrvGpu_);
-                commandList_->SetComputeRootDescriptorTable(5, sceneTemporalSrvGpu_[temporalReadIndex]);
-                commandList_->SetComputeRootDescriptorTable(6, sceneTemporalUavGpu_[temporalWriteIndex]);
+                commandList_->SetComputeRoot32BitConstants(0, static_cast<UINT>(zeroTemporalConstants.size()), zeroTemporalConstants.data(), 0);
+                commandList_->SetComputeRootDescriptorTable(1, sceneTemporalHistorySrvTableGpu_[temporalReadIndex]);
+                commandList_->SetComputeRootDescriptorTable(2, sceneTemporalUavTableGpu_[temporalWriteIndex]);
+                commandList_->SetComputeRootConstantBufferView(3, sceneTemporalConstantBuffer_->GetGPUVirtualAddress());
+                commandList_->Dispatch((sceneWidth_ + 7u) / 8u, (sceneHeight_ + 7u) / 8u, 1u);
+
+                const D3D12_RESOURCE_BARRIER sharpenBarriers[] =
+                {
+                    TransitionBarrier(sceneTemporalTextures_[temporalWriteIndex].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                    TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+                };
+                commandList_->ResourceBarrier(static_cast<UINT>(std::size(sharpenBarriers)), sharpenBarriers);
+
+                const std::array<float, 4> sharpenConstants{ 1.5f, 0.125f, 0.0f, 0.0f };
+                commandList_->SetPipelineState(sceneTemporalSharpenPso_.Get());
+                commandList_->SetComputeRoot32BitConstants(0, static_cast<UINT>(sharpenConstants.size()), sharpenConstants.data(), 0);
+                commandList_->SetComputeRootDescriptorTable(1, sceneTemporalSharpenSrvTableGpu_[temporalWriteIndex]);
+                commandList_->SetComputeRootDescriptorTable(2, sceneTemporalSceneColorUavTableGpu_);
+                commandList_->SetComputeRootConstantBufferView(3, sceneTemporalConstantBuffer_->GetGPUVirtualAddress());
                 commandList_->Dispatch((sceneWidth_ + 7u) / 8u, (sceneHeight_ + 7u) / 8u, 1u);
 
                 const D3D12_RESOURCE_BARRIER depthCopyBarriers[] =
                 {
-                    TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE),
-                    TransitionBarrier(scenePreviousDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)
+                    TransitionBarrier(sceneLinearDepthTexture_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                    TransitionBarrier(scenePreviousDepthTexture_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)
                 };
                 commandList_->ResourceBarrier(static_cast<UINT>(std::size(depthCopyBarriers)), depthCopyBarriers);
-                commandList_->CopyResource(scenePreviousDepthTexture_.Get(), sceneDepthTexture_.Get());
+                commandList_->CopyResource(scenePreviousDepthTexture_.Get(), sceneLinearDepthTexture_.Get());
 
-                const D3D12_RESOURCE_BARRIER temporalAndDepthRestoreBarriers[] =
+                const D3D12_RESOURCE_BARRIER temporalRestoreBarriers[] =
                 {
-                    TransitionBarrier(sceneTemporalTextures_[temporalWriteIndex].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_RENDER_TARGET),
-                    TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE),
-                    TransitionBarrier(scenePreviousDepthTexture_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                    TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+                    TransitionBarrier(sceneVelocityTexture_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                    TransitionBarrier(sceneTemporalTextures_[temporalReadIndex].Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                    TransitionBarrier(sceneTemporalTextures_[temporalWriteIndex].Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                    TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                    TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE),
+                    TransitionBarrier(sceneLinearDepthTexture_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                    TransitionBarrier(scenePreviousDepthTexture_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
                 };
-                commandList_->ResourceBarrier(static_cast<UINT>(std::size(temporalAndDepthRestoreBarriers)), temporalAndDepthRestoreBarriers);
+                commandList_->ResourceBarrier(static_cast<UINT>(std::size(temporalRestoreBarriers)), temporalRestoreBarriers);
             }
             else
             {
-                const D3D12_RESOURCE_BARRIER copyBarriers[] =
-                {
-                    TransitionBarrier(sceneTemporalTextures_[temporalWriteIndex].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
-                    TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE)
-                };
-                commandList_->ResourceBarrier(static_cast<UINT>(std::size(copyBarriers)), copyBarriers);
-                commandList_->CopyResource(sceneTemporalTextures_[temporalWriteIndex].Get(), sceneColorTexture_.Get());
-
-                if (useTemporalAA)
-                {
-                    const D3D12_RESOURCE_BARRIER depthCopyBarriers[] =
-                    {
-                        TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE),
-                        TransitionBarrier(scenePreviousDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)
-                    };
-                    commandList_->ResourceBarrier(static_cast<UINT>(std::size(depthCopyBarriers)), depthCopyBarriers);
-                    commandList_->CopyResource(scenePreviousDepthTexture_.Get(), sceneDepthTexture_.Get());
-
-                    const D3D12_RESOURCE_BARRIER copyPathRestoreBarriers[] =
-                    {
-                        TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE),
-                        TransitionBarrier(scenePreviousDepthTexture_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                        TransitionBarrier(sceneTemporalTextures_[temporalWriteIndex].Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET),
-                        TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
-                    };
-                    commandList_->ResourceBarrier(static_cast<UINT>(std::size(copyPathRestoreBarriers)), copyPathRestoreBarriers);
-                }
-                else
-                {
-                    const D3D12_RESOURCE_BARRIER copyPathRestoreBarriers[] =
-                    {
-                        TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE),
-                        TransitionBarrier(sceneTemporalTextures_[temporalWriteIndex].Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET),
-                        TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
-                    };
-                    commandList_->ResourceBarrier(static_cast<UINT>(std::size(copyPathRestoreBarriers)), copyPathRestoreBarriers);
-                }
+                const D3D12_RESOURCE_BARRIER depthRestoreBarrier = TransitionBarrier(
+                    sceneDepthTexture_.Get(),
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                commandList_->ResourceBarrier(1, &depthRestoreBarrier);
             }
 
-            const D3D12_CPU_DESCRIPTOR_HANDLE finalSceneRtv = sceneTemporalRtvs_[temporalWriteIndex];
+            const D3D12_CPU_DESCRIPTOR_HANDLE finalSceneRtv = sceneColorRtv_;
             commandList_->OMSetRenderTargets(1, &finalSceneRtv, FALSE, &sceneDsvHandle_);
             commandList_->SetGraphicsRootSignature(sceneLineRootSignature_.Get());
             commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
@@ -1660,11 +1784,11 @@
 
             const D3D12_RESOURCE_BARRIER finalBarriers[] =
             {
-                TransitionBarrier(sceneTemporalTextures_[temporalWriteIndex].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
             };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(finalBarriers)), finalBarriers);
-            sceneTextureId_ = static_cast<ImTextureID>(sceneTemporalDisplaySrvGpu_[temporalWriteIndex].ptr);
+            sceneTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
             taaHistoryValid_ = useTemporalAA;
             cachedViewProj_ = viewProj;
             cachedViewProjValid_ = true;
@@ -1990,8 +2114,6 @@ cbuffer SceneFrameConstants : register(b0)
     float4x4 prevViewProj;
     float4 viewportSize;
     float4 postProcess;
-    float4 taaSettings;
-    float4 taaSettings2;
 };
 
 struct VSInput
@@ -2037,8 +2159,6 @@ cbuffer SceneFrameConstants : register(b0)
     float4x4 prevViewProj;
     float4 viewportSize;
     float4 postProcess;
-    float4 taaSettings;
-    float4 taaSettings2;
 };
 
 cbuffer ObjectConstants : register(b1)
@@ -2330,156 +2450,6 @@ float4 main(PSInput input) : SV_Target
 }
 )";
 
-            static constexpr const char* kTemporalAAShaderSource = R"(
-cbuffer SceneFrameConstants : register(b0)
-{
-    float4x4 viewProj;
-    float4 cameraPosition;
-    float4x4 prevViewProj;
-    float4 viewportSize;
-    float4 postProcess;
-    float4 taaSettings;
-    float4 taaSettings2;
-};
-
-Texture2D<float4> currentColorTexture : register(t0);
-Texture2D<float> currentDepthTexture : register(t1);
-Texture2D<float> previousDepthTexture : register(t2);
-Texture2D<float2> velocityTexture : register(t3);
-Texture2D<float4> historyTexture : register(t4);
-RWTexture2D<float4> outputTexture : register(u0);
-SamplerState linearClampSampler : register(s0);
-
-float RGBToLuminance(float3 x)
-{
-    return dot(x, float3(0.212671f, 0.715160f, 0.072169f));
-}
-
-float3 ClampHistoryColor(float3 currentColor, float3 historyColor, int2 pixel, int2 resolution)
-{
-    float3 minColor = currentColor;
-    float3 maxColor = currentColor;
-    float minLuma = RGBToLuminance(currentColor);
-    float maxLuma = minLuma;
-    [unroll]
-    for (int y = -1; y <= 1; ++y)
-    {
-        [unroll]
-        for (int x = -1; x <= 1; ++x)
-        {
-            int2 samplePixel = clamp(pixel + int2(x, y), int2(0, 0), resolution - 1);
-            float3 sampleColor = currentColorTexture.Load(int3(samplePixel, 0)).rgb;
-            minColor = min(minColor, sampleColor);
-            maxColor = max(maxColor, sampleColor);
-            float sampleLuma = RGBToLuminance(sampleColor);
-            minLuma = min(minLuma, sampleLuma);
-            maxLuma = max(maxLuma, sampleLuma);
-        }
-    }
-
-    float3 clampedColor = clamp(historyColor, minColor, maxColor);
-    float clampedLuma = clamp(RGBToLuminance(clampedColor), minLuma, maxLuma);
-    float clampedColorLuma = max(RGBToLuminance(clampedColor), 1e-5f);
-    return clampedColor * (clampedLuma / clampedColorLuma);
-}
-
-[numthreads(8, 8, 1)]
-void main(uint3 dispatchThreadId : SV_DispatchThreadID)
-{
-    int2 pixel = int2(dispatchThreadId.xy);
-    int2 resolution = int2(viewportSize.xy);
-    if (any(pixel >= resolution))
-    {
-        return;
-    }
-
-    float2 invResolution = viewportSize.zw;
-    float4 current = currentColorTexture.Load(int3(pixel, 0));
-    float currentDepth = currentDepthTexture.Load(int3(pixel, 0));
-    float2 velocity = velocityTexture.Load(int3(pixel, 0));
-    uint debugView = (uint)round(postProcess.w);
-    float exposure = max(postProcess.x, 0.0f);
-    float taaEnabled = postProcess.y;
-    float volumeActive = postProcess.z >= 0.5f ? 1.0f : 0.0f;
-    float historyWeightScale = saturate(taaSettings.x);
-    float velocityScale = max(taaSettings.y, 0.0f);
-    float depthScale = max(taaSettings.z, 0.0f);
-    float jitterScale = max(taaSettings.w, 0.0f);
-    float clampStrength = max(taaSettings2.x, 0.0f);
-    float reactiveFactor = saturate(taaSettings2.y);
-
-    if (debugView != 0u)
-    {
-        float4 history = historyTexture.Load(int3(pixel, 0));
-        float previousDepth = previousDepthTexture.Load(int3(pixel, 0));
-        float3 debugColor = current.rgb;
-        if (debugView == 1u)
-        {
-            debugColor = current.rgb * exposure;
-        }
-        else if (debugView == 2u)
-        {
-            debugColor = history.rgb * exposure;
-        }
-        else if (debugView == 3u)
-        {
-            debugColor = float3(abs(velocity.x) * 0.25f, abs(velocity.y) * 0.25f, saturate(length(velocity) * 0.05f));
-        }
-        else if (debugView == 4u)
-        {
-            float depthVis = saturate(1.0f - currentDepth);
-            debugColor = float3(depthVis, depthVis, depthVis);
-        }
-        else if (debugView == 5u)
-        {
-            float depthVis = saturate(1.0f - previousDepth);
-            debugColor = float3(depthVis, depthVis, depthVis);
-        }
-        else if (debugView == 6u)
-        {
-            float3 delta = abs(history.rgb - current.rgb);
-            debugColor = saturate(delta * 6.0f);
-        }
-
-        outputTexture[pixel] = float4(debugColor, 1.0);
-        return;
-    }
-
-    current.rgb *= exposure;
-
-    if (volumeActive < 0.5f || taaEnabled < 0.5f || cameraPosition.w < 0.5f || currentDepth >= 0.99999f)
-    {
-        outputTexture[pixel] = float4(current.rgb, 1.0);
-        return;
-    }
-
-    float2 historyPixel = float2(pixel) - velocity;
-    float2 historyUv = (historyPixel + 0.5) * invResolution;
-    bool validHistory = all(historyUv >= 0.0) && all(historyUv <= 1.0);
-
-    if (!validHistory)
-    {
-        outputTexture[pixel] = float4(current.rgb, 1.0);
-        return;
-    }
-
-    float4 history = historyTexture.SampleLevel(linearClampSampler, historyUv, 0.0);
-    float previousDepth = previousDepthTexture.SampleLevel(linearClampSampler, historyUv, 0.0);
-    float motionPixels = length(velocity);
-    history.rgb *= exposure;
-    float depthDelta = abs(currentDepth - previousDepth);
-    float velocityWeight = saturate(1.0 - motionPixels * velocityScale);
-    float depthWeight = saturate(1.0 - depthDelta * depthScale);
-    float reactiveWeight = saturate(1.0 - depthDelta * reactiveFactor * 64.0f);
-    float historyWeight = saturate(historyWeightScale * velocityWeight * depthWeight * reactiveWeight);
-    historyWeight *= lerp(0.75f, 1.0f, saturate(jitterScale));
-
-    float3 clippedHistory = lerp(history.rgb, ClampHistoryColor(current.rgb, history.rgb, pixel, resolution), saturate(clampStrength));
-    float3 finalColor = lerp(current.rgb, clippedHistory, historyWeight);
-    outputTexture[pixel] = float4(finalColor, 1.0);
-}
-)";
-
             auto compileShader = [&](std::string_view source, const char* sourceName, const char* entryPoint, const char* target) -> CompiledShader
                 {
                     std::string errorMessage;
@@ -2491,13 +2461,27 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
                     return shader;
                 };
 
+            auto compileShaderFile = [&](const char* fileName, const char* entryPoint, const char* target) -> CompiledShader
+                {
+                    std::string errorMessage;
+                    const std::filesystem::path shaderPath = ResolveThirdPartyTaaShaderPath(fileName);
+                    CompiledShader shader = CompileShaderFileDxil(shaderPath, entryPoint, target, &errorMessage);
+                    if (shader.bytecode == nullptr)
+                    {
+                        throw std::runtime_error(errorMessage.empty() ? "Failed to compile third-party TAA shader." : errorMessage);
+                    }
+                    return shader;
+                };
+
             const CompiledShader geometryVertexShader = compileShader(kGeometryVertexShaderSource, "EmbeddedGeometryVS", "main", "vs_6_6");
             const CompiledShader defaultGeometryPixelShader = compileShader(BuildMaterialPixelShaderSource(DefaultPbrShaderTemplate()), "EmbeddedDefaultMaterialPS", "main", "ps_6_6");
             const CompiledShader lineVertexShader = compileShader(kLineVertexShaderSource, "EmbeddedLineVS", "main", "vs_6_6");
             const CompiledShader linePixelShader = compileShader(kLinePixelShaderSource, "EmbeddedLinePS", "main", "ps_6_6");
             const CompiledShader lightingVertexShader = compileShader(kLightingVertexShaderSource, "EmbeddedLightingVS", "main", "vs_6_6");
             const CompiledShader lightingPixelShader = compileShader(kLightingPixelShaderSource, "EmbeddedLightingPS", "main", "ps_6_6");
-            const CompiledShader temporalAAShader = compileShader(kTemporalAAShaderSource, "EmbeddedTemporalAA", "main", "cs_6_6");
+            const CompiledShader temporalAAShader = compileShaderFile("TAAResolve.hlsl", "main", "cs_6_6");
+            const CompiledShader temporalSharpenShader = compileShaderFile("SharpenTAACS.hlsl", "main", "cs_6_6");
+            const CompiledShader temporalResolveShader = compileShaderFile("ResolveTAACS.hlsl", "main", "cs_6_6");
 
             D3D12_DESCRIPTOR_RANGE geometryTextureRange{};
             geometryTextureRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -2596,57 +2580,61 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
                 device_->CreateRootSignature(0, lightingRootSignatureBlob->GetBufferPointer(), lightingRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneLightingRootSignature_)),
                 "Failed to create lighting root signature.");
 
-            D3D12_DESCRIPTOR_RANGE temporalSrvs[5]{};
-            for (UINT index = 0; index < 5; ++index)
-            {
-                temporalSrvs[index].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-                temporalSrvs[index].NumDescriptors = 1;
-                temporalSrvs[index].BaseShaderRegister = index;
-                temporalSrvs[index].OffsetInDescriptorsFromTableStart = 0;
-            }
+            D3D12_DESCRIPTOR_RANGE temporalSrvs{};
+            temporalSrvs.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+            temporalSrvs.NumDescriptors = 10;
+            temporalSrvs.BaseShaderRegister = 0;
+            temporalSrvs.OffsetInDescriptorsFromTableStart = 0;
 
             D3D12_DESCRIPTOR_RANGE temporalUav{};
             temporalUav.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
-            temporalUav.NumDescriptors = 1;
+            temporalUav.NumDescriptors = 10;
             temporalUav.BaseShaderRegister = 0;
             temporalUav.OffsetInDescriptorsFromTableStart = 0;
 
-            D3D12_ROOT_PARAMETER temporalRootParameters[7]{};
-            temporalRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
-            temporalRootParameters[0].Descriptor.ShaderRegister = 0;
+            D3D12_ROOT_PARAMETER temporalRootParameters[4]{};
+            temporalRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+            temporalRootParameters[0].Constants.ShaderRegister = 0;
+            temporalRootParameters[0].Constants.Num32BitValues = 4;
             temporalRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-            for (UINT index = 0; index < 5; ++index)
-            {
-                temporalRootParameters[index + 1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-                temporalRootParameters[index + 1].DescriptorTable.NumDescriptorRanges = 1;
-                temporalRootParameters[index + 1].DescriptorTable.pDescriptorRanges = &temporalSrvs[index];
-                temporalRootParameters[index + 1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-            }
-            temporalRootParameters[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-            temporalRootParameters[6].DescriptorTable.NumDescriptorRanges = 1;
-            temporalRootParameters[6].DescriptorTable.pDescriptorRanges = &temporalUav;
-            temporalRootParameters[6].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+            temporalRootParameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+            temporalRootParameters[1].DescriptorTable.NumDescriptorRanges = 1;
+            temporalRootParameters[1].DescriptorTable.pDescriptorRanges = &temporalSrvs;
+            temporalRootParameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+            temporalRootParameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+            temporalRootParameters[2].DescriptorTable.NumDescriptorRanges = 1;
+            temporalRootParameters[2].DescriptorTable.pDescriptorRanges = &temporalUav;
+            temporalRootParameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+            temporalRootParameters[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+            temporalRootParameters[3].Descriptor.ShaderRegister = 1;
+            temporalRootParameters[3].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
-            D3D12_STATIC_SAMPLER_DESC temporalSampler{};
-            temporalSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
-            temporalSampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            temporalSampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            temporalSampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            temporalSampler.ShaderRegister = 0;
-            temporalSampler.RegisterSpace = 0;
-            temporalSampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-            temporalSampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-            temporalSampler.MinLOD = 0.0f;
-            temporalSampler.MaxLOD = D3D12_FLOAT32_MAX;
+            D3D12_STATIC_SAMPLER_DESC temporalSamplers[2]{};
+            temporalSamplers[0].Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+            temporalSamplers[0].AddressU = D3D12_TEXTURE_ADDRESS_MODE_BORDER;
+            temporalSamplers[0].AddressV = D3D12_TEXTURE_ADDRESS_MODE_BORDER;
+            temporalSamplers[0].AddressW = D3D12_TEXTURE_ADDRESS_MODE_BORDER;
+            temporalSamplers[0].BorderColor = D3D12_STATIC_BORDER_COLOR_TRANSPARENT_BLACK;
+            temporalSamplers[0].ShaderRegister = 0;
+            temporalSamplers[0].RegisterSpace = 0;
+            temporalSamplers[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+            temporalSamplers[0].ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+            temporalSamplers[0].MinLOD = 0.0f;
+            temporalSamplers[0].MaxLOD = D3D12_FLOAT32_MAX;
+            temporalSamplers[1] = temporalSamplers[0];
+            temporalSamplers[1].Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+            temporalSamplers[1].ShaderRegister = 1;
 
             D3D12_ROOT_SIGNATURE_DESC temporalRootSignatureDesc{};
             temporalRootSignatureDesc.NumParameters = static_cast<UINT>(std::size(temporalRootParameters));
             temporalRootSignatureDesc.pParameters = temporalRootParameters;
-            temporalRootSignatureDesc.NumStaticSamplers = 1;
-            temporalRootSignatureDesc.pStaticSamplers = &temporalSampler;
+            temporalRootSignatureDesc.NumStaticSamplers = static_cast<UINT>(std::size(temporalSamplers));
+            temporalRootSignatureDesc.pStaticSamplers = temporalSamplers;
             temporalRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
 
             ValidateShaderRootSignature(temporalAAShader, D3D12_SHADER_VISIBILITY_ALL, temporalRootSignatureDesc, "temporal aa root signature");
+            ValidateShaderRootSignature(temporalSharpenShader, D3D12_SHADER_VISIBILITY_ALL, temporalRootSignatureDesc, "temporal sharpen root signature");
+            ValidateShaderRootSignature(temporalResolveShader, D3D12_SHADER_VISIBILITY_ALL, temporalRootSignatureDesc, "temporal resolve root signature");
 
             ComPtr<ID3DBlob> temporalRootSignatureBlob;
             ComPtr<ID3DBlob> temporalRootSignatureError;
@@ -2710,7 +2698,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
                 lightingPsoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
                 lightingPsoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
                 lightingPsoDesc.NumRenderTargets = 1;
-                lightingPsoDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+                lightingPsoDesc.RTVFormats[0] = kSceneColorFormat;
                 lightingPsoDesc.SampleDesc.Count = 1;
                 ThrowIfFailed(device_->CreateGraphicsPipelineState(&lightingPsoDesc, IID_PPV_ARGS(&sceneLightingPso_)),
                     "Failed to create lighting pipeline state.");
@@ -2736,7 +2724,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
                     psoDesc.InputLayout = { lineInputLayout, static_cast<UINT>(std::size(lineInputLayout)) };
                     psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
                     psoDesc.NumRenderTargets = 1;
-                    psoDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+                    psoDesc.RTVFormats[0] = kSceneColorFormat;
                     psoDesc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
                     psoDesc.SampleDesc.Count = 1;
                     ThrowIfFailed(device_->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&outPso)),
@@ -2752,6 +2740,14 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
                 temporalPsoDesc.CS = { temporalAAShader.bytecode->GetBufferPointer(), temporalAAShader.bytecode->GetBufferSize() };
                 ThrowIfFailed(device_->CreateComputePipelineState(&temporalPsoDesc, IID_PPV_ARGS(&sceneTemporalPso_)),
                     "Failed to create temporal aa pipeline state.");
+
+                temporalPsoDesc.CS = { temporalSharpenShader.bytecode->GetBufferPointer(), temporalSharpenShader.bytecode->GetBufferSize() };
+                ThrowIfFailed(device_->CreateComputePipelineState(&temporalPsoDesc, IID_PPV_ARGS(&sceneTemporalSharpenPso_)),
+                    "Failed to create temporal sharpen pipeline state.");
+
+                temporalPsoDesc.CS = { temporalResolveShader.bytecode->GetBufferPointer(), temporalResolveShader.bytecode->GetBufferSize() };
+                ThrowIfFailed(device_->CreateComputePipelineState(&temporalPsoDesc, IID_PPV_ARGS(&sceneTemporalResolvePso_)),
+                    "Failed to create temporal resolve pipeline state.");
             }
 
             ResizeSceneVertexBuffer(sceneLineVertexBuffer_, sceneLineMapped_, sceneLineVertexCapacity_, kSceneVertexCapacity);
