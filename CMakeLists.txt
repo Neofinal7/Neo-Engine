@@ -45,6 +45,32 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(assimp)
 
+set(NEO_DXC_VERSION "1.9.2602.17")
+FetchContent_Declare(
+    dxc
+    URL "https://www.nuget.org/api/v2/package/Microsoft.Direct3D.DXC/${NEO_DXC_VERSION}"
+    URL_HASH SHA256=95703CA504F1C42B8FC3F0D1C4A7FED56BAE16299CF253D432BC90C24A86AE9A
+)
+FetchContent_MakeAvailable(dxc)
+
+set(NEO_DXC_ARCH "x64")
+if (CMAKE_GENERATOR_PLATFORM MATCHES "^[Ww][Ii][Nn]32$" OR CMAKE_GENERATOR_PLATFORM MATCHES "^[Xx]86$")
+    set(NEO_DXC_ARCH "x86")
+elseif (CMAKE_GENERATOR_PLATFORM MATCHES "^[Aa][Rr][Mm]64$" OR CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|arm64|aarch64")
+    set(NEO_DXC_ARCH "arm64")
+endif()
+
+set(NEO_DXC_NATIVE_DIR "${dxc_SOURCE_DIR}/build/native")
+set(NEO_DXC_BIN_DIR "${NEO_DXC_NATIVE_DIR}/bin/${NEO_DXC_ARCH}")
+set(NEO_DXC_LIB_DIR "${NEO_DXC_NATIVE_DIR}/lib/${NEO_DXC_ARCH}")
+
+add_library(dxcompiler SHARED IMPORTED GLOBAL)
+set_target_properties(dxcompiler PROPERTIES
+    IMPORTED_IMPLIB "${NEO_DXC_LIB_DIR}/dxcompiler.lib"
+    IMPORTED_LOCATION "${NEO_DXC_BIN_DIR}/dxcompiler.dll"
+    INTERFACE_INCLUDE_DIRECTORIES "${NEO_DXC_NATIVE_DIR}/include"
+)
+
 add_library(imgui STATIC
     third_party/imgui/imgui.cpp
     third_party/imgui/imgui_draw.cpp
@@ -79,7 +105,7 @@ endif()
 target_link_libraries(imgui PUBLIC
     d3d12
     dxgi
-    d3dcompiler
+    dxcompiler
 )
 
 add_subdirectory(third_party/JoltPhysics/Build _EXCLUDE_FROM_ALL)
@@ -131,13 +157,21 @@ target_link_libraries(NeoEngine PRIVATE
     assimp
     d3d12
     dxgi
-    d3dcompiler
+    dxcompiler
     dxguid
     user32
     gdi32
     shell32
     ole32
     windowscodecs
+)
+
+add_custom_command(TARGET NeoEngine POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${NEO_DXC_BIN_DIR}/dxcompiler.dll"
+        "${NEO_DXC_BIN_DIR}/dxil.dll"
+        "$<TARGET_FILE_DIR:NeoEngine>"
+    COMMENT "Copying DXC runtime and DXIL signing DLLs"
 )
 
 set(CMAKE_VS_STARTUP_PROJECT NeoEngine)

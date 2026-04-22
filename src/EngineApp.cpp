@@ -27,7 +27,8 @@
 #include <Windows.h>
 #include <DirectXMath.h>
 #include <d3d12.h>
-#include <d3dcompiler.h>
+#include <d3d12shader.h>
+#include <dxcapi.h>
 #include <dxgi.h>
 #include <dxgi1_6.h>
 #include <shobjidl.h>
@@ -101,6 +102,24 @@ namespace
         {
             throw std::runtime_error(message);
         }
+    }
+
+    std::wstring Utf8ToWide(std::string_view text)
+    {
+        if (text.empty())
+        {
+            return {};
+        }
+
+        const int wideLength = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0);
+        if (wideLength <= 0)
+        {
+            return std::wstring(text.begin(), text.end());
+        }
+
+        std::wstring wideText(static_cast<std::size_t>(wideLength), L'\0');
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), wideText.data(), wideLength);
+        return wideText;
     }
 
     D3D12_RESOURCE_BARRIER TransitionBarrier(ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
@@ -3141,6 +3160,14 @@ namespace
             std::uint64_t lastValidatedFrame = 0;
         };
 
+        struct CompiledShader
+        {
+            ComPtr<IDxcBlob> bytecode;
+            ComPtr<ID3D12ShaderReflection> reflection;
+            D3D12_SHADER_DESC reflectionDesc{};
+            std::string sourceName{};
+        };
+
         struct SceneFrameConstants
         {
             float viewProj[16]{};
@@ -4724,13 +4751,13 @@ struct VSInput
 {
     float4 position : POSITION;
     float4 normal : NORMAL;
-    float4 color : COLOR;
+    float4 color : COLOR0;
 };
 
 struct VSOutput
 {
     float4 position : SV_Position;
-    float4 color : COLOR;
+    float4 color : COLOR0;
 };
 
 VSOutput main(VSInput input)
@@ -4746,10 +4773,10 @@ VSOutput main(VSInput input)
 struct PSInput
 {
     float4 position : SV_Position;
-    float4 color : COLOR;
+    float4 color : COLOR0;
 };
 
-    float4 main(PSInput input) : SV_Target
+float4 main(PSInput input) : SV_Target
 {
     return input.color;
 }
@@ -5045,23 +5072,23 @@ float4 main(PSInput input) : SV_Target
 }
 )";
 
-            auto compileShader = [&](std::string_view source, const char* sourceName, const char* entryPoint, const char* target) -> ComPtr<ID3DBlob>
+            auto compileShader = [&](std::string_view source, const char* sourceName, const char* entryPoint, const char* target) -> CompiledShader
                 {
                     std::string errorMessage;
-                    const ComPtr<ID3DBlob> blob = CompileShaderBlob(source, sourceName, entryPoint, target, &errorMessage);
-                    if (blob == nullptr)
+                    CompiledShader shader = CompileShaderDxil(source, sourceName, entryPoint, target, &errorMessage);
+                    if (shader.bytecode == nullptr)
                     {
                         throw std::runtime_error(errorMessage.empty() ? "Failed to compile scene shader." : errorMessage);
                     }
-                    return blob;
+                    return shader;
                 };
 
-            const ComPtr<ID3DBlob> geometryVertexShader = compileShader(kGeometryVertexShaderSource, "EmbeddedGeometryVS", "main", "vs_5_0");
-            const ComPtr<ID3DBlob> defaultGeometryPixelShader = compileShader(BuildMaterialPixelShaderSource(DefaultPbrShaderTemplate()), "EmbeddedDefaultMaterialPS", "main", "ps_5_1");
-            const ComPtr<ID3DBlob> lineVertexShader = compileShader(kLineVertexShaderSource, "EmbeddedLineVS", "main", "vs_5_0");
-            const ComPtr<ID3DBlob> linePixelShader = compileShader(kLinePixelShaderSource, "EmbeddedLinePS", "main", "ps_5_0");
-            const ComPtr<ID3DBlob> lightingVertexShader = compileShader(kLightingVertexShaderSource, "EmbeddedLightingVS", "main", "vs_5_0");
-            const ComPtr<ID3DBlob> lightingPixelShader = compileShader(kLightingPixelShaderSource, "EmbeddedLightingPS", "main", "ps_5_0");
+            const CompiledShader geometryVertexShader = compileShader(kGeometryVertexShaderSource, "EmbeddedGeometryVS", "main", "vs_6_6");
+            const CompiledShader defaultGeometryPixelShader = compileShader(BuildMaterialPixelShaderSource(DefaultPbrShaderTemplate()), "EmbeddedDefaultMaterialPS", "main", "ps_6_6");
+            const CompiledShader lineVertexShader = compileShader(kLineVertexShaderSource, "EmbeddedLineVS", "main", "vs_6_6");
+            const CompiledShader linePixelShader = compileShader(kLinePixelShaderSource, "EmbeddedLinePS", "main", "ps_6_6");
+            const CompiledShader lightingVertexShader = compileShader(kLightingVertexShaderSource, "EmbeddedLightingVS", "main", "vs_6_6");
+            const CompiledShader lightingPixelShader = compileShader(kLightingPixelShaderSource, "EmbeddedLightingPS", "main", "ps_6_6");
 
             D3D12_DESCRIPTOR_RANGE geometryTextureRange{};
             geometryTextureRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -5169,6 +5196,14 @@ float4 main(PSInput input) : SV_Target
             lineRootSignatureDesc.NumParameters = 1;
             lineRootSignatureDesc.pParameters = &lineRootParameter;
             lineRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+
+            ValidateShaderRootSignature(geometryVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, geometryRootSignatureDesc, "geometry vertex root signature");
+            ValidateShaderRootSignature(defaultGeometryPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, geometryRootSignatureDesc, "geometry pixel root signature");
+            ValidateShaderRootSignature(lineVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, lineRootSignatureDesc, "line vertex root signature");
+            ValidateShaderRootSignature(linePixelShader, D3D12_SHADER_VISIBILITY_PIXEL, lineRootSignatureDesc, "line pixel root signature");
+            ValidateShaderRootSignature(lightingVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, lightingRootSignatureDesc, "lighting vertex root signature");
+            ValidateShaderRootSignature(lightingPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, lightingRootSignatureDesc, "lighting pixel root signature");
+
             ComPtr<ID3DBlob> lineRootSignatureBlob;
             ComPtr<ID3DBlob> lineRootSignatureError;
             ThrowIfFailed(
@@ -5185,14 +5220,14 @@ float4 main(PSInput input) : SV_Target
                 { "COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, sizeof(float) * 8, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
             };
 
-            sceneGeometryVertexShader_ = geometryVertexShader;
-            defaultGeometryPso_ = CreateGeometryPipelineState(defaultGeometryPixelShader.Get());
+            sceneGeometryVertexShader_ = geometryVertexShader.bytecode;
+            defaultGeometryPso_ = CreateGeometryPipelineState(defaultGeometryPixelShader);
 
             {
                 D3D12_GRAPHICS_PIPELINE_STATE_DESC lightingPsoDesc{};
                 lightingPsoDesc.pRootSignature = sceneLightingRootSignature_.Get();
-                lightingPsoDesc.VS = { lightingVertexShader->GetBufferPointer(), lightingVertexShader->GetBufferSize() };
-                lightingPsoDesc.PS = { lightingPixelShader->GetBufferPointer(), lightingPixelShader->GetBufferSize() };
+                lightingPsoDesc.VS = { lightingVertexShader.bytecode->GetBufferPointer(), lightingVertexShader.bytecode->GetBufferSize() };
+                lightingPsoDesc.PS = { lightingPixelShader.bytecode->GetBufferPointer(), lightingPixelShader.bytecode->GetBufferSize() };
                 lightingPsoDesc.BlendState = {};
                 lightingPsoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
                 lightingPsoDesc.SampleMask = UINT_MAX;
@@ -5215,8 +5250,8 @@ float4 main(PSInput input) : SV_Target
                 {
                     D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc{};
                     psoDesc.pRootSignature = sceneLineRootSignature_.Get();
-                    psoDesc.VS = { lineVertexShader->GetBufferPointer(), lineVertexShader->GetBufferSize() };
-                    psoDesc.PS = { linePixelShader->GetBufferPointer(), linePixelShader->GetBufferSize() };
+                    psoDesc.VS = { lineVertexShader.bytecode->GetBufferPointer(), lineVertexShader.bytecode->GetBufferSize() };
+                    psoDesc.PS = { linePixelShader.bytecode->GetBufferPointer(), linePixelShader.bytecode->GetBufferSize() };
                     psoDesc.BlendState = {};
                     psoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
                     psoDesc.SampleMask = UINT_MAX;
@@ -7381,55 +7416,465 @@ PSOutput main(VSOutput input)
             return source;
         }
 
-        ComPtr<ID3DBlob> CompileShaderBlob(
+        CompiledShader CompileShaderDxil(
             std::string_view source,
             const char* sourceName,
             const char* entryPoint,
             const char* target,
             std::string* outError) const
         {
-            ComPtr<ID3DBlob> shaderBlob;
-            ComPtr<ID3DBlob> errorBlob;
-            UINT compileFlags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
-            if (std::string_view(target).find("_5_1") != std::string_view::npos)
-            {
-                compileFlags |= D3DCOMPILE_ENABLE_UNBOUNDED_DESCRIPTOR_TABLES;
-            }
-            const HRESULT hr = D3DCompile(
-                source.data(),
-                source.size(),
-                sourceName,
-                nullptr,
-                D3D_COMPILE_STANDARD_FILE_INCLUDE,
-                entryPoint,
-                target,
-                compileFlags,
-                0,
-                &shaderBlob,
-                &errorBlob);
-            if (FAILED(hr))
+            auto fail = [&](std::string message) -> CompiledShader
             {
                 if (outError != nullptr)
                 {
-                    *outError = "Shader compilation failed.";
-                    if (errorBlob != nullptr && errorBlob->GetBufferPointer() != nullptr)
-                    {
-                        *outError += " ";
-                        *outError += static_cast<const char*>(errorBlob->GetBufferPointer());
-                    }
+                    *outError = std::move(message);
                 }
-                return nullptr;
+                return {};
+            };
+
+            ComPtr<IDxcUtils> utils;
+            HRESULT hr = DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&utils));
+            if (FAILED(hr))
+            {
+                return fail("Failed to create DXC utilities.");
+            }
+
+            ComPtr<IDxcCompiler3> compiler;
+            hr = DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler));
+            if (FAILED(hr))
+            {
+                return fail("Failed to create DXC compiler.");
+            }
+
+            ComPtr<IDxcIncludeHandler> includeHandler;
+            hr = utils->CreateDefaultIncludeHandler(&includeHandler);
+            if (FAILED(hr))
+            {
+                return fail("Failed to create DXC include handler.");
+            }
+
+            const std::wstring wideSourceName = Utf8ToWide(sourceName != nullptr ? std::string_view(sourceName) : std::string_view("EmbeddedShader"));
+            const std::wstring wideEntryPoint = Utf8ToWide(entryPoint != nullptr ? std::string_view(entryPoint) : std::string_view("main"));
+            const std::wstring wideTarget = Utf8ToWide(target != nullptr ? std::string_view(target) : std::string_view("ps_6_6"));
+
+            std::vector<LPCWSTR> compilerOptions
+            {
+                L"-HV", L"2021",
+                L"-Ges",
+#if defined(_DEBUG)
+                L"-Zi",
+                L"-Qembed_debug",
+                L"-Od",
+#else
+                L"-O3",
+#endif
+            };
+
+            ComPtr<IDxcCompilerArgs> compilerArgs;
+            hr = utils->BuildArguments(
+                wideSourceName.c_str(),
+                wideEntryPoint.c_str(),
+                wideTarget.c_str(),
+                compilerOptions.data(),
+                static_cast<UINT32>(compilerOptions.size()),
+                nullptr,
+                0,
+                &compilerArgs);
+            if (FAILED(hr))
+            {
+                return fail("Failed to build DXC compiler arguments.");
+            }
+
+            DxcBuffer sourceBuffer{};
+            sourceBuffer.Ptr = source.data();
+            sourceBuffer.Size = source.size();
+            sourceBuffer.Encoding = DXC_CP_UTF8;
+
+            ComPtr<IDxcResult> result;
+            hr = compiler->Compile(
+                &sourceBuffer,
+                compilerArgs->GetArguments(),
+                compilerArgs->GetCount(),
+                includeHandler.Get(),
+                IID_PPV_ARGS(&result));
+            if (FAILED(hr))
+            {
+                return fail("DXC shader compilation invocation failed.");
+            }
+
+            ComPtr<IDxcBlobUtf8> errors;
+            (void)result->GetOutput(DXC_OUT_ERRORS, IID_PPV_ARGS(&errors), nullptr);
+            std::string diagnostics;
+            if (errors != nullptr && errors->GetStringLength() > 0)
+            {
+                diagnostics.assign(errors->GetStringPointer(), errors->GetStringLength());
+            }
+
+            HRESULT status = S_OK;
+            hr = result->GetStatus(&status);
+            if (FAILED(hr) || FAILED(status))
+            {
+                std::string message = "DXC shader compilation failed";
+                if (sourceName != nullptr && sourceName[0] != '\0')
+                {
+                    message += " for ";
+                    message += sourceName;
+                }
+                message += ".";
+                if (!diagnostics.empty())
+                {
+                    message += " ";
+                    message += diagnostics;
+                }
+                return fail(std::move(message));
+            }
+
+            if (!diagnostics.empty())
+            {
+                Neo::Core::Platform::DebugPrint(diagnostics);
+                if (diagnostics.back() != '\n')
+                {
+                    Neo::Core::Platform::DebugPrint("\n");
+                }
+            }
+
+            CompiledShader compiledShader{};
+            compiledShader.sourceName = sourceName != nullptr ? sourceName : "";
+            hr = result->GetOutput(DXC_OUT_OBJECT, IID_PPV_ARGS(&compiledShader.bytecode), nullptr);
+            if (FAILED(hr) || compiledShader.bytecode == nullptr)
+            {
+                return fail("DXC did not produce shader object code.");
+            }
+
+            ComPtr<IDxcBlob> reflectionBlob;
+            hr = result->GetOutput(DXC_OUT_REFLECTION, IID_PPV_ARGS(&reflectionBlob), nullptr);
+            if (FAILED(hr) || reflectionBlob == nullptr)
+            {
+                return fail("DXC did not produce shader reflection data.");
+            }
+
+            DxcBuffer reflectionData{};
+            reflectionData.Ptr = reflectionBlob->GetBufferPointer();
+            reflectionData.Size = reflectionBlob->GetBufferSize();
+            reflectionData.Encoding = 0;
+            hr = utils->CreateReflection(&reflectionData, IID_PPV_ARGS(&compiledShader.reflection));
+            if (FAILED(hr) || compiledShader.reflection == nullptr)
+            {
+                return fail("Failed to create DXC shader reflection interface.");
+            }
+
+            hr = compiledShader.reflection->GetDesc(&compiledShader.reflectionDesc);
+            if (FAILED(hr))
+            {
+                return fail("Failed to read DXC shader reflection description.");
             }
 
             if (outError != nullptr)
             {
                 outError->clear();
             }
-            return shaderBlob;
+            return compiledShader;
         }
 
-        ComPtr<ID3D12PipelineState> CreateGeometryPipelineState(ID3DBlob* pixelShaderBlob)
+        static const char* ShaderInputTypeName(D3D_SHADER_INPUT_TYPE type)
         {
+            switch (type)
+            {
+            case D3D_SIT_CBUFFER:
+                return "CBV";
+            case D3D_SIT_TEXTURE:
+                return "SRV texture";
+            case D3D_SIT_SAMPLER:
+                return "sampler";
+            case D3D_SIT_STRUCTURED:
+                return "SRV structured buffer";
+            case D3D_SIT_BYTEADDRESS:
+                return "SRV byte address buffer";
+            case D3D_SIT_UAV_RWTYPED:
+            case D3D_SIT_UAV_RWSTRUCTURED:
+            case D3D_SIT_UAV_RWBYTEADDRESS:
+            case D3D_SIT_UAV_APPEND_STRUCTURED:
+            case D3D_SIT_UAV_CONSUME_STRUCTURED:
+            case D3D_SIT_UAV_RWSTRUCTURED_WITH_COUNTER:
+                return "UAV";
+            default:
+                return "resource";
+            }
+        }
+
+        static bool ShaderInputToDescriptorRangeType(D3D_SHADER_INPUT_TYPE inputType, D3D12_DESCRIPTOR_RANGE_TYPE& outRangeType)
+        {
+            switch (inputType)
+            {
+            case D3D_SIT_CBUFFER:
+                outRangeType = D3D12_DESCRIPTOR_RANGE_TYPE_CBV;
+                return true;
+            case D3D_SIT_TEXTURE:
+            case D3D_SIT_STRUCTURED:
+            case D3D_SIT_BYTEADDRESS:
+                outRangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+                return true;
+            case D3D_SIT_SAMPLER:
+                outRangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER;
+                return true;
+            case D3D_SIT_UAV_RWTYPED:
+            case D3D_SIT_UAV_RWSTRUCTURED:
+            case D3D_SIT_UAV_RWBYTEADDRESS:
+            case D3D_SIT_UAV_APPEND_STRUCTURED:
+            case D3D_SIT_UAV_CONSUME_STRUCTURED:
+            case D3D_SIT_UAV_RWSTRUCTURED_WITH_COUNTER:
+                outRangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+                return true;
+            default:
+                return false;
+            }
+        }
+
+        static bool IsUavShaderInput(D3D_SHADER_INPUT_TYPE inputType)
+        {
+            switch (inputType)
+            {
+            case D3D_SIT_UAV_RWTYPED:
+            case D3D_SIT_UAV_RWSTRUCTURED:
+            case D3D_SIT_UAV_RWBYTEADDRESS:
+            case D3D_SIT_UAV_APPEND_STRUCTURED:
+            case D3D_SIT_UAV_CONSUME_STRUCTURED:
+            case D3D_SIT_UAV_RWSTRUCTURED_WITH_COUNTER:
+                return true;
+            default:
+                return false;
+            }
+        }
+
+        static bool RootVisibilityCoversShader(D3D12_SHADER_VISIBILITY rootVisibility, D3D12_SHADER_VISIBILITY shaderVisibility)
+        {
+            return rootVisibility == D3D12_SHADER_VISIBILITY_ALL || rootVisibility == shaderVisibility;
+        }
+
+        static bool RegisterRangeCovers(UINT rangeStart, UINT rangeCount, UINT bindPoint, UINT bindCount)
+        {
+            const UINT64 requiredStart = bindPoint;
+            const UINT64 requiredEnd = requiredStart + std::max(1u, bindCount);
+            const UINT64 candidateStart = rangeStart;
+            const UINT64 candidateEnd = rangeCount == UINT_MAX ? UINT64_MAX : candidateStart + rangeCount;
+            return requiredStart >= candidateStart && requiredEnd <= candidateEnd;
+        }
+
+        static bool RootDescriptorCoversBinding(
+            const D3D12_ROOT_DESCRIPTOR& descriptor,
+            D3D_SHADER_INPUT_TYPE inputType,
+            const D3D12_SHADER_INPUT_BIND_DESC& binding)
+        {
+            if (descriptor.ShaderRegister != binding.BindPoint || descriptor.RegisterSpace != binding.Space)
+            {
+                return false;
+            }
+
+            switch (inputType)
+            {
+            case D3D_SIT_CBUFFER:
+            case D3D_SIT_TEXTURE:
+            case D3D_SIT_STRUCTURED:
+            case D3D_SIT_BYTEADDRESS:
+            case D3D_SIT_UAV_RWTYPED:
+            case D3D_SIT_UAV_RWSTRUCTURED:
+            case D3D_SIT_UAV_RWBYTEADDRESS:
+            case D3D_SIT_UAV_APPEND_STRUCTURED:
+            case D3D_SIT_UAV_CONSUME_STRUCTURED:
+            case D3D_SIT_UAV_RWSTRUCTURED_WITH_COUNTER:
+                return binding.BindCount <= 1;
+            default:
+                return false;
+            }
+        }
+
+        static bool DescriptorTableCoversBinding(
+            const D3D12_ROOT_DESCRIPTOR_TABLE& table,
+            D3D_SHADER_INPUT_TYPE inputType,
+            const D3D12_SHADER_INPUT_BIND_DESC& binding)
+        {
+            D3D12_DESCRIPTOR_RANGE_TYPE requiredRangeType{};
+            if (!ShaderInputToDescriptorRangeType(inputType, requiredRangeType))
+            {
+                return false;
+            }
+
+            for (UINT rangeIndex = 0; rangeIndex < table.NumDescriptorRanges; ++rangeIndex)
+            {
+                const D3D12_DESCRIPTOR_RANGE& range = table.pDescriptorRanges[rangeIndex];
+                if (range.RangeType == requiredRangeType
+                    && range.RegisterSpace == binding.Space
+                    && RegisterRangeCovers(range.BaseShaderRegister, range.NumDescriptors, binding.BindPoint, binding.BindCount))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        static bool StaticSamplersCoverBinding(
+            const D3D12_ROOT_SIGNATURE_DESC& rootSignatureDesc,
+            D3D12_SHADER_VISIBILITY shaderVisibility,
+            const D3D12_SHADER_INPUT_BIND_DESC& binding)
+        {
+            if (binding.Type != D3D_SIT_SAMPLER)
+            {
+                return false;
+            }
+
+            for (UINT samplerIndex = 0; samplerIndex < rootSignatureDesc.NumStaticSamplers; ++samplerIndex)
+            {
+                const D3D12_STATIC_SAMPLER_DESC& sampler = rootSignatureDesc.pStaticSamplers[samplerIndex];
+                if (sampler.ShaderRegister == binding.BindPoint
+                    && sampler.RegisterSpace == binding.Space
+                    && RootVisibilityCoversShader(sampler.ShaderVisibility, shaderVisibility))
+                {
+                    return binding.BindCount <= 1;
+                }
+            }
+
+            return false;
+        }
+
+        static bool RootParametersCoverBinding(
+            const D3D12_ROOT_SIGNATURE_DESC& rootSignatureDesc,
+            D3D12_SHADER_VISIBILITY shaderVisibility,
+            const D3D12_SHADER_INPUT_BIND_DESC& binding)
+        {
+            for (UINT parameterIndex = 0; parameterIndex < rootSignatureDesc.NumParameters; ++parameterIndex)
+            {
+                const D3D12_ROOT_PARAMETER& parameter = rootSignatureDesc.pParameters[parameterIndex];
+                if (!RootVisibilityCoversShader(parameter.ShaderVisibility, shaderVisibility))
+                {
+                    continue;
+                }
+
+                switch (parameter.ParameterType)
+                {
+                case D3D12_ROOT_PARAMETER_TYPE_CBV:
+                    if (binding.Type == D3D_SIT_CBUFFER && RootDescriptorCoversBinding(parameter.Descriptor, binding.Type, binding))
+                    {
+                        return true;
+                    }
+                    break;
+                case D3D12_ROOT_PARAMETER_TYPE_SRV:
+                    if ((binding.Type == D3D_SIT_TEXTURE || binding.Type == D3D_SIT_STRUCTURED || binding.Type == D3D_SIT_BYTEADDRESS)
+                        && RootDescriptorCoversBinding(parameter.Descriptor, binding.Type, binding))
+                    {
+                        return true;
+                    }
+                    break;
+                case D3D12_ROOT_PARAMETER_TYPE_UAV:
+                    if (IsUavShaderInput(binding.Type)
+                        && RootDescriptorCoversBinding(parameter.Descriptor, binding.Type, binding))
+                    {
+                        return true;
+                    }
+                    break;
+                case D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE:
+                    if (DescriptorTableCoversBinding(parameter.DescriptorTable, binding.Type, binding))
+                    {
+                        return true;
+                    }
+                    break;
+                default:
+                    break;
+                }
+            }
+
+            return false;
+        }
+
+        static void ValidateShaderRootSignature(
+            const CompiledShader& shader,
+            D3D12_SHADER_VISIBILITY shaderVisibility,
+            const D3D12_ROOT_SIGNATURE_DESC& rootSignatureDesc,
+            const char* rootSignatureLabel)
+        {
+            if (shader.reflection == nullptr)
+            {
+                throw std::runtime_error("Shader reflection is missing for " + shader.sourceName + ".");
+            }
+
+            for (UINT resourceIndex = 0; resourceIndex < shader.reflectionDesc.BoundResources; ++resourceIndex)
+            {
+                D3D12_SHADER_INPUT_BIND_DESC binding{};
+                ThrowIfFailed(shader.reflection->GetResourceBindingDesc(resourceIndex, &binding),
+                    "Failed to read DXC shader resource binding reflection.");
+
+                D3D12_DESCRIPTOR_RANGE_TYPE ignoredRangeType{};
+                if (!ShaderInputToDescriptorRangeType(binding.Type, ignoredRangeType))
+                {
+                    throw std::runtime_error(
+                        "Unsupported shader resource binding in " + shader.sourceName + ": " +
+                        (binding.Name != nullptr ? binding.Name : "<unnamed>") + ".");
+                }
+
+                const bool covered =
+                    StaticSamplersCoverBinding(rootSignatureDesc, shaderVisibility, binding) ||
+                    RootParametersCoverBinding(rootSignatureDesc, shaderVisibility, binding);
+                if (!covered)
+                {
+                    std::string message = "DXC reflection found no matching ";
+                    message += rootSignatureLabel;
+                    message += " entry for ";
+                    message += ShaderInputTypeName(binding.Type);
+                    message += " '";
+                    message += binding.Name != nullptr ? binding.Name : "<unnamed>";
+                    message += "' at register ";
+                    message += binding.Type == D3D_SIT_SAMPLER ? "s" :
+                        binding.Type == D3D_SIT_CBUFFER ? "b" :
+                        ignoredRangeType == D3D12_DESCRIPTOR_RANGE_TYPE_UAV ? "u" : "t";
+                    message += std::to_string(binding.BindPoint);
+                    message += ", space ";
+                    message += std::to_string(binding.Space);
+                    message += " in ";
+                    message += shader.sourceName;
+                    message += ".";
+                    throw std::runtime_error(message);
+                }
+            }
+        }
+
+        void ValidateGeometryPixelShaderRootBindings(const CompiledShader& pixelShader) const
+        {
+            D3D12_DESCRIPTOR_RANGE geometryTextureRange{};
+            geometryTextureRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+            geometryTextureRange.NumDescriptors = kBindlessTextureDescriptorCount;
+            geometryTextureRange.BaseShaderRegister = 0;
+            geometryTextureRange.OffsetInDescriptorsFromTableStart = 0;
+
+            D3D12_ROOT_PARAMETER geometryRootParameters[3]{};
+            geometryRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+            geometryRootParameters[0].Descriptor.ShaderRegister = 0;
+            geometryRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+            geometryRootParameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+            geometryRootParameters[1].Descriptor.ShaderRegister = 1;
+            geometryRootParameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+            geometryRootParameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+            geometryRootParameters[2].DescriptorTable.NumDescriptorRanges = 1;
+            geometryRootParameters[2].DescriptorTable.pDescriptorRanges = &geometryTextureRange;
+            geometryRootParameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
+            D3D12_STATIC_SAMPLER_DESC geometrySampler{};
+            geometrySampler.ShaderRegister = 0;
+            geometrySampler.RegisterSpace = 0;
+            geometrySampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
+            D3D12_ROOT_SIGNATURE_DESC geometryRootSignatureDesc{};
+            geometryRootSignatureDesc.NumParameters = static_cast<UINT>(std::size(geometryRootParameters));
+            geometryRootSignatureDesc.pParameters = geometryRootParameters;
+            geometryRootSignatureDesc.NumStaticSamplers = 1;
+            geometryRootSignatureDesc.pStaticSamplers = &geometrySampler;
+
+            ValidateShaderRootSignature(pixelShader, D3D12_SHADER_VISIBILITY_PIXEL, geometryRootSignatureDesc, "geometry pixel root signature");
+        }
+
+        ComPtr<ID3D12PipelineState> CreateGeometryPipelineState(const CompiledShader& pixelShader)
+        {
+            ValidateGeometryPixelShaderRootBindings(pixelShader);
+
             static constexpr D3D12_INPUT_ELEMENT_DESC kGeometryInputLayout[] =
             {
                 { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
@@ -7441,7 +7886,7 @@ PSOutput main(VSOutput input)
             D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc{};
             psoDesc.pRootSignature = sceneGeometryRootSignature_.Get();
             psoDesc.VS = { sceneGeometryVertexShader_->GetBufferPointer(), sceneGeometryVertexShader_->GetBufferSize() };
-            psoDesc.PS = { pixelShaderBlob->GetBufferPointer(), pixelShaderBlob->GetBufferSize() };
+            psoDesc.PS = { pixelShader.bytecode->GetBufferPointer(), pixelShader.bytecode->GetBufferSize() };
             psoDesc.BlendState = {};
             for (UINT index = 0; index < 3; ++index)
             {
@@ -7513,8 +7958,8 @@ PSOutput main(VSOutput input)
             const std::string fullShaderSource = BuildMaterialPixelShaderSource(userShaderSource);
 
             std::string errorMessage;
-            const ComPtr<ID3DBlob> pixelShaderBlob = CompileShaderBlob(fullShaderSource, resolvedShaderPath.string().c_str(), "main", "ps_5_1", &errorMessage);
-            if (pixelShaderBlob == nullptr)
+            const CompiledShader pixelShader = CompileShaderDxil(fullShaderSource, resolvedShaderPath.string().c_str(), "main", "ps_6_6", &errorMessage);
+            if (pixelShader.bytecode == nullptr)
             {
                 entry.absolutePath = resolvedShaderPath;
                 entry.lastWriteTime = lastWriteTime;
@@ -7532,7 +7977,7 @@ PSOutput main(VSOutput input)
             entry.lastValidatedFrame = textureStreamingTickMs_;
             entry.dirty = false;
             entry.error.clear();
-            entry.pipelineState = CreateGeometryPipelineState(pixelShaderBlob.Get());
+            entry.pipelineState = CreateGeometryPipelineState(pixelShader);
             RegisterSceneDependencyChange();
             return entry.pipelineState.Get();
         }
@@ -7821,7 +8266,7 @@ PSOutput main(VSOutput input)
         ComPtr<ID3D12PipelineState> sceneLightingPso_;
         ComPtr<ID3D12PipelineState> sceneLinePso_;
         ComPtr<ID3D12PipelineState> sceneOverlayLinePso_;
-        ComPtr<ID3DBlob> sceneGeometryVertexShader_;
+        ComPtr<IDxcBlob> sceneGeometryVertexShader_;
         ComPtr<ID3D12DescriptorHeap> sceneSrvHeap_;
         ComPtr<ID3D12DescriptorHeap> sceneRtvHeap_;
         ComPtr<ID3D12DescriptorHeap> sceneDsvHeap_;

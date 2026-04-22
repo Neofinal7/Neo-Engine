@@ -63,6 +63,8 @@ Launcher-first 3D game engine bootstrap with DX12, ImGui, Jolt, a deferred PBR e
 
 Shader assets are plain `.hlsl` files stored in the project `Content/Shaders` folder. Create one from the content drawer context menu, assign it to a cube or static mesh in the Inspector, and the renderer compiles it into the material pipeline.
 
+Shader compilation is fully migrated to the modern DirectX Shader Compiler. Neo Engine uses DXC through `dxcapi.h`, `IDxcCompiler3`, `IDxcUtils`, and `IDxcResult`, and targets Shader Model 6.6 profiles such as `vs_6_6` and `ps_6_6`. The legacy FXC path is not used by the engine build.
+
 Material shaders provide an `EvaluateMaterial` function:
 
 ```hlsl
@@ -74,6 +76,8 @@ MaterialSurface EvaluateMaterial(MaterialInput input)
 ```
 
 The engine warms material shaders while the project loading screen is visible. Shader compile failures fall back to a safe pipeline so the editor stays usable while the shader is fixed. Once a shader is assigned, mesh inspector texture slots are locked to `HLSL`; material textures can be organized by shader name, for example `Content/Shaders/M_Stone.hlsl` can use texture overrides from `Content/Textures/Stone`.
+
+DXC reflection data is extracted from each compile result and converted with `IDxcUtils::CreateReflection`. The renderer validates reflected shader resource bindings against the existing D3D12 root signature layout before creating pipeline state objects, so material/root-signature mismatches fail with a targeted diagnostic instead of a vague PSO error.
 
 ## Texture pipeline
 
@@ -114,6 +118,7 @@ Neo Engine currently uses an explicit deferred PBR scene model:
 - `third_party/JoltPhysics` is cloned from the official Jolt Physics repository.
 - `third_party/ImGuizmo` is included for viewport transform gizmos.
 - Assimp is fetched by CMake for mesh import support.
+- Microsoft DirectX Shader Compiler is fetched by CMake from the `Microsoft.Direct3D.DXC` NuGet package for SM 6.6 shader compilation and reflection.
 
 ## Build
 
@@ -126,6 +131,10 @@ Preferred preset:
 Launchables:
 
 - `NeoEngine.exe` in the repo root after every build.
+
+Runtime shader compiler files:
+
+- CMake copies `dxcompiler.dll` and `dxil.dll` next to `NeoEngine.exe` after every build. `dxil.dll` is required for DXIL signing/validation.
 
 Build files live under the normal `build` folder so the repo root stays clean without hiding the build tree.
 

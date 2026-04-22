@@ -52,7 +52,6 @@
 //  2019-05-29: DirectX12: Added support for large mesh (64K+ vertices), enable ImGuiBackendFlags_RendererHasVtxOffset flag.
 //  2019-04-30: DirectX12: Added support for special ImDrawCallback_ResetRenderState callback to reset render state.
 //  2019-03-29: Misc: Various minor tidying up.
-//  2018-12-03: Misc: Added #pragma comment statement to automatically link with d3dcompiler.lib when using D3DCompile().
 //  2018-11-30: Misc: Setting up io.BackendRendererName so it can be displayed in the About Window.
 //  2018-06-12: DirectX12: Moved the ID3D12GraphicsCommandList* parameter from NewFrame() to RenderDrawData().
 //  2018-06-08: Misc: Extracted imgui_impl_dx12.cpp/.h away from the old combined DX12+Win32 example.
@@ -65,11 +64,10 @@
 
 // DirectX
 #include <d3d12.h>
+#include <dxcapi.h>
 #include <dxgi1_5.h>
-#include <d3dcompiler.h>
-#ifdef _MSC_VER
-#pragma comment(lib, "d3dcompiler") // Automatically link with d3dcompiler.lib as we are using D3DCompile() below.
-#endif
+#include <wrl/client.h>
+#include <string.h>
 
 // Clang/GCC warnings with -Weverything
 #if defined(__clang__)
@@ -79,6 +77,67 @@
 
 // MinGW workaround, see #4594
 typedef decltype(D3D12SerializeRootSignature) *_PFN_D3D12_SERIALIZE_ROOT_SIGNATURE;
+
+static bool ImGui_ImplDX12_CompileShaderWithDXC(const char* source, const wchar_t* target, IDxcBlob** outBlob)
+{
+    *outBlob = nullptr;
+
+    Microsoft::WRL::ComPtr<IDxcUtils> utils;
+    if (FAILED(DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&utils))))
+        return false;
+
+    Microsoft::WRL::ComPtr<IDxcCompiler3> compiler;
+    if (FAILED(DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler))))
+        return false;
+
+    Microsoft::WRL::ComPtr<IDxcIncludeHandler> includeHandler;
+    if (FAILED(utils->CreateDefaultIncludeHandler(&includeHandler)))
+        return false;
+
+    const wchar_t* compilerOptions[] =
+    {
+        L"-HV", L"2021",
+        L"-Ges",
+        L"-O3",
+    };
+
+    Microsoft::WRL::ComPtr<IDxcCompilerArgs> compilerArgs;
+    if (FAILED(utils->BuildArguments(
+        L"imgui_impl_dx12.hlsl",
+        L"main",
+        target,
+        compilerOptions,
+        (UINT32)IM_ARRAYSIZE(compilerOptions),
+        nullptr,
+        0,
+        &compilerArgs)))
+        return false;
+
+    DxcBuffer sourceBuffer = {};
+    sourceBuffer.Ptr = source;
+    sourceBuffer.Size = strlen(source);
+    sourceBuffer.Encoding = DXC_CP_UTF8;
+
+    Microsoft::WRL::ComPtr<IDxcResult> result;
+    if (FAILED(compiler->Compile(
+        &sourceBuffer,
+        compilerArgs->GetArguments(),
+        compilerArgs->GetCount(),
+        includeHandler.Get(),
+        IID_PPV_ARGS(&result))))
+        return false;
+
+    HRESULT status = S_OK;
+    if (FAILED(result->GetStatus(&status)) || FAILED(status))
+        return false;
+
+    Microsoft::WRL::ComPtr<IDxcBlob> shaderBlob;
+    if (FAILED(result->GetOutput(DXC_OUT_OBJECT, IID_PPV_ARGS(&shaderBlob), nullptr)) || shaderBlob == nullptr)
+        return false;
+
+    *outBlob = shaderBlob.Detach();
+    return true;
+}
 
 // DirectX12 data
 struct ImGui_ImplDX12_RenderBuffers;
@@ -749,12 +808,6 @@ bool    ImGui_ImplDX12_CreateDeviceObjects()
         blob->Release();
     }
 
-    // By using D3DCompile() from <d3dcompiler.h> / d3dcompiler.lib, we introduce a dependency to a given version of d3dcompiler_XX.dll (see D3DCOMPILER_DLL_A)
-    // If you would like to use this DX12 sample code but remove this dependency you can:
-    //  1) compile once, save the compiled shader blobs into a file or source code and assign them to psoDesc.VS/PS [preferred solution]
-    //  2) use code to detect any version of the DLL and grab a pointer to D3DCompile from the DLL.
-    // See https://github.com/ocornut/imgui/pull/638 for sources and details.
-
     D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc = {};
     psoDesc.NodeMask = 1;
     psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
@@ -766,8 +819,8 @@ bool    ImGui_ImplDX12_CreateDeviceObjects()
     psoDesc.SampleDesc.Count = 1;
     psoDesc.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
 
-    ID3DBlob* vertexShaderBlob;
-    ID3DBlob* pixelShaderBlob;
+    IDxcBlob* vertexShaderBlob;
+    IDxcBlob* pixelShaderBlob;
 
     // Create the vertex shader
     {
@@ -799,8 +852,8 @@ bool    ImGui_ImplDX12_CreateDeviceObjects()
               return output;\
             }";
 
-        if (FAILED(D3DCompile(vertexShader, strlen(vertexShader), nullptr, nullptr, nullptr, "main", "vs_5_0", 0, 0, &vertexShaderBlob, nullptr)))
-            return false; // NB: Pass ID3DBlob* pErrorBlob to D3DCompile() to get error showing in (const char*)pErrorBlob->GetBufferPointer(). Make sure to Release() the blob!
+        if (!ImGui_ImplDX12_CompileShaderWithDXC(vertexShader, L"vs_6_6", &vertexShaderBlob))
+            return false;
         psoDesc.VS = { vertexShaderBlob->GetBufferPointer(), vertexShaderBlob->GetBufferSize() };
 
         // Create the input layout
@@ -831,10 +884,10 @@ bool    ImGui_ImplDX12_CreateDeviceObjects()
               return out_col; \
             }";
 
-        if (FAILED(D3DCompile(pixelShader, strlen(pixelShader), nullptr, nullptr, nullptr, "main", "ps_5_0", 0, 0, &pixelShaderBlob, nullptr)))
+        if (!ImGui_ImplDX12_CompileShaderWithDXC(pixelShader, L"ps_6_6", &pixelShaderBlob))
         {
             vertexShaderBlob->Release();
-            return false; // NB: Pass ID3DBlob* pErrorBlob to D3DCompile() to get error showing in (const char*)pErrorBlob->GetBufferPointer(). Make sure to Release() the blob!
+            return false;
         }
         psoDesc.PS = { pixelShaderBlob->GetBufferPointer(), pixelShaderBlob->GetBufferSize() };
     }

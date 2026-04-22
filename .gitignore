@@ -23,5 +23,7 @@ ipch/
 cmake-build-*/
 backups/
 NeoEngine.exe
+dxcompiler.dll
+dxil.dll
 NeoEngine.recent
 imgui.ini
