@@ -1468,7 +1468,7 @@ PSOutput main(VSOutput input)
             psoDesc.DepthStencilState = {};
             psoDesc.DepthStencilState.DepthEnable = TRUE;
             psoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
-            psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+            psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
             psoDesc.InputLayout = { kGeometryInputLayout, static_cast<UINT>(std::size(kGeometryInputLayout)) };
             psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
             psoDesc.NumRenderTargets = 3;

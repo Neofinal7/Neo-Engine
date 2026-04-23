@@ -235,6 +235,22 @@
         return result;
     }
 
+    Mat4f PerspectiveFovLHReverseZ(float fovYDegrees, float aspect, float zNear, float zFar)
+    {
+        constexpr float kPi = 3.14159265358979323846f;
+        const float fovYRadians = fovYDegrees * kPi / 180.0f;
+        const float yScale = 1.0f / std::tan(fovYRadians * 0.5f);
+        const float xScale = yScale / aspect;
+
+        Mat4f result{};
+        result.m[0][0] = xScale;
+        result.m[1][1] = yScale;
+        result.m[2][2] = zNear / (zNear - zFar);
+        result.m[2][3] = (zNear * zFar) / (zFar - zNear);
+        result.m[3][2] = 1.0f;
+        return result;
+    }
+
     Mat4f LookAtLH(const Vec3f& eye, const Vec3f& target, const Vec3f& up)
     {
         const Vec3f zAxis = Normalize(target - eye);

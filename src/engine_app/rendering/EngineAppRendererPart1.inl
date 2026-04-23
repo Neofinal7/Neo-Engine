@@ -874,7 +874,7 @@
             const Vec3f cameraForward = GetCameraForward(camera.yawDegrees, camera.pitchDegrees);
             const Vec3f cameraTarget = cameraPosition + cameraForward;
             const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraTarget, Vec3f{ 0.0f, 1.0f, 0.0f });
-            const Mat4f projectionMatrix = PerspectiveFovLH(65.0f, static_cast<float>(sceneWidth_) / static_cast<float>(sceneHeight_), 0.1f, 500.0f);
+            const Mat4f projectionMatrix = PerspectiveFovLHReverseZ(65.0f, static_cast<float>(sceneWidth_) / static_cast<float>(sceneHeight_), 0.1f, 500.0f);
             const SceneNodeState* activePostProcessVolume = nullptr;
             for (const SceneNodeState& node : sceneNodes)
             {
@@ -1600,19 +1600,19 @@
             const float rcpZMagic = 0.1f / (500.0f - 0.1f);
             Mat4f velocityPreMult{};
             velocityPreMult.m[0][0] = rcpHalfDimX;
+            velocityPreMult.m[0][3] = -1.0f;
             velocityPreMult.m[1][1] = -rcpHalfDimY;
+            velocityPreMult.m[1][3] = 1.0f;
             velocityPreMult.m[2][2] = rcpZMagic;
-            velocityPreMult.m[3][0] = -1.0f;
-            velocityPreMult.m[3][1] = 1.0f;
-            velocityPreMult.m[3][2] = -rcpZMagic;
+            velocityPreMult.m[2][3] = -rcpZMagic;
             velocityPreMult.m[3][3] = 1.0f;
 
             Mat4f velocityPostMult{};
             velocityPostMult.m[0][0] = 1.0f / rcpHalfDimX;
+            velocityPostMult.m[0][3] = 1.0f / rcpHalfDimX;
             velocityPostMult.m[1][1] = -1.0f / rcpHalfDimY;
+            velocityPostMult.m[1][3] = 1.0f / rcpHalfDimY;
             velocityPostMult.m[2][2] = 1.0f;
-            velocityPostMult.m[3][0] = 1.0f / rcpHalfDimX;
-            velocityPostMult.m[3][1] = 1.0f / rcpHalfDimY;
             velocityPostMult.m[3][3] = 1.0f;
 
             const Mat4f reprojectionMatrix = Multiply(previousViewProj, InverseMatrix(viewProj));
@@ -1698,7 +1698,7 @@
             commandList_->ClearRenderTargetView(sceneGBufferAlbedoRtv_, clearColor_.data(), 0, nullptr);
             commandList_->ClearRenderTargetView(sceneGBufferNormalRtv_, kClearNormal_.data(), 0, nullptr);
             commandList_->ClearRenderTargetView(sceneGBufferMaterialRtv_, kClearMaterial_.data(), 0, nullptr);
-            commandList_->ClearDepthStencilView(sceneDsvHandle_, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+            commandList_->ClearDepthStencilView(sceneDsvHandle_, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, nullptr);
 
             ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
             commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
@@ -2484,13 +2484,13 @@ float3 ReconstructWorldPosition(float2 uv, float depth)
 float4 main(PSInput input) : SV_Target
 {
     float depth = depthTexture.Sample(sceneSampler, input.uv).r;
-    if (depth >= 0.99999)
+    if (depth <= 0.00001)
     {
         if (lightCounts.z <= 0.0)
         {
             return float4(0.0, 0.0, 0.0, 1.0);
         }
-        float3 skyWorld = ReconstructWorldPosition(input.uv, 1.0);
+        float3 skyWorld = ReconstructWorldPosition(input.uv, 0.0);
         float3 skyDirection = normalize(skyWorld - cameraPosition.xyz);
         return float4(SkyColor(skyDirection) * skyZenith.w, 1.0);
     }
@@ -2960,7 +2960,7 @@ float4 main(PSInput input) : SV_Target
                     psoDesc.DepthStencilState = {};
                     psoDesc.DepthStencilState.DepthEnable = enableDepth ? TRUE : FALSE;
                     psoDesc.DepthStencilState.DepthWriteMask = enableDepth ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
-                    psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+                    psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
                     psoDesc.InputLayout = { lineInputLayout, static_cast<UINT>(std::size(lineInputLayout)) };
                     psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
                     psoDesc.NumRenderTargets = 1;

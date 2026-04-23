@@ -289,7 +289,7 @@
 
             D3D12_CLEAR_VALUE depthClear{};
             depthClear.Format = DXGI_FORMAT_D32_FLOAT;
-            depthClear.DepthStencil.Depth = 1.0f;
+            depthClear.DepthStencil.Depth = 0.0f;
             depthClear.DepthStencil.Stencil = 0;
 
             ThrowIfFailed(
