@@ -213,10 +213,10 @@
             linearDepthDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
             D3D12_CLEAR_VALUE linearDepthClear{};
             linearDepthClear.Format = kSceneLinearDepthFormat;
-            linearDepthClear.Color[0] = 1.0f;
-            linearDepthClear.Color[1] = 1.0f;
-            linearDepthClear.Color[2] = 1.0f;
-            linearDepthClear.Color[3] = 1.0f;
+            linearDepthClear.Color[0] = 0.0f;
+            linearDepthClear.Color[1] = 0.0f;
+            linearDepthClear.Color[2] = 0.0f;
+            linearDepthClear.Color[3] = 0.0f;
 
             ThrowIfFailed(
                 device_->CreateCommittedResource(
