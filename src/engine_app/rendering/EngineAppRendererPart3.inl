@@ -884,28 +884,7 @@ struct PSOutput
     float4 albedo : SV_Target0;
     float4 normalRoughness : SV_Target1;
     float4 material : SV_Target2;
-    uint velocity : SV_Target3;
-    float linearDepth : SV_Target4;
 };
-
-uint PackXY(float x)
-{
-    uint signbit = asuint(x) >> 31;
-    x = clamp(abs(x / 32768.0), 0, asfloat(0x3BFFE000));
-    return (f32tof16(x) + 8) >> 4 | signbit << 9;
-}
-
-uint PackZ(float x)
-{
-    uint signbit = asuint(x) >> 31;
-    x = clamp(abs(x / 128.0), 0, asfloat(0x3BFFE000));
-    return (f32tof16(x) + 2) >> 2 | signbit << 11;
-}
-
-uint PackVelocity(float3 velocity)
-{
-    return PackXY(velocity.x) | PackXY(velocity.y) << 10 | PackZ(velocity.z) << 20;
-}
 
 PSOutput main(VSOutput input)
 {
@@ -927,12 +906,6 @@ PSOutput main(VSOutput input)
     output.albedo = float4(surface.baseColor, 1.0);
     output.normalRoughness = float4(surface.normal * 0.5 + 0.5, surface.roughness);
     output.material = float4(surface.metallic, surface.specular, 0.0, 1.0);
-    float2 currentUv = (input.currentClipPosition.xy / max(input.currentClipPosition.w, 0.0001)) * float2(0.5, -0.5) + 0.5;
-    float2 previousUv = (input.previousClipPosition.xy / max(input.previousClipPosition.w, 0.0001)) * float2(0.5, -0.5) + 0.5;
-    float currentDepth = saturate(input.currentClipPosition.w / postProcess.w);
-    float previousDepth = saturate(input.previousClipPosition.w / postProcess.w);
-    output.linearDepth = currentDepth;
-    output.velocity = PackVelocity(float3((previousUv - currentUv) * viewportSize.xy, previousDepth - currentDepth));
     return output;
 }
 )";
@@ -1487,8 +1460,6 @@ PSOutput main(VSOutput input)
             {
                 psoDesc.BlendState.RenderTarget[index].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
             }
-            psoDesc.BlendState.RenderTarget[3].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-            psoDesc.BlendState.RenderTarget[4].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
             psoDesc.SampleMask = UINT_MAX;
             psoDesc.RasterizerState = {};
             psoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
@@ -1500,12 +1471,10 @@ PSOutput main(VSOutput input)
             psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
             psoDesc.InputLayout = { kGeometryInputLayout, static_cast<UINT>(std::size(kGeometryInputLayout)) };
             psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-            psoDesc.NumRenderTargets = 5;
+            psoDesc.NumRenderTargets = 3;
             psoDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
             psoDesc.RTVFormats[1] = DXGI_FORMAT_R8G8B8A8_UNORM;
             psoDesc.RTVFormats[2] = DXGI_FORMAT_R8G8B8A8_UNORM;
-            psoDesc.RTVFormats[3] = kSceneVelocityFormat;
-            psoDesc.RTVFormats[4] = kSceneLinearDepthFormat;
             psoDesc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
             psoDesc.SampleDesc.Count = 1;
 
@@ -1866,6 +1835,8 @@ PSOutput main(VSOutput input)
         ComPtr<ID3D12RootSignature> sceneLightingRootSignature_;
         ComPtr<ID3D12RootSignature> sceneLineRootSignature_;
         ComPtr<ID3D12RootSignature> sceneTemporalRootSignature_;
+        ComPtr<ID3D12RootSignature> sceneMotionBlurRootSignature_;
+        ComPtr<ID3D12RootSignature> sceneSsaoRootSignature_;
         ComPtr<ID3D12PipelineState> defaultGeometryPso_;
         ComPtr<ID3D12PipelineState> sceneLightingPso_;
         ComPtr<ID3D12PipelineState> sceneLinePso_;
@@ -1873,14 +1844,15 @@ PSOutput main(VSOutput input)
         ComPtr<ID3D12PipelineState> sceneTemporalPso_;
         ComPtr<ID3D12PipelineState> sceneTemporalSharpenPso_;
         ComPtr<ID3D12PipelineState> sceneTemporalResolvePso_;
+        ComPtr<ID3D12PipelineState> sceneCameraVelocityPso_;
+        ComPtr<ID3D12PipelineState> sceneLinearizeDepthPso_;
         ComPtr<IDxcBlob> sceneGeometryVertexShader_;
         ComPtr<ID3D12DescriptorHeap> sceneSrvHeap_;
         ComPtr<ID3D12DescriptorHeap> sceneRtvHeap_;
         ComPtr<ID3D12DescriptorHeap> sceneDsvHeap_;
         ComPtr<ID3D12Resource> sceneColorTexture_;
         ComPtr<ID3D12Resource> sceneDepthTexture_;
-        ComPtr<ID3D12Resource> sceneLinearDepthTexture_;
-        ComPtr<ID3D12Resource> scenePreviousDepthTexture_;
+        std::array<ComPtr<ID3D12Resource>, 2> sceneLinearDepthTextures_{};
         ComPtr<ID3D12Resource> sceneGBufferAlbedoTexture_;
         ComPtr<ID3D12Resource> sceneGBufferNormalTexture_;
         ComPtr<ID3D12Resource> sceneGBufferMaterialTexture_;
@@ -1890,6 +1862,7 @@ PSOutput main(VSOutput input)
         ComPtr<ID3D12Resource> sceneObjectConstantBuffer_;
         ComPtr<ID3D12Resource> sceneLightingConstantBuffer_;
         ComPtr<ID3D12Resource> sceneTemporalConstantBuffer_;
+        ComPtr<ID3D12Resource> sceneCameraVelocityConstantBuffer_;
         ComPtr<ID3D12Resource> defaultWhiteTexture_;
         ComPtr<ID3D12Resource> defaultBlackTexture_;
         ComPtr<ID3D12Resource> defaultNormalTexture_;
@@ -1899,6 +1872,7 @@ PSOutput main(VSOutput input)
         std::uint8_t* sceneObjectConstantBufferMapped_ = nullptr;
         std::uint8_t* sceneLightingConstantBufferMapped_ = nullptr;
         std::uint8_t* sceneTemporalConstantBufferMapped_ = nullptr;
+        std::uint8_t* sceneCameraVelocityConstantBufferMapped_ = nullptr;
         SceneVertex* sceneLineMapped_ = nullptr;
         SceneVertex* sceneOverlayLineMapped_ = nullptr;
         UINT sceneRtvDescriptorSize_ = 0;
@@ -1906,6 +1880,7 @@ PSOutput main(VSOutput input)
         UINT sceneObjectConstantBufferCapacity_ = 0;
         UINT sceneLightingConstantBufferCapacity_ = 0;
         UINT sceneTemporalConstantBufferCapacity_ = 0;
+        UINT sceneCameraVelocityConstantBufferCapacity_ = 0;
         UINT sceneLineVertexCapacity_ = 0;
         UINT sceneOverlayLineVertexCapacity_ = 0;
         D3D12_VERTEX_BUFFER_VIEW sceneLineVbv_{};
@@ -1914,8 +1889,6 @@ PSOutput main(VSOutput input)
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferAlbedoRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferNormalRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferMaterialRtv_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneVelocityRtv_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneLinearDepthRtv_{};
         std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneTemporalRtvs_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDsvHandle_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneColorSceneSrvCpu_{};
@@ -1925,9 +1898,12 @@ PSOutput main(VSOutput input)
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferNormalSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferMaterialSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthSrvCpu_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneLinearDepthSrvCpu_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE scenePreviousDepthSrvCpu_{};
+        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneLinearDepthSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneVelocitySrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneCameraVelocityUavTableCpu_{};
+        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneCameraVelocityDepthSrvTableCpu_{};
+        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneLinearizeDepthUavTableCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneLinearizeDepthSrvTableCpu_{};
         std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneTemporalHistorySrvTableCpu_{};
         std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneTemporalUavTableCpu_{};
         std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneTemporalSharpenSrvTableCpu_{};
@@ -1940,9 +1916,12 @@ PSOutput main(VSOutput input)
         D3D12_GPU_DESCRIPTOR_HANDLE sceneGBufferNormalSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneGBufferMaterialSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneDepthSrvGpu_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneLinearDepthSrvGpu_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE scenePreviousDepthSrvGpu_{};
+        std::array<D3D12_GPU_DESCRIPTOR_HANDLE, 2> sceneLinearDepthSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneVelocitySrvGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneCameraVelocityUavTableGpu_{};
+        std::array<D3D12_GPU_DESCRIPTOR_HANDLE, 2> sceneCameraVelocityDepthSrvTableGpu_{};
+        std::array<D3D12_GPU_DESCRIPTOR_HANDLE, 2> sceneLinearizeDepthUavTableGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneLinearizeDepthSrvTableGpu_{};
         std::array<D3D12_GPU_DESCRIPTOR_HANDLE, 2> sceneTemporalHistorySrvTableGpu_{};
         std::array<D3D12_GPU_DESCRIPTOR_HANDLE, 2> sceneTemporalUavTableGpu_{};
         std::array<D3D12_GPU_DESCRIPTOR_HANDLE, 2> sceneTemporalSharpenSrvTableGpu_{};
