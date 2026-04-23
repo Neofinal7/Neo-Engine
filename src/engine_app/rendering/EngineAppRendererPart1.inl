@@ -307,6 +307,7 @@
             float jitter[2]{};
             std::uint32_t frameNumber = 0;
             std::uint32_t debugFlags = 0;
+            float tuning[8]{};
         };
 
         struct MatrixConstants
@@ -950,7 +951,7 @@
             };
             if (useTemporalAA)
             {
-                const bool ITAA_PreferBluenoise = false;
+                const bool ITAA_PreferBluenoise = activeVolumeSettings.taaPreferBlueNoise;
                 float Scale = 1.0f;
                 const std::array<float, 2>* Offset = nullptr;
                 const bool supportVRS = sceneVrs1Supported_;
@@ -1003,8 +1004,15 @@
             const std::array<float, 4> pointLightColor = MakeColor(1.0f, 0.78f, 0.42f, 1.0f);
             const std::array<float, 4> zeroVelocityColor = MakeColor(0.0f, 0.0f, 0.0f, 0.0f);
 
+            std::vector<TransformState> currentNodeDisplayTransforms(sceneNodes.size());
+            std::vector<bool> currentNodeDisplayTransformsValid(sceneNodes.size(), false);
             auto nodeDisplayTransform = [&](std::size_t index, const SceneNodeState& node) -> TransformState
                 {
+                    if (index < currentNodeDisplayTransformsValid.size() && currentNodeDisplayTransformsValid[index])
+                    {
+                        return currentNodeDisplayTransforms[index];
+                    }
+
                     TransformState transform = node.transform;
                     if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate && viewportMode == ViewportMode::Play)
                     {
@@ -1015,7 +1023,20 @@
                             transform.rotation = physicsTransform.rotation;
                         }
                     }
+                    if (index < currentNodeDisplayTransforms.size())
+                    {
+                        currentNodeDisplayTransforms[index] = transform;
+                        currentNodeDisplayTransformsValid[index] = true;
+                    }
                     return transform;
+                };
+            auto resolveNodeDisplayTransforms = [&]() -> const std::vector<TransformState>&
+                {
+                    for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+                    {
+                        (void)nodeDisplayTransform(index, sceneNodes[index]);
+                    }
+                    return currentNodeDisplayTransforms;
                 };
 
             bool lineScratchValid = !cachedSceneLineScratch_.empty()
@@ -1108,9 +1129,10 @@
                         break;
                     }
 
-                    if (c.transform.position != n.transform.position
-                        || c.transform.rotation != n.transform.rotation
-                        || c.transform.scale != n.transform.scale)
+                    const TransformState currentTransform = nodeDisplayTransform(ci, n);
+                    if (c.transform.position != currentTransform.position
+                        || c.transform.rotation != currentTransform.rotation
+                        || c.transform.scale != currentTransform.scale)
                     {
                         objectConstantsDirty = true;
                     }
@@ -1516,14 +1538,14 @@
                         : currentTransform;
                     drawItem.constants = makeObjectConstants(currentTransform, previousTransform);
                 }
-                UpdateCachedGeometryNodeTransforms(sceneNodes);
+                UpdateCachedGeometryNodeTransforms(sceneNodes, resolveNodeDisplayTransforms());
             }
 
             if (!drawItemsValid)
             {
                 cachedGeometryDrawItemsEpoch_ = sceneDependencyEpoch_;
                 cachedGeometryDrawItemsValid_ = true;
-                UpdateCachedGeometryNodeState(sceneNodes);
+                UpdateCachedGeometryNodeState(sceneNodes, resolveNodeDisplayTransforms());
             }
 
             const std::vector<GeometryDrawItem>& geometryDrawItems = cachedGeometryDrawItems_;
@@ -1588,12 +1610,19 @@
             temporalResolveConstants.jitter[1] = taaJitterDeltaY_;
             temporalResolveConstants.frameNumber = s_FrameIndexMod2;
             temporalResolveConstants.debugFlags =
-                (1u << 6) | // AllowLongestVelocityVector
-                (1u << 5) | // AllowNeighbourhoodSampling
-                (1u << 4) | // AllowYCoCg
-                (1u << 3) | // AllowVarianceClipping
-                (1u << 2) | // AllowBicubicFilter
-                (1u << 1);  // AllowDepthThreshold
+                (activeVolumeSettings.taaAllowLongestVelocityVector ? 1u : 0u) << 6 |
+                (activeVolumeSettings.taaAllowNeighbourhoodSampling ? 1u : 0u) << 5 |
+                (activeVolumeSettings.taaAllowYCoCg ? 1u : 0u) << 4 |
+                (activeVolumeSettings.taaAllowVarianceClipping ? 1u : 0u) << 3 |
+                (activeVolumeSettings.taaAllowBicubicFilter ? 1u : 0u) << 2 |
+                (activeVolumeSettings.taaAllowDepthThreshold ? 1u : 0u) << 1;
+            temporalResolveConstants.tuning[0] = activeVolumeSettings.taaMinVarianceGamma;
+            temporalResolveConstants.tuning[1] = activeVolumeSettings.taaMaxVarianceGamma;
+            temporalResolveConstants.tuning[2] = activeVolumeSettings.taaVarianceIntersectionMaxT;
+            temporalResolveConstants.tuning[3] = activeVolumeSettings.taaDepthDifference;
+            temporalResolveConstants.tuning[4] = activeVolumeSettings.taaVelocityRejectionPixels;
+            temporalResolveConstants.tuning[5] = activeVolumeSettings.taaPreviousDepthBias;
+            temporalResolveConstants.tuning[6] = activeVolumeSettings.taaBicubicFilterSharpness;
 
             const float rcpHalfDimX = 2.0f / static_cast<float>(sceneWidth_);
             const float rcpHalfDimY = 2.0f / static_cast<float>(sceneHeight_);
@@ -1684,6 +1713,7 @@
                 TransitionBarrier(sceneGBufferAlbedoTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneGBufferNormalTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneGBufferMaterialTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                TransitionBarrier(sceneVelocityTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE)
             };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(geometryBarriers)), geometryBarriers);
@@ -1692,12 +1722,14 @@
             {
                 sceneGBufferAlbedoRtv_,
                 sceneGBufferNormalRtv_,
-                sceneGBufferMaterialRtv_
+                sceneGBufferMaterialRtv_,
+                sceneVelocityRtv_
             };
             commandList_->OMSetRenderTargets(static_cast<UINT>(std::size(geometryRtvs)), geometryRtvs, FALSE, &sceneDsvHandle_);
             commandList_->ClearRenderTargetView(sceneGBufferAlbedoRtv_, clearColor_.data(), 0, nullptr);
             commandList_->ClearRenderTargetView(sceneGBufferNormalRtv_, kClearNormal_.data(), 0, nullptr);
             commandList_->ClearRenderTargetView(sceneGBufferMaterialRtv_, kClearMaterial_.data(), 0, nullptr);
+            commandList_->ClearRenderTargetView(sceneVelocityRtv_, zeroVelocityColor.data(), 0, nullptr);
             commandList_->ClearDepthStencilView(sceneDsvHandle_, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, nullptr);
 
             ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
@@ -1727,6 +1759,7 @@
                 TransitionBarrier(sceneGBufferAlbedoTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneGBufferNormalTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneGBufferMaterialTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                TransitionBarrier(sceneVelocityTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneLinearDepthTextures_[temporalReadIndex].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
             };
@@ -1760,27 +1793,6 @@
             commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             commandList_->DrawInstanced(3, 1, 0, 0);
-
-            const D3D12_RESOURCE_BARRIER cameraVelocityBarriers[] =
-            {
-                TransitionBarrier(sceneVelocityTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
-            };
-            commandList_->ResourceBarrier(static_cast<UINT>(std::size(cameraVelocityBarriers)), cameraVelocityBarriers);
-
-            const std::array<std::uint32_t, 4> zeroCameraVelocityConstants{};
-            commandList_->SetComputeRootSignature(sceneMotionBlurRootSignature_.Get());
-            commandList_->SetPipelineState(sceneCameraVelocityPso_.Get());
-            commandList_->SetComputeRoot32BitConstants(0, static_cast<UINT>(zeroCameraVelocityConstants.size()), zeroCameraVelocityConstants.data(), 0);
-            commandList_->SetComputeRootConstantBufferView(1, sceneCameraVelocityConstantBuffer_->GetGPUVirtualAddress());
-            commandList_->SetComputeRootDescriptorTable(2, sceneCameraVelocityUavTableGpu_);
-            commandList_->SetComputeRootDescriptorTable(3, sceneCameraVelocityDepthSrvTableGpu_[temporalReadIndex]);
-            commandList_->Dispatch((sceneWidth_ + 7u) / 8u, (sceneHeight_ + 7u) / 8u, 1u);
-
-            const D3D12_RESOURCE_BARRIER postCameraVelocityBarriers[] =
-            {
-                TransitionBarrier(sceneVelocityTexture_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
-            };
-            commandList_->ResourceBarrier(static_cast<UINT>(std::size(postCameraVelocityBarriers)), postCameraVelocityBarriers);
 
             if (useTemporalAA)
             {
@@ -1828,8 +1840,9 @@
                 };
                 commandList_->ResourceBarrier(static_cast<UINT>(std::size(sharpenBarriers)), sharpenBarriers);
 
-                const std::array<float, 4> sharpenConstants{ 1.5f, 0.125f, 0.0f, 0.0f };
-                commandList_->SetPipelineState(sceneTemporalSharpenPso_.Get());
+                const float Sharpness = activeVolumeSettings.taaSharpness;
+                const std::array<float, 4> sharpenConstants{ 1.0f + Sharpness, 0.25f * Sharpness, 0.0f, 0.0f };
+                commandList_->SetPipelineState(Sharpness >= 0.001f ? sceneTemporalSharpenPso_.Get() : sceneTemporalResolvePso_.Get());
                 commandList_->SetComputeRoot32BitConstants(0, static_cast<UINT>(sharpenConstants.size()), sharpenConstants.data(), 0);
                 commandList_->SetComputeRootDescriptorTable(1, sceneTemporalSharpenSrvTableGpu_[temporalWriteIndex]);
                 commandList_->SetComputeRootDescriptorTable(2, sceneTemporalSceneColorUavTableGpu_);

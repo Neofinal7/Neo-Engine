@@ -875,6 +875,37 @@ MaterialSurface DefaultMaterialSurface(MaterialInput input)
     return surface;
 }
 
+uint PackXY(float x)
+{
+    uint signbit = asuint(x) >> 31;
+    x = clamp(abs(x / 32768.0), 0, asfloat(0x3BFFE000));
+    return (f32tof16(x) + 8) >> 4 | signbit << 9;
+}
+
+uint PackZ(float x)
+{
+    uint signbit = asuint(x) >> 31;
+    x = clamp(abs(x / 128.0), 0, asfloat(0x3BFFE000));
+    return (f32tof16(x) + 2) >> 2 | signbit << 11;
+}
+
+uint PackVelocity(float3 velocity)
+{
+    return PackXY(velocity.x) | PackXY(velocity.y) << 10 | PackZ(velocity.z) << 20;
+}
+
+float LinearDepthFromClip(float4 clipPosition)
+{
+    const float depth = saturate(clipPosition.z / clipPosition.w);
+    return 1.0 / (4999.0 * depth + 1.0);
+}
+
+float2 PixelFromClip(float4 clipPosition)
+{
+    const float2 ndc = clipPosition.xy / clipPosition.w;
+    return float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * viewportSize.xy;
+}
+
 )";
             source += upgradedUserShader;
             source += R"(
@@ -884,6 +915,7 @@ struct PSOutput
     float4 albedo : SV_Target0;
     float4 normalRoughness : SV_Target1;
     float4 material : SV_Target2;
+    uint velocity : SV_Target3;
 };
 
 PSOutput main(VSOutput input)
@@ -906,6 +938,11 @@ PSOutput main(VSOutput input)
     output.albedo = float4(surface.baseColor, 1.0);
     output.normalRoughness = float4(surface.normal * 0.5 + 0.5, surface.roughness);
     output.material = float4(surface.metallic, surface.specular, 0.0, 1.0);
+    const float2 currentPixel = PixelFromClip(input.currentClipPosition);
+    const float2 previousPixel = PixelFromClip(input.previousClipPosition);
+    const float currentDepth = LinearDepthFromClip(input.currentClipPosition);
+    const float previousDepth = LinearDepthFromClip(input.previousClipPosition);
+    output.velocity = PackVelocity(float3(previousPixel - currentPixel, previousDepth - currentDepth));
     return output;
 }
 )";
@@ -1460,6 +1497,7 @@ PSOutput main(VSOutput input)
             {
                 psoDesc.BlendState.RenderTarget[index].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
             }
+            psoDesc.BlendState.RenderTarget[3].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
             psoDesc.SampleMask = UINT_MAX;
             psoDesc.RasterizerState = {};
             psoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
@@ -1471,10 +1509,11 @@ PSOutput main(VSOutput input)
             psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
             psoDesc.InputLayout = { kGeometryInputLayout, static_cast<UINT>(std::size(kGeometryInputLayout)) };
             psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-            psoDesc.NumRenderTargets = 3;
+            psoDesc.NumRenderTargets = 4;
             psoDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
             psoDesc.RTVFormats[1] = DXGI_FORMAT_R8G8B8A8_UNORM;
             psoDesc.RTVFormats[2] = DXGI_FORMAT_R8G8B8A8_UNORM;
+            psoDesc.RTVFormats[3] = kSceneVelocityFormat;
             psoDesc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
             psoDesc.SampleDesc.Count = 1;
 
@@ -1641,17 +1680,18 @@ PSOutput main(VSOutput input)
             capacity = newCapacity;
         }
 
-        void UpdateCachedGeometryNodeState(const std::vector<SceneNodeState>& sceneNodes)
+        void UpdateCachedGeometryNodeState(const std::vector<SceneNodeState>& sceneNodes, const std::vector<TransformState>& renderTransforms)
         {
             const std::size_t previousSize = cachedGeometryNodeStates_.size();
             cachedGeometryNodeStates_.resize(sceneNodes.size());
             for (std::size_t index = 0; index < sceneNodes.size(); ++index)
             {
                 const SceneNodeState& node = sceneNodes[index];
+                const TransformState& renderTransform = index < renderTransforms.size() ? renderTransforms[index] : node.transform;
                 CachedGeometryNodeState& cachedNode = cachedGeometryNodeStates_[index];
                 cachedNode.kind = node.kind;
-                cachedNode.previousTransform = index < previousSize ? cachedNode.transform : node.transform;
-                cachedNode.transform = node.transform;
+                cachedNode.previousTransform = index < previousSize ? cachedNode.transform : renderTransform;
+                cachedNode.transform = renderTransform;
                 cachedNode.assetPath = node.assetPath;
                 cachedNode.shaderPath = node.material.shaderPath;
                 cachedNode.baseColorTexture = node.material.baseColorTexture;
@@ -1662,7 +1702,7 @@ PSOutput main(VSOutput input)
             }
         }
 
-        void UpdateCachedGeometryNodeTransforms(const std::vector<SceneNodeState>& sceneNodes)
+        void UpdateCachedGeometryNodeTransforms(const std::vector<SceneNodeState>& sceneNodes, const std::vector<TransformState>& renderTransforms)
         {
             if (cachedGeometryNodeStates_.size() != sceneNodes.size())
             {
@@ -1671,8 +1711,9 @@ PSOutput main(VSOutput input)
 
             for (std::size_t index = 0; index < sceneNodes.size(); ++index)
             {
+                const TransformState& renderTransform = index < renderTransforms.size() ? renderTransforms[index] : sceneNodes[index].transform;
                 cachedGeometryNodeStates_[index].previousTransform = cachedGeometryNodeStates_[index].transform;
-                cachedGeometryNodeStates_[index].transform = sceneNodes[index].transform;
+                cachedGeometryNodeStates_[index].transform = renderTransform;
             }
         }
 
@@ -1892,6 +1933,7 @@ PSOutput main(VSOutput input)
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferAlbedoRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferNormalRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferMaterialRtv_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneVelocityRtv_{};
         std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneTemporalRtvs_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDsvHandle_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneColorSceneSrvCpu_{};

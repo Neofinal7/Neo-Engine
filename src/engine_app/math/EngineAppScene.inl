@@ -431,6 +431,21 @@
         bool unbound = true;
         float exposure = 1.0f;
         bool taaEnabled = true;
+        bool taaAllowLongestVelocityVector = true;
+        bool taaAllowDepthThreshold = true;
+        bool taaAllowVarianceClipping = true;
+        bool taaAllowYCoCg = true;
+        bool taaAllowBicubicFilter = true;
+        bool taaAllowNeighbourhoodSampling = true;
+        bool taaPreferBlueNoise = false;
+        float taaSharpness = 0.5f;
+        float taaMinVarianceGamma = 0.75f;
+        float taaMaxVarianceGamma = 2.0f;
+        float taaVarianceIntersectionMaxT = 100.0f;
+        float taaDepthDifference = 0.002f;
+        float taaVelocityRejectionPixels = 128.0f;
+        float taaPreviousDepthBias = 0.001f;
+        float taaBicubicFilterSharpness = 0.5f;
     };
 
     enum class SceneNodeKind

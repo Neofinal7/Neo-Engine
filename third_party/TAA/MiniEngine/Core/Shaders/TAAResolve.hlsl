@@ -107,6 +107,8 @@ struct FTAAResolve
     float2      Jitter;
     uint        FrameNumber;
     uint        DebugFlags;         // AllowLongestVelocityVector | AllowNeighbourhoodSampling | AllowYCoCg | AllowVarianceClipping | AllowBicubicFilter | AllowDepthThreshold | MarkNoHistoryPixels
+    float4      Tuning0;            // MinVarianceGamma | MaxVarianceGamma | VarianceIntersectionMaxT | DepthDiff
+    float4      Tuning1;            // FrameVelocityInPixelsDiff | PreviousDepthBias | BicubicFilterSharpness | unused
 };
 
 cbuffer CBMeshConstants : register( b1 )
@@ -290,7 +292,7 @@ void main( uint3 inDispatchIdx : SV_DispatchThreadID, uint3 inGroupID : SV_Group
     const fp16_t3 velocity = GetVelocity( screenST );
 
     // calculate confidence factor based on the velocity of current pixel, everything moving faster than FRAME_VELOCITY_IN_PIXELS_DIFF frame-to-frame will be marked as no-history
-    const fp16_t velocityConfidenceFactor = saturate( fp16_t( 1.f ) - length( velocity.xy ) / FRAME_VELOCITY_IN_PIXELS_DIFF );
+    const fp16_t velocityConfidenceFactor = saturate( fp16_t( 1.f ) - length( velocity.xy ) / max( CBData.Tuning1.x, 0.001f ) );
 
     // prev frame ST and UV
     const float2 prevFrameScreenST = screenST + fp32_t2( velocity.xy );
@@ -313,7 +315,7 @@ void main( uint3 inDispatchIdx : SV_DispatchThreadID, uint3 inGroupID : SV_Group
         fp16_t4 rawHistoryColour = fp16_t4( GetHistory( prevFrameScreenUV, prevFrameScreenST, isOnEdge ) );
 
         // lerp between MIN and MAX variance gamma to ensure when no motion specular highlights not cut by the variance clipping
-        const fp16_t varianceGamma = fp16_t( lerp( MIN_VARIANCE_GAMMA, MAX_VARIANCE_GAMMA, velocityConfidenceFactor * velocityConfidenceFactor ) );
+        const fp16_t varianceGamma = fp16_t( lerp( CBData.Tuning0.x, CBData.Tuning0.y, velocityConfidenceFactor * velocityConfidenceFactor ) );
 
         // clip history colour to the bounding box of expected colours based on the current frame colour
         const fp16_t3 historyColour = ClipHistoryColour( currentFrameColour, rawHistoryColour.xyz, groupST, varianceGamma, 0 );
@@ -453,16 +455,17 @@ fp16_t3 GetCurrentColour( FRAME_COLOUR_ST inST )
 fp16_t3 ClipToAABB( fp16_t3 inHistoryColour, fp16_t3 inCurrentColour, fp32_t3 inBBCentre, fp32_t3 inBBExtents )
 {
     const fp16_t3 direction = inCurrentColour - inHistoryColour;
+    const fp32_t maxT = max( CBData.Tuning0.z, 0.0001f );
 
     // calculate intersection for the closest slabs from the center of the AABB in HistoryColour direction
     const fp32_t3 intersection = ( ( inBBCentre - sign( direction ) * inBBExtents ) - inHistoryColour ) / direction;
 
     // clip unexpected T values
-    const fp32_t3 possibleT = intersection >= 0.0f.xxx ? intersection : VARIANCE_INTERSECTION_MAX_T + 1.f;
-    const fp32_t t = min( VARIANCE_INTERSECTION_MAX_T, min( possibleT.x, min( possibleT.y, possibleT.z ) ) );
+    const fp32_t3 possibleT = intersection >= 0.0f.xxx ? intersection : maxT + 1.f;
+    const fp32_t t = min( maxT, min( possibleT.x, min( possibleT.y, possibleT.z ) ) );
 
     // final history colour
-    return fp16_t3( t < VARIANCE_INTERSECTION_MAX_T ? inHistoryColour + direction * t : inHistoryColour );
+    return fp16_t3( t < maxT ? inHistoryColour + direction * t : inHistoryColour );
 }
 
 // Performs VarianceClipping
@@ -532,7 +535,7 @@ fp16_t4 BicubicSampling5( fp32_t2 inHistoryST )
     const fp16_t2 t = fp16_t2( fractional );
     const fp16_t2 t2 = fp16_t2( fractional * fractional );
     const fp16_t2 t3 = fp16_t2( fractional * fractional * fractional );
-    const fp16_t s = fp16_t( 0.5h );
+    const fp16_t s = fp16_t( CBData.Tuning1.z );
     const fp16_t2 w0 = -s * t3 + fp16_t( 2.f ) * s * t2 - s * t;
     const fp16_t2 w1 = ( fp16_t( 2.f ) - s ) * t3 + ( s - fp16_t( 3.f ) ) * t2 + fp16_t( 1.f );
     const fp16_t2 w2 = ( s - fp16_t( 2.f ) ) * t3 + ( 3 - fp16_t( 2.f ) * s ) * t2 + s * t;
@@ -641,7 +644,7 @@ fp16_t GetCurrentDepth( fp32_t2 inUV, out bool outIsOnEdge )
     const fp16_t minDepth = MinOf( depths );
 #if 1 == NEEDS_EDGE_DETECTION
     const fp16_t maxDepth = MaxOf( depths );
-    outIsOnEdge = abs( maxDepth - minDepth ) > DEPTH_DIFF ? true : false;
+    outIsOnEdge = abs( maxDepth - minDepth ) > fp16_t( CBData.Tuning0.w ) ? true : false;
 #else
     outIsOnEdge = false;
 #endif
@@ -651,7 +654,7 @@ fp16_t GetCurrentDepth( fp32_t2 inUV, out bool outIsOnEdge )
 // Previous depth
 fp16_t GetPreviousDepth( fp32_t2 inUV )
 {
-    return MaxOf( PrvDepthBuffer.Gather( MinMagLinearMipPointClamp, inUV ) ) + fp16_t( 0.001f );
+    return MaxOf( PrvDepthBuffer.Gather( MinMagLinearMipPointClamp, inUV ) ) + fp16_t( CBData.Tuning1.y );
 }
 
 // Helper to convert ST coords to UV

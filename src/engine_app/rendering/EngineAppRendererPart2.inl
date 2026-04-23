@@ -145,6 +145,8 @@
             sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
             sceneGBufferMaterialRtv_ = sceneRtvHandle;
             sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
+            sceneVelocityRtv_ = sceneRtvHandle;
+            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
             sceneTemporalRtvs_[0] = sceneRtvHandle;
             sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
             sceneTemporalRtvs_[1] = sceneRtvHandle;
@@ -207,6 +209,10 @@
                     &velocityClear,
                     IID_PPV_ARGS(&sceneVelocityTexture_)),
                 "Failed to create scene velocity texture.");
+            D3D12_RENDER_TARGET_VIEW_DESC velocityRtvDesc{};
+            velocityRtvDesc.Format = kSceneVelocityFormat;
+            velocityRtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+            device_->CreateRenderTargetView(sceneVelocityTexture_.Get(), &velocityRtvDesc, sceneVelocityRtv_);
 
             D3D12_RESOURCE_DESC linearDepthDesc = colorDesc;
             linearDepthDesc.Format = kSceneLinearDepthFormat;

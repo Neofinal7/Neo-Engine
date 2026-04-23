@@ -526,6 +526,21 @@
                 file << "scene." << i << ".ppUnbound=" << (node.postProcess.unbound ? 1 : 0) << '\n';
                 file << "scene." << i << ".ppExposure=" << node.postProcess.exposure << '\n';
                 file << "scene." << i << ".ppTaaEnabled=" << (node.postProcess.taaEnabled ? 1 : 0) << '\n';
+                file << "scene." << i << ".ppTaaLongestVelocity=" << (node.postProcess.taaAllowLongestVelocityVector ? 1 : 0) << '\n';
+                file << "scene." << i << ".ppTaaDepthThreshold=" << (node.postProcess.taaAllowDepthThreshold ? 1 : 0) << '\n';
+                file << "scene." << i << ".ppTaaVarianceClipping=" << (node.postProcess.taaAllowVarianceClipping ? 1 : 0) << '\n';
+                file << "scene." << i << ".ppTaaYCoCg=" << (node.postProcess.taaAllowYCoCg ? 1 : 0) << '\n';
+                file << "scene." << i << ".ppTaaBicubicFilter=" << (node.postProcess.taaAllowBicubicFilter ? 1 : 0) << '\n';
+                file << "scene." << i << ".ppTaaNeighbourhoodSampling=" << (node.postProcess.taaAllowNeighbourhoodSampling ? 1 : 0) << '\n';
+                file << "scene." << i << ".ppTaaPreferBlueNoise=" << (node.postProcess.taaPreferBlueNoise ? 1 : 0) << '\n';
+                file << "scene." << i << ".ppTaaSharpness=" << node.postProcess.taaSharpness << '\n';
+                file << "scene." << i << ".ppTaaMinVarianceGamma=" << node.postProcess.taaMinVarianceGamma << '\n';
+                file << "scene." << i << ".ppTaaMaxVarianceGamma=" << node.postProcess.taaMaxVarianceGamma << '\n';
+                file << "scene." << i << ".ppTaaVarianceIntersectionMaxT=" << node.postProcess.taaVarianceIntersectionMaxT << '\n';
+                file << "scene." << i << ".ppTaaDepthDifference=" << node.postProcess.taaDepthDifference << '\n';
+                file << "scene." << i << ".ppTaaVelocityRejectionPixels=" << node.postProcess.taaVelocityRejectionPixels << '\n';
+                file << "scene." << i << ".ppTaaPreviousDepthBias=" << node.postProcess.taaPreviousDepthBias << '\n';
+                file << "scene." << i << ".ppTaaBicubicFilterSharpness=" << node.postProcess.taaBicubicFilterSharpness << '\n';
             }
 
             return static_cast<bool>(file);
@@ -773,6 +788,66 @@
                         else if (field == "ppTaaEnabled")
                         {
                             node.postProcess.taaEnabled = std::stoi(value) != 0;
+                        }
+                        else if (field == "ppTaaLongestVelocity")
+                        {
+                            node.postProcess.taaAllowLongestVelocityVector = std::stoi(value) != 0;
+                        }
+                        else if (field == "ppTaaDepthThreshold")
+                        {
+                            node.postProcess.taaAllowDepthThreshold = std::stoi(value) != 0;
+                        }
+                        else if (field == "ppTaaVarianceClipping")
+                        {
+                            node.postProcess.taaAllowVarianceClipping = std::stoi(value) != 0;
+                        }
+                        else if (field == "ppTaaYCoCg")
+                        {
+                            node.postProcess.taaAllowYCoCg = std::stoi(value) != 0;
+                        }
+                        else if (field == "ppTaaBicubicFilter")
+                        {
+                            node.postProcess.taaAllowBicubicFilter = std::stoi(value) != 0;
+                        }
+                        else if (field == "ppTaaNeighbourhoodSampling")
+                        {
+                            node.postProcess.taaAllowNeighbourhoodSampling = std::stoi(value) != 0;
+                        }
+                        else if (field == "ppTaaPreferBlueNoise")
+                        {
+                            node.postProcess.taaPreferBlueNoise = std::stoi(value) != 0;
+                        }
+                        else if (field == "ppTaaSharpness")
+                        {
+                            node.postProcess.taaSharpness = std::stof(value);
+                        }
+                        else if (field == "ppTaaMinVarianceGamma")
+                        {
+                            node.postProcess.taaMinVarianceGamma = std::stof(value);
+                        }
+                        else if (field == "ppTaaMaxVarianceGamma")
+                        {
+                            node.postProcess.taaMaxVarianceGamma = std::stof(value);
+                        }
+                        else if (field == "ppTaaVarianceIntersectionMaxT")
+                        {
+                            node.postProcess.taaVarianceIntersectionMaxT = std::stof(value);
+                        }
+                        else if (field == "ppTaaDepthDifference")
+                        {
+                            node.postProcess.taaDepthDifference = std::stof(value);
+                        }
+                        else if (field == "ppTaaVelocityRejectionPixels")
+                        {
+                            node.postProcess.taaVelocityRejectionPixels = std::stof(value);
+                        }
+                        else if (field == "ppTaaPreviousDepthBias")
+                        {
+                            node.postProcess.taaPreviousDepthBias = std::stof(value);
+                        }
+                        else if (field == "ppTaaBicubicFilterSharpness")
+                        {
+                            node.postProcess.taaBicubicFilterSharpness = std::stof(value);
                         }
                     }
                 }
@@ -1156,6 +1231,21 @@
             state.unbound = true;
             state.exposure = 1.0f;
             state.taaEnabled = true;
+            state.taaAllowLongestVelocityVector = true;
+            state.taaAllowDepthThreshold = true;
+            state.taaAllowVarianceClipping = true;
+            state.taaAllowYCoCg = true;
+            state.taaAllowBicubicFilter = true;
+            state.taaAllowNeighbourhoodSampling = true;
+            state.taaPreferBlueNoise = false;
+            state.taaSharpness = 0.5f;
+            state.taaMinVarianceGamma = 0.75f;
+            state.taaMaxVarianceGamma = 2.0f;
+            state.taaVarianceIntersectionMaxT = 100.0f;
+            state.taaDepthDifference = 0.002f;
+            state.taaVelocityRejectionPixels = 128.0f;
+            state.taaPreviousDepthBias = 0.001f;
+            state.taaBicubicFilterSharpness = 0.5f;
             return state;
         }
 

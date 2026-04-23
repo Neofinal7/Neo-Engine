@@ -864,23 +864,170 @@
                     {
                         postProcessChanged = true;
                     }
+                    ImGui::EndDisabled();
 
                     ImGui::Spacing();
                     ImGui::TextDisabled("TAA");
                     ImGui::Separator();
-                    if (ImGui::Checkbox("Enabled", &node.postProcess.taaEnabled))
+                    auto showTaaTooltip = [](const char* description)
+                        {
+                            if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                            {
+                                return;
+                            }
+
+                            ImGui::BeginTooltip();
+                            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+                            ImGui::TextUnformatted(description);
+                            ImGui::PopTextWrapPos();
+                            ImGui::EndTooltip();
+                        };
+
+                    auto drawTaaFloat = [&](const char* label, const char* id, float* value, float speed, float minValue, float maxValue, const char* format, const char* description)
+                        {
+                            ImGui::TextUnformatted(label);
+                            showTaaTooltip(description);
+                            ImGui::SetNextItemWidth(-1.0f);
+                            if (ImGui::DragFloat(id, value, speed, minValue, maxValue, format))
+                            {
+                                postProcessChanged = true;
+                            }
+                            showTaaTooltip(description);
+                        };
+
+                    auto drawTaaCheckbox = [&](const char* label, bool* value, const char* description)
+                        {
+                            if (ImGui::Checkbox(label, value))
+                            {
+                                postProcessChanged = true;
+                            }
+                            showTaaTooltip(description);
+                        };
+
+                    drawTaaCheckbox(
+                        "Enabled",
+                        &node.postProcess.taaEnabled,
+                        "Turns temporal anti-aliasing for this volume on or off. On blends previous frames into the current frame to smooth shimmer and jagged edges. Off renders the current frame directly, which is sharper but can flicker more.");
+                    drawTaaFloat(
+                        "Sharpness",
+                        "##TaaSharpness",
+                        &node.postProcess.taaSharpness,
+                        0.005f,
+                        0.0f,
+                        1.0f,
+                        "%.3f",
+                        "Controls the final post-TAA sharpening pass. Increase it for a crisper image after temporal resolve, but too much can add halos or noisy edges. Decrease it for a softer, more stable image. At 0, Neo uses the non-sharpen resolve path.");
+                    drawTaaFloat(
+                        "Min Variance Gamma",
+                        "##TaaMinVarianceGamma",
+                        &node.postProcess.taaMinVarianceGamma,
+                        0.005f,
+                        0.0f,
+                        8.0f,
+                        "%.3f",
+                        "Controls how tightly history color is clipped while pixels are moving. Increase it to keep more history during motion, which can look smoother but may ghost. Decrease it to reject more history during motion, which reduces trails but can shimmer.");
+                    drawTaaFloat(
+                        "Max Variance Gamma",
+                        "##TaaMaxVarianceGamma",
+                        &node.postProcess.taaMaxVarianceGamma,
+                        0.005f,
+                        0.0f,
+                        8.0f,
+                        "%.3f",
+                        "Controls how much history is allowed when pixels are mostly still. Increase it for more stable still images and fewer crawling highlights, but more risk of leftover history. Decrease it for stricter cleanup, but still areas may look noisier.");
+                    drawTaaFloat(
+                        "Variance Intersection Max T",
+                        "##TaaVarianceIntersectionMaxT",
+                        &node.postProcess.taaVarianceIntersectionMaxT,
+                        0.1f,
+                        0.0f,
+                        1000.0f,
+                        "%.2f",
+                        "Limits how far history color can travel when variance clipping uses intersection mode. Increase it to preserve more bright history and specular detail. Decrease it to clamp history more aggressively, which can reduce ghosting but may dull highlights.");
+                    drawTaaFloat(
+                        "Depth Difference",
+                        "##TaaDepthDifference",
+                        &node.postProcess.taaDepthDifference,
+                        0.0001f,
+                        0.0f,
+                        0.1f,
+                        "%.5f",
+                        "Sets how much current and previous depth may disagree before history is treated as unsafe. Increase it to keep history across small depth changes, which is smoother but can smear silhouettes. Decrease it to reject history near edges sooner, which reduces edge ghosts but can flicker.");
+                    drawTaaFloat(
+                        "Velocity Rejection Pixels",
+                        "##TaaVelocityRejectionPixels",
+                        &node.postProcess.taaVelocityRejectionPixels,
+                        0.5f,
+                        1.0f,
+                        1024.0f,
+                        "%.1f",
+                        "Sets the motion speed, in pixels, where history fades out. Increase it to keep history on faster motion, which is smoother but can leave trails. Decrease it to discard history sooner on moving objects, which reduces ghosting but can look more aliased.");
+                    drawTaaFloat(
+                        "Previous Depth Bias",
+                        "##TaaPreviousDepthBias",
+                        &node.postProcess.taaPreviousDepthBias,
+                        0.0001f,
+                        0.0f,
+                        0.1f,
+                        "%.5f",
+                        "Adds a small tolerance to previous-frame depth checks. Increase it to be more forgiving of tiny depth mismatch, which can improve stability but may keep bad history. Decrease it to make depth rejection stricter, which cleans trails but may expose more shimmer.");
+                    drawTaaFloat(
+                        "Bicubic Filter Sharpness",
+                        "##TaaBicubicFilterSharpness",
+                        &node.postProcess.taaBicubicFilterSharpness,
+                        0.005f,
+                        0.0f,
+                        1.0f,
+                        "%.3f",
+                        "Adjusts the bicubic history filter shape. Increase it for a crisper history sample, but high values can ring around edges. Decrease it for a smoother history sample, but the result may look blurrier.");
+                    drawTaaCheckbox(
+                        "Allow Longest Velocity Vector",
+                        &node.postProcess.taaAllowLongestVelocityVector,
+                        "Controls velocity lookup around edges. On chooses the strongest nearby motion vector, which improves moving-edge cleanup but may add blur. Off uses the current pixel velocity only, which is faster and sharper but can leave edge ghosts.");
+                    drawTaaCheckbox(
+                        "Allow Depth Threshold",
+                        &node.postProcess.taaAllowDepthThreshold,
+                        "Controls depth-based history rejection. On rejects history when depth no longer matches, which reduces ghosts around silhouettes. Off ignores that depth test, which can be smoother but may smear foreground/background edges.");
+                    drawTaaCheckbox(
+                        "Allow Variance Clipping",
+                        &node.postProcess.taaAllowVarianceClipping,
+                        "Controls the main anti-ghosting clamp. On clips history color to what the current neighborhood expects, which removes many trails and bright leftovers. Off preserves more history, which may be stable but can ghost badly.");
+                    drawTaaCheckbox(
+                        "Allow YCoCg",
+                        &node.postProcess.taaAllowYCoCg,
+                        "Controls the color space used by variance clipping. On clips in YCoCg, which usually handles color/luma changes more cleanly. Off clips in RGB, which can be a bit faster but may shift colors or miss some artifacts.");
+                    drawTaaCheckbox(
+                        "Allow Bicubic Filter",
+                        &node.postProcess.taaAllowBicubicFilter,
+                        "Controls history texture sampling. On uses bicubic sampling for smoother, higher-quality history reuse. Off uses simpler linear sampling, which is faster but can look blurrier or rougher.");
+                    drawTaaCheckbox(
+                        "Allow Neighbourhood Sampling",
+                        &node.postProcess.taaAllowNeighbourhoodSampling,
+                        "Controls fallback color for pixels with no valid history. On blends nearby current pixels, which hides holes and sparkle. Off uses only the current pixel, which is sharper but can reveal more flicker.");
+                    drawTaaCheckbox(
+                        "Prefer Bluenoise",
+                        &node.postProcess.taaPreferBlueNoise,
+                        "Controls the jitter pattern when VRS support is available. On prefers the bluenoise pattern, which can make sampling noise less structured. Off uses the Halton pattern, matching the normal MiniEngine-style TAA sequence.");
+                    if (ImGui::Button("Reset"))
                     {
-                        postProcessChanged = true;
+                        renderer_.ResetTemporalHistory();
                     }
+                    showTaaTooltip("Clears the accumulated TAA history. Use this after big tuning changes, camera cuts, or visible stuck trails so the image starts fresh.");
 
                     if (postProcessChanged)
                     {
                         node.postProcess.exposure = std::max(node.postProcess.exposure, 0.0f);
+                        node.postProcess.taaSharpness = std::clamp(node.postProcess.taaSharpness, 0.0f, 1.0f);
+                        node.postProcess.taaMinVarianceGamma = std::clamp(node.postProcess.taaMinVarianceGamma, 0.0f, 8.0f);
+                        node.postProcess.taaMaxVarianceGamma = std::clamp(node.postProcess.taaMaxVarianceGamma, 0.0f, 8.0f);
+                        node.postProcess.taaVarianceIntersectionMaxT = std::clamp(node.postProcess.taaVarianceIntersectionMaxT, 0.0f, 1000.0f);
+                        node.postProcess.taaDepthDifference = std::clamp(node.postProcess.taaDepthDifference, 0.0f, 0.1f);
+                        node.postProcess.taaVelocityRejectionPixels = std::clamp(node.postProcess.taaVelocityRejectionPixels, 1.0f, 1024.0f);
+                        node.postProcess.taaPreviousDepthBias = std::clamp(node.postProcess.taaPreviousDepthBias, 0.0f, 0.1f);
+                        node.postProcess.taaBicubicFilterSharpness = std::clamp(node.postProcess.taaBicubicFilterSharpness, 0.0f, 1.0f);
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-
-                    ImGui::EndDisabled();
                     break;
                 }
                 }
