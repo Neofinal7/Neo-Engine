@@ -1243,6 +1243,70 @@
             return transform;
         }
 
+        static bool InspectorFloatIsDefault(float value, float defaultValue, float tolerance = 0.0001f)
+        {
+            return std::fabs(value - defaultValue) <= tolerance;
+        }
+
+        template <std::size_t Count>
+        static bool InspectorFloatArrayIsDefault(const std::array<float, Count>& value, const std::array<float, Count>& defaultValue, float tolerance = 0.0001f)
+        {
+            for (std::size_t index = 0; index < Count; ++index)
+            {
+                if (!InspectorFloatIsDefault(value[index], defaultValue[index], tolerance))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        bool DrawInspectorDefaultReset(const char* id, bool isDefault, const char* tooltip = "Changed from default. Click to reset this value.")
+        {
+            if (isDefault)
+            {
+                return false;
+            }
+
+            ImGui::SameLine();
+            ImGui::PushID(id);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.42f, 0.78f, 1.0f, 1.0f));
+            const bool clicked = ImGui::SmallButton("\xE2\x86\xB6");
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+            {
+                ImGui::BeginTooltip();
+                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
+                ImGui::TextUnformatted(tooltip);
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            }
+            ImGui::PopID();
+            return clicked;
+        }
+
+        bool MaterialStateIsDefault(const MaterialState& material) const
+        {
+            const MaterialState defaults = DefaultMaterialState();
+            return material.shaderPath == defaults.shaderPath
+                && material.baseColorTexture == defaults.baseColorTexture
+                && material.normalTexture == defaults.normalTexture
+                && material.metallicTexture == defaults.metallicTexture
+                && material.roughnessTexture == defaults.roughnessTexture
+                && material.specularTexture == defaults.specularTexture;
+        }
+
+        bool PhysicsStateIsDefault(const PhysicsState& physics, SceneNodeKind kind) const
+        {
+            const PhysicsState defaults = DefaultPhysicsState(kind);
+            return physics.simulate == defaults.simulate
+                && InspectorFloatIsDefault(physics.mass, defaults.mass)
+                && InspectorFloatIsDefault(physics.friction, defaults.friction)
+                && InspectorFloatIsDefault(physics.restitution, defaults.restitution)
+                && InspectorFloatIsDefault(physics.linearDamping, defaults.linearDamping)
+                && InspectorFloatIsDefault(physics.angularDamping, defaults.angularDamping);
+        }
+
         std::filesystem::path DefaultShaderAbsolutePath() const
         {
             return currentProject_.ContentPath() / "Shaders" / "DefaultPbr.hlsl";
@@ -2623,9 +2687,7 @@
             const char* preview = shaderPath.empty() ? engineDefaultPreview.c_str() : shaderPath.c_str();
 
             ImGui::TextUnformatted(label);
-            ImGui::SameLine();
-            ImGui::PushID(comboId);
-            if (ImGui::SmallButton("Reset"))
+            if (DrawInspectorDefaultReset(comboId, shaderPath == DefaultShaderRelativePath()))
             {
                 if (recordSceneUndo)
                 {
@@ -2635,7 +2697,6 @@
                 MarkProjectDirty();
                 changed = true;
             }
-            ImGui::PopID();
             ImGui::SetNextItemWidth(-1.0f);
             if (ImGui::BeginCombo(comboId, preview))
             {
@@ -2789,16 +2850,13 @@
             const char* preview = selectedTexture.empty() ? "<auto>" : selectedTexture.c_str();
 
             ImGui::TextUnformatted(label);
-            ImGui::SameLine();
-            ImGui::PushID(label);
-            if (ImGui::SmallButton("Reset"))
+            if (DrawInspectorDefaultReset(label, selectedTexture.empty()))
             {
                 BeginSceneEditTransaction();
                 selectedTexture.clear();
                 MarkProjectDirty();
                 changed = true;
             }
-            ImGui::PopID();
             ImGui::SetNextItemWidth(-1.0f);
             std::string comboId = std::string("##") + label;
             if (ImGui::BeginCombo(comboId.c_str(), preview))
@@ -2880,7 +2938,7 @@
             ImGui::Spacing();
             ImGui::TextDisabled("Material");
             ImGui::SameLine();
-            if (ImGui::SmallButton("Reset All##Material"))
+            if (ImGui::SmallButton("Reset All##Material") && !MaterialStateIsDefault(node.material))
             {
                 BeginSceneEditTransaction();
                 node.material = DefaultMaterialState();
@@ -2965,8 +3023,7 @@
             bool changed = false;
             ImGui::Spacing();
             ImGui::TextDisabled("Mobility");
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Reset##Mobility"))
+            if (DrawInspectorDefaultReset("Mobility", node.mobility == DefaultMobility(node.kind)))
             {
                 node.mobility = DefaultMobility(node.kind);
                 ApplyPhysicsInspectorChange(nodeIndex, true);
@@ -3000,7 +3057,7 @@
             ImGui::Spacing();
             ImGui::TextDisabled("Physics");
             ImGui::SameLine();
-            if (ImGui::SmallButton("Reset All##Physics"))
+            if (ImGui::SmallButton("Reset All##Physics") && !PhysicsStateIsDefault(node.physics, node.kind))
             {
                 node.physics = DefaultPhysicsState(node.kind);
                 ApplyPhysicsInspectorChange(nodeIndex, true);
@@ -3012,8 +3069,7 @@
                 ApplyPhysicsInspectorChange(nodeIndex, true);
                 changed = true;
             }
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Reset##PhysicsSimulate"))
+            if (DrawInspectorDefaultReset("PhysicsSimulate", node.physics.simulate == DefaultPhysicsState(node.kind).simulate))
             {
                 node.physics.simulate = DefaultPhysicsState(node.kind).simulate;
                 ApplyPhysicsInspectorChange(nodeIndex, true);
@@ -3022,8 +3078,7 @@
 
             ImGui::BeginDisabled(!node.physics.simulate);
             ImGui::TextUnformatted("Mass");
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Reset##PhysicsMass"))
+            if (DrawInspectorDefaultReset("PhysicsMass", InspectorFloatIsDefault(node.physics.mass, DefaultPhysicsState(node.kind).mass)))
             {
                 node.physics.mass = DefaultPhysicsState(node.kind).mass;
                 ApplyPhysicsInspectorChange(nodeIndex, false);
@@ -3036,8 +3091,7 @@
                 changed = true;
             }
             ImGui::TextUnformatted("Friction");
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Reset##PhysicsFriction"))
+            if (DrawInspectorDefaultReset("PhysicsFriction", InspectorFloatIsDefault(node.physics.friction, DefaultPhysicsState(node.kind).friction)))
             {
                 node.physics.friction = DefaultPhysicsState(node.kind).friction;
                 ApplyPhysicsInspectorChange(nodeIndex, false);
@@ -3050,8 +3104,7 @@
                 changed = true;
             }
             ImGui::TextUnformatted("Restitution");
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Reset##PhysicsRestitution"))
+            if (DrawInspectorDefaultReset("PhysicsRestitution", InspectorFloatIsDefault(node.physics.restitution, DefaultPhysicsState(node.kind).restitution)))
             {
                 node.physics.restitution = DefaultPhysicsState(node.kind).restitution;
                 ApplyPhysicsInspectorChange(nodeIndex, false);
@@ -3064,8 +3117,7 @@
                 changed = true;
             }
             ImGui::TextUnformatted("Linear Damping");
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Reset##PhysicsLinearDamping"))
+            if (DrawInspectorDefaultReset("PhysicsLinearDamping", InspectorFloatIsDefault(node.physics.linearDamping, DefaultPhysicsState(node.kind).linearDamping)))
             {
                 node.physics.linearDamping = DefaultPhysicsState(node.kind).linearDamping;
                 ApplyPhysicsInspectorChange(nodeIndex, false);
@@ -3078,8 +3130,7 @@
                 changed = true;
             }
             ImGui::TextUnformatted("Angular Damping");
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Reset##PhysicsAngularDamping"))
+            if (DrawInspectorDefaultReset("PhysicsAngularDamping", InspectorFloatIsDefault(node.physics.angularDamping, DefaultPhysicsState(node.kind).angularDamping)))
             {
                 node.physics.angularDamping = DefaultPhysicsState(node.kind).angularDamping;
                 ApplyPhysicsInspectorChange(nodeIndex, false);
