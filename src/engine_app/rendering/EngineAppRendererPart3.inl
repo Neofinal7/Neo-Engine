@@ -1831,6 +1831,9 @@ PSOutput main(VSOutput input)
         bool imguiWin32Initialized_ = false;
         bool imguiDx12Initialized_ = false;
         bool allowTearing_ = false;
+        bool sceneVrs1Supported_ = false;
+        bool sceneVrs1AdditionalRatesSupported_ = false;
+        bool sceneVrs1CanChange_ = false;
         ComPtr<ID3D12RootSignature> sceneGeometryRootSignature_;
         ComPtr<ID3D12RootSignature> sceneLightingRootSignature_;
         ComPtr<ID3D12RootSignature> sceneLineRootSignature_;

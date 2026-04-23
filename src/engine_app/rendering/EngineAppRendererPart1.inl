@@ -908,7 +908,9 @@
             const bool useTemporalAA = activeVolumeSettings.taaEnabled;
             // Softly compress authored exposure so tiny edits around 1.0 are less twitchy.
             const float exposure = postProcessVolumeActive ? std::sqrt(std::max(activeVolumeSettings.exposure, 0.0f)) : 1.0f;
-            static constexpr std::array<std::array<float, 2>, 16> kTemporalJitterSamples
+            const std::uint32_t s_FrameIndex = static_cast<std::uint32_t>(taaFrameIndex_);
+            const std::uint32_t s_FrameIndexMod2 = s_FrameIndex % 2u;
+            static constexpr std::array<std::array<float, 2>, 16> Halton23_16
             {
                 std::array<float, 2>{ 0.0f, 0.0f },
                 std::array<float, 2>{ 0.5f, 0.333333f },
@@ -927,13 +929,46 @@
                 std::array<float, 2>{ 0.4375f, 0.814815f },
                 std::array<float, 2>{ 0.9375f, 0.259259f }
             };
+            static constexpr std::array<std::array<float, 2>, 16> BlueNoise_16
+            {
+                std::array<float, 2>{ 1.5f, 0.59375f },
+                std::array<float, 2>{ 1.21875f, 1.375f },
+                std::array<float, 2>{ 1.6875f, 1.90625f },
+                std::array<float, 2>{ 0.375f, 0.84375f },
+                std::array<float, 2>{ 1.125f, 1.875f },
+                std::array<float, 2>{ 0.71875f, 1.65625f },
+                std::array<float, 2>{ 1.9375f, 0.71875f },
+                std::array<float, 2>{ 0.65625f, 0.125f },
+                std::array<float, 2>{ 0.90625f, 0.9375f },
+                std::array<float, 2>{ 1.65625f, 1.4375f },
+                std::array<float, 2>{ 0.5f, 1.28125f },
+                std::array<float, 2>{ 0.21875f, 0.0625f },
+                std::array<float, 2>{ 1.843750f, 0.312500f },
+                std::array<float, 2>{ 1.09375f, 0.5625f },
+                std::array<float, 2>{ 0.0625f, 1.21875f },
+                std::array<float, 2>{ 0.28125f, 1.65625f }
+            };
             if (useTemporalAA)
             {
-                const std::array<float, 2>& jitterSample = kTemporalJitterSamples[static_cast<std::size_t>(taaFrameIndex_ % kTemporalJitterSamples.size())];
-                taaJitterDeltaX_ = taaJitterX_ - jitterSample[0];
-                taaJitterDeltaY_ = taaJitterY_ - jitterSample[1];
-                taaJitterX_ = jitterSample[0];
-                taaJitterY_ = jitterSample[1];
+                const bool ITAA_PreferBluenoise = false;
+                float Scale = 1.0f;
+                const std::array<float, 2>* Offset = nullptr;
+                const bool supportVRS = sceneVrs1Supported_;
+                if (ITAA_PreferBluenoise && supportVRS)
+                {
+                    Scale = supportVRS && sceneVrs1AdditionalRatesSupported_ ? 2.0f : 1.0f;
+                    Offset = &BlueNoise_16[static_cast<std::size_t>(s_FrameIndex % BlueNoise_16.size())];
+                }
+                else
+                {
+                    Scale = supportVRS ? (sceneVrs1AdditionalRatesSupported_ ? 4.0f : 2.0f) : 1.0f;
+                    Offset = &Halton23_16[static_cast<std::size_t>(s_FrameIndex % Halton23_16.size())];
+                }
+
+                taaJitterDeltaX_ = taaJitterX_ - (*Offset)[0] * Scale;
+                taaJitterDeltaY_ = taaJitterY_ - (*Offset)[1] * Scale;
+                taaJitterX_ = (*Offset)[0] * Scale;
+                taaJitterY_ = (*Offset)[1] * Scale;
             }
             else
             {
@@ -1551,7 +1586,7 @@
             temporalResolveConstants.resolution[3] = sceneHeight_ > 0 ? 1.0f / static_cast<float>(sceneHeight_) : 0.0f;
             temporalResolveConstants.jitter[0] = taaJitterDeltaX_;
             temporalResolveConstants.jitter[1] = taaJitterDeltaY_;
-            temporalResolveConstants.frameNumber = static_cast<std::uint32_t>(taaFrameIndex_ & 1ull);
+            temporalResolveConstants.frameNumber = s_FrameIndexMod2;
             temporalResolveConstants.debugFlags =
                 (1u << 6) | // AllowLongestVelocityVector
                 (1u << 5) | // AllowNeighbourhoodSampling
@@ -1639,8 +1674,10 @@
             scissor.bottom = static_cast<LONG>(sceneHeight_);
             commandList_->RSSetScissorRects(1, &scissor);
 
-            const std::size_t temporalReadIndex = static_cast<std::size_t>(taaFrameIndex_ & 1ull);
-            const std::size_t temporalWriteIndex = temporalReadIndex ^ 1ull;
+            const std::uint32_t Src = s_FrameIndexMod2;
+            const std::uint32_t Dst = Src ^ 1u;
+            const std::size_t temporalReadIndex = static_cast<std::size_t>(Src);
+            const std::size_t temporalWriteIndex = static_cast<std::size_t>(Dst);
 
             const D3D12_RESOURCE_BARRIER geometryBarriers[] =
             {
@@ -1695,16 +1732,10 @@
             };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(lightingBarriers)), lightingBarriers);
 
-            const std::array<float, 4> linearizeDepthConstants
-            {
-                (500.0f - 0.1f) / 0.1f,
-                0.0f,
-                0.0f,
-                0.0f
-            };
+            const float zMagic = (500.0f - 0.1f) / 0.1f;
             commandList_->SetComputeRootSignature(sceneSsaoRootSignature_.Get());
             commandList_->SetPipelineState(sceneLinearizeDepthPso_.Get());
-            commandList_->SetComputeRoot32BitConstants(0, static_cast<UINT>(linearizeDepthConstants.size()), linearizeDepthConstants.data(), 0);
+            commandList_->SetComputeRoot32BitConstants(0, 1, &zMagic, 0);
             commandList_->SetComputeRootConstantBufferView(1, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
             commandList_->SetComputeRootDescriptorTable(2, sceneLinearizeDepthUavTableGpu_[temporalReadIndex]);
             commandList_->SetComputeRootDescriptorTable(3, sceneLinearizeDepthSrvTableGpu_);
@@ -1961,6 +1992,20 @@
                 4096ull * 1024ull * 1024ull);
         }
 
+        void ConfigureSceneVrsSupport()
+        {
+            sceneVrs1Supported_ = false;
+            sceneVrs1AdditionalRatesSupported_ = false;
+            sceneVrs1CanChange_ = false;
+
+            D3D12_FEATURE_DATA_D3D12_OPTIONS6 options6{};
+            if (device_ != nullptr
+                && SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &options6, sizeof(options6))))
+            {
+                sceneVrs1CanChange_ = options6.VariableShadingRateTier >= D3D12_VARIABLE_SHADING_RATE_TIER_1;
+            }
+        }
+
         void CreateDevice()
         {
             ComPtr<IDXGIAdapter1> hardwareAdapter;
@@ -1987,6 +2032,7 @@
                         IID_PPV_ARGS(&device_)),
                         "Failed to create D3D12 device.");
                     ConfigureTextureStreamingBudget(hardwareAdapter.Get());
+                    ConfigureSceneVrsSupport();
                     return;
                 }
             }
@@ -2003,6 +2049,7 @@
             {
                 ConfigureTextureStreamingBudget(warpAdapter1.Get());
             }
+            ConfigureSceneVrsSupport();
         }
 
         void CreateCommandObjects()
