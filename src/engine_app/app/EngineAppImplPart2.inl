@@ -498,6 +498,37 @@
 
                 SceneNodeState& node = *selectedNode;
                 const int selectedNodeIndex = PrimarySelectedSceneNodeIndex();
+                const TransformState defaultTransform = DefaultInspectorResetTransform(node);
+                auto drawResetButton = [](const char* id, const char* label = "Reset") -> bool
+                    {
+                        ImGui::SameLine();
+                        ImGui::PushID(id);
+                        const bool clicked = ImGui::SmallButton(label);
+                        ImGui::PopID();
+                        return clicked;
+                    };
+                auto drawSectionHeader = [&](const char* title, const char* resetId, auto&& resetAction)
+                    {
+                        ImGui::TextDisabled("%s", title);
+                        if (drawResetButton(resetId, "Reset All"))
+                        {
+                            BeginSceneEditTransaction();
+                            resetAction();
+                            ApplySceneNodeEdits(node);
+                            MarkProjectDirty();
+                        }
+                        ImGui::Separator();
+                    };
+                auto resetNodeProperty = [&](const char* resetId, auto&& resetAction)
+                    {
+                        if (drawResetButton(resetId))
+                        {
+                            BeginSceneEditTransaction();
+                            resetAction();
+                            ApplySceneNodeEdits(node);
+                            MarkProjectDirty();
+                        }
+                    };
                 ImGui::Text("Name: %s", node.name.c_str());
                 ImGui::Text("Kind: %s", SceneNodeKindLabel(node.kind));
                 ImGui::Text("Session: %s", SimulationStatusLabel());
@@ -509,11 +540,20 @@
                 case SceneNodeKind::EditorCamera:
                 case SceneNodeKind::SceneCamera:
                 {
-                    ImGui::TextDisabled("Camera");
-                    ImGui::Separator();
+                    drawSectionHeader("Camera", "CameraResetAll", [&]
+                        {
+                            node.transform = defaultTransform;
+                            if (node.kind == SceneNodeKind::EditorCamera)
+                            {
+                                CameraState camera{};
+                                camera_.moveSpeed = camera.moveSpeed;
+                                camera_.lookSensitivity = camera.lookSensitivity;
+                            }
+                        });
 
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
                     ImGui::TextUnformatted("Position");
+                    resetNodeProperty("CameraPosition", [&] { node.transform.position = defaultTransform.position; });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragFloat3("##CameraPosition", node.transform.position.data(), 0.05f, -10000.0f, 10000.0f, "%.2f"))
                     {
@@ -524,6 +564,11 @@
 
                     std::array<float, 2> cameraAngles{ node.transform.rotation[0], node.transform.rotation[1] };
                     ImGui::TextUnformatted("Pitch / Yaw");
+                    resetNodeProperty("CameraAngles", [&]
+                        {
+                            node.transform.rotation[0] = defaultTransform.rotation[0];
+                            node.transform.rotation[1] = defaultTransform.rotation[1];
+                        });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragFloat2("##CameraAngles", cameraAngles.data(), 0.25f, -180.0f, 180.0f, "%.1f deg"))
                     {
@@ -537,12 +582,23 @@
                     if (node.kind == SceneNodeKind::EditorCamera)
                     {
                         ImGui::TextUnformatted("Movement");
+                        resetNodeProperty("CameraSpeed", [&]
+                            {
+                                CameraState camera{};
+                                camera_.moveSpeed = camera.moveSpeed;
+                            });
                         ImGui::SetNextItemWidth(-1.0f);
                         if (ImGui::DragFloat("##CameraSpeed", &camera_.moveSpeed, 0.05f, 0.5f, 40.0f, "%.2f units/s"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
                         }
+                        ImGui::TextUnformatted("Look Sensitivity");
+                        resetNodeProperty("CameraLook", [&]
+                            {
+                                CameraState camera{};
+                                camera_.lookSensitivity = camera.lookSensitivity;
+                            });
                         ImGui::SetNextItemWidth(-1.0f);
                         if (ImGui::DragFloat("##CameraLook", &camera_.lookSensitivity, 0.0025f, 0.02f, 0.75f, "%.3f"))
                         {
@@ -580,11 +636,14 @@
                     DrawMaterialControls(node);
                     DrawMobilityPhysicsControls(node, selectedNodeIndex);
                     ImGui::Spacing();
-                    ImGui::TextDisabled("Transform");
-                    ImGui::Separator();
+                    drawSectionHeader("Transform", "CubeTransformResetAll", [&]
+                        {
+                            node.transform = defaultTransform;
+                        });
 
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
                     ImGui::TextUnformatted("Position");
+                    resetNodeProperty("CubePosition", [&] { node.transform.position = defaultTransform.position; });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragFloat3("##DynamicBoxPosition", node.transform.position.data(), 0.05f, -10000.0f, 10000.0f, "%.2f"))
                     {
@@ -593,6 +652,7 @@
                         MarkProjectDirty();
                     }
                     ImGui::TextUnformatted("Rotation");
+                    resetNodeProperty("CubeRotation", [&] { node.transform.rotation = defaultTransform.rotation; });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragFloat3("##DynamicBoxRotation", node.transform.rotation.data(), 0.25f, -360.0f, 360.0f, "%.1f deg"))
                     {
@@ -601,6 +661,7 @@
                         MarkProjectDirty();
                     }
                     ImGui::TextUnformatted("Scale");
+                    resetNodeProperty("CubeScale", [&] { node.transform.scale = defaultTransform.scale; });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragFloat3("##DynamicBoxScale", node.transform.scale.data(), 0.02f, 0.05f, 100.0f, "%.2f"))
                     {
@@ -608,15 +669,6 @@
                         node.transform.scale[0] = std::max(0.05f, node.transform.scale[0]);
                         node.transform.scale[1] = std::max(0.05f, node.transform.scale[1]);
                         node.transform.scale[2] = std::max(0.05f, node.transform.scale[2]);
-                        ApplySceneNodeEdits(node);
-                        MarkProjectDirty();
-                    }
-                    if (ImGui::Button("Reset Cube"))
-                    {
-                        PushUndoSnapshot();
-                        node.transform.position = { 0.0f, 3.0f, 0.0f };
-                        node.transform.rotation = { 0.0f, 0.0f, 0.0f };
-                        node.transform.scale = { 1.0f, 1.0f, 1.0f };
                         ApplySceneNodeEdits(node);
                         MarkProjectDirty();
                     }
@@ -654,10 +706,13 @@
                     DrawMaterialControls(node);
                     DrawMobilityPhysicsControls(node, selectedNodeIndex);
                     ImGui::Spacing();
-                    ImGui::TextDisabled("Transform");
-                    ImGui::Separator();
+                    drawSectionHeader("Transform", "StaticMeshTransformResetAll", [&]
+                        {
+                            node.transform = defaultTransform;
+                        });
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
                     ImGui::TextUnformatted("Position");
+                    resetNodeProperty("StaticMeshPosition", [&] { node.transform.position = defaultTransform.position; });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragFloat3("##StaticMeshPosition", node.transform.position.data(), 0.05f, -10000.0f, 10000.0f, "%.2f"))
                     {
@@ -665,6 +720,7 @@
                         MarkProjectDirty();
                     }
                     ImGui::TextUnformatted("Rotation");
+                    resetNodeProperty("StaticMeshRotation", [&] { node.transform.rotation = defaultTransform.rotation; });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragFloat3("##StaticMeshRotation", node.transform.rotation.data(), 0.25f, -360.0f, 360.0f, "%.1f deg"))
                     {
@@ -672,6 +728,7 @@
                         MarkProjectDirty();
                     }
                     ImGui::TextUnformatted("Scale");
+                    resetNodeProperty("StaticMeshScale", [&] { node.transform.scale = defaultTransform.scale; });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragFloat3("##StaticMeshScale", node.transform.scale.data(), 0.02f, 0.05f, 100.0f, "%.2f"))
                     {
@@ -684,29 +741,45 @@
                 case SceneNodeKind::DirectionalLight:
                 case SceneNodeKind::PointLight:
                 {
-                    ImGui::TextDisabled(node.kind == SceneNodeKind::DirectionalLight ? "Directional Light" : "Point Light");
-                    ImGui::Separator();
+                    drawSectionHeader(node.kind == SceneNodeKind::DirectionalLight ? "Directional Light" : "Point Light", "LightResetAll", [&]
+                        {
+                            node.transform.position = defaultTransform.position;
+                            node.transform.rotation = defaultTransform.rotation;
+                            node.light = DefaultLightState(node.kind);
+                        });
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
                     if (node.kind == SceneNodeKind::DirectionalLight)
                     {
-                        if (DrawInspectorInputFloat3("Rotation", "##DirectionalLightRotation", node.transform.rotation.data(), "%.3f"))
+                        ImGui::TextUnformatted("Rotation");
+                        resetNodeProperty("DirectionalLightRotation", [&] { node.transform.rotation = defaultTransform.rotation; });
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::InputFloat3("##DirectionalLightRotation", node.transform.rotation.data(), "%.3f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
                         }
-                        if (DrawInspectorInputFloat("Specular Softness", "##DirectionalLightSpecularSoftness", &node.light.sourceRadius, 0.01f, 0.1f, "%.3f"))
+                        ImGui::TextUnformatted("Specular Softness");
+                        resetNodeProperty("DirectionalLightSpecularSoftness", [&] { node.light.sourceRadius = DefaultLightState(node.kind).sourceRadius; });
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::InputFloat("##DirectionalLightSpecularSoftness", &node.light.sourceRadius, 0.01f, 0.1f, "%.3f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
                         }
                         ImGui::Spacing();
                         ImGui::TextDisabled("Visible Sun");
-                        if (DrawInspectorInputFloat("Sun Intensity", "##DirectionalLightSunIntensity", &node.light.sunIntensity, 0.01f, 0.1f, "%.3f"))
+                        ImGui::TextUnformatted("Sun Intensity");
+                        resetNodeProperty("DirectionalLightSunIntensity", [&] { node.light.sunIntensity = DefaultLightState(node.kind).sunIntensity; });
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::InputFloat("##DirectionalLightSunIntensity", &node.light.sunIntensity, 0.01f, 0.1f, "%.3f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
                         }
-                        if (DrawInspectorInputFloat("Sun Size", "##DirectionalLightSunSize", &node.light.sunSize, 0.00025f, 0.01f, "%.5f"))
+                        ImGui::TextUnformatted("Sun Size");
+                        resetNodeProperty("DirectionalLightSunSize", [&] { node.light.sunSize = DefaultLightState(node.kind).sunSize; });
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::InputFloat("##DirectionalLightSunSize", &node.light.sunSize, 0.00025f, 0.01f, "%.5f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
@@ -715,44 +788,66 @@
                     else
                     {
                         ImGui::TextUnformatted("Position");
+                        resetNodeProperty("PointLightPosition", [&] { node.transform.position = defaultTransform.position; });
                         ImGui::SetNextItemWidth(-1.0f);
                         if (ImGui::DragFloat3("##PointLightPosition", node.transform.position.data(), 0.05f, -10000.0f, 10000.0f, "%.2f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
                         }
-                        if (ImGui::DragFloat("Range", &node.light.range, 0.1f, 0.1f, 1000.0f, "%.2f"))
+                        ImGui::TextUnformatted("Range");
+                        resetNodeProperty("PointLightRange", [&] { node.light.range = DefaultLightState(node.kind).range; });
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::DragFloat("##PointLightRange", &node.light.range, 0.1f, 0.1f, 1000.0f, "%.2f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
                         }
-                        if (ImGui::DragFloat("Source Radius", &node.light.sourceRadius, 0.01f, 0.01f, 25.0f, "%.2f"))
+                        ImGui::TextUnformatted("Source Radius");
+                        resetNodeProperty("PointLightSourceRadius", [&] { node.light.sourceRadius = DefaultLightState(node.kind).sourceRadius; });
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::DragFloat("##PointLightSourceRadius", &node.light.sourceRadius, 0.01f, 0.01f, 25.0f, "%.2f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
                         }
-                        if (ImGui::DragFloat("Falloff", &node.light.falloff, 0.05f, 0.25f, 8.0f, "%.2f"))
+                        ImGui::TextUnformatted("Falloff");
+                        resetNodeProperty("PointLightFalloff", [&] { node.light.falloff = DefaultLightState(node.kind).falloff; });
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::DragFloat("##PointLightFalloff", &node.light.falloff, 0.05f, 0.25f, 8.0f, "%.2f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
                         }
                     }
-                    if (DrawInspectorColor3("Color", "##LightColor", node.light.color.data()))
+                    ImGui::TextUnformatted("Color");
+                    resetNodeProperty("LightColor", [&] { node.light.color = DefaultLightState(node.kind).color; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::ColorEdit3("##LightColor", node.light.color.data()))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (DrawInspectorInputFloat("Intensity", "##LightIntensity", &node.light.intensity, 0.1f, 1.0f, "%.3f"))
+                    ImGui::TextUnformatted("Intensity");
+                    resetNodeProperty("LightIntensity", [&] { node.light.intensity = DefaultLightState(node.kind).intensity; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::InputFloat("##LightIntensity", &node.light.intensity, 0.1f, 1.0f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (DrawInspectorInputFloat("Diffuse Strength", "##LightDiffuseStrength", &node.light.diffuseStrength, 0.01f, 0.1f, "%.3f"))
+                    ImGui::TextUnformatted("Diffuse Strength");
+                    resetNodeProperty("LightDiffuseStrength", [&] { node.light.diffuseStrength = DefaultLightState(node.kind).diffuseStrength; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::InputFloat("##LightDiffuseStrength", &node.light.diffuseStrength, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (DrawInspectorInputFloat("Specular Strength", "##LightSpecularStrength", &node.light.specularStrength, 0.01f, 0.1f, "%.3f"))
+                    ImGui::TextUnformatted("Specular Strength");
+                    resetNodeProperty("LightSpecularStrength", [&] { node.light.specularStrength = DefaultLightState(node.kind).specularStrength; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::InputFloat("##LightSpecularStrength", &node.light.specularStrength, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -762,36 +857,57 @@
                 }
                 case SceneNodeKind::SkyAtmosphere:
                 {
-                    ImGui::TextDisabled("Sky Atmosphere");
-                    ImGui::Separator();
+                    drawSectionHeader("Sky Atmosphere", "SkyAtmosphereResetAll", [&]
+                        {
+                            node.light = DefaultLightState(node.kind);
+                            node.sky = SkyState{};
+                        });
                     ImGui::TextWrapped("Adds a visible environment background only when this node exists. Without it, empty pixels are left as no environment.");
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
-                    if (DrawInspectorColor3("Zenith", "##SkyAtmosphereZenith", node.light.color.data()))
+                    ImGui::TextUnformatted("Zenith");
+                    resetNodeProperty("SkyAtmosphereZenith", [&] { node.light.color = DefaultLightState(node.kind).color; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::ColorEdit3("##SkyAtmosphereZenith", node.light.color.data()))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (DrawInspectorColor3("Horizon", "##SkyAtmosphereHorizon", node.sky.horizonColor.data()))
+                    ImGui::TextUnformatted("Horizon");
+                    resetNodeProperty("SkyAtmosphereHorizon", [&] { node.sky.horizonColor = SkyState{}.horizonColor; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::ColorEdit3("##SkyAtmosphereHorizon", node.sky.horizonColor.data()))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (DrawInspectorColor3("Ground", "##SkyAtmosphereGround", node.sky.groundColor.data()))
+                    ImGui::TextUnformatted("Ground");
+                    resetNodeProperty("SkyAtmosphereGround", [&] { node.sky.groundColor = SkyState{}.groundColor; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::ColorEdit3("##SkyAtmosphereGround", node.sky.groundColor.data()))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (DrawInspectorInputFloat("Intensity", "##SkyAtmosphereIntensity", &node.light.intensity, 0.01f, 0.1f, "%.3f"))
+                    ImGui::TextUnformatted("Intensity");
+                    resetNodeProperty("SkyAtmosphereIntensity", [&] { node.light.intensity = DefaultLightState(node.kind).intensity; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::InputFloat("##SkyAtmosphereIntensity", &node.light.intensity, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (DrawInspectorInputFloat("Density", "##SkyAtmosphereDensity", &node.sky.density, 0.01f, 0.1f, "%.3f"))
+                    ImGui::TextUnformatted("Density");
+                    resetNodeProperty("SkyAtmosphereDensity", [&] { node.sky.density = SkyState{}.density; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::InputFloat("##SkyAtmosphereDensity", &node.sky.density, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (DrawInspectorInputFloat("Haze", "##SkyAtmosphereHaze", &node.sky.haze, 0.01f, 0.1f, "%.3f"))
+                    ImGui::TextUnformatted("Haze");
+                    resetNodeProperty("SkyAtmosphereHaze", [&] { node.sky.haze = SkyState{}.haze; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::InputFloat("##SkyAtmosphereHaze", &node.sky.haze, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -801,26 +917,41 @@
                 }
                 case SceneNodeKind::SkyLight:
                 {
-                    ImGui::TextDisabled("Sky Light");
-                    ImGui::Separator();
+                    drawSectionHeader("Sky Light", "SkyLightResetAll", [&]
+                        {
+                            node.light = DefaultLightState(node.kind);
+                            node.sky = SkyState{};
+                        });
                     ImGui::TextWrapped("Adds low-cost ambient environment light for PBR materials. It does not draw a sky by itself.");
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
-                    if (DrawInspectorColor3("Color", "##SkyLightColor", node.light.color.data()))
+                    ImGui::TextUnformatted("Color");
+                    resetNodeProperty("SkyLightColor", [&] { node.light.color = DefaultLightState(node.kind).color; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::ColorEdit3("##SkyLightColor", node.light.color.data()))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (DrawInspectorColor3("Ground Color", "##SkyLightGroundColor", node.sky.groundColor.data()))
+                    ImGui::TextUnformatted("Ground Color");
+                    resetNodeProperty("SkyLightGroundColor", [&] { node.sky.groundColor = SkyState{}.groundColor; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::ColorEdit3("##SkyLightGroundColor", node.sky.groundColor.data()))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (DrawInspectorInputFloat("Intensity", "##SkyLightIntensity", &node.light.intensity, 0.01f, 0.1f, "%.3f"))
+                    ImGui::TextUnformatted("Intensity");
+                    resetNodeProperty("SkyLightIntensity", [&] { node.light.intensity = DefaultLightState(node.kind).intensity; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::InputFloat("##SkyLightIntensity", &node.light.intensity, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    if (DrawInspectorInputFloat("Diffuse Strength", "##SkyLightDiffuseStrength", &node.light.diffuseStrength, 0.01f, 0.1f, "%.3f"))
+                    ImGui::TextUnformatted("Diffuse Strength");
+                    resetNodeProperty("SkyLightDiffuseStrength", [&] { node.light.diffuseStrength = DefaultLightState(node.kind).diffuseStrength; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::InputFloat("##SkyLightDiffuseStrength", &node.light.diffuseStrength, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -830,8 +961,13 @@
                 }
                 case SceneNodeKind::PostProcessVolume:
                 {
-                    ImGui::TextDisabled("Post Process Volume");
-                    ImGui::Separator();
+                    drawSectionHeader("Post Process Volume", "PostProcessResetAll", [&]
+                        {
+                            node.transform.position = defaultTransform.position;
+                            node.transform.scale = defaultTransform.scale;
+                            node.postProcess = DefaultPostProcessVolumeState();
+                            renderer_.ResetTemporalHistory();
+                        });
                     ImGui::TextWrapped("This volume only affects the scene when it is active. Exposure comes from the active volume.");
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
                     bool postProcessChanged = false;
@@ -840,10 +976,20 @@
                     {
                         postProcessChanged = true;
                     }
+                    if (drawResetButton("PostProcessUnbound"))
+                    {
+                        node.postProcess.unbound = DefaultPostProcessVolumeState().unbound;
+                        postProcessChanged = true;
+                    }
 
                     if (!node.postProcess.unbound)
                     {
                         ImGui::TextUnformatted("Center");
+                        if (drawResetButton("PostProcessCenter"))
+                        {
+                            node.transform.position = defaultTransform.position;
+                            postProcessChanged = true;
+                        }
                         ImGui::SetNextItemWidth(-1.0f);
                         if (ImGui::DragFloat3("##PostProcessCenter", node.transform.position.data(), 0.05f, -100000.0f, 100000.0f, "%.2f"))
                         {
@@ -851,6 +997,11 @@
                         }
 
                         ImGui::TextUnformatted("Extent");
+                        if (drawResetButton("PostProcessExtent"))
+                        {
+                            node.transform.scale = defaultTransform.scale;
+                            postProcessChanged = true;
+                        }
                         ImGui::SetNextItemWidth(-1.0f);
                         if (ImGui::DragFloat3("##PostProcessExtent", node.transform.scale.data(), 0.05f, 0.01f, 100000.0f, "%.2f"))
                         {
@@ -859,6 +1010,11 @@
                     }
 
                     ImGui::TextUnformatted("Exposure");
+                    if (drawResetButton("PostProcessExposure"))
+                    {
+                        node.postProcess.exposure = DefaultPostProcessVolumeState().exposure;
+                        postProcessChanged = true;
+                    }
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragFloat("##PostProcessExposure", &node.postProcess.exposure, 0.005f, 0.0f, 32.0f, "%.3f"))
                     {
@@ -868,6 +1024,28 @@
 
                     ImGui::Spacing();
                     ImGui::TextDisabled("TAA");
+                    if (drawResetButton("TaaResetAll", "Reset All"))
+                    {
+                        const PostProcessVolumeState defaults = DefaultPostProcessVolumeState();
+                        node.postProcess.taaEnabled = defaults.taaEnabled;
+                        node.postProcess.taaAllowLongestVelocityVector = defaults.taaAllowLongestVelocityVector;
+                        node.postProcess.taaAllowDepthThreshold = defaults.taaAllowDepthThreshold;
+                        node.postProcess.taaAllowVarianceClipping = defaults.taaAllowVarianceClipping;
+                        node.postProcess.taaAllowYCoCg = defaults.taaAllowYCoCg;
+                        node.postProcess.taaAllowBicubicFilter = defaults.taaAllowBicubicFilter;
+                        node.postProcess.taaAllowNeighbourhoodSampling = defaults.taaAllowNeighbourhoodSampling;
+                        node.postProcess.taaPreferBlueNoise = defaults.taaPreferBlueNoise;
+                        node.postProcess.taaSharpness = defaults.taaSharpness;
+                        node.postProcess.taaMinVarianceGamma = defaults.taaMinVarianceGamma;
+                        node.postProcess.taaMaxVarianceGamma = defaults.taaMaxVarianceGamma;
+                        node.postProcess.taaVarianceIntersectionMaxT = defaults.taaVarianceIntersectionMaxT;
+                        node.postProcess.taaDepthDifference = defaults.taaDepthDifference;
+                        node.postProcess.taaVelocityRejectionPixels = defaults.taaVelocityRejectionPixels;
+                        node.postProcess.taaPreviousDepthBias = defaults.taaPreviousDepthBias;
+                        node.postProcess.taaBicubicFilterSharpness = defaults.taaBicubicFilterSharpness;
+                        renderer_.ResetTemporalHistory();
+                        postProcessChanged = true;
+                    }
                     ImGui::Separator();
                     auto showTaaTooltip = [](const char* description)
                         {
@@ -883,10 +1061,16 @@
                             ImGui::EndTooltip();
                         };
 
-                    auto drawTaaFloat = [&](const char* label, const char* id, float* value, float speed, float minValue, float maxValue, const char* format, const char* description)
+                    auto drawTaaFloat = [&](const char* label, const char* id, float* value, float defaultValue, float speed, float minValue, float maxValue, const char* format, const char* description)
                         {
                             ImGui::TextUnformatted(label);
                             showTaaTooltip(description);
+                            if (drawResetButton(id))
+                            {
+                                *value = defaultValue;
+                                renderer_.ResetTemporalHistory();
+                                postProcessChanged = true;
+                            }
                             ImGui::SetNextItemWidth(-1.0f);
                             if (ImGui::DragFloat(id, value, speed, minValue, maxValue, format))
                             {
@@ -895,23 +1079,32 @@
                             showTaaTooltip(description);
                         };
 
-                    auto drawTaaCheckbox = [&](const char* label, bool* value, const char* description)
+                    auto drawTaaCheckbox = [&](const char* label, bool* value, bool defaultValue, const char* description)
                         {
                             if (ImGui::Checkbox(label, value))
                             {
                                 postProcessChanged = true;
                             }
                             showTaaTooltip(description);
+                            if (drawResetButton(label))
+                            {
+                                *value = defaultValue;
+                                renderer_.ResetTemporalHistory();
+                                postProcessChanged = true;
+                            }
                         };
+                    const PostProcessVolumeState taaDefaults = DefaultPostProcessVolumeState();
 
                     drawTaaCheckbox(
                         "Enabled",
                         &node.postProcess.taaEnabled,
+                        taaDefaults.taaEnabled,
                         "Turns temporal anti-aliasing for this volume on or off. On blends previous frames into the current frame to smooth shimmer and jagged edges. Off renders the current frame directly, which is sharper but can flicker more.");
                     drawTaaFloat(
                         "Sharpness",
                         "##TaaSharpness",
                         &node.postProcess.taaSharpness,
+                        taaDefaults.taaSharpness,
                         0.005f,
                         0.0f,
                         1.0f,
@@ -921,6 +1114,7 @@
                         "Min Variance Gamma",
                         "##TaaMinVarianceGamma",
                         &node.postProcess.taaMinVarianceGamma,
+                        taaDefaults.taaMinVarianceGamma,
                         0.005f,
                         0.0f,
                         8.0f,
@@ -930,6 +1124,7 @@
                         "Max Variance Gamma",
                         "##TaaMaxVarianceGamma",
                         &node.postProcess.taaMaxVarianceGamma,
+                        taaDefaults.taaMaxVarianceGamma,
                         0.005f,
                         0.0f,
                         8.0f,
@@ -939,6 +1134,7 @@
                         "Variance Intersection Max T",
                         "##TaaVarianceIntersectionMaxT",
                         &node.postProcess.taaVarianceIntersectionMaxT,
+                        taaDefaults.taaVarianceIntersectionMaxT,
                         0.1f,
                         0.0f,
                         1000.0f,
@@ -948,6 +1144,7 @@
                         "Depth Difference",
                         "##TaaDepthDifference",
                         &node.postProcess.taaDepthDifference,
+                        taaDefaults.taaDepthDifference,
                         0.0001f,
                         0.0f,
                         0.1f,
@@ -957,6 +1154,7 @@
                         "Velocity Rejection Pixels",
                         "##TaaVelocityRejectionPixels",
                         &node.postProcess.taaVelocityRejectionPixels,
+                        taaDefaults.taaVelocityRejectionPixels,
                         0.5f,
                         1.0f,
                         1024.0f,
@@ -966,6 +1164,7 @@
                         "Previous Depth Bias",
                         "##TaaPreviousDepthBias",
                         &node.postProcess.taaPreviousDepthBias,
+                        taaDefaults.taaPreviousDepthBias,
                         0.0001f,
                         0.0f,
                         0.1f,
@@ -975,6 +1174,7 @@
                         "Bicubic Filter Sharpness",
                         "##TaaBicubicFilterSharpness",
                         &node.postProcess.taaBicubicFilterSharpness,
+                        taaDefaults.taaBicubicFilterSharpness,
                         0.005f,
                         0.0f,
                         1.0f,
@@ -983,32 +1183,39 @@
                     drawTaaCheckbox(
                         "Allow Longest Velocity Vector",
                         &node.postProcess.taaAllowLongestVelocityVector,
+                        taaDefaults.taaAllowLongestVelocityVector,
                         "Controls velocity lookup around edges. On chooses the strongest nearby motion vector, which improves moving-edge cleanup but may add blur. Off uses the current pixel velocity only, which is faster and sharper but can leave edge ghosts.");
                     drawTaaCheckbox(
                         "Allow Depth Threshold",
                         &node.postProcess.taaAllowDepthThreshold,
+                        taaDefaults.taaAllowDepthThreshold,
                         "Controls depth-based history rejection. On rejects history when depth no longer matches, which reduces ghosts around silhouettes. Off ignores that depth test, which can be smoother but may smear foreground/background edges.");
                     drawTaaCheckbox(
                         "Allow Variance Clipping",
                         &node.postProcess.taaAllowVarianceClipping,
+                        taaDefaults.taaAllowVarianceClipping,
                         "Controls the main anti-ghosting clamp. On clips history color to what the current neighborhood expects, which removes many trails and bright leftovers. Off preserves more history, which may be stable but can ghost badly.");
                     drawTaaCheckbox(
                         "Allow YCoCg",
                         &node.postProcess.taaAllowYCoCg,
+                        taaDefaults.taaAllowYCoCg,
                         "Controls the color space used by variance clipping. On clips in YCoCg, which usually handles color/luma changes more cleanly. Off clips in RGB, which can be a bit faster but may shift colors or miss some artifacts.");
                     drawTaaCheckbox(
                         "Allow Bicubic Filter",
                         &node.postProcess.taaAllowBicubicFilter,
+                        taaDefaults.taaAllowBicubicFilter,
                         "Controls history texture sampling. On uses bicubic sampling for smoother, higher-quality history reuse. Off uses simpler linear sampling, which is faster but can look blurrier or rougher.");
                     drawTaaCheckbox(
                         "Allow Neighbourhood Sampling",
                         &node.postProcess.taaAllowNeighbourhoodSampling,
+                        taaDefaults.taaAllowNeighbourhoodSampling,
                         "Controls fallback color for pixels with no valid history. On blends nearby current pixels, which hides holes and sparkle. Off uses only the current pixel, which is sharper but can reveal more flicker.");
                     drawTaaCheckbox(
                         "Prefer Bluenoise",
                         &node.postProcess.taaPreferBlueNoise,
+                        taaDefaults.taaPreferBlueNoise,
                         "Controls the jitter pattern when VRS support is available. On prefers the bluenoise pattern, which can make sampling noise less structured. Off uses the Halton pattern, matching the normal MiniEngine-style TAA sequence.");
-                    if (ImGui::Button("Reset"))
+                    if (ImGui::Button("Clear TAA History"))
                     {
                         renderer_.ResetTemporalHistory();
                     }
