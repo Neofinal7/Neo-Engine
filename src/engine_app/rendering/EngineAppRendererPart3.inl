@@ -1746,19 +1746,19 @@ PSOutput main(VSOutput input)
             style.IndentSpacing = 18.0f;
             style.ScrollbarSize = 16.0f;
 
-            const ImVec4 bg = ImVec4(0.07f, 0.09f, 0.11f, 1.0f);
-            const ImVec4 panel = ImVec4(0.11f, 0.13f, 0.16f, 1.0f);
-            const ImVec4 panelHover = ImVec4(0.16f, 0.20f, 0.25f, 1.0f);
-            const ImVec4 accent = ImVec4(0.32f, 0.72f, 0.92f, 1.0f);
-            const ImVec4 accentHot = ImVec4(0.40f, 0.82f, 1.00f, 1.0f);
-            const ImVec4 textMuted = ImVec4(0.67f, 0.72f, 0.77f, 1.0f);
+            const ImVec4 bg = ImVec4(0.05f, 0.10f, 0.07f, 1.0f);
+            const ImVec4 panel = ImVec4(0.08f, 0.15f, 0.10f, 1.0f);
+            const ImVec4 panelHover = ImVec4(0.12f, 0.22f, 0.15f, 1.0f);
+            const ImVec4 accent = ImVec4(0.00f, 0.80f, 0.45f, 1.0f);
+            const ImVec4 accentHot = ImVec4(0.20f, 0.92f, 0.55f, 1.0f);
+            const ImVec4 textMuted = ImVec4(0.60f, 0.72f, 0.65f, 1.0f);
 
             style.Colors[ImGuiCol_Text] = ImVec4(0.92f, 0.94f, 0.96f, 1.0f);
             style.Colors[ImGuiCol_TextDisabled] = textMuted;
             style.Colors[ImGuiCol_WindowBg] = bg;
             style.Colors[ImGuiCol_ChildBg] = panel;
-            style.Colors[ImGuiCol_PopupBg] = ImVec4(0.09f, 0.11f, 0.13f, 0.98f);
-            style.Colors[ImGuiCol_Border] = ImVec4(0.20f, 0.24f, 0.29f, 0.65f);
+            style.Colors[ImGuiCol_PopupBg] = ImVec4(0.07f, 0.12f, 0.09f, 0.98f);
+            style.Colors[ImGuiCol_Border] = ImVec4(0.15f, 0.22f, 0.17f, 0.65f);
             style.Colors[ImGuiCol_FrameBg] = panel;
             style.Colors[ImGuiCol_FrameBgHovered] = panelHover;
             style.Colors[ImGuiCol_FrameBgActive] = accent;
