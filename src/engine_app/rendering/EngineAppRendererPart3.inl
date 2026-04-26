@@ -765,15 +765,12 @@ cbuffer SceneFrameConstants : register(b0)
 {
     float4x4 viewProj;
     float4 cameraPosition;
-    float4x4 prevViewProj;
     float4 viewportSize;
-    float4 postProcess;
 };
 
 cbuffer ObjectConstants : register(b1)
 {
     float4x4 model;
-    float4x4 prevModel;
     float4x4 normalMatrix;
     uint4 textureDescriptorIndices0;
     uint4 textureDescriptorIndices1;
@@ -828,8 +825,6 @@ struct VSOutput
     float3 worldNormal : TEXCOORD1;
     float4 worldTangent : TEXCOORD2;
     float2 uv : TEXCOORD3;
-    float4 currentClipPosition : TEXCOORD4;
-    float4 previousClipPosition : TEXCOORD5;
 };
 
 struct MaterialInput
@@ -875,36 +870,6 @@ MaterialSurface DefaultMaterialSurface(MaterialInput input)
     return surface;
 }
 
-uint PackXY(float x)
-{
-    uint signbit = asuint(x) >> 31;
-    x = clamp(abs(x / 32768.0), 0, asfloat(0x3BFFE000));
-    return (f32tof16(x) + 8) >> 4 | signbit << 9;
-}
-
-uint PackZ(float x)
-{
-    uint signbit = asuint(x) >> 31;
-    x = clamp(abs(x / 128.0), 0, asfloat(0x3BFFE000));
-    return (f32tof16(x) + 2) >> 2 | signbit << 11;
-}
-
-uint PackVelocity(float3 velocity)
-{
-    return PackXY(velocity.x) | PackXY(velocity.y) << 10 | PackZ(velocity.z) << 20;
-}
-
-float LinearDepthFromClip(float4 clipPosition)
-{
-    const float depth = saturate(clipPosition.z / clipPosition.w);
-    return 1.0 / (4999.0 * depth + 1.0);
-}
-
-float2 PixelFromClip(float4 clipPosition)
-{
-    const float2 ndc = clipPosition.xy / clipPosition.w;
-    return float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * viewportSize.xy;
-}
 
 )";
             source += upgradedUserShader;
@@ -915,7 +880,6 @@ struct PSOutput
     float4 albedo : SV_Target0;
     float4 normalRoughness : SV_Target1;
     float4 material : SV_Target2;
-    uint velocity : SV_Target3;
 };
 
 PSOutput main(VSOutput input)
@@ -938,43 +902,11 @@ PSOutput main(VSOutput input)
     output.albedo = float4(surface.baseColor, 1.0);
     output.normalRoughness = float4(surface.normal * 0.5 + 0.5, surface.roughness);
     output.material = float4(surface.metallic, surface.specular, 0.0, 1.0);
-    const float2 currentPixel = PixelFromClip(input.currentClipPosition);
-    const float2 previousPixel = PixelFromClip(input.previousClipPosition);
-    const float currentDepth = LinearDepthFromClip(input.currentClipPosition);
-    const float previousDepth = LinearDepthFromClip(input.previousClipPosition);
-    output.velocity = PackVelocity(float3(previousPixel - currentPixel, previousDepth - currentDepth));
     return output;
 }
 )";
             return source;
         }
-
-        std::filesystem::path ResolveThirdPartyTaaShaderPath(const char* fileName) const
-        {
-            const std::filesystem::path relativePath = std::filesystem::path("third_party") / "TAA" / "MiniEngine" / "Core" / "Shaders" / fileName;
-            std::error_code ec;
-
-            const std::filesystem::path currentPathCandidate = std::filesystem::current_path(ec) / relativePath;
-            if (!ec && std::filesystem::exists(currentPathCandidate, ec) && !ec)
-            {
-                return currentPathCandidate.lexically_normal();
-            }
-
-            wchar_t modulePathBuffer[MAX_PATH]{};
-            const DWORD modulePathLength = GetModuleFileNameW(nullptr, modulePathBuffer, static_cast<DWORD>(std::size(modulePathBuffer)));
-            if (modulePathLength > 0 && modulePathLength < std::size(modulePathBuffer))
-            {
-                const std::filesystem::path moduleCandidate = std::filesystem::path(modulePathBuffer).parent_path() / relativePath;
-                ec.clear();
-                if (std::filesystem::exists(moduleCandidate, ec) && !ec)
-                {
-                    return moduleCandidate.lexically_normal();
-                }
-            }
-
-            return relativePath;
-        }
-
         CompiledShader CompileShaderFileDxil(
             const std::filesystem::path& shaderPath,
             const char* entryPoint,
@@ -1035,15 +967,9 @@ PSOutput main(VSOutput input)
             const std::wstring wideSourceName = Utf8ToWide(sourceName != nullptr ? std::string_view(sourceName) : std::string_view("EmbeddedShader"));
             const std::wstring wideEntryPoint = Utf8ToWide(entryPoint != nullptr ? std::string_view(entryPoint) : std::string_view("main"));
             const std::wstring wideTarget = Utf8ToWide(target != nullptr ? std::string_view(target) : std::string_view("ps_6_6"));
-
-            const std::string_view sourceNameView = sourceName != nullptr ? std::string_view(sourceName) : std::string_view{};
-            const bool useLegacyHlslVersion =
-                sourceNameView.find("third_party/TAA/") != std::string_view::npos
-                || sourceNameView.find("third_party\\TAA\\") != std::string_view::npos;
-
             std::vector<LPCWSTR> compilerOptions
             {
-                L"-HV", useLegacyHlslVersion ? L"2018" : L"2021",
+                L"-HV", L"2021",
                 L"-Ges",
 #if defined(_DEBUG)
                 L"-Zi",
@@ -1497,7 +1423,6 @@ PSOutput main(VSOutput input)
             {
                 psoDesc.BlendState.RenderTarget[index].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
             }
-            psoDesc.BlendState.RenderTarget[3].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
             psoDesc.SampleMask = UINT_MAX;
             psoDesc.RasterizerState = {};
             psoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
@@ -1509,11 +1434,10 @@ PSOutput main(VSOutput input)
             psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
             psoDesc.InputLayout = { kGeometryInputLayout, static_cast<UINT>(std::size(kGeometryInputLayout)) };
             psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-            psoDesc.NumRenderTargets = 4;
+            psoDesc.NumRenderTargets = 3;
             psoDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
             psoDesc.RTVFormats[1] = DXGI_FORMAT_R8G8B8A8_UNORM;
             psoDesc.RTVFormats[2] = DXGI_FORMAT_R8G8B8A8_UNORM;
-            psoDesc.RTVFormats[3] = kSceneVelocityFormat;
             psoDesc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
             psoDesc.SampleDesc.Count = 1;
 
@@ -1690,7 +1614,6 @@ PSOutput main(VSOutput input)
                 const TransformState& renderTransform = index < renderTransforms.size() ? renderTransforms[index] : node.transform;
                 CachedGeometryNodeState& cachedNode = cachedGeometryNodeStates_[index];
                 cachedNode.kind = node.kind;
-                cachedNode.previousTransform = index < previousSize ? cachedNode.transform : renderTransform;
                 cachedNode.transform = renderTransform;
                 cachedNode.assetPath = node.assetPath;
                 cachedNode.shaderPath = node.material.shaderPath;
@@ -1712,7 +1635,6 @@ PSOutput main(VSOutput input)
             for (std::size_t index = 0; index < sceneNodes.size(); ++index)
             {
                 const TransformState& renderTransform = index < renderTransforms.size() ? renderTransforms[index] : sceneNodes[index].transform;
-                cachedGeometryNodeStates_[index].previousTransform = cachedGeometryNodeStates_[index].transform;
                 cachedGeometryNodeStates_[index].transform = renderTransform;
             }
         }
@@ -1832,7 +1754,6 @@ PSOutput main(VSOutput input)
         {
             SceneNodeKind kind = SceneNodeKind::EditorCamera;
             TransformState transform{};
-            TransformState previousTransform{};
             std::string assetPath{};
             std::string shaderPath{};
             std::string baseColorTexture{};
@@ -1878,35 +1799,22 @@ PSOutput main(VSOutput input)
         ComPtr<ID3D12RootSignature> sceneGeometryRootSignature_;
         ComPtr<ID3D12RootSignature> sceneLightingRootSignature_;
         ComPtr<ID3D12RootSignature> sceneLineRootSignature_;
-        ComPtr<ID3D12RootSignature> sceneTemporalRootSignature_;
-        ComPtr<ID3D12RootSignature> sceneMotionBlurRootSignature_;
-        ComPtr<ID3D12RootSignature> sceneSsaoRootSignature_;
         ComPtr<ID3D12PipelineState> defaultGeometryPso_;
         ComPtr<ID3D12PipelineState> sceneLightingPso_;
         ComPtr<ID3D12PipelineState> sceneLinePso_;
         ComPtr<ID3D12PipelineState> sceneOverlayLinePso_;
-        ComPtr<ID3D12PipelineState> sceneTemporalPso_;
-        ComPtr<ID3D12PipelineState> sceneTemporalSharpenPso_;
-        ComPtr<ID3D12PipelineState> sceneTemporalResolvePso_;
-        ComPtr<ID3D12PipelineState> sceneCameraVelocityPso_;
-        ComPtr<ID3D12PipelineState> sceneLinearizeDepthPso_;
         ComPtr<IDxcBlob> sceneGeometryVertexShader_;
         ComPtr<ID3D12DescriptorHeap> sceneSrvHeap_;
         ComPtr<ID3D12DescriptorHeap> sceneRtvHeap_;
         ComPtr<ID3D12DescriptorHeap> sceneDsvHeap_;
         ComPtr<ID3D12Resource> sceneColorTexture_;
         ComPtr<ID3D12Resource> sceneDepthTexture_;
-        std::array<ComPtr<ID3D12Resource>, 2> sceneLinearDepthTextures_{};
         ComPtr<ID3D12Resource> sceneGBufferAlbedoTexture_;
         ComPtr<ID3D12Resource> sceneGBufferNormalTexture_;
         ComPtr<ID3D12Resource> sceneGBufferMaterialTexture_;
-        ComPtr<ID3D12Resource> sceneVelocityTexture_;
-        std::array<ComPtr<ID3D12Resource>, 2> sceneTemporalTextures_{};
         ComPtr<ID3D12Resource> sceneFrameConstantBuffer_;
         ComPtr<ID3D12Resource> sceneObjectConstantBuffer_;
         ComPtr<ID3D12Resource> sceneLightingConstantBuffer_;
-        ComPtr<ID3D12Resource> sceneTemporalConstantBuffer_;
-        ComPtr<ID3D12Resource> sceneCameraVelocityConstantBuffer_;
         ComPtr<ID3D12Resource> defaultWhiteTexture_;
         ComPtr<ID3D12Resource> defaultBlackTexture_;
         ComPtr<ID3D12Resource> defaultNormalTexture_;
@@ -1915,16 +1823,12 @@ PSOutput main(VSOutput input)
         std::uint8_t* sceneFrameConstantBufferMapped_ = nullptr;
         std::uint8_t* sceneObjectConstantBufferMapped_ = nullptr;
         std::uint8_t* sceneLightingConstantBufferMapped_ = nullptr;
-        std::uint8_t* sceneTemporalConstantBufferMapped_ = nullptr;
-        std::uint8_t* sceneCameraVelocityConstantBufferMapped_ = nullptr;
         SceneVertex* sceneLineMapped_ = nullptr;
         SceneVertex* sceneOverlayLineMapped_ = nullptr;
         UINT sceneRtvDescriptorSize_ = 0;
         UINT sceneFrameConstantBufferCapacity_ = 0;
         UINT sceneObjectConstantBufferCapacity_ = 0;
         UINT sceneLightingConstantBufferCapacity_ = 0;
-        UINT sceneTemporalConstantBufferCapacity_ = 0;
-        UINT sceneCameraVelocityConstantBufferCapacity_ = 0;
         UINT sceneLineVertexCapacity_ = 0;
         UINT sceneOverlayLineVertexCapacity_ = 0;
         D3D12_VERTEX_BUFFER_VIEW sceneLineVbv_{};
@@ -1933,8 +1837,6 @@ PSOutput main(VSOutput input)
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferAlbedoRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferNormalRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferMaterialRtv_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneVelocityRtv_{};
-        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneTemporalRtvs_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDsvHandle_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneColorSceneSrvCpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneColorSceneSrvGpu_{};
@@ -1943,16 +1845,6 @@ PSOutput main(VSOutput input)
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferNormalSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferMaterialSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthSrvCpu_{};
-        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneLinearDepthSrvCpu_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneVelocitySrvCpu_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneCameraVelocityUavTableCpu_{};
-        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneCameraVelocityDepthSrvTableCpu_{};
-        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneLinearizeDepthUavTableCpu_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneLinearizeDepthSrvTableCpu_{};
-        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneTemporalHistorySrvTableCpu_{};
-        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneTemporalUavTableCpu_{};
-        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> sceneTemporalSharpenSrvTableCpu_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneTemporalSceneColorUavTableCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE defaultWhiteTextureSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE defaultBlackTextureSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE defaultNormalTextureSrvCpu_{};
@@ -1961,16 +1853,6 @@ PSOutput main(VSOutput input)
         D3D12_GPU_DESCRIPTOR_HANDLE sceneGBufferNormalSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneGBufferMaterialSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneDepthSrvGpu_{};
-        std::array<D3D12_GPU_DESCRIPTOR_HANDLE, 2> sceneLinearDepthSrvGpu_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneVelocitySrvGpu_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneCameraVelocityUavTableGpu_{};
-        std::array<D3D12_GPU_DESCRIPTOR_HANDLE, 2> sceneCameraVelocityDepthSrvTableGpu_{};
-        std::array<D3D12_GPU_DESCRIPTOR_HANDLE, 2> sceneLinearizeDepthUavTableGpu_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneLinearizeDepthSrvTableGpu_{};
-        std::array<D3D12_GPU_DESCRIPTOR_HANDLE, 2> sceneTemporalHistorySrvTableGpu_{};
-        std::array<D3D12_GPU_DESCRIPTOR_HANDLE, 2> sceneTemporalUavTableGpu_{};
-        std::array<D3D12_GPU_DESCRIPTOR_HANDLE, 2> sceneTemporalSharpenSrvTableGpu_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneTemporalSceneColorUavTableGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE defaultWhiteTextureSrv_{};
         D3D12_GPU_DESCRIPTOR_HANDLE defaultBlackTextureSrv_{};
         D3D12_GPU_DESCRIPTOR_HANDLE defaultNormalTextureSrv_{};
@@ -2011,14 +1893,6 @@ PSOutput main(VSOutput input)
         UINT cachedInverseViewProjWidth_ = 0;
         UINT cachedInverseViewProjHeight_ = 0;
         bool cachedInverseViewProjValid_ = false;
-        Mat4f cachedViewProj_{};
-        bool cachedViewProjValid_ = false;
-        std::uint64_t taaFrameIndex_ = 0;
-        bool taaHistoryValid_ = false;
-        float taaJitterX_ = 0.5f;
-        float taaJitterY_ = 0.5f;
-        float taaJitterDeltaX_ = 0.0f;
-        float taaJitterDeltaY_ = 0.0f;
 
         // Cached geometry draw items are rebuilt only when scene node assets
         // or material bindings change, not when transforms or the camera move.

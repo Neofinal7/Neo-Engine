@@ -426,27 +426,6 @@
         float haze = 0.35f;
     };
 
-    struct PostProcessVolumeState
-    {
-        bool unbound = true;
-        float exposure = 1.0f;
-        bool taaEnabled = true;
-        bool taaAllowLongestVelocityVector = true;
-        bool taaAllowDepthThreshold = true;
-        bool taaAllowVarianceClipping = true;
-        bool taaAllowYCoCg = true;
-        bool taaAllowBicubicFilter = true;
-        bool taaAllowNeighbourhoodSampling = true;
-        bool taaPreferBlueNoise = false;
-        float taaSharpness = 0.5f;
-        float taaMinVarianceGamma = 0.75f;
-        float taaMaxVarianceGamma = 2.0f;
-        float taaVarianceIntersectionMaxT = 100.0f;
-        float taaDepthDifference = 0.002f;
-        float taaVelocityRejectionPixels = 128.0f;
-        float taaPreviousDepthBias = 0.001f;
-        float taaBicubicFilterSharpness = 0.5f;
-    };
 
     enum class SceneNodeKind
     {
@@ -459,8 +438,7 @@
         DirectionalLight = 6,
         PointLight = 7,
         SkyAtmosphere = 8,
-        SkyLight = 9,
-        PostProcessVolume = 10
+        SkyLight = 9
     };
 
     enum class NodeMobility
@@ -527,7 +505,6 @@
         MaterialState material{};
         LightState light{};
         SkyState sky{};
-        PostProcessVolumeState postProcess{};
         NodeMobility mobility = NodeMobility::Static;
         PhysicsState physics{};
     };
@@ -651,8 +628,6 @@
             return "Sky Atmosphere";
         case SceneNodeKind::SkyLight:
             return "Sky Light";
-        case SceneNodeKind::PostProcessVolume:
-            return "Post Process Volume";
         default:
             return "Runtime Object";
         }

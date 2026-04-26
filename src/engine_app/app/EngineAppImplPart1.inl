@@ -523,24 +523,6 @@
                 file << "scene." << i << ".skyHorizon=" << node.sky.horizonColor[0] << ',' << node.sky.horizonColor[1] << ',' << node.sky.horizonColor[2] << '\n';
                 file << "scene." << i << ".skyGround=" << node.sky.groundColor[0] << ',' << node.sky.groundColor[1] << ',' << node.sky.groundColor[2] << '\n';
                 file << "scene." << i << ".skyParams=" << node.sky.density << ',' << node.sky.haze << '\n';
-                file << "scene." << i << ".ppUnbound=" << (node.postProcess.unbound ? 1 : 0) << '\n';
-                file << "scene." << i << ".ppExposure=" << node.postProcess.exposure << '\n';
-                file << "scene." << i << ".ppTaaEnabled=" << (node.postProcess.taaEnabled ? 1 : 0) << '\n';
-                file << "scene." << i << ".ppTaaLongestVelocity=" << (node.postProcess.taaAllowLongestVelocityVector ? 1 : 0) << '\n';
-                file << "scene." << i << ".ppTaaDepthThreshold=" << (node.postProcess.taaAllowDepthThreshold ? 1 : 0) << '\n';
-                file << "scene." << i << ".ppTaaVarianceClipping=" << (node.postProcess.taaAllowVarianceClipping ? 1 : 0) << '\n';
-                file << "scene." << i << ".ppTaaYCoCg=" << (node.postProcess.taaAllowYCoCg ? 1 : 0) << '\n';
-                file << "scene." << i << ".ppTaaBicubicFilter=" << (node.postProcess.taaAllowBicubicFilter ? 1 : 0) << '\n';
-                file << "scene." << i << ".ppTaaNeighbourhoodSampling=" << (node.postProcess.taaAllowNeighbourhoodSampling ? 1 : 0) << '\n';
-                file << "scene." << i << ".ppTaaPreferBlueNoise=" << (node.postProcess.taaPreferBlueNoise ? 1 : 0) << '\n';
-                file << "scene." << i << ".ppTaaSharpness=" << node.postProcess.taaSharpness << '\n';
-                file << "scene." << i << ".ppTaaMinVarianceGamma=" << node.postProcess.taaMinVarianceGamma << '\n';
-                file << "scene." << i << ".ppTaaMaxVarianceGamma=" << node.postProcess.taaMaxVarianceGamma << '\n';
-                file << "scene." << i << ".ppTaaVarianceIntersectionMaxT=" << node.postProcess.taaVarianceIntersectionMaxT << '\n';
-                file << "scene." << i << ".ppTaaDepthDifference=" << node.postProcess.taaDepthDifference << '\n';
-                file << "scene." << i << ".ppTaaVelocityRejectionPixels=" << node.postProcess.taaVelocityRejectionPixels << '\n';
-                file << "scene." << i << ".ppTaaPreviousDepthBias=" << node.postProcess.taaPreviousDepthBias << '\n';
-                file << "scene." << i << ".ppTaaBicubicFilterSharpness=" << node.postProcess.taaBicubicFilterSharpness << '\n';
             }
 
             return static_cast<bool>(file);
@@ -777,78 +759,6 @@
                                 &node.sky.density,
                                 &node.sky.haze);
                         }
-                        else if (field == "ppUnbound")
-                        {
-                            node.postProcess.unbound = std::stoi(value) != 0;
-                        }
-                        else if (field == "ppExposure")
-                        {
-                            node.postProcess.exposure = std::stof(value);
-                        }
-                        else if (field == "ppTaaEnabled")
-                        {
-                            node.postProcess.taaEnabled = std::stoi(value) != 0;
-                        }
-                        else if (field == "ppTaaLongestVelocity")
-                        {
-                            node.postProcess.taaAllowLongestVelocityVector = std::stoi(value) != 0;
-                        }
-                        else if (field == "ppTaaDepthThreshold")
-                        {
-                            node.postProcess.taaAllowDepthThreshold = std::stoi(value) != 0;
-                        }
-                        else if (field == "ppTaaVarianceClipping")
-                        {
-                            node.postProcess.taaAllowVarianceClipping = std::stoi(value) != 0;
-                        }
-                        else if (field == "ppTaaYCoCg")
-                        {
-                            node.postProcess.taaAllowYCoCg = std::stoi(value) != 0;
-                        }
-                        else if (field == "ppTaaBicubicFilter")
-                        {
-                            node.postProcess.taaAllowBicubicFilter = std::stoi(value) != 0;
-                        }
-                        else if (field == "ppTaaNeighbourhoodSampling")
-                        {
-                            node.postProcess.taaAllowNeighbourhoodSampling = std::stoi(value) != 0;
-                        }
-                        else if (field == "ppTaaPreferBlueNoise")
-                        {
-                            node.postProcess.taaPreferBlueNoise = std::stoi(value) != 0;
-                        }
-                        else if (field == "ppTaaSharpness")
-                        {
-                            node.postProcess.taaSharpness = std::stof(value);
-                        }
-                        else if (field == "ppTaaMinVarianceGamma")
-                        {
-                            node.postProcess.taaMinVarianceGamma = std::stof(value);
-                        }
-                        else if (field == "ppTaaMaxVarianceGamma")
-                        {
-                            node.postProcess.taaMaxVarianceGamma = std::stof(value);
-                        }
-                        else if (field == "ppTaaVarianceIntersectionMaxT")
-                        {
-                            node.postProcess.taaVarianceIntersectionMaxT = std::stof(value);
-                        }
-                        else if (field == "ppTaaDepthDifference")
-                        {
-                            node.postProcess.taaDepthDifference = std::stof(value);
-                        }
-                        else if (field == "ppTaaVelocityRejectionPixels")
-                        {
-                            node.postProcess.taaVelocityRejectionPixels = std::stof(value);
-                        }
-                        else if (field == "ppTaaPreviousDepthBias")
-                        {
-                            node.postProcess.taaPreviousDepthBias = std::stof(value);
-                        }
-                        else if (field == "ppTaaBicubicFilterSharpness")
-                        {
-                            node.postProcess.taaBicubicFilterSharpness = std::stof(value);
-                        }
                     }
                 }
             }
@@ -863,7 +773,6 @@
             }
             sceneNodes_[0].kind = SceneNodeKind::EditorCamera;
             sceneNodes_[0].name = "Editor Camera";
-            renderer_.ResetTemporalHistory();
         }
 
         static constexpr int kEditorCameraNodeIndex = 0;
@@ -1133,9 +1042,6 @@
             case SceneNodeKind::SkyLight:
                 baseName = "Sky Light";
                 break;
-            case SceneNodeKind::PostProcessVolume:
-                baseName = "Post Process Volume";
-                break;
             default:
                 break;
             }
@@ -1187,11 +1093,6 @@
                 transform.position = { 0.0f, 3.0f, 0.0f };
                 transform.scale = { 1.0f, 1.0f, 1.0f };
             }
-            else if (kind == SceneNodeKind::PostProcessVolume)
-            {
-                transform.position = { camera_.position[0] + cameraForward.x * 6.0f, camera_.position[1] + cameraForward.y * 6.0f, camera_.position[2] + cameraForward.z * 6.0f };
-                transform.scale = { 32.0f, 16.0f, 32.0f };
-            }
 
             return transform;
         }
@@ -1226,10 +1127,6 @@
             case SceneNodeKind::SkyAtmosphere:
             case SceneNodeKind::SkyLight:
                 transform.position = { 0.0f, 3.0f, 0.0f };
-                break;
-            case SceneNodeKind::PostProcessVolume:
-                transform.position = { 0.0f, 0.0f, 0.0f };
-                transform.scale = { 32.0f, 16.0f, 32.0f };
                 break;
             case SceneNodeKind::StaticMesh:
                 if (!node.assetPath.empty())
@@ -1336,29 +1233,6 @@
             return physics;
         }
 
-        PostProcessVolumeState DefaultPostProcessVolumeState() const
-        {
-            PostProcessVolumeState state{};
-            state.unbound = true;
-            state.exposure = 1.0f;
-            state.taaEnabled = true;
-            state.taaAllowLongestVelocityVector = true;
-            state.taaAllowDepthThreshold = true;
-            state.taaAllowVarianceClipping = true;
-            state.taaAllowYCoCg = true;
-            state.taaAllowBicubicFilter = true;
-            state.taaAllowNeighbourhoodSampling = true;
-            state.taaPreferBlueNoise = false;
-            state.taaSharpness = 0.5f;
-            state.taaMinVarianceGamma = 0.75f;
-            state.taaMaxVarianceGamma = 2.0f;
-            state.taaVarianceIntersectionMaxT = 100.0f;
-            state.taaDepthDifference = 0.002f;
-            state.taaVelocityRejectionPixels = 128.0f;
-            state.taaPreviousDepthBias = 0.001f;
-            state.taaBicubicFilterSharpness = 0.5f;
-            return state;
-        }
 
         LightState DefaultLightState(SceneNodeKind kind) const
         {
@@ -1697,8 +1571,7 @@
                 || node.kind == SceneNodeKind::StaticBox
                 || node.kind == SceneNodeKind::StaticMesh
                 || node.kind == SceneNodeKind::DirectionalLight
-                || node.kind == SceneNodeKind::PointLight
-                || node.kind == SceneNodeKind::PostProcessVolume;
+                || node.kind == SceneNodeKind::PointLight;
         }
 
         bool SupportsRotationEditing(const SceneNodeState& node) const
@@ -1717,8 +1590,7 @@
             return viewportMode_ == ViewportMode::Edit && (
                 node.kind == SceneNodeKind::DynamicBox
                 || node.kind == SceneNodeKind::StaticBox
-                || node.kind == SceneNodeKind::StaticMesh
-                || node.kind == SceneNodeKind::PostProcessVolume);
+                || node.kind == SceneNodeKind::StaticMesh);
         }
 
         Vec3f SceneNodeWorldPosition(int index, const SceneNodeState& node) const
@@ -1772,7 +1644,6 @@
             case SceneNodeKind::PhysicsFloor:
             case SceneNodeKind::DynamicBox:
             case SceneNodeKind::StaticBox:
-            case SceneNodeKind::PostProcessVolume:
                 for (const Vec3f& corner : kUnitCubeCorners)
                 {
                     projectPoint(corner);
@@ -1851,7 +1722,6 @@
             case SceneNodeKind::PointLight:
             case SceneNodeKind::SkyAtmosphere:
             case SceneNodeKind::SkyLight:
-            case SceneNodeKind::PostProcessVolume:
                 padding = 18.0f;
                 break;
             case SceneNodeKind::PhysicsFloor:
@@ -2239,18 +2109,6 @@
                     continue;
                 }
 
-                if (node.kind == SceneNodeKind::PostProcessVolume && showEditorOverlays_)
-                {
-                    if (tryPickWireframeBounds(static_cast<int>(i), modelMatrix, unitCubeBounds, 10.0f))
-                    {
-                        return bestIndex;
-                    }
-                }
-
-                if (node.kind == SceneNodeKind::PostProcessVolume)
-                {
-                    continue;
-                }
 
                 if (node.kind == SceneNodeKind::StaticMesh)
                 {
