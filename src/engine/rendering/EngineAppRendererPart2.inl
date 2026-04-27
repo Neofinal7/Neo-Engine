@@ -4,6 +4,7 @@
 // Keep including EngineAppRendererPart2.inl from the rest of the engine.
 
 #include "SceneTargets.inl"
+#include "smaa implementation/SmaaIntegration.inl"
 #include "UploadAndConstants.inl"
 #include "TextureArrayStreaming.inl"
 #include "AssetPathsAndCache.inl"

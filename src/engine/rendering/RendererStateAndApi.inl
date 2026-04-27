@@ -460,9 +460,15 @@
             sceneGBufferAlbedoTexture_.Reset();
             sceneGBufferNormalTexture_.Reset();
             sceneGBufferMaterialTexture_.Reset();
+            sceneSmaaEdgesTexture_.Reset();
+            sceneSmaaBlendTexture_.Reset();
+            sceneSmaaOutputTexture_.Reset();
+            sceneSmaaAreaTexture_.Reset();
+            sceneSmaaSearchTexture_.Reset();
             sceneFrameConstantBuffer_.Reset();
             sceneObjectConstantBuffer_.Reset();
             sceneLightingConstantBuffer_.Reset();
+            sceneTextureId_ = 0;
             wicFactory_.Reset();
             if (rendererComInitialized_)
             {

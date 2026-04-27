@@ -795,13 +795,7 @@
                 commandList_->DrawInstanced(overlayLineVertexCount, 1, 0, 0);
             }
 
-            const D3D12_RESOURCE_BARRIER finalBarriers[] =
-            {
-                TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
-            };
-            commandList_->ResourceBarrier(static_cast<UINT>(std::size(finalBarriers)), finalBarriers);
-            sceneTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
+            ExecuteSmaaPasses();
             constexpr std::uint64_t kTextureBudgetEnforcementIntervalMs = 250u;
             if (textureStreamingTickMs_ >= nextTextureBudgetEnforcementTickMs_)
             {
