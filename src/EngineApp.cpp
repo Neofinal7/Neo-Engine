@@ -76,19 +76,19 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 
 namespace
 {
-#include "engine_app/common/EngineAppCommon.inl"
-#include "engine_app/common/EngineAppAssets.inl"
-#include "engine_app/math/EngineAppGeometry.inl"
-#include "engine_app/math/EngineAppScene.inl"
-#include "engine_app/physics/EngineAppPhysics.inl"
-#include "engine_app/rendering/EngineAppRendererPart1.inl"
-#include "engine_app/rendering/EngineAppRendererPart2.inl"
-#include "engine_app/rendering/EngineAppRendererPart3.inl"
+#include "engine/common/EngineAppCommon.inl"
+#include "engine/common/EngineAppAssets.inl"
+#include "engine/math/EngineAppGeometry.inl"
+#include "engine/math/EngineAppScene.inl"
+#include "engine/physics/EngineAppPhysics.inl"
+#include "engine/rendering/EngineAppRendererPart1.inl"
+#include "engine/rendering/EngineAppRendererPart2.inl"
+#include "engine/rendering/EngineAppRendererPart3.inl"
 
     class EngineAppImpl
     {
-#include "engine_app/app/EngineAppImplPart1.inl"
-#include "engine_app/app/EngineAppImplPart2.inl"
+#include "engine/editor/EngineAppImplPart1.inl"
+#include "engine/editor/EngineAppImplPart2.inl"
     };
 }
 
