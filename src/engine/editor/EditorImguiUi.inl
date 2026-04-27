@@ -2607,25 +2607,9 @@
             const ImVec2 controlsPos(
                 std::max(canvasPos.x + 16.0f, canvasMax.x - controlsSize.x - 16.0f),
                 canvasPos.y + 16.0f);
+
             if (showEditorOverlays_)
             {
-                drawList->AddRectFilled(
-                    controlsPos,
-                    ImVec2(controlsPos.x + controlsSize.x, controlsPos.y + controlsSize.y),
-                    IM_COL32(7, 10, 14, 210),
-                    10.0f);
-                drawList->AddRect(
-                    controlsPos,
-                    ImVec2(controlsPos.x + controlsSize.x, controlsPos.y + controlsSize.y),
-                    IM_COL32(78, 96, 114, 180),
-                    10.0f,
-                    0,
-                    1.0f);
-                drawList->AddText(ImVec2(controlsPos.x + 12.0f, controlsPos.y + 10.0f), accent, "Viewport Controls");
-                drawList->AddText(ImVec2(controlsPos.x + 12.0f, controlsPos.y + 30.0f), subtle, "RMB look | RMB + WASD fly");
-                drawList->AddText(ImVec2(controlsPos.x + 12.0f, controlsPos.y + 48.0f), subtle, "Shift fast | Alt slow");
-                drawList->AddText(ImVec2(controlsPos.x + 12.0f, controlsPos.y + 64.0f), subtle, "W/R/S tool | Ctrl toggle | Shift add");
-
                 const std::string footerText = std::string(SimulationStatusLabel()) + " | " + GizmoModeLabel(gizmoMode_);
                 drawList->AddText(ImVec2(canvasPos.x + 16.0f, canvasMax.y - 24.0f), subtle, footerText.c_str());
             }
@@ -2662,7 +2646,7 @@
                 const ImVec2 statsBadgeSize(statsTextSize.x + 24.0f, statsTextSize.y + 12.0f);
                 const ImVec2 statsBadgePos(
                     std::max(canvasPos.x + 16.0f, canvasPos.x + canvasSize.x - statsBadgeSize.x - 16.0f),
-                    controlsPos.y + controlsSize.y + 12.0f);
+                    canvasPos.y + 16.0f);
                 drawList->AddRectFilled(
                     statsBadgePos,
                     ImVec2(statsBadgePos.x + statsBadgeSize.x, statsBadgePos.y + statsBadgeSize.y),
