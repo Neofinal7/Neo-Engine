@@ -185,7 +185,10 @@
             swapChainDesc.BufferCount = kFrameCount;
             swapChainDesc.Width = width_;
             swapChainDesc.Height = height_;
-            swapChainDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            // Keep the window backbuffer in the same FP16 space as the scene
+            // buffers so the final presentation step does not reintroduce
+            // 8-bit banding.
+            swapChainDesc.Format = kSceneColorFormat;
             swapChainDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
             swapChainDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
             swapChainDesc.SampleDesc.Count = 1;
@@ -207,6 +210,16 @@
 
             ThrowIfFailed(factory_->MakeWindowAssociation(hwnd_, DXGI_MWA_NO_ALT_ENTER), "Failed to configure DXGI window association.");
             ThrowIfFailed(swapChain1.As(&swapChain_), "Failed to acquire IDXGISwapChain3 interface.");
+
+            UINT colorSpaceSupport = 0;
+            if (SUCCEEDED(swapChain_->CheckColorSpaceSupport(DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709, &colorSpaceSupport))
+                && (colorSpaceSupport & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) != 0)
+            {
+                ThrowIfFailed(
+                    swapChain_->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709),
+                    "Failed to set swap-chain color space.");
+            }
+
             frameIndex_ = swapChain_->GetCurrentBackBufferIndex();
         }
 
@@ -260,7 +273,7 @@
             initInfo.Device = device_.Get();
             initInfo.CommandQueue = commandQueue_.Get();
             initInfo.NumFramesInFlight = static_cast<int>(kFrameCount);
-            initInfo.RTVFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+            initInfo.RTVFormat = kSceneColorFormat;
             initInfo.DSVFormat = DXGI_FORMAT_UNKNOWN;
             initInfo.UserData = &descriptorAllocator_;
             initInfo.SrvDescriptorHeap = srvHeap_.Get();
