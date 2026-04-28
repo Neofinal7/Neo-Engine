@@ -19,7 +19,9 @@ PSOutput main(VSOutput input)
     materialInput.uv = input.uv;
 
     MaterialSurface surface = EvaluateMaterial(materialInput);
-    surface.baseColor = saturate(surface.baseColor);
+    // Keep material color scene-referred so later tonemapping can shape the
+    // final image instead of us baking display compression into the G-buffer.
+    surface.baseColor = max(surface.baseColor, 0.0.xxx);
     surface.normal = normalize(surface.normal);
     surface.roughness = clamp(surface.roughness, 0.04, 1.0);
     surface.metallic = saturate(surface.metallic);

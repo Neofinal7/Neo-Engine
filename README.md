@@ -122,7 +122,14 @@ Neo Engine currently uses an explicit deferred PBR scene model:
 
 ## Build
 
-Open the folder in Visual Studio and build the `NeoEngine` target.
+Fast path:
+
+- Double-click `build.bat` or run it from a terminal.
+- It configures the `vs2026-release` preset if needed and builds the `NeoEngine` target.
+
+Visual Studio path:
+
+- Open the folder in Visual Studio and build the `NeoEngine` target.
 
 Preferred preset:
 
@@ -137,6 +144,12 @@ Runtime shader compiler files:
 - CMake copies `dxcompiler.dll` and `dxil.dll` next to `NeoEngine.exe` after every build. `dxil.dll` is required for DXIL signing/validation.
 
 Build files live under the normal `build` folder so the repo root stays clean without hiding the build tree.
+
+If you prefer doing it manually from a shell:
+
+```powershell
+.\build.ps1
+```
 
 Hotkeys:
 

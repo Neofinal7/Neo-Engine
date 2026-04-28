@@ -75,6 +75,8 @@ struct MaterialInput
 
 struct MaterialSurface
 {
+    // Base color stays in linear scene-referred space. The lighting pass and
+    // future tonemapper are responsible for display conversion.
     float3 baseColor;
     float3 normal;
     float roughness;

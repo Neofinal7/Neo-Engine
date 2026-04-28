@@ -557,6 +557,8 @@
         return R"(MaterialSurface EvaluateMaterial(MaterialInput input)
 {
     MaterialSurface surface = DefaultMaterialSurface(input);
+    // Leave values linear and scene-referred here; the renderer will expose
+    // this result to exposure and tonemapping later in the pipeline.
     return surface;
 }
 )";
