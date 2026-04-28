@@ -49,7 +49,7 @@ struct PSInput
     float2 uv : TEXCOORD0;
 };
 
-float3 SkyColor(float3 viewDirection)
+float3 EvaluateSkyBase(float3 viewDirection)
 {
     float altitude = viewDirection.y;
     float upMask = saturate(altitude);
@@ -60,28 +60,30 @@ float3 SkyColor(float3 viewDirection)
     sky = lerp(sky, skyHorizon.rgb, saturate(horizonMask * 0.65));
     sky = lerp(sky, skyGround.rgb, downMask * downMask);
 
-    if (lightCounts.x > 0.0 && directionalLights[0].sun.x > 0.0)
-    {
-        float3 sunDirection = normalize(directionalLights[0].direction.xyz);
-        float sunDot = saturate(dot(viewDirection, sunDirection));
-        float sunSize = clamp(directionalLights[0].sun.y, 0.001, 0.18);
-        float sunIntensity = directionalLights[0].sun.x;
-        float sunDisc = smoothstep(1.0 - sunSize, 1.0, sunDot);
-        float sunCoreGlow = pow(sunDot, lerp(96.0, 8.0, saturate(sunSize)));
-        float sunHalo = pow(sunDot, lerp(44.0, 5.0, saturate(sunSize * 5.0))) * saturate(1.0 - downMask);
-        float skyLuminance = dot(sky, float3(0.2126, 0.7152, 0.0722));
-        float3 warmNearSunSky = skyLuminance * float3(1.28, 1.08, 0.72);
-        sky = lerp(sky, warmNearSunSky, saturate(sunHalo * 0.72));
+    return sky;
+}
 
-        // Keep the sun disk shape stable in linear space. Intensity should brighten the sun, not widen it
-        // through later exposure or tonemapping changes.
-        float sunMask = sunDisc * saturate(1.0 - downMask);
-        float3 sunTint = float3(1.0, 0.965, 0.86) * (1.0 + sunIntensity * 0.35);
-        sky += float3(1.0, 0.78, 0.42) * (sunCoreGlow * sunIntensity * 0.35);
-        sky = lerp(sky, sunTint, sunMask);
+float3 EvaluateSunDisk(float3 viewDirection, float3 skyColor)
+{
+    if (lightCounts.x <= 0.0 || directionalLights[0].sun.x <= 0.0)
+    {
+        return float3(0.0, 0.0, 0.0);
     }
 
-    return sky;
+    float3 sunDirection = normalize(directionalLights[0].direction.xyz);
+    float sunDot = saturate(dot(viewDirection, sunDirection));
+    float sunIntensity = max(directionalLights[0].sun.x, 0.0);
+    float sunSize = clamp(directionalLights[0].sun.y, 0.001, 0.35);
+    float sharpness = saturate(directionalLights[0].sun.z);
+    float sunAngle = sqrt(max(2.0 * (1.0 - sunDot), 0.0));
+    float pixelFeather = max(fwidth(sunAngle) * 1.5, 0.00035);
+    float diskFeather = max(pixelFeather, sunSize * lerp(0.32, 0.015, sharpness));
+    float sunDisk = 1.0 - smoothstep(sunSize - diskFeather, sunSize + diskFeather, sunAngle);
+
+    float3 sunColor = float3(1.0, 0.96, 0.82);
+    float3 diskColor = sunColor * sunIntensity;
+    float3 diskOverSky = (diskColor - skyColor) * sunDisk;
+    return diskOverSky;
 }
 
 float DistributionGGX(float3 n, float3 h, float roughness)
@@ -160,10 +162,9 @@ float ResolveExposure(float3 worldPosition)
     return exposure;
 }
 
-float3 ApplyExposureAndTonemap(float3 color, float exposure)
+float3 ApplyExposure(float3 color, float exposure)
 {
-    color = max(color * max(exposure, 0.0), 0.0);
-    return color / (1.0 + color);
+    return max(color * max(exposure, 0.0), 0.0);
 }
 
 float4 main(PSInput input) : SV_Target
@@ -177,7 +178,9 @@ float4 main(PSInput input) : SV_Target
         }
         float3 skyWorld = ReconstructWorldPosition(input.uv, 0.0);
         float3 skyDirection = normalize(skyWorld - cameraPosition.xyz);
-        return float4(SkyColor(skyDirection) * skyZenith.w * ResolveExposure(skyWorld), 1.0);
+        float3 skyBase = EvaluateSkyBase(skyDirection);
+        float3 sky = skyBase + EvaluateSunDisk(skyDirection, skyBase);
+        return float4(ApplyExposure(sky * skyZenith.w, ResolveExposure(skyWorld)), 1.0);
     }
 
     float4 albedoData = gbufferAlbedo.Sample(sceneSampler, input.uv);
@@ -243,5 +246,5 @@ float4 main(PSInput input) : SV_Target
     float3 skyAmbient = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
     float3 ambient = skyAmbient * skyLight.w * skyLightGround.w * albedo * lerp(0.35, 0.08, metallic);
     float3 color = ambient + lighting;
-    return float4(ApplyExposureAndTonemap(color, ResolveExposure(worldPos)), 1.0);
+    return float4(ApplyExposure(color, ResolveExposure(worldPos)), 1.0);
 }

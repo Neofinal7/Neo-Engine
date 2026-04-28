@@ -17,7 +17,7 @@ Launcher-first 3D game engine bootstrap with DX12, ImGui, Jolt, a deferred PBR e
 - Uses a deferred PBR renderer with G-buffer targets for base color, normal, roughness, metallic, specular, and depth.
 - Runs lighting in a full-screen deferred pass instead of baking hidden ambient or sky lighting into the default scene.
 - Keeps an empty viewport physically empty by default; sky and ambient contribution only exist when explicit scene nodes are added.
-- Supports directional lights and point lights from the outliner `+` menu, with typeable inspector controls for color, intensity, diffuse/specular strength, softness, position, range, source radius, falloff, and visible sun tuning.
+- Supports directional lights and point lights from the outliner `+` menu, with typeable inspector controls for color, intensity, diffuse/specular strength, softness, position, range, source radius, and visible sun intensity/size.
 - Keeps point light range and brightness separate: `Range` controls reach while `Intensity` controls brightness.
 - Supports Sky Atmosphere and Sky Light scene nodes from the outliner `+` menu for explicit PBR-compatible sky background and ambient environment lighting.
 - Supports sky and atmosphere tuning for zenith, horizon, ground, density, haze, ambient sky light, sun intensity, and sun size.

@@ -89,7 +89,10 @@
                 file << "scene." << i << ".lightColor=" << node.light.color[0] << ',' << node.light.color[1] << ',' << node.light.color[2] << '\n';
                 file << "scene." << i << ".lightParams=" << node.light.intensity << ',' << node.light.range << '\n';
                 file << "scene." << i << ".lightTuning=" << node.light.sourceRadius << ',' << node.light.falloff << ',' << node.light.diffuseStrength << ',' << node.light.specularStrength << '\n';
-                file << "scene." << i << ".lightSun=" << node.light.sunIntensity << ',' << node.light.sunSize << '\n';
+                file << "scene." << i << ".lightSun="
+                    << node.light.sunIntensity << ','
+                    << node.light.sunSize << ','
+                    << node.light.sunDiskSharpness << '\n';
                 file << "scene." << i << ".skyHorizon=" << node.sky.horizonColor[0] << ',' << node.sky.horizonColor[1] << ',' << node.sky.horizonColor[2] << '\n';
                 file << "scene." << i << ".skyGround=" << node.sky.groundColor[0] << ',' << node.sky.groundColor[1] << ',' << node.sky.groundColor[2] << '\n';
                 file << "scene." << i << ".skyParams=" << node.sky.density << ',' << node.sky.haze << '\n';
@@ -312,9 +315,15 @@
                         }
                         else if (field == "lightSun")
                         {
-                            std::sscanf(value.c_str(), "%f,%f",
+                            float sunDiskSharpness = node.light.sunDiskSharpness;
+                            const int parsed = std::sscanf(value.c_str(), "%f,%f,%f",
                                 &node.light.sunIntensity,
-                                &node.light.sunSize);
+                                &node.light.sunSize,
+                                &sunDiskSharpness);
+                            if (parsed >= 3)
+                            {
+                                node.light.sunDiskSharpness = sunDiskSharpness;
+                            }
                         }
                         else if (field == "skyHorizon")
                         {

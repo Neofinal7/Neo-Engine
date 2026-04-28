@@ -2086,6 +2086,7 @@
                         ImGui::SetNextItemWidth(-1.0f);
                         if (ImGui::InputFloat("##DirectionalLightSunIntensity", &node.light.sunIntensity, 0.01f, 0.1f, "%.3f"))
                         {
+                            node.light.sunIntensity = std::max(node.light.sunIntensity, 0.0f);
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
                         }
@@ -2093,6 +2094,15 @@
                         resetNodeProperty("DirectionalLightSunSize", InspectorFloatIsDefault(node.light.sunSize, defaultLight.sunSize), [&] { node.light.sunSize = DefaultLightState(node.kind).sunSize; });
                         ImGui::SetNextItemWidth(-1.0f);
                         if (ImGui::InputFloat("##DirectionalLightSunSize", &node.light.sunSize, 0.00025f, 0.01f, "%.5f"))
+                        {
+                            node.light.sunSize = std::clamp(node.light.sunSize, 0.001f, 0.35f);
+                            BeginSceneEditTransaction();
+                            MarkProjectDirty();
+                        }
+                        ImGui::TextUnformatted("Sun Disk Sharpness");
+                        resetNodeProperty("DirectionalLightSunDiskSharpness", InspectorFloatIsDefault(node.light.sunDiskSharpness, defaultLight.sunDiskSharpness), [&] { node.light.sunDiskSharpness = DefaultLightState(node.kind).sunDiskSharpness; });
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::SliderFloat("##DirectionalLightSunDiskSharpness", &node.light.sunDiskSharpness, 0.0f, 1.0f, "%.3f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();

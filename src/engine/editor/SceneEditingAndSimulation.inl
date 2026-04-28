@@ -47,8 +47,9 @@
                 light.intensity = 3.2f;
                 light.range = 0.0f;
                 light.sourceRadius = 0.55f;
-                light.sunIntensity = 1.2f;
-                light.sunSize = 0.006f;
+                light.sunIntensity = 1.0f;
+                light.sunSize = 0.075f;
+                light.sunDiskSharpness = 0.75f;
             }
             else if (kind == SceneNodeKind::PointLight)
             {

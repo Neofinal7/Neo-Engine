@@ -279,8 +279,8 @@
                     light.tuning[2] = std::max(node.light.diffuseStrength, 0.0f);
                     light.tuning[3] = std::max(node.light.specularStrength, 0.0f);
                     light.sun[0] = std::max(node.light.sunIntensity, 0.0f);
-                    light.sun[1] = std::clamp(node.light.sunSize, 0.001f, 0.12f);
-                    light.sun[2] = 0.0f;
+                    light.sun[1] = std::clamp(node.light.sunSize, 0.001f, 0.35f);
+                    light.sun[2] = std::clamp(node.light.sunDiskSharpness, 0.0f, 1.0f);
                     light.sun[3] = 0.0f;
                 };
 

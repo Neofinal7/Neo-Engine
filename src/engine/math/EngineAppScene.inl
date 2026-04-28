@@ -414,8 +414,9 @@
         float falloff = 2.0f;
         float diffuseStrength = 1.0f;
         float specularStrength = 1.0f;
-        float sunIntensity = 1.2f;
-        float sunSize = 0.006f;
+        float sunIntensity = 1.0f;
+        float sunSize = 0.075f;
+        float sunDiskSharpness = 0.75f;
     };
 
     struct SkyState
