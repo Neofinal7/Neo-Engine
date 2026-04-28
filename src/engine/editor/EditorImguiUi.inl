@@ -2289,6 +2289,7 @@
                         });
                     ImGui::TextWrapped("Controls exposure for pixels inside this box. Enable Unbound to make the exposure apply everywhere.");
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
+                    ImGui::TextDisabled("Transform");
                     ImGui::TextUnformatted("Position");
                     resetNodeProperty("PostProcessVolumePosition", InspectorFloatArrayIsDefault(node.transform.position, defaultTransform.position), [&] { node.transform.position = defaultTransform.position; });
                     ImGui::SetNextItemWidth(-1.0f);
@@ -2312,14 +2313,11 @@
                     ImGui::TextDisabled("Volume Settings");
                     ImGui::TextUnformatted("Mode");
                     resetNodeProperty("PostProcessVolumeMode", node.postProcessVolume.unbound == defaultVolume.unbound, [&] { node.postProcessVolume.unbound = defaultVolume.unbound; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::Checkbox("##PostProcessVolumeUnbound", &node.postProcessVolume.unbound))
+                    if (ImGui::Checkbox("Unbound", &node.postProcessVolume.unbound))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("%s", PostProcessVolumeModeLabel(node.postProcessVolume.unbound));
                     ImGui::TextUnformatted("Exposure");
                     resetNodeProperty("PostProcessVolumeExposure", InspectorFloatIsDefault(node.postProcessVolume.exposure, defaultVolume.exposure), [&] { node.postProcessVolume.exposure = defaultVolume.exposure; });
                     ImGui::SetNextItemWidth(-1.0f);
