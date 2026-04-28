@@ -14,6 +14,12 @@ struct PointLightData
     float4 tuning;
 };
 
+struct PostProcessVolumeData
+{
+    float4 centerExposure;
+    float4 extentUnbound;
+};
+
 cbuffer LightingConstants : register(b0)
 {
     float4x4 inverseViewProj;
@@ -27,6 +33,8 @@ cbuffer LightingConstants : register(b0)
     DirectionalLightData directionalLights[4];
     PointLightData pointLights[64];
     float4 lightCounts;
+    float4 postProcessParams;
+    PostProcessVolumeData postProcessVolumes[8];
 };
 
 Texture2D gbufferAlbedo : register(t0);
@@ -133,6 +141,30 @@ float3 ReconstructWorldPosition(float2 uv, float depth)
     return world.xyz / max(world.w, 0.0001);
 }
 
+float ResolveExposure(float3 worldPosition)
+{
+    float exposure = max(postProcessParams.y, 0.0);
+    [loop]
+    for (int i = 0; i < (int)postProcessParams.x; ++i)
+    {
+        float3 center = postProcessVolumes[i].centerExposure.xyz;
+        float volumeExposure = max(postProcessVolumes[i].centerExposure.w, 0.0);
+        float3 extent = max(postProcessVolumes[i].extentUnbound.xyz, float3(0.0, 0.0, 0.0));
+        bool unbound = postProcessVolumes[i].extentUnbound.w > 0.5;
+        if (unbound || all(abs(worldPosition - center) <= extent))
+        {
+            exposure = volumeExposure;
+        }
+    }
+    return exposure;
+}
+
+float3 ApplyExposureAndTonemap(float3 color, float exposure)
+{
+    color = max(color * max(exposure, 0.0), 0.0);
+    return color / (1.0 + color);
+}
+
 float4 main(PSInput input) : SV_Target
 {
     float depth = depthTexture.Sample(sceneSampler, input.uv).r;
@@ -144,7 +176,7 @@ float4 main(PSInput input) : SV_Target
         }
         float3 skyWorld = ReconstructWorldPosition(input.uv, 0.0);
         float3 skyDirection = normalize(skyWorld - cameraPosition.xyz);
-        return float4(SkyColor(skyDirection) * skyZenith.w, 1.0);
+        return float4(SkyColor(skyDirection) * skyZenith.w * ResolveExposure(skyWorld), 1.0);
     }
 
     float4 albedoData = gbufferAlbedo.Sample(sceneSampler, input.uv);
@@ -210,6 +242,5 @@ float4 main(PSInput input) : SV_Target
     float3 skyAmbient = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
     float3 ambient = skyAmbient * skyLight.w * skyLightGround.w * albedo * lerp(0.35, 0.08, metallic);
     float3 color = ambient + lighting;
-    color = color / (1.0 + color);
-    return float4(color, 1.0);
+    return float4(ApplyExposureAndTonemap(color, ResolveExposure(worldPos)), 1.0);
 }

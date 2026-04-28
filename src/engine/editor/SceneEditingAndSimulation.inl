@@ -132,6 +132,7 @@
             node.transform = DefaultAddedNodeTransform(kind);
             node.material = DefaultMaterialState();
             node.light = DefaultLightState(kind);
+            node.postProcessVolume = DefaultPostProcessVolumeState();
             node.mobility = DefaultMobility(kind);
             node.physics = DefaultPhysicsState(kind);
             sceneNodes_.push_back(std::move(node));

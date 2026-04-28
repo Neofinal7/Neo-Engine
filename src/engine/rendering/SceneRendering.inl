@@ -80,6 +80,7 @@
             const std::array<float, 4> selectionColor = MakeColor(0.46f, 0.86f, 1.0f, 1.0f);
             const std::array<float, 4> directionalLightColor = MakeColor(1.0f, 0.95f, 0.72f, 1.0f);
             const std::array<float, 4> pointLightColor = MakeColor(1.0f, 0.78f, 0.42f, 1.0f);
+            const std::array<float, 4> postProcessVolumeColor = MakeColor(0.52f, 0.88f, 0.82f, 1.0f);
 
             std::vector<TransformState> currentNodeDisplayTransforms(sceneNodes.size());
             std::vector<bool> currentNodeDisplayTransformsValid(sceneNodes.size(), false);
@@ -253,6 +254,7 @@
 
             UINT directionalLightCount = 0;
             UINT pointLightCount = 0;
+            UINT postProcessVolumeCount = 0;
             bool hasSkyAtmosphere = false;
 
             auto addDirectionalLight = [&](const SceneNodeState& node, const TransformState& transform)
@@ -302,6 +304,24 @@
                     light.tuning[1] = std::max(node.light.falloff, 0.01f);
                     light.tuning[2] = std::max(node.light.diffuseStrength, 0.0f);
                     light.tuning[3] = std::max(node.light.specularStrength, 0.0f);
+                };
+
+            auto addPostProcessVolume = [&](const SceneNodeState& node, const TransformState& transform)
+                {
+                    if (postProcessVolumeCount >= kMaxPostProcessVolumes)
+                    {
+                        return;
+                    }
+
+                    PostProcessVolumeGpu& volume = lightingConstants.postProcessVolumes[postProcessVolumeCount++];
+                    volume.centerExposure[0] = transform.position[0];
+                    volume.centerExposure[1] = transform.position[1];
+                    volume.centerExposure[2] = transform.position[2];
+                    volume.centerExposure[3] = std::max(node.postProcessVolume.exposure, 0.0f);
+                    volume.extentUnbound[0] = std::max(std::fabs(transform.scale[0]) * 0.5f, 0.001f);
+                    volume.extentUnbound[1] = std::max(std::fabs(transform.scale[1]) * 0.5f, 0.001f);
+                    volume.extentUnbound[2] = std::max(std::fabs(transform.scale[2]) * 0.5f, 0.001f);
+                    volume.extentUnbound[3] = node.postProcessVolume.unbound ? 1.0f : 0.0f;
                 };
 
             auto makeObjectConstants = [&](const TransformState& transform)
@@ -561,6 +581,14 @@
                     }
                     break;
 
+                case SceneNodeKind::PostProcessVolume:
+                    addPostProcessVolume(node, getRenderTransform());
+                    if (showEditorOverlays && !lineScratchValid)
+                    {
+                        AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, getModelMatrix(), viewProj, selected ? selectionColor : postProcessVolumeColor);
+                    }
+                    break;
+
                 default:
                     break;
                 }
@@ -642,6 +670,10 @@
             lightingConstants.lightCounts[0] = static_cast<float>(directionalLightCount);
             lightingConstants.lightCounts[1] = static_cast<float>(pointLightCount);
             lightingConstants.lightCounts[2] = hasSkyAtmosphere ? 1.0f : 0.0f;
+            lightingConstants.postProcessParams[0] = static_cast<float>(postProcessVolumeCount);
+            lightingConstants.postProcessParams[1] = 1.0f;
+            lightingConstants.postProcessParams[2] = 0.0f;
+            lightingConstants.postProcessParams[3] = 0.0f;
 
             SceneFrameConstants sceneFrameConstants{};
             ToColumnMajorMatrix(viewProj, sceneFrameConstants.viewProj);

@@ -35,6 +35,10 @@
             case SceneNodeKind::SkyLight:
                 transform.position = { 0.0f, 3.0f, 0.0f };
                 break;
+            case SceneNodeKind::PostProcessVolume:
+                transform.position = { 0.0f, 2.0f, 0.0f };
+                transform.scale = { 8.0f, 8.0f, 8.0f };
+                break;
             case SceneNodeKind::StaticMesh:
                 if (!node.assetPath.empty())
                 {
@@ -194,6 +198,12 @@
                 projectPoint(Vec3f{ 0.0f, -0.8f, 0.0f });
                 projectPoint(Vec3f{ 0.0f, 0.8f, 0.0f });
                 break;
+            case SceneNodeKind::PostProcessVolume:
+                for (const Vec3f& corner : kUnitCubeCorners)
+                {
+                    projectPoint(corner);
+                }
+                break;
             default:
                 break;
             }
@@ -221,6 +231,9 @@
             case SceneNodeKind::SkyAtmosphere:
             case SceneNodeKind::SkyLight:
                 padding = 18.0f;
+                break;
+            case SceneNodeKind::PostProcessVolume:
+                padding = 16.0f;
                 break;
             case SceneNodeKind::PhysicsFloor:
                 padding = 10.0f;
@@ -453,7 +466,8 @@
 
                 if (node.kind == SceneNodeKind::PhysicsFloor
                     || node.kind == SceneNodeKind::DynamicBox
-                    || node.kind == SceneNodeKind::StaticBox)
+                    || node.kind == SceneNodeKind::StaticBox
+                    || node.kind == SceneNodeKind::PostProcessVolume)
                 {
                     tryRaycastLocalBounds(static_cast<int>(i), modelMatrix, unitCubeBounds);
                     continue;
@@ -536,6 +550,10 @@
                 else if (node.kind == SceneNodeKind::SkyAtmosphere || node.kind == SceneNodeKind::SkyLight)
                 {
                     threshold = 34.0f;
+                }
+                else if (node.kind == SceneNodeKind::PostProcessVolume)
+                {
+                    threshold = 40.0f;
                 }
 
                 const float dx = clickPosition.x - screenCenter.x;
@@ -2260,13 +2278,67 @@
                     ImGui::EndDisabled();
                     break;
                 }
+                case SceneNodeKind::PostProcessVolume:
+                {
+                    const PostProcessVolumeState defaultVolume = DefaultPostProcessVolumeState();
+                    drawSectionHeader("Post Process Volume", "PostProcessVolumeResetAll", [&]
+                        {
+                            node.transform.position = defaultTransform.position;
+                            node.transform.scale = defaultTransform.scale;
+                            node.postProcessVolume = defaultVolume;
+                        });
+                    ImGui::TextWrapped("Controls exposure for pixels inside this box. Enable Unbound to make the exposure apply everywhere.");
+                    ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
+                    ImGui::TextUnformatted("Position");
+                    resetNodeProperty("PostProcessVolumePosition", InspectorFloatArrayIsDefault(node.transform.position, defaultTransform.position), [&] { node.transform.position = defaultTransform.position; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat3("##PostProcessVolumePosition", node.transform.position.data(), 0.05f, -10000.0f, 10000.0f, "%.2f"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Scale");
+                    resetNodeProperty("PostProcessVolumeScale", InspectorFloatArrayIsDefault(node.transform.scale, defaultTransform.scale), [&] { node.transform.scale = defaultTransform.scale; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat3("##PostProcessVolumeScale", node.transform.scale.data(), 0.05f, 0.05f, 10000.0f, "%.2f"))
+                    {
+                        BeginSceneEditTransaction();
+                        node.transform.scale[0] = std::max(0.05f, node.transform.scale[0]);
+                        node.transform.scale[1] = std::max(0.05f, node.transform.scale[1]);
+                        node.transform.scale[2] = std::max(0.05f, node.transform.scale[2]);
+                        MarkProjectDirty();
+                    }
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("Volume Settings");
+                    ImGui::TextUnformatted("Mode");
+                    resetNodeProperty("PostProcessVolumeMode", node.postProcessVolume.unbound == defaultVolume.unbound, [&] { node.postProcessVolume.unbound = defaultVolume.unbound; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::Checkbox("##PostProcessVolumeUnbound", &node.postProcessVolume.unbound))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("%s", PostProcessVolumeModeLabel(node.postProcessVolume.unbound));
+                    ImGui::TextUnformatted("Exposure");
+                    resetNodeProperty("PostProcessVolumeExposure", InspectorFloatIsDefault(node.postProcessVolume.exposure, defaultVolume.exposure), [&] { node.postProcessVolume.exposure = defaultVolume.exposure; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##PostProcessVolumeExposure", &node.postProcessVolume.exposure, 0.01f, 0.05f, 16.0f, "%.3f"))
+                    {
+                        BeginSceneEditTransaction();
+                        node.postProcessVolume.exposure = std::max(0.05f, node.postProcessVolume.exposure);
+                        MarkProjectDirty();
+                    }
+                    ImGui::EndDisabled();
+                    break;
+                }
                 }
 
                 ImGui::Spacing();
                 ImGui::Separator();
                 ImGui::TextDisabled("Notes");
                 ImGui::PushTextWrapPos();
-                ImGui::TextWrapped("The outliner shows runtime-backed objects now: camera, static floor, cubes, imported meshes, lights, and sky nodes.");
+                ImGui::TextWrapped("The outliner shows runtime-backed objects now: camera, static floor, cubes, imported meshes, lights, sky nodes, and post process volumes.");
                 ImGui::TextWrapped("Camera controls stay in the viewport: hold RMB and use WASD / Q / E.");
                 ImGui::TextWrapped("Use W / R / S or the toolbar buttons to switch translate, rotate, and scale.");
                 ImGui::TextWrapped("Multi-selection is supported for selection flow. Transform editing still applies to the primary selection.");
@@ -2708,6 +2780,10 @@
                 {
                     AddSceneNode(SceneNodeKind::SkyLight);
                 }
+                if (ImGui::Selectable("Post Process Volume"))
+                {
+                    AddSceneNode(SceneNodeKind::PostProcessVolume);
+                }
                 ImGui::EndPopup();
             }
             ImGui::Separator();
@@ -2788,6 +2864,12 @@
                     else if (node->kind == SceneNodeKind::SkyLight)
                     {
                         ImGui::Text("Ambient sky light.");
+                    }
+                    else if (node->kind == SceneNodeKind::PostProcessVolume)
+                    {
+                        ImGui::Text("Exposure volume.");
+                        ImGui::Text("Mode: %s", node->postProcessVolume.unbound ? "Unbound" : "Bounded");
+                        ImGui::Text("Exposure: %.2f", node->postProcessVolume.exposure);
                     }
                 }
             }

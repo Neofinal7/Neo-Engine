@@ -31,6 +31,9 @@
             case SceneNodeKind::SkyLight:
                 baseName = "Sky Light";
                 break;
+            case SceneNodeKind::PostProcessVolume:
+                baseName = "Post Process Volume";
+                break;
             default:
                 break;
             }

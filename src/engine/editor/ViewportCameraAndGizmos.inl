@@ -37,6 +37,10 @@
                 transform.position = { 0.0f, 3.0f, 0.0f };
                 transform.scale = { 1.0f, 1.0f, 1.0f };
             }
+            else if (kind == SceneNodeKind::PostProcessVolume)
+            {
+                transform.scale = { 8.0f, 8.0f, 8.0f };
+            }
 
             return transform;
         }
@@ -119,7 +123,8 @@
                 || node.kind == SceneNodeKind::StaticBox
                 || node.kind == SceneNodeKind::StaticMesh
                 || node.kind == SceneNodeKind::DirectionalLight
-                || node.kind == SceneNodeKind::PointLight;
+                || node.kind == SceneNodeKind::PointLight
+                || node.kind == SceneNodeKind::PostProcessVolume;
         }
 
 
@@ -140,7 +145,8 @@
             return viewportMode_ == ViewportMode::Edit && (
                 node.kind == SceneNodeKind::DynamicBox
                 || node.kind == SceneNodeKind::StaticBox
-                || node.kind == SceneNodeKind::StaticMesh);
+                || node.kind == SceneNodeKind::StaticMesh
+                || node.kind == SceneNodeKind::PostProcessVolume);
         }
 
 

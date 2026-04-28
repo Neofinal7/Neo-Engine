@@ -93,6 +93,8 @@
                 file << "scene." << i << ".skyHorizon=" << node.sky.horizonColor[0] << ',' << node.sky.horizonColor[1] << ',' << node.sky.horizonColor[2] << '\n';
                 file << "scene." << i << ".skyGround=" << node.sky.groundColor[0] << ',' << node.sky.groundColor[1] << ',' << node.sky.groundColor[2] << '\n';
                 file << "scene." << i << ".skyParams=" << node.sky.density << ',' << node.sky.haze << '\n';
+                file << "scene." << i << ".postProcessUnbound=" << (node.postProcessVolume.unbound ? 1 : 0) << '\n';
+                file << "scene." << i << ".postProcessExposure=" << node.postProcessVolume.exposure << '\n';
             }
 
             return static_cast<bool>(file);
@@ -216,7 +218,7 @@
                         {
                             if (index != kEditorCameraNodeIndex)
                             {
-                                node.kind = static_cast<SceneNodeKind>(std::clamp(std::stoi(value), 0, 10));
+                                node.kind = static_cast<SceneNodeKind>(std::clamp(std::stoi(value), 0, 11));
                             }
                         }
                         else if (field == "name")
@@ -233,6 +235,10 @@
                         else if (field == "rot")
                         {
                             std::sscanf(value.c_str(), "%f,%f,%f", &node.transform.rotation[0], &node.transform.rotation[1], &node.transform.rotation[2]);
+                            if (node.kind == SceneNodeKind::PostProcessVolume)
+                            {
+                                node.transform.rotation = { 0.0f, 0.0f, 0.0f };
+                            }
                         }
                         else if (field == "scl")
                         {
@@ -329,6 +335,14 @@
                             std::sscanf(value.c_str(), "%f,%f",
                                 &node.sky.density,
                                 &node.sky.haze);
+                        }
+                        else if (field == "postProcessUnbound")
+                        {
+                            node.postProcessVolume.unbound = std::stoi(value) != 0;
+                        }
+                        else if (field == "postProcessExposure")
+                        {
+                            node.postProcessVolume.exposure = std::stof(value);
                         }
                     }
                 }

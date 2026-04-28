@@ -438,7 +438,8 @@
         DirectionalLight = 6,
         PointLight = 7,
         SkyAtmosphere = 8,
-        SkyLight = 9
+        SkyLight = 9,
+        PostProcessVolume = 10
     };
 
     enum class NodeMobility
@@ -505,6 +506,7 @@
         MaterialState material{};
         LightState light{};
         SkyState sky{};
+        PostProcessVolumeState postProcessVolume{};
         NodeMobility mobility = NodeMobility::Static;
         PhysicsState physics{};
     };
@@ -628,6 +630,8 @@
             return "Sky Atmosphere";
         case SceneNodeKind::SkyLight:
             return "Sky Light";
+        case SceneNodeKind::PostProcessVolume:
+            return "Post Process Volume";
         default:
             return "Runtime Object";
         }

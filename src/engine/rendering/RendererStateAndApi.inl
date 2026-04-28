@@ -344,6 +344,8 @@
             DirectionalLightGpu directionalLights[kMaxDirectionalLights]{};
             PointLightGpu pointLights[kMaxPointLights]{};
             float lightCounts[4]{};
+            float postProcessParams[4]{};
+            PostProcessVolumeGpu postProcessVolumes[kMaxPostProcessVolumes]{};
         };
 
         struct GeometryDrawItem
