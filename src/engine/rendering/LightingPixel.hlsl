@@ -67,16 +67,17 @@ float3 SkyColor(float3 viewDirection)
         float sunSize = clamp(directionalLights[0].sun.y, 0.001, 0.18);
         float sunIntensity = directionalLights[0].sun.x;
         float sunDisc = smoothstep(1.0 - sunSize, 1.0, sunDot);
-        float sunGlow = pow(sunDot, lerp(96.0, 8.0, saturate(sunSize)));
+        float sunCoreGlow = pow(sunDot, lerp(96.0, 8.0, saturate(sunSize)));
         float sunHalo = pow(sunDot, lerp(44.0, 5.0, saturate(sunSize * 5.0))) * saturate(1.0 - downMask);
         float skyLuminance = dot(sky, float3(0.2126, 0.7152, 0.0722));
         float3 warmNearSunSky = skyLuminance * float3(1.28, 1.08, 0.72);
         sky = lerp(sky, warmNearSunSky, saturate(sunHalo * 0.72));
 
-        // Keep the direct sun and its immediate ring solar-white/warm. The surrounding sky can be blue, but the direct beam should not be.
-        float sunMask = saturate(sunDisc + sunGlow * 0.32) * saturate(1.0 - downMask);
-        float3 sunTint = float3(1.0, 0.965, 0.86) * (sunIntensity * 4.0);
-        sky += float3(1.0, 0.78, 0.42) * (sunGlow * sunIntensity * 0.35);
+        // Keep the sun disk shape stable in linear space. Intensity should brighten the sun, not widen it
+        // through later exposure or tonemapping changes.
+        float sunMask = sunDisc * saturate(1.0 - downMask);
+        float3 sunTint = float3(1.0, 0.965, 0.86) * (1.0 + sunIntensity * 0.35);
+        sky += float3(1.0, 0.78, 0.42) * (sunCoreGlow * sunIntensity * 0.35);
         sky = lerp(sky, sunTint, sunMask);
     }
 
