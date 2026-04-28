@@ -2606,7 +2606,7 @@
             }
 
             bool requestLauncher = false;
-            const bool visible = ImGui::Begin("Viewport");
+            const bool visible = ImGui::Begin("Viewport", nullptr, ImGuiWindowFlags_MenuBar);
             if (!visible)
             {
                 viewportCameraActive_ = false;
@@ -2641,6 +2641,20 @@
                     }
                     return pressed;
                 };
+
+            if (ImGui::BeginMenuBar())
+            {
+                if (ImGui::BeginMenu("File"))
+                {
+                    if (ImGui::MenuItem("Project Settings"))
+                    {
+                        projectSettingsWindowOpen_ = true;
+                        ImGui::SetWindowFocus("Project Settings");
+                    }
+                    ImGui::EndMenu();
+                }
+                ImGui::EndMenuBar();
+            }
 
             ImGui::TextDisabled("Scene View");
             ImGui::SameLine();
@@ -2689,12 +2703,6 @@
             if (ImGui::Button("Save", ImVec2(64.0f, 0.0f)))
             {
                 SaveAll();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Project Settings", ImVec2(122.0f, 0.0f)))
-            {
-                projectSettingsWindowOpen_ = true;
-                ImGui::SetWindowFocus("Project Settings");
             }
             ImGui::SameLine();
             if (ImGui::Button("Stats", ImVec2(64.0f, 0.0f)))

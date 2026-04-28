@@ -832,7 +832,7 @@
         std::string contentFolder_{};
 
         bool staticMeshEditorOpen_ = false;
-        bool projectSettingsWindowOpen_ = true;
+        bool projectSettingsWindowOpen_ = false;
 
         std::string staticMeshEditorAssetPath_{};
 

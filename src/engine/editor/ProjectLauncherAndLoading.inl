@@ -174,7 +174,7 @@
             contentCategory_ = ContentCategory::All;
             staticMeshEditorOpen_ = false;
             staticMeshEditorAssetPath_.clear();
-            projectSettingsWindowOpen_ = true;
+            projectSettingsWindowOpen_ = false;
             staticMeshEditorUndoStack_.clear();
             staticMeshEditorEditTransactionActive_ = false;
             staticMeshEditorGizmoActive_ = false;
