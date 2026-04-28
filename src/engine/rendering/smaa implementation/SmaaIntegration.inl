@@ -310,7 +310,9 @@
             if (!smaaReady)
             {
                 commandList_->ResourceBarrier(static_cast<UINT>(std::size(sceneToShaderBarriers)), sceneToShaderBarriers);
-                sceneTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
+                // The viewport samples the presentation source here; a tonemapper can
+                // replace this binding later without changing the editor UI path.
+                scenePresentationTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
                 return;
             }
 
@@ -369,5 +371,7 @@
                 TransitionBarrier(sceneSmaaOutputTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             commandList_->ResourceBarrier(1, &outputToShader);
 
-            sceneTextureId_ = static_cast<ImTextureID>((sceneSmaaDisplaySrvAllocated_ ? sceneSmaaSrvGpu_ : sceneSrvGpu_).ptr);
+            // Keep the public viewport handle pointed at the final presentation
+            // texture, not the raw HDR scene buffer.
+            scenePresentationTextureId_ = static_cast<ImTextureID>((sceneSmaaDisplaySrvAllocated_ ? sceneSmaaSrvGpu_ : sceneSrvGpu_).ptr);
         }

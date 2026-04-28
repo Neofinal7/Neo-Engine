@@ -470,7 +470,7 @@
             sceneFrameConstantBuffer_.Reset();
             sceneObjectConstantBuffer_.Reset();
             sceneLightingConstantBuffer_.Reset();
-            sceneTextureId_ = 0;
+            scenePresentationTextureId_ = 0;
             wicFactory_.Reset();
             if (rendererComInitialized_)
             {
@@ -596,7 +596,7 @@
 
         ImTextureID SceneTextureId() const noexcept
         {
-            return sceneTextureId_;
+            return scenePresentationTextureId_;
         }
 
         bool TryGetMeshLocalBounds(const std::filesystem::path& contentRoot, const std::string& assetPath, Bounds3f& outBounds) const

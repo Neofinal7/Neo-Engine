@@ -62,7 +62,7 @@
             releaseSceneDescriptor(sceneSmaaBlendSrvCpu_, sceneSmaaBlendSrvGpu_);
             releaseSceneDescriptor(sceneSmaaOutputSrvCpu_, sceneSmaaOutputSrvGpu_);
 
-            sceneTextureId_ = 0;
+            scenePresentationTextureId_ = 0;
             sceneColorTexture_.Reset();
             sceneDepthTexture_.Reset();
             sceneGBufferAlbedoTexture_.Reset();
@@ -303,6 +303,6 @@
             sceneDescriptorAllocator_.Allocate(&sceneSmaaOutputSrvCpu_, &sceneSmaaOutputSrvGpu_);
             device_->CreateShaderResourceView(sceneSmaaOutputTexture_.Get(), &sceneColorSrvDesc, sceneSmaaOutputSrvCpu_);
 
-            sceneTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
+            scenePresentationTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
             ++sceneDependencyEpoch_;
         }

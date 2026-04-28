@@ -143,7 +143,7 @@
         D3D12_GPU_DESCRIPTOR_HANDLE defaultNormalTextureSrv_{};
         bool sceneColorDisplaySrvAllocated_ = false;
         bool sceneSmaaDisplaySrvAllocated_ = false;
-        ImTextureID sceneTextureId_ = 0;
+        ImTextureID scenePresentationTextureId_ = 0;
         UINT sceneWidth_ = 0;
         UINT sceneHeight_ = 0;
         std::vector<SceneVertex> sceneLineScratch_{};
