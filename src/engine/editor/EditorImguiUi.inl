@@ -1109,11 +1109,11 @@
         }
 
 
-        bool DrawInspectorColor3(const char* label, const char* id, float* values)
+        bool DrawInspectorColor3(const char* label, const char* id, float* values, ImGuiColorEditFlags flags = 0)
         {
             ImGui::TextUnformatted(label);
             ImGui::SetNextItemWidth(-1.0f);
-            return ImGui::ColorEdit3(id, values);
+            return ImGui::ColorEdit3(id, values, flags);
         }
 
 
@@ -2194,7 +2194,7 @@
                     ImGui::TextUnformatted("Zenith");
                     resetNodeProperty("SkyAtmosphereZenith", InspectorFloatArrayIsDefault(node.light.color, defaultLight.color), [&] { node.light.color = DefaultLightState(node.kind).color; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::ColorEdit3("##SkyAtmosphereZenith", node.light.color.data()))
+                    if (ImGui::ColorEdit3("##SkyAtmosphereZenith", node.light.color.data(), ImGuiColorEditFlags_HDR))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -2202,7 +2202,7 @@
                     ImGui::TextUnformatted("Horizon");
                     resetNodeProperty("SkyAtmosphereHorizon", InspectorFloatArrayIsDefault(node.sky.horizonColor, defaultSky.horizonColor), [&] { node.sky.horizonColor = SkyState{}.horizonColor; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::ColorEdit3("##SkyAtmosphereHorizon", node.sky.horizonColor.data()))
+                    if (ImGui::ColorEdit3("##SkyAtmosphereHorizon", node.sky.horizonColor.data(), ImGuiColorEditFlags_HDR))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -2210,7 +2210,7 @@
                     ImGui::TextUnformatted("Ground");
                     resetNodeProperty("SkyAtmosphereGround", InspectorFloatArrayIsDefault(node.sky.groundColor, defaultSky.groundColor), [&] { node.sky.groundColor = SkyState{}.groundColor; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::ColorEdit3("##SkyAtmosphereGround", node.sky.groundColor.data()))
+                    if (ImGui::ColorEdit3("##SkyAtmosphereGround", node.sky.groundColor.data(), ImGuiColorEditFlags_HDR))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -2256,7 +2256,7 @@
                     ImGui::TextUnformatted("Color");
                     resetNodeProperty("SkyLightColor", InspectorFloatArrayIsDefault(node.light.color, defaultLight.color), [&] { node.light.color = DefaultLightState(node.kind).color; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::ColorEdit3("##SkyLightColor", node.light.color.data()))
+                    if (ImGui::ColorEdit3("##SkyLightColor", node.light.color.data(), ImGuiColorEditFlags_HDR))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -2264,7 +2264,7 @@
                     ImGui::TextUnformatted("Ground Color");
                     resetNodeProperty("SkyLightGroundColor", InspectorFloatArrayIsDefault(node.sky.groundColor, defaultSky.groundColor), [&] { node.sky.groundColor = SkyState{}.groundColor; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::ColorEdit3("##SkyLightGroundColor", node.sky.groundColor.data()))
+                    if (ImGui::ColorEdit3("##SkyLightGroundColor", node.sky.groundColor.data(), ImGuiColorEditFlags_HDR))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();

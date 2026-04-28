@@ -61,7 +61,9 @@
             else if (kind == SceneNodeKind::SkyAtmosphere)
             {
                 light.color = { 0.18f, 0.39f, 0.92f };
-                light.intensity = 1.0f;
+                // Leave a little headroom so the atmosphere still feels natural
+                // after the scene is tone mapped.
+                light.intensity = 1.35f;
                 light.range = 0.0f;
             }
             else if (kind == SceneNodeKind::SkyLight)

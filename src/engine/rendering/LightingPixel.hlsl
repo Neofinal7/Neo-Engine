@@ -180,7 +180,9 @@ float4 main(PSInput input) : SV_Target
         float3 skyDirection = normalize(skyWorld - cameraPosition.xyz);
         float3 skyBase = EvaluateSkyBase(skyDirection);
         float3 sky = skyBase + EvaluateSunDisk(skyDirection, skyBase);
-        return float4(ApplyExposure(sky * skyZenith.w, ResolveExposure(skyWorld)), 1.0);
+        // Use the camera position for exposure selection so the sky stays stable
+        // when the scene later moves to a tonemapped presentation path.
+        return float4(ApplyExposure(sky * skyZenith.w, ResolveExposure(cameraPosition.xyz)), 1.0);
     }
 
     float4 albedoData = gbufferAlbedo.Sample(sceneSampler, input.uv);
