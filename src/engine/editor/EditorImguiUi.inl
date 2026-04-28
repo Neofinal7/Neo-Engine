@@ -1793,6 +1793,10 @@
             ImGuiID dockRightId = ImGui::DockBuilderSplitNode(dockMainId, ImGuiDir_Right, 0.33f, nullptr, &dockMainId);
             ImGuiID dockOutlinerId = dockRightId;
             ImGuiID dockInspectorId = ImGui::DockBuilderSplitNode(dockRightId, ImGuiDir_Down, 0.45f, nullptr, &dockOutlinerId);
+            if (ImGuiDockNode* viewportNode = ImGui::DockBuilderGetNode(dockMainId))
+            {
+                viewportNode->SetLocalFlags(viewportNode->LocalFlags | ImGuiDockNodeFlags_AutoHideTabBar);
+            }
 
             ImGui::DockBuilderDockWindow("Viewport", dockMainId);
             ImGui::DockBuilderDockWindow("Project Settings", dockLeftId);
@@ -2642,17 +2646,17 @@
                 ImGuiWindowFlags_NoNavFocus |
                 ImGuiWindowFlags_NoDocking |
                 ImGuiWindowFlags_NoScrollbar |
-                ImGuiWindowFlags_NoScrollWithMouse |
-                ImGuiWindowFlags_NoBackground;
+                ImGuiWindowFlags_NoScrollWithMouse;
 
             if (viewportFullscreen_)
             {
-                ImGui::SetNextWindowPos(viewport->WorkPos);
-                ImGui::SetNextWindowSize(viewport->WorkSize);
+                ImGui::SetNextWindowPos(viewport->Pos);
+                ImGui::SetNextWindowSize(viewport->Size);
                 ImGui::SetNextWindowViewport(viewport->ID);
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+                ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.031f, 0.043f, 0.063f, 1.0f));
             }
 
             const ImGuiWindowFlags viewportFlags = viewportFullscreen_ ? fullscreenFlags : ImGuiWindowFlags_MenuBar;
@@ -2660,6 +2664,7 @@
             const bool visible = ImGui::Begin(viewportWindowName, nullptr, viewportFlags);
             if (viewportFullscreen_)
             {
+                ImGui::PopStyleColor();
                 ImGui::PopStyleVar(3);
             }
             if (!visible)
@@ -2808,8 +2813,8 @@
 
             const ImVec2 canvasPos = ImGui::GetCursorScreenPos();
             ImVec2 canvasSize = ImGui::GetContentRegionAvail();
-            canvasSize.x = std::max(canvasSize.x, 16.0f);
-            canvasSize.y = std::max(canvasSize.y, 16.0f);
+            canvasSize.x = std::max(std::floor(canvasSize.x), 16.0f);
+            canvasSize.y = std::max(std::floor(canvasSize.y), 16.0f);
 
             renderer_.RenderScene(
                 sceneNodes_,
