@@ -148,9 +148,9 @@
         UINT sceneHeight_ = 0;
         std::vector<SceneVertex> sceneLineScratch_{};
         std::vector<SceneVertex> sceneOverlayLineScratch_{};
-        std::vector<SceneVertex> cachedGridLineScratch_{};
         std::vector<SceneVertex> cachedSceneLineScratch_{};
         std::vector<SceneVertex> cachedSceneOverlayLineScratch_{};
+        std::unordered_map<std::string, SmaaPipelineVariant> smaaPipelineVariants_{};
         GpuSubmesh cubeMesh_{};
         Bounds3f cubeMeshBounds_{};
         std::array<std::vector<ComPtr<ID3D12Resource>>, kFrameCount> frameUploadGarbage_{};

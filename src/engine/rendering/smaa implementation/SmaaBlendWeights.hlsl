@@ -6,7 +6,6 @@
 
 #define SMAA_RT_METRICS rtMetrics
 #define SMAA_HLSL_4
-#define SMAA_PRESET_HIGH
 #include "SMAA.hlsl"
 
 Texture2D edgesTex : register(t0);

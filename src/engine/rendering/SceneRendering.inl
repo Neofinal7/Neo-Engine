@@ -67,11 +67,6 @@
             cachedInverseViewProjHeight_ = sceneHeight_;
             cachedInverseViewProjValid_ = true;
 
-            const std::array<float, 4> gridColor = MakeColor(0.18f, 0.24f, 0.30f, 0.95f);
-            const std::array<float, 4> gridMajorColor = MakeColor(0.34f, 0.44f, 0.56f, 1.0f);
-            const std::array<float, 4> axisXColor = MakeColor(0.95f, 0.30f, 0.25f, 1.0f);
-            const std::array<float, 4> axisYColor = MakeColor(0.25f, 0.92f, 0.35f, 1.0f);
-            const std::array<float, 4> axisZColor = MakeColor(0.28f, 0.55f, 0.98f, 1.0f);
             const std::array<float, 4> floorColor = MakeColor(0.27f, 0.31f, 0.36f, 1.0f);
             const std::array<float, 4> floorSelectedColor = MakeColor(0.30f, 0.42f, 0.50f, 1.0f);
             const std::array<float, 4> boxColor = MakeColor(0.94f, 0.62f, 0.28f, 1.0f);
@@ -256,6 +251,30 @@
             UINT pointLightCount = 0;
             UINT postProcessVolumeCount = 0;
             bool hasSkyAtmosphere = false;
+            PostProcessVolumeState activePostProcessVolume = DefaultPostProcessVolumeState();
+
+            for (const SceneNodeState& node : sceneNodes)
+            {
+                if (node.kind != SceneNodeKind::PostProcessVolume)
+                {
+                    continue;
+                }
+
+                const Vec3f center{ node.transform.position[0], node.transform.position[1], node.transform.position[2] };
+                const Vec3f extent
+                {
+                    std::fabs(node.transform.scale[0]) * 0.5f,
+                    std::fabs(node.transform.scale[1]) * 0.5f,
+                    std::fabs(node.transform.scale[2]) * 0.5f
+                };
+                if (node.postProcessVolume.unbound
+                    || (std::fabs(cameraPosition.x - center.x) <= extent.x
+                        && std::fabs(cameraPosition.y - center.y) <= extent.y
+                        && std::fabs(cameraPosition.z - center.z) <= extent.z))
+                {
+                    activePostProcessVolume = node.postProcessVolume;
+                }
+            }
 
             auto addDirectionalLight = [&](const SceneNodeState& node, const TransformState& transform)
                 {
@@ -331,32 +350,6 @@
                     ToColumnMajorMatrix(ComposeNormalTransform(transform), constants.normalMatrix);
                     return constants;
                 };
-
-            constexpr int kGridExtent = 48;
-            constexpr int kGridStep = 1;
-            constexpr float kGridHeight = 0.015f;
-            if (showEditorOverlays && !lineScratchValid)
-            {
-                if (cachedGridLineScratch_.empty())
-                {
-                    cachedGridLineScratch_.reserve(400);
-                    for (int x = -kGridExtent; x <= kGridExtent; x += kGridStep)
-                    {
-                        const std::array<float, 4>& lineColor = (x % 5 == 0) ? gridMajorColor : gridColor;
-                        AppendLine(cachedGridLineScratch_, Vec3f{ static_cast<float>(x), kGridHeight, static_cast<float>(-kGridExtent) }, Vec3f{ static_cast<float>(x), kGridHeight, static_cast<float>(kGridExtent) }, viewProj, lineColor);
-                    }
-                    for (int z = -kGridExtent; z <= kGridExtent; z += kGridStep)
-                    {
-                        const std::array<float, 4>& lineColor = (z % 5 == 0) ? gridMajorColor : gridColor;
-                        AppendLine(cachedGridLineScratch_, Vec3f{ static_cast<float>(-kGridExtent), kGridHeight, static_cast<float>(z) }, Vec3f{ static_cast<float>(kGridExtent), kGridHeight, static_cast<float>(z) }, viewProj, lineColor);
-                    }
-
-                    AppendLine(cachedGridLineScratch_, Vec3f{ -4.0f, kGridHeight, 0.0f }, Vec3f{ 4.0f, kGridHeight, 0.0f }, viewProj, axisXColor);
-                    AppendLine(cachedGridLineScratch_, Vec3f{ 0.0f, 0.0f, 0.0f }, Vec3f{ 0.0f, 4.0f, 0.0f }, viewProj, axisYColor);
-                    AppendLine(cachedGridLineScratch_, Vec3f{ 0.0f, kGridHeight, -4.0f }, Vec3f{ 0.0f, kGridHeight, 4.0f }, viewProj, axisZColor);
-                }
-                sceneLineScratch_.insert(sceneLineScratch_.end(), cachedGridLineScratch_.begin(), cachedGridLineScratch_.end());
-            }
 
             for (std::size_t i = 0; i < sceneNodes.size(); ++i)
             {
@@ -827,7 +820,7 @@
                 commandList_->DrawInstanced(overlayLineVertexCount, 1, 0, 0);
             }
 
-            ExecuteSmaaPasses();
+            ExecuteSmaaPasses(activePostProcessVolume);
             constexpr std::uint64_t kTextureBudgetEnforcementIntervalMs = 250u;
             if (textureStreamingTickMs_ >= nextTextureBudgetEnforcementTickMs_)
             {

@@ -98,6 +98,12 @@
                 file << "scene." << i << ".skyParams=" << node.sky.density << ',' << node.sky.haze << '\n';
                 file << "scene." << i << ".postProcessUnbound=" << (node.postProcessVolume.unbound ? 1 : 0) << '\n';
                 file << "scene." << i << ".postProcessExposure=" << node.postProcessVolume.exposure << '\n';
+                file << "scene." << i << ".postProcessSmaaEnabled=" << (node.postProcessVolume.smaaEnabled ? 1 : 0) << '\n';
+                file << "scene." << i << ".postProcessSmaaPreset=" << static_cast<int>(node.postProcessVolume.smaaPreset) << '\n';
+                file << "scene." << i << ".postProcessSmaaThreshold=" << node.postProcessVolume.smaaThreshold << '\n';
+                file << "scene." << i << ".postProcessSmaaMaxSearchSteps=" << node.postProcessVolume.smaaMaxSearchSteps << '\n';
+                file << "scene." << i << ".postProcessSmaaMaxSearchStepsDiag=" << node.postProcessVolume.smaaMaxSearchStepsDiag << '\n';
+                file << "scene." << i << ".postProcessSmaaCornerRounding=" << node.postProcessVolume.smaaCornerRounding << '\n';
             }
 
             return static_cast<bool>(file);
@@ -353,6 +359,31 @@
                         {
                             node.postProcessVolume.exposure = std::stof(value);
                         }
+                        else if (field == "postProcessSmaaEnabled")
+                        {
+                            node.postProcessVolume.smaaEnabled = std::stoi(value) != 0;
+                        }
+                        else if (field == "postProcessSmaaPreset")
+                        {
+                            node.postProcessVolume.smaaPreset = static_cast<SmaaPreset>(std::clamp(std::stoi(value), 0, 4));
+                        }
+                        else if (field == "postProcessSmaaThreshold")
+                        {
+                            node.postProcessVolume.smaaThreshold = std::stof(value);
+                        }
+                        else if (field == "postProcessSmaaMaxSearchSteps")
+                        {
+                            node.postProcessVolume.smaaMaxSearchSteps = std::stoi(value);
+                        }
+                        else if (field == "postProcessSmaaMaxSearchStepsDiag")
+                        {
+                            node.postProcessVolume.smaaMaxSearchStepsDiag = std::stoi(value);
+                        }
+                        else if (field == "postProcessSmaaCornerRounding")
+                        {
+                            node.postProcessVolume.smaaCornerRounding = std::stoi(value);
+                        }
+                        ClampSmaaSettings(node.postProcessVolume);
                     }
                 }
             }

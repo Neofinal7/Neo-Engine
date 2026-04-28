@@ -289,6 +289,13 @@
             std::uint64_t lastValidatedFrame = 0;
         };
 
+        struct SmaaPipelineVariant
+        {
+            ComPtr<ID3D12PipelineState> edgeDetectionPso;
+            ComPtr<ID3D12PipelineState> blendWeightsPso;
+            ComPtr<ID3D12PipelineState> neighborhoodBlendPso;
+        };
+
         struct CompiledShader
         {
             ComPtr<IDxcBlob> bytecode;
@@ -482,8 +489,8 @@
             cachedGeometryDrawItemsEpoch_ = std::numeric_limits<std::uint64_t>::max();
             cachedGeometryDrawItemsValid_ = false;
             cachedGeometryNodeStates_.clear();
+            smaaPipelineVariants_.clear();
             cachedSceneDependencyEpoch_ = 0;
-            cachedGridLineScratch_.clear();
             cachedSceneLineScratch_.clear();
             cachedSceneOverlayLineScratch_.clear();
             cachedLineScratchNodes_.clear();

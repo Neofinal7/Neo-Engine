@@ -2297,7 +2297,7 @@
                             node.transform.scale = defaultTransform.scale;
                             node.postProcessVolume = defaultVolume;
                         });
-                    ImGui::TextWrapped("Controls exposure for pixels inside this box. Enable Unbound to make the exposure apply everywhere.");
+                    ImGui::TextWrapped("Controls exposure for pixels inside this box. Enable Unbound to make the exposure apply everywhere. SMAA can also be tuned here.");
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
                     ImGui::TextDisabled("Transform");
                     ImGui::TextUnformatted("Position");
@@ -2337,6 +2337,85 @@
                         node.postProcessVolume.exposure = std::max(0.05f, node.postProcessVolume.exposure);
                         MarkProjectDirty();
                     }
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("SMAA");
+                    ImGui::TextUnformatted("Enabled");
+                    resetNodeProperty("PostProcessVolumeSmaaEnabled", node.postProcessVolume.smaaEnabled == defaultVolume.smaaEnabled, [&] { node.postProcessVolume.smaaEnabled = defaultVolume.smaaEnabled; });
+                    if (ImGui::Checkbox("##PostProcessVolumeSmaaEnabled", &node.postProcessVolume.smaaEnabled))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextUnformatted("Preset");
+                    const bool smaaPresetIsDefault = node.postProcessVolume.smaaEnabled == defaultVolume.smaaEnabled
+                        && node.postProcessVolume.smaaPreset == defaultVolume.smaaPreset
+                        && InspectorFloatIsDefault(node.postProcessVolume.smaaThreshold, defaultVolume.smaaThreshold)
+                        && node.postProcessVolume.smaaMaxSearchSteps == defaultVolume.smaaMaxSearchSteps
+                        && node.postProcessVolume.smaaMaxSearchStepsDiag == defaultVolume.smaaMaxSearchStepsDiag
+                        && node.postProcessVolume.smaaCornerRounding == defaultVolume.smaaCornerRounding;
+                    resetNodeProperty("PostProcessVolumeSmaaPreset", smaaPresetIsDefault, [&]
+                        {
+                            node.postProcessVolume.smaaPreset = defaultVolume.smaaPreset;
+                            ApplySmaaPresetDefaults(node.postProcessVolume, defaultVolume.smaaPreset);
+                            node.postProcessVolume.smaaEnabled = defaultVolume.smaaEnabled;
+                        });
+                    int smaaPresetIndex = static_cast<int>(node.postProcessVolume.smaaPreset);
+                    if (ImGui::Combo("##PostProcessVolumeSmaaPreset", &smaaPresetIndex, "Low\0Med\0High\0Ultra\0Custom\0"))
+                    {
+                        BeginSceneEditTransaction();
+                        node.postProcessVolume.smaaPreset = static_cast<SmaaPreset>(std::clamp(smaaPresetIndex, 0, 4));
+                        if (node.postProcessVolume.smaaPreset != SmaaPreset::Custom)
+                        {
+                            ApplySmaaPresetDefaults(node.postProcessVolume, node.postProcessVolume.smaaPreset);
+                        }
+                        MarkProjectDirty();
+                    }
+
+                    const bool customSmaa = node.postProcessVolume.smaaPreset == SmaaPreset::Custom;
+                    ImGui::BeginDisabled(!customSmaa);
+                    ImGui::TextUnformatted("Threshold");
+                    resetNodeProperty("PostProcessVolumeSmaaThreshold", InspectorFloatIsDefault(node.postProcessVolume.smaaThreshold, defaultVolume.smaaThreshold), [&] { node.postProcessVolume.smaaThreshold = defaultVolume.smaaThreshold; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##PostProcessVolumeSmaaThreshold", &node.postProcessVolume.smaaThreshold, 0.005f, 0.01f, 0.2f, "%.3f"))
+                    {
+                        BeginSceneEditTransaction();
+                        ClampSmaaSettings(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextUnformatted("Max Search Steps");
+                    resetNodeProperty("PostProcessVolumeSmaaMaxSearchSteps", node.postProcessVolume.smaaMaxSearchSteps == defaultVolume.smaaMaxSearchSteps, [&] { node.postProcessVolume.smaaMaxSearchSteps = defaultVolume.smaaMaxSearchSteps; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragInt("##PostProcessVolumeSmaaMaxSearchSteps", &node.postProcessVolume.smaaMaxSearchSteps, 1.0f, 1, 64, "%d"))
+                    {
+                        BeginSceneEditTransaction();
+                        ClampSmaaSettings(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextUnformatted("Diag Steps");
+                    resetNodeProperty("PostProcessVolumeSmaaMaxSearchStepsDiag", node.postProcessVolume.smaaMaxSearchStepsDiag == defaultVolume.smaaMaxSearchStepsDiag, [&] { node.postProcessVolume.smaaMaxSearchStepsDiag = defaultVolume.smaaMaxSearchStepsDiag; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragInt("##PostProcessVolumeSmaaMaxSearchStepsDiag", &node.postProcessVolume.smaaMaxSearchStepsDiag, 1.0f, 0, 64, "%d"))
+                    {
+                        BeginSceneEditTransaction();
+                        ClampSmaaSettings(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextUnformatted("Corner Rounding");
+                    resetNodeProperty("PostProcessVolumeSmaaCornerRounding", node.postProcessVolume.smaaCornerRounding == defaultVolume.smaaCornerRounding, [&] { node.postProcessVolume.smaaCornerRounding = defaultVolume.smaaCornerRounding; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragInt("##PostProcessVolumeSmaaCornerRounding", &node.postProcessVolume.smaaCornerRounding, 1.0f, 0, 100, "%d"))
+                    {
+                        BeginSceneEditTransaction();
+                        ClampSmaaSettings(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextDisabled("Set diag steps or corner rounding to 0 to disable those parts for custom tuning.");
+                    ImGui::EndDisabled();
                     ImGui::EndDisabled();
                     break;
                 }
@@ -2878,6 +2957,8 @@
                         ImGui::Text("Exposure volume.");
                         ImGui::Text("Mode: %s", node->postProcessVolume.unbound ? "Unbound" : "Bounded");
                         ImGui::Text("Exposure: %.2f", node->postProcessVolume.exposure);
+                        ImGui::Text("SMAA: %s", node->postProcessVolume.smaaEnabled ? "Enabled" : "Disabled");
+                        ImGui::Text("SMAA Preset: %s", SmaaPresetLabel(node->postProcessVolume.smaaPreset));
                     }
                 }
             }
