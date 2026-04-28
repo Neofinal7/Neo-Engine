@@ -1336,24 +1336,33 @@
             const ImVec2 rootPos = viewport->WorkPos;
             const ImVec2 rootSize = viewport->WorkSize;
 
-            const float drawerTargetHeight = contentDrawerOpen_ ? 320.0f : 28.0f;
-            const float drawerHeight = 28.0f + (drawerTargetHeight - 28.0f) * contentDrawerAnimation_;
-            const float contentHeight = std::max(rootSize.y - drawerHeight, 200.0f);
-
-            BeginEditorDockHost(rootPos, ImVec2(rootSize.x, contentHeight), viewport->ID);
-            DrawViewportWindow(deltaSeconds);
-            DrawProjectSettingsWindow();
-            DrawStaticMeshEditorWindow(deltaSeconds);
-            if (mode_ == AppMode::Launcher)
+            if (viewportFullscreen_)
             {
-                return;
+                DrawViewportWindow(deltaSeconds);
+                DrawTextureCompressionOverlay();
+                DrawMeshConversionOverlay();
             }
-            DrawInspectorWindow();
-            DrawOutlinerWindow();
+            else
+            {
+                const float drawerTargetHeight = contentDrawerOpen_ ? 320.0f : 28.0f;
+                const float drawerHeight = 28.0f + (drawerTargetHeight - 28.0f) * contentDrawerAnimation_;
+                const float contentHeight = std::max(rootSize.y - drawerHeight, 200.0f);
 
-            DrawContentDrawer(ImVec2(rootPos.x, rootPos.y + contentHeight), ImVec2(rootSize.x, drawerHeight));
-            DrawTextureCompressionOverlay();
-            DrawMeshConversionOverlay();
+                BeginEditorDockHost(rootPos, ImVec2(rootSize.x, contentHeight), viewport->ID);
+                DrawViewportWindow(deltaSeconds);
+                DrawProjectSettingsWindow();
+                DrawStaticMeshEditorWindow(deltaSeconds);
+                if (mode_ == AppMode::Launcher)
+                {
+                    return;
+                }
+                DrawInspectorWindow();
+                DrawOutlinerWindow();
+
+                DrawContentDrawer(ImVec2(rootPos.x, rootPos.y + contentHeight), ImVec2(rootSize.x, drawerHeight));
+                DrawTextureCompressionOverlay();
+                DrawMeshConversionOverlay();
+            }
             EndSceneEditTransactionIfIdle();
             EndStaticMeshEditorEditTransactionIfIdle();
 
@@ -1387,6 +1396,20 @@
             if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_G, false))
             {
                 showEditorOverlays_ = !showEditorOverlays_;
+            }
+
+            if (ImGui::IsKeyPressed(ImGuiKey_F11, false))
+            {
+                viewportFullscreen_ = !viewportFullscreen_;
+                viewportCameraActive_ = false;
+                if (GetCapture() == hwnd_)
+                {
+                    ReleaseCapture();
+                }
+                if (!viewportFullscreen_)
+                {
+                    dockLayoutInitialized_ = false;
+                }
             }
 
             if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
@@ -1743,6 +1766,7 @@
 
             ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
             ImGui::Begin("##NeoEngineDockHost", nullptr, hostFlags);
 
             const ImGuiID dockspaceId = ImGui::GetID("NeoEngineDockSpace");
@@ -1753,7 +1777,7 @@
 
             ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_PassthruCentralNode);
 
-            ImGui::PopStyleVar(2);
+            ImGui::PopStyleVar(3);
             ImGui::End();
         }
 
@@ -2584,6 +2608,8 @@
 
         void DrawViewportWindow(float deltaSeconds)
         {
+            const ImGuiViewport* viewport = ImGui::GetMainViewport();
+
             const float instantFrameMs = deltaSeconds * 1000.0f;
             const float instantFrameFps = deltaSeconds > 0.000001f ? 1.0f / deltaSeconds : 0.0f;
             const float statsSmoothing = std::clamp(deltaSeconds * 12.0f, 0.0f, 1.0f);
@@ -2606,7 +2632,36 @@
             }
 
             bool requestLauncher = false;
-            const bool visible = ImGui::Begin("Viewport", nullptr, ImGuiWindowFlags_MenuBar);
+            constexpr ImGuiWindowFlags fullscreenFlags =
+                ImGuiWindowFlags_NoTitleBar |
+                ImGuiWindowFlags_NoCollapse |
+                ImGuiWindowFlags_NoResize |
+                ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_NoSavedSettings |
+                ImGuiWindowFlags_NoBringToFrontOnFocus |
+                ImGuiWindowFlags_NoNavFocus |
+                ImGuiWindowFlags_NoDocking |
+                ImGuiWindowFlags_NoScrollbar |
+                ImGuiWindowFlags_NoScrollWithMouse |
+                ImGuiWindowFlags_NoBackground;
+
+            if (viewportFullscreen_)
+            {
+                ImGui::SetNextWindowPos(viewport->WorkPos);
+                ImGui::SetNextWindowSize(viewport->WorkSize);
+                ImGui::SetNextWindowViewport(viewport->ID);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            }
+
+            const ImGuiWindowFlags viewportFlags = viewportFullscreen_ ? fullscreenFlags : ImGuiWindowFlags_MenuBar;
+            const char* viewportWindowName = viewportFullscreen_ ? "##ViewportFullscreen" : "Viewport";
+            const bool visible = ImGui::Begin(viewportWindowName, nullptr, viewportFlags);
+            if (viewportFullscreen_)
+            {
+                ImGui::PopStyleVar(3);
+            }
             if (!visible)
             {
                 viewportCameraActive_ = false;
@@ -2642,7 +2697,7 @@
                     return pressed;
                 };
 
-            if (ImGui::BeginMenuBar())
+            if (!viewportFullscreen_ && ImGui::BeginMenuBar())
             {
                 if (ImGui::BeginMenu("File"))
                 {
@@ -2656,97 +2711,100 @@
                 ImGui::EndMenuBar();
             }
 
-            ImGui::TextDisabled("Scene View");
-            ImGui::SameLine();
-            ImGui::TextDisabled("| %s", SimulationStatusLabel());
-            ImGui::SameLine();
-            ImGui::TextDisabled("| %s", projectDirty_ ? "Unsaved changes" : "Saved");
-            ImGui::Separator();
-
-            ImGui::TextDisabled("Session");
-            ImGui::SameLine();
-            if (drawToolbarButton("Play", viewportMode_ == ViewportMode::Play && !simulationPaused_, true, ImVec2(68.0f, 0.0f)))
+            if (!viewportFullscreen_)
             {
-                StartSimulation();
-            }
-            ImGui::SameLine();
-            if (drawToolbarButton("Pause", IsSimulationPaused(), viewportMode_ == ViewportMode::Play, ImVec2(68.0f, 0.0f)))
-            {
-                PauseSimulation();
-            }
-            ImGui::SameLine();
-            if (drawToolbarButton("Stop", viewportMode_ == ViewportMode::Edit, viewportMode_ == ViewportMode::Play, ImVec2(68.0f, 0.0f)))
-            {
-                StopSimulation();
-            }
-            ImGui::SameLine(0.0f, 18.0f);
-            ImGui::TextDisabled("Tool");
-            ImGui::SameLine();
-            if (drawToolbarButton("Translate (W)", gizmoMode_ == GizmoMode::Translate, true, ImVec2(110.0f, 0.0f)))
-            {
-                gizmoMode_ = GizmoMode::Translate;
-                MarkProjectDirty();
-            }
-            ImGui::SameLine();
-            if (drawToolbarButton("Rotate (R)", gizmoMode_ == GizmoMode::Rotate, true, ImVec2(98.0f, 0.0f)))
-            {
-                gizmoMode_ = GizmoMode::Rotate;
-                MarkProjectDirty();
-            }
-            ImGui::SameLine();
-            if (drawToolbarButton("Scale (S)", gizmoMode_ == GizmoMode::Scale, true, ImVec2(92.0f, 0.0f)))
-            {
-                gizmoMode_ = GizmoMode::Scale;
-                MarkProjectDirty();
-            }
-            ImGui::SameLine(0.0f, 18.0f);
-            if (ImGui::Button("Save", ImVec2(64.0f, 0.0f)))
-            {
-                SaveAll();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Stats", ImVec2(64.0f, 0.0f)))
-            {
-                ImGui::OpenPopup("##ViewportStatsPopup");
-            }
-            if (ImGui::BeginPopup("##ViewportStatsPopup"))
-            {
-                ImGui::TextDisabled("Choose a stat to show");
+                ImGui::TextDisabled("Scene View");
+                ImGui::SameLine();
+                ImGui::TextDisabled("| %s", SimulationStatusLabel());
+                ImGui::SameLine();
+                ImGui::TextDisabled("| %s", projectDirty_ ? "Unsaved changes" : "Saved");
                 ImGui::Separator();
-                if (ImGui::Selectable("FPS", statsDisplayMode_ == StatsDisplayMode::Fps))
+
+                ImGui::TextDisabled("Session");
+                ImGui::SameLine();
+                if (drawToolbarButton("Play", viewportMode_ == ViewportMode::Play && !simulationPaused_, true, ImVec2(68.0f, 0.0f)))
                 {
-                    if (statsDisplayMode_ != StatsDisplayMode::Fps)
-                    {
-                        statsDisplayMode_ = StatsDisplayMode::Fps;
-                        MarkProjectDirty();
-                    }
+                    StartSimulation();
                 }
-                if (ImGui::Selectable("ms", statsDisplayMode_ == StatsDisplayMode::Ms))
+                ImGui::SameLine();
+                if (drawToolbarButton("Pause", IsSimulationPaused(), viewportMode_ == ViewportMode::Play, ImVec2(68.0f, 0.0f)))
                 {
-                    if (statsDisplayMode_ != StatsDisplayMode::Ms)
-                    {
-                        statsDisplayMode_ = StatsDisplayMode::Ms;
-                        MarkProjectDirty();
-                    }
+                    PauseSimulation();
                 }
-                if (ImGui::Selectable("FPS + ms", statsDisplayMode_ == StatsDisplayMode::FpsAndMs))
+                ImGui::SameLine();
+                if (drawToolbarButton("Stop", viewportMode_ == ViewportMode::Edit, viewportMode_ == ViewportMode::Play, ImVec2(68.0f, 0.0f)))
                 {
-                    if (statsDisplayMode_ != StatsDisplayMode::FpsAndMs)
-                    {
-                        statsDisplayMode_ = StatsDisplayMode::FpsAndMs;
-                        MarkProjectDirty();
-                    }
+                    StopSimulation();
                 }
-                ImGui::EndPopup();
+                ImGui::SameLine(0.0f, 18.0f);
+                ImGui::TextDisabled("Tool");
+                ImGui::SameLine();
+                if (drawToolbarButton("Translate (W)", gizmoMode_ == GizmoMode::Translate, true, ImVec2(110.0f, 0.0f)))
+                {
+                    gizmoMode_ = GizmoMode::Translate;
+                    MarkProjectDirty();
+                }
+                ImGui::SameLine();
+                if (drawToolbarButton("Rotate (R)", gizmoMode_ == GizmoMode::Rotate, true, ImVec2(98.0f, 0.0f)))
+                {
+                    gizmoMode_ = GizmoMode::Rotate;
+                    MarkProjectDirty();
+                }
+                ImGui::SameLine();
+                if (drawToolbarButton("Scale (S)", gizmoMode_ == GizmoMode::Scale, true, ImVec2(92.0f, 0.0f)))
+                {
+                    gizmoMode_ = GizmoMode::Scale;
+                    MarkProjectDirty();
+                }
+                ImGui::SameLine(0.0f, 18.0f);
+                if (ImGui::Button("Save", ImVec2(64.0f, 0.0f)))
+                {
+                    SaveAll();
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Stats", ImVec2(64.0f, 0.0f)))
+                {
+                    ImGui::OpenPopup("##ViewportStatsPopup");
+                }
+                if (ImGui::BeginPopup("##ViewportStatsPopup"))
+                {
+                    ImGui::TextDisabled("Choose a stat to show");
+                    ImGui::Separator();
+                    if (ImGui::Selectable("FPS", statsDisplayMode_ == StatsDisplayMode::Fps))
+                    {
+                        if (statsDisplayMode_ != StatsDisplayMode::Fps)
+                        {
+                            statsDisplayMode_ = StatsDisplayMode::Fps;
+                            MarkProjectDirty();
+                        }
+                    }
+                    if (ImGui::Selectable("ms", statsDisplayMode_ == StatsDisplayMode::Ms))
+                    {
+                        if (statsDisplayMode_ != StatsDisplayMode::Ms)
+                        {
+                            statsDisplayMode_ = StatsDisplayMode::Ms;
+                            MarkProjectDirty();
+                        }
+                    }
+                    if (ImGui::Selectable("FPS + ms", statsDisplayMode_ == StatsDisplayMode::FpsAndMs))
+                    {
+                        if (statsDisplayMode_ != StatsDisplayMode::FpsAndMs)
+                        {
+                            statsDisplayMode_ = StatsDisplayMode::FpsAndMs;
+                            MarkProjectDirty();
+                        }
+                    }
+                    ImGui::EndPopup();
+                }
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s", StatsDisplayModeLabel(statsDisplayMode_));
+                ImGui::SameLine();
+                if (ImGui::Button("Launcher", ImVec2(78.0f, 0.0f)))
+                {
+                    requestLauncher = true;
+                }
+                ImGui::Separator();
             }
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", StatsDisplayModeLabel(statsDisplayMode_));
-            ImGui::SameLine();
-            if (ImGui::Button("Launcher", ImVec2(78.0f, 0.0f)))
-            {
-                requestLauncher = true;
-            }
-            ImGui::Separator();
 
             const ImVec2 canvasPos = ImGui::GetCursorScreenPos();
             ImVec2 canvasSize = ImGui::GetContentRegionAvail();
@@ -2810,11 +2868,6 @@
             const bool gizmoHovered = showEditorOverlays_ && !selectionModifierDown && ImGuizmo::IsOver();
             HandleViewportSelection(canvasPos, canvasSize, viewportHovered, gizmoUsing || gizmoHovered);
             UpdateViewportCamera(deltaSeconds, viewportHovered && !gizmoUsing && !gizmoHovered);
-
-            const ImVec2 controlsSize(258.0f, 76.0f);
-            const ImVec2 controlsPos(
-                std::max(canvasPos.x + 16.0f, canvasMax.x - controlsSize.x - 16.0f),
-                canvasPos.y + 16.0f);
 
             if (showEditorOverlays_)
             {

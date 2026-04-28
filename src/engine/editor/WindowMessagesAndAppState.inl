@@ -766,6 +766,8 @@
 
         bool showEditorOverlays_ = true;
 
+        bool viewportFullscreen_ = false;
+
         bool viewportCameraActive_ = false;
 
         POINT viewportCameraAnchorScreen_{};

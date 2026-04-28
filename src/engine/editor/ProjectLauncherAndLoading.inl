@@ -8,6 +8,7 @@
         {
             mode_ = AppMode::Launcher;
             showDemoWindow_ = false;
+            viewportFullscreen_ = false;
             contentDrawerOpen_ = false;
             contentDrawerAnimation_ = 0.0f;
             contentCategory_ = ContentCategory::All;
@@ -164,6 +165,7 @@
         {
             mode_ = AppMode::Editor;
             showEditorOverlays_ = true;
+            viewportFullscreen_ = false;
             projectDirty_ = false;
             saveStatusTimer_ = 0.0f;
             saveStatusMessage_ = "Loaded project";
@@ -198,6 +200,7 @@
             projectLoadMessage_ = "Starting project load";
             projectLoadShaderCompileCount_ = 0;
             mode_ = AppMode::Loading;
+            viewportFullscreen_ = false;
             viewportMode_ = ViewportMode::Edit;
             gizmoMode_ = GizmoMode::Translate;
             simulationPaused_ = false;
@@ -289,6 +292,7 @@
         {
             SaveAll();
             mode_ = AppMode::Launcher;
+            viewportFullscreen_ = false;
             launcherSection_ = LauncherSection::Projects;
             UpdateWindowTitle();
         }
