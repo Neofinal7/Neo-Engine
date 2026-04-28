@@ -253,29 +253,6 @@
             bool hasSkyAtmosphere = false;
             PostProcessVolumeState activePostProcessVolume = DefaultPostProcessVolumeState();
 
-            for (const SceneNodeState& node : sceneNodes)
-            {
-                if (node.kind != SceneNodeKind::PostProcessVolume)
-                {
-                    continue;
-                }
-
-                const Vec3f center{ node.transform.position[0], node.transform.position[1], node.transform.position[2] };
-                const Vec3f extent
-                {
-                    std::fabs(node.transform.scale[0]) * 0.5f,
-                    std::fabs(node.transform.scale[1]) * 0.5f,
-                    std::fabs(node.transform.scale[2]) * 0.5f
-                };
-                if (node.postProcessVolume.unbound
-                    || (std::fabs(cameraPosition.x - center.x) <= extent.x
-                        && std::fabs(cameraPosition.y - center.y) <= extent.y
-                        && std::fabs(cameraPosition.z - center.z) <= extent.z))
-                {
-                    activePostProcessVolume = node.postProcessVolume;
-                }
-            }
-
             auto addDirectionalLight = [&](const SceneNodeState& node, const TransformState& transform)
                 {
                     if (directionalLightCount >= kMaxDirectionalLights)
@@ -575,12 +552,28 @@
                     break;
 
                 case SceneNodeKind::PostProcessVolume:
+                {
+                    const Vec3f center{ getRenderTransform().position[0], getRenderTransform().position[1], getRenderTransform().position[2] };
+                    const Vec3f extent
+                    {
+                        std::fabs(getRenderTransform().scale[0]) * 0.5f,
+                        std::fabs(getRenderTransform().scale[1]) * 0.5f,
+                        std::fabs(getRenderTransform().scale[2]) * 0.5f
+                    };
+                    if (node.postProcessVolume.unbound
+                        || (std::fabs(cameraPosition.x - center.x) <= extent.x
+                            && std::fabs(cameraPosition.y - center.y) <= extent.y
+                            && std::fabs(cameraPosition.z - center.z) <= extent.z))
+                    {
+                        activePostProcessVolume = node.postProcessVolume;
+                    }
                     addPostProcessVolume(node, getRenderTransform());
                     if (showEditorOverlays && !lineScratchValid)
                     {
                         AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, getModelMatrix(), viewProj, selected ? selectionColor : postProcessVolumeColor);
                     }
                     break;
+                }
 
                 default:
                     break;

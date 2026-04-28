@@ -458,15 +458,8 @@
 
         void ExecuteSmaaPasses(const PostProcessVolumeState& smaaSettings)
         {
-            const D3D12_RESOURCE_BARRIER sceneToShaderBarriers[] =
-            {
-                TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
-            };
-
             if (!smaaSettings.smaaEnabled)
             {
-                commandList_->ResourceBarrier(static_cast<UINT>(std::size(sceneToShaderBarriers)), sceneToShaderBarriers);
                 scenePresentationTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
                 return;
             }
@@ -493,17 +486,12 @@
 
             if (!smaaReady)
             {
-                commandList_->ResourceBarrier(static_cast<UINT>(std::size(sceneToShaderBarriers)), sceneToShaderBarriers);
-                // The viewport samples the presentation source here; a tonemapper can
-                // replace this binding later without changing the editor UI path.
                 scenePresentationTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
                 return;
             }
 
             const D3D12_RESOURCE_BARRIER beginSmaaBarriers[] =
             {
-                sceneToShaderBarriers[0],
-                sceneToShaderBarriers[1],
                 TransitionBarrier(sceneSmaaEdgesTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneSmaaBlendTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneSmaaOutputTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)

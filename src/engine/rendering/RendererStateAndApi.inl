@@ -465,6 +465,7 @@
             defaultBlackTexture_.Reset();
             defaultNormalTexture_.Reset();
             sceneColorTexture_.Reset();
+            scenePresentationTexture_.Reset();
             sceneDepthTexture_.Reset();
             sceneGBufferAlbedoTexture_.Reset();
             sceneGBufferNormalTexture_.Reset();
@@ -478,6 +479,9 @@
             sceneObjectConstantBuffer_.Reset();
             sceneLightingConstantBuffer_.Reset();
             scenePresentationTextureId_ = 0;
+            sceneColorDisplaySrvAllocated_ = false;
+            scenePresentationDisplaySrvAllocated_ = false;
+            sceneSmaaDisplaySrvAllocated_ = false;
             wicFactory_.Reset();
             if (rendererComInitialized_)
             {

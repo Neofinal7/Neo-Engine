@@ -73,6 +73,7 @@
         ComPtr<ID3D12DescriptorHeap> sceneRtvHeap_;
         ComPtr<ID3D12DescriptorHeap> sceneDsvHeap_;
         ComPtr<ID3D12Resource> sceneColorTexture_;
+        ComPtr<ID3D12Resource> scenePresentationTexture_;
         ComPtr<ID3D12Resource> sceneDepthTexture_;
         ComPtr<ID3D12Resource> sceneGBufferAlbedoTexture_;
         ComPtr<ID3D12Resource> sceneGBufferNormalTexture_;
@@ -104,6 +105,7 @@
         D3D12_VERTEX_BUFFER_VIEW sceneLineVbv_{};
         D3D12_VERTEX_BUFFER_VIEW sceneOverlayLineVbv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneColorRtv_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE scenePresentationRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferAlbedoRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferNormalRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferMaterialRtv_{};
@@ -113,6 +115,8 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDsvHandle_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneColorSceneSrvCpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneColorSceneSrvGpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE scenePresentationSrvCpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE scenePresentationSrvGpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaSrvCpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaSrvGpu_{};
@@ -142,6 +146,7 @@
         D3D12_GPU_DESCRIPTOR_HANDLE defaultBlackTextureSrv_{};
         D3D12_GPU_DESCRIPTOR_HANDLE defaultNormalTextureSrv_{};
         bool sceneColorDisplaySrvAllocated_ = false;
+        bool scenePresentationDisplaySrvAllocated_ = false;
         bool sceneSmaaDisplaySrvAllocated_ = false;
         ImTextureID scenePresentationTextureId_ = 0;
         UINT sceneWidth_ = 0;

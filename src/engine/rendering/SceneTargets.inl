@@ -10,6 +10,7 @@
             height = std::max<UINT>(height, 1u);
 
             if (sceneColorTexture_ != nullptr
+                && scenePresentationTexture_ != nullptr
                 && sceneDepthTexture_ != nullptr
                 && sceneGBufferAlbedoTexture_ != nullptr
                 && sceneGBufferNormalTexture_ != nullptr
@@ -35,6 +36,14 @@
                 sceneColorDisplaySrvAllocated_ = false;
             }
 
+            if (scenePresentationDisplaySrvAllocated_)
+            {
+                descriptorAllocator_.Free(scenePresentationSrvCpu_);
+                scenePresentationSrvCpu_ = {};
+                scenePresentationSrvGpu_ = {};
+                scenePresentationDisplaySrvAllocated_ = false;
+            }
+
             if (sceneSmaaDisplaySrvAllocated_)
             {
                 descriptorAllocator_.Free(sceneSmaaSrvCpu_);
@@ -54,6 +63,7 @@
                 };
 
             releaseSceneDescriptor(sceneColorSceneSrvCpu_, sceneColorSceneSrvGpu_);
+            releaseSceneDescriptor(scenePresentationSrvCpu_, scenePresentationSrvGpu_);
             releaseSceneDescriptor(sceneGBufferAlbedoSrvCpu_, sceneGBufferAlbedoSrvGpu_);
             releaseSceneDescriptor(sceneGBufferNormalSrvCpu_, sceneGBufferNormalSrvGpu_);
             releaseSceneDescriptor(sceneGBufferMaterialSrvCpu_, sceneGBufferMaterialSrvGpu_);
@@ -64,6 +74,7 @@
 
             scenePresentationTextureId_ = 0;
             sceneColorTexture_.Reset();
+            scenePresentationTexture_.Reset();
             sceneDepthTexture_.Reset();
             sceneGBufferAlbedoTexture_.Reset();
             sceneGBufferNormalTexture_.Reset();
@@ -119,6 +130,8 @@
             device_->CreateRenderTargetView(sceneColorTexture_.Get(), nullptr, sceneColorRtv_);
 
             sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
+            scenePresentationRtv_ = sceneRtvHandle;
+            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
             sceneGBufferAlbedoRtv_ = sceneRtvHandle;
             sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
             sceneGBufferNormalRtv_ = sceneRtvHandle;
@@ -130,6 +143,21 @@
             sceneSmaaBlendRtv_ = sceneRtvHandle;
             sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
             sceneSmaaOutputRtv_ = sceneRtvHandle;
+
+            D3D12_RESOURCE_DESC presentationDesc = colorDesc;
+            presentationDesc.Format = kSceneColorFormat;
+            D3D12_CLEAR_VALUE presentationClear = colorClear;
+            presentationClear.Format = kSceneColorFormat;
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &presentationDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &presentationClear,
+                    IID_PPV_ARGS(&scenePresentationTexture_)),
+                "Failed to create scene presentation texture.");
+            device_->CreateRenderTargetView(scenePresentationTexture_.Get(), nullptr, scenePresentationRtv_);
 
             D3D12_RESOURCE_DESC gBufferDesc = colorDesc;
             gBufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -253,6 +281,10 @@
             sceneColorSrvDesc.Texture2D.MipLevels = 1;
             device_->CreateShaderResourceView(sceneColorTexture_.Get(), &sceneColorSrvDesc, sceneSrvCpu_);
             sceneColorDisplaySrvAllocated_ = true;
+
+            descriptorAllocator_.Allocate(&scenePresentationSrvCpu_, &scenePresentationSrvGpu_);
+            device_->CreateShaderResourceView(scenePresentationTexture_.Get(), &sceneColorSrvDesc, scenePresentationSrvCpu_);
+            scenePresentationDisplaySrvAllocated_ = true;
 
             descriptorAllocator_.Allocate(&sceneSmaaSrvCpu_, &sceneSmaaSrvGpu_);
             device_->CreateShaderResourceView(sceneSmaaOutputTexture_.Get(), &sceneColorSrvDesc, sceneSmaaSrvCpu_);
