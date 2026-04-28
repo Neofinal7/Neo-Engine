@@ -61,6 +61,8 @@
             file << "statsDisplayMode=" << static_cast<int>(statsDisplayMode_) << '\n';
             file << "viewportMode=" << static_cast<int>(viewportMode_) << '\n';
             file << "gizmoMode=" << static_cast<int>(gizmoMode_) << '\n';
+            file << "projectVsyncEnabled=" << (projectSettings_.vsyncEnabled ? 1 : 0) << '\n';
+            file << "projectFrameLimitMode=" << static_cast<int>(projectSettings_.frameLimit) << '\n';
             file << "projectSmaaEnabled=" << (projectSettings_.smaaEnabled ? 1 : 0) << '\n';
             file << "projectSmaaPreset=" << static_cast<int>(projectSettings_.smaaPreset) << '\n';
             file << "projectSmaaThreshold=" << projectSettings_.smaaThreshold << '\n';
@@ -200,6 +202,14 @@
                     else if (key == "gizmoMode")
                     {
                         gizmoMode_ = static_cast<GizmoMode>(std::clamp(std::stoi(value), 0, 2));
+                    }
+                    else if (key == "projectVsyncEnabled")
+                    {
+                        projectSettings_.vsyncEnabled = std::stoi(value) != 0;
+                    }
+                    else if (key == "projectFrameLimitMode")
+                    {
+                        projectSettings_.frameLimit = static_cast<FrameLimitMode>(std::clamp(std::stoi(value), 0, static_cast<int>(FrameLimitMode::Count) - 1));
                     }
                     else if (key == "projectSmaaEnabled")
                     {
@@ -390,7 +400,7 @@
             {
             }
 
-            ClampSmaaSettings(projectSettings_);
+            ClampProjectSettings(projectSettings_);
 
             EnsureSelectionStorageMatchesSceneNodes();
             if (sceneNodes_.empty())

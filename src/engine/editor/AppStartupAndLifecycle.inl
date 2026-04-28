@@ -15,6 +15,8 @@
             try
             {
                 Neo::Core::Platform::EnableHighDpiAwareness();
+                timeBeginPeriod(1);
+                timerResolutionActive_ = true;
 
                 if (!CreateAppWindow(instance))
                 {
@@ -66,10 +68,11 @@
                         {
                             renderer_.BeginFrame();
                             BuildUi(deltaSeconds);
-                            renderer_.EndFrame();
+                            renderer_.EndFrame(projectSettings_.vsyncEnabled);
                         });
 
                     framePipeline_.EndFrame();
+                    WaitForFramePacing();
                 }
 
                 const int exitCode = static_cast<int>(msg.wParam);
@@ -79,6 +82,11 @@
             catch (const std::exception& ex)
             {
                 Shutdown();
+                if (timerResolutionActive_)
+                {
+                    timeEndPeriod(1);
+                    timerResolutionActive_ = false;
+                }
                 MessageBoxA(nullptr, ex.what(), "Neo Engine Error", MB_OK | MB_ICONERROR);
                 return -1;
             }
@@ -143,7 +151,73 @@
             engineJobSystem_.Shutdown();
             renderer_.Shutdown();
             physics_.Shutdown();
+            if (timerResolutionActive_)
+            {
+                timeEndPeriod(1);
+                timerResolutionActive_ = false;
+            }
             shutDown_ = true;
+        }
+
+
+        void ResetFramePacing()
+        {
+            framePacingInitialized_ = false;
+        }
+
+
+        void WaitForFramePacing()
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (!framePacingInitialized_)
+            {
+                const auto initialFrameDuration = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>(1.0 / static_cast<double>(std::max(1, FrameLimitFps(projectSettings_.frameLimit)))));
+                framePacingTargetTime_ = now + initialFrameDuration;
+                framePacingInitialized_ = true;
+                return;
+            }
+
+            if (projectSettings_.vsyncEnabled || IsUncappedFrameLimit(projectSettings_.frameLimit))
+            {
+                framePacingTargetTime_ = now;
+                return;
+            }
+
+            const int targetFps = FrameLimitFps(projectSettings_.frameLimit);
+            if (targetFps <= 0)
+            {
+                framePacingTargetTime_ = now;
+                return;
+            }
+
+            const auto frameDuration = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(1.0 / static_cast<double>(targetFps)));
+            if (framePacingTargetTime_ <= now)
+            {
+                framePacingTargetTime_ = now;
+            }
+
+            while (true)
+            {
+                const auto current = std::chrono::steady_clock::now();
+                if (current >= framePacingTargetTime_)
+                {
+                    break;
+                }
+
+                const auto remaining = framePacingTargetTime_ - current;
+                if (remaining > std::chrono::milliseconds(2))
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                else
+                {
+                    Neo::Core::Platform::YieldThread();
+                }
+            }
+
+            framePacingTargetTime_ += frameDuration;
         }
 
 

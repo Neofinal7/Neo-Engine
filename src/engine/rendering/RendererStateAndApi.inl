@@ -584,7 +584,7 @@
             ImGui::NewFrame();
         }
 
-        void EndFrame()
+        void EndFrame(bool vsyncEnabled)
         {
             ImGui::Render();
             // The viewport scene pass renders into an offscreen target, so we must
@@ -605,8 +605,9 @@
             ID3D12CommandList* commandLists[] = { commandList_.Get() };
             commandQueue_->ExecuteCommandLists(1, commandLists);
 
-            const UINT presentFlags = allowTearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0;
-            ThrowIfFailed(swapChain_->Present(0, presentFlags), "Failed to present frame.");
+            const UINT syncInterval = vsyncEnabled ? 1u : 0u;
+            const UINT presentFlags = (!vsyncEnabled && allowTearing_) ? DXGI_PRESENT_ALLOW_TEARING : 0;
+            ThrowIfFailed(swapChain_->Present(syncInterval, presentFlags), "Failed to present frame.");
 
             const UINT64 fenceValue = nextFenceValue_++;
             ThrowIfFailed(commandQueue_->Signal(fence_.Get(), fenceValue), "Failed to signal fence.");

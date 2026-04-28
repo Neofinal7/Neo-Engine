@@ -797,6 +797,10 @@
         ImGuiID viewportDockId_ = 0;
         ImGuiID projectSettingsDockId_ = 0;
         float saveStatusTimer_ = 0.0f;
+        std::array<char, 128> projectSettingsSearch_{};
+        std::chrono::steady_clock::time_point framePacingTargetTime_{};
+        bool framePacingInitialized_ = false;
+        bool timerResolutionActive_ = false;
 
         std::string saveStatusMessage_{};
 

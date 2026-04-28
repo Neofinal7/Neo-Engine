@@ -163,6 +163,7 @@ target_link_libraries(NeoEngine PRIVATE
     gdi32
     shell32
     ole32
+    winmm
     windowscodecs
 )
 

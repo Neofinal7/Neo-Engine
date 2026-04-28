@@ -1,8 +1,50 @@
 // Project-wide editor settings shared by the editor UI and renderer.
 // Included from EngineApp.cpp before the editor/renderer sections.
 
+    enum class FrameLimitMode : int
+    {
+        Uncapped = 0,
+        Fps30,
+        Fps60,
+        Fps120,
+        Fps144,
+        Fps165,
+        Fps240,
+        Fps360,
+        Fps540,
+        Count
+    };
+
+    constexpr std::array<int, static_cast<std::size_t>(FrameLimitMode::Count)> kFrameLimitValues
+    {
+        0,
+        30,
+        60,
+        120,
+        144,
+        165,
+        240,
+        360,
+        540
+    };
+
+    constexpr std::array<const char*, static_cast<std::size_t>(FrameLimitMode::Count)> kFrameLimitLabels
+    {
+        "Uncapped",
+        "30 FPS",
+        "60 FPS",
+        "120 FPS",
+        "144 FPS",
+        "165 FPS",
+        "240 FPS",
+        "360 FPS",
+        "540 FPS"
+    };
+
     struct ProjectSettingsState
     {
+        bool vsyncEnabled = true;
+        FrameLimitMode frameLimit = FrameLimitMode::Uncapped;
         bool smaaEnabled = true;
         SmaaPreset smaaPreset = SmaaPreset::High;
         float smaaThreshold = 0.1f;
@@ -51,12 +93,36 @@
         }
     }
 
+    const char* FrameLimitLabel(FrameLimitMode mode)
+    {
+        const int index = std::clamp(static_cast<int>(mode), 0, static_cast<int>(FrameLimitMode::Count) - 1);
+        return kFrameLimitLabels[static_cast<std::size_t>(index)];
+    }
+
+    int FrameLimitFps(FrameLimitMode mode)
+    {
+        const int index = std::clamp(static_cast<int>(mode), 0, static_cast<int>(FrameLimitMode::Count) - 1);
+        return kFrameLimitValues[static_cast<std::size_t>(index)];
+    }
+
+    bool IsUncappedFrameLimit(FrameLimitMode mode)
+    {
+        return mode == FrameLimitMode::Uncapped;
+    }
+
     void ClampSmaaSettings(ProjectSettingsState& state)
     {
         state.smaaThreshold = std::clamp(state.smaaThreshold, 0.01f, 1.0f);
         state.smaaMaxSearchSteps = std::clamp(state.smaaMaxSearchSteps, 1, 64);
         state.smaaMaxSearchStepsDiag = std::clamp(state.smaaMaxSearchStepsDiag, 0, 64);
         state.smaaCornerRounding = std::clamp(state.smaaCornerRounding, 0, 100);
+    }
+
+    void ClampProjectSettings(ProjectSettingsState& state)
+    {
+        ClampSmaaSettings(state);
+        const int frameLimitIndex = std::clamp(static_cast<int>(state.frameLimit), 0, static_cast<int>(FrameLimitMode::Count) - 1);
+        state.frameLimit = static_cast<FrameLimitMode>(frameLimitIndex);
     }
 
     const char* ProjectSettingsLabel()

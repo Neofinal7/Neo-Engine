@@ -1832,9 +1832,6 @@
                 return;
             }
 
-            ImGui::TextDisabled("Project-wide rendering settings");
-            ImGui::Separator();
-
             if (!currentProject_.IsValid())
             {
                 ImGui::TextDisabled("No project is currently loaded.");
@@ -1843,79 +1840,197 @@
             }
 
             const ProjectSettingsState defaultSettings = DefaultProjectSettingsState();
-            ImGui::Text("Project: %s", currentProject_.Info().name.c_str());
-            ImGui::TextDisabled("%s", currentProject_.RootPath().generic_string().c_str());
-            ImGui::Spacing();
-
-            ImGui::TextDisabled("SMAA");
-            ImGui::TextUnformatted("Enabled");
-            if (ImGui::SmallButton("Reset##ProjectSmaaEnabled"))
-            {
-                projectSettings_.smaaEnabled = defaultSettings.smaaEnabled;
-                MarkProjectDirty();
-            }
+            ImGui::TextDisabled("Search, organize, and tune project-wide rendering settings.");
+            ImGui::SetNextItemWidth(-78.0f);
+            ImGui::InputTextWithHint("##ProjectSettingsSearch", "Search settings", projectSettingsSearch_.data(), projectSettingsSearch_.size());
             ImGui::SameLine();
-            if (ImGui::Checkbox("##ProjectSmaaEnabled", &projectSettings_.smaaEnabled))
+            if (ImGui::SmallButton("Clear"))
             {
-                MarkProjectDirty();
+                projectSettingsSearch_[0] = '\0';
             }
+            ImGui::Separator();
 
-            ImGui::TextUnformatted("Preset");
-            if (ImGui::SmallButton("Reset##ProjectSmaaPreset"))
-            {
-                projectSettings_.smaaPreset = defaultSettings.smaaPreset;
-                ApplySmaaPresetDefaults(projectSettings_, defaultSettings.smaaPreset);
-                projectSettings_.smaaEnabled = defaultSettings.smaaEnabled;
-                MarkProjectDirty();
-            }
-            int smaaPresetIndex = static_cast<int>(projectSettings_.smaaPreset);
-            if (ImGui::Combo("##ProjectSmaaPreset", &smaaPresetIndex, "Low\0Med\0High\0Ultra\0Custom\0"))
-            {
-                projectSettings_.smaaPreset = static_cast<SmaaPreset>(std::clamp(smaaPresetIndex, 0, 4));
-                if (projectSettings_.smaaPreset != SmaaPreset::Custom)
+            auto containsInsensitive = [](std::string_view text, std::string_view query)
                 {
-                    ApplySmaaPresetDefaults(projectSettings_, projectSettings_.smaaPreset);
-                }
-                MarkProjectDirty();
-            }
+                    if (query.empty())
+                    {
+                        return true;
+                    }
 
-            const bool customSmaa = projectSettings_.smaaPreset == SmaaPreset::Custom;
-            ImGui::BeginDisabled(!customSmaa);
+                    const auto it = std::search(
+                        text.begin(),
+                        text.end(),
+                        query.begin(),
+                        query.end(),
+                        [](char lhs, char rhs)
+                        {
+                            return std::tolower(static_cast<unsigned char>(lhs)) == std::tolower(static_cast<unsigned char>(rhs));
+                        });
+                    return it != text.end();
+                };
 
-            ImGui::TextUnformatted("Threshold");
-            ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::DragFloat("##ProjectSmaaThreshold", &projectSettings_.smaaThreshold, 0.005f, 0.01f, 0.2f, "%.3f"))
+            const bool searching = projectSettingsSearch_[0] != '\0';
+            bool anySectionVisible = false;
+            auto matchesSearch = [&](std::string_view text)
+                {
+                    return !searching || containsInsensitive(text, projectSettingsSearch_.data());
+                };
+            auto drawCategory = [&](const char* title, std::string_view keywords, auto&& body)
+                {
+                    if (!matchesSearch(keywords))
+                    {
+                        return;
+                    }
+                    anySectionVisible = true;
+
+                    if (searching && containsInsensitive(title, projectSettingsSearch_.data()))
+                    {
+                        ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+                    }
+                    if (ImGui::CollapsingHeader(title, ImGuiTreeNodeFlags_DefaultOpen))
+                    {
+                        body();
+                    }
+                    ImGui::Spacing();
+                };
+
+            ImGui::BeginChild("##ProjectSettingsScroll", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_AlwaysVerticalScrollbar);
+
+            drawCategory("General", "general project name path loaded info", [&]
+                {
+                    ImGui::Text("Project: %s", currentProject_.Info().name.c_str());
+                    ImGui::TextDisabled("%s", currentProject_.RootPath().generic_string().c_str());
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("Project-wide settings are saved with the project.");
+                });
+
+            drawCategory("Presentation", "presentation vsync frame limit fps refresh rate frame pacing timing tearing", [&]
+                {
+                    ImGui::TextDisabled("Controls how the editor presents frames to the screen.");
+
+                    ImGui::TextUnformatted("VSync");
+                    if (ImGui::SmallButton("Reset##ProjectVsync"))
+                    {
+                        projectSettings_.vsyncEnabled = defaultSettings.vsyncEnabled;
+                        ResetFramePacing();
+                        MarkProjectDirty();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Checkbox("##ProjectVsync", &projectSettings_.vsyncEnabled))
+                    {
+                        ResetFramePacing();
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextUnformatted("Frame Limit");
+                    if (ImGui::SmallButton("Reset##ProjectFrameLimit"))
+                    {
+                        projectSettings_.frameLimit = defaultSettings.frameLimit;
+                        ResetFramePacing();
+                        MarkProjectDirty();
+                    }
+                    ImGui::Text("Current: %s", FrameLimitLabel(projectSettings_.frameLimit));
+                    int frameLimitIndex = static_cast<int>(projectSettings_.frameLimit);
+                    constexpr const char* kFrameLimitItems =
+                        "Uncapped\0"
+                        "30 FPS\0"
+                        "60 FPS\0"
+                        "120 FPS\0"
+                        "144 FPS\0"
+                        "165 FPS\0"
+                        "240 FPS\0"
+                        "360 FPS\0"
+                        "540 FPS\0";
+                    if (ImGui::Combo("##ProjectFrameLimit", &frameLimitIndex, kFrameLimitItems))
+                    {
+                        projectSettings_.frameLimit = static_cast<FrameLimitMode>(std::clamp(frameLimitIndex, 0, static_cast<int>(FrameLimitMode::Count) - 1));
+                        ResetFramePacing();
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextDisabled("When VSync is off, the frame limit sets the editor pacing target.");
+                });
+
+            drawCategory("Anti-Aliasing", "anti aliasing smaa smoothing preset threshold search steps diag corner rounding enabled custom", [&]
+                {
+                    ImGui::TextDisabled("Project-wide SMAA quality settings.");
+
+                    ImGui::TextUnformatted("Enabled");
+                    if (ImGui::SmallButton("Reset##ProjectSmaaEnabled"))
+                    {
+                        projectSettings_.smaaEnabled = defaultSettings.smaaEnabled;
+                        MarkProjectDirty();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Checkbox("##ProjectSmaaEnabled", &projectSettings_.smaaEnabled))
+                    {
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextUnformatted("Preset");
+                    if (ImGui::SmallButton("Reset##ProjectSmaaPreset"))
+                    {
+                        projectSettings_.smaaPreset = defaultSettings.smaaPreset;
+                        ApplySmaaPresetDefaults(projectSettings_, defaultSettings.smaaPreset);
+                        projectSettings_.smaaEnabled = defaultSettings.smaaEnabled;
+                        MarkProjectDirty();
+                    }
+                    int smaaPresetIndex = static_cast<int>(projectSettings_.smaaPreset);
+                    if (ImGui::Combo("##ProjectSmaaPreset", &smaaPresetIndex, "Low\0Med\0High\0Ultra\0Custom\0"))
+                    {
+                        projectSettings_.smaaPreset = static_cast<SmaaPreset>(std::clamp(smaaPresetIndex, 0, 4));
+                        if (projectSettings_.smaaPreset != SmaaPreset::Custom)
+                        {
+                            ApplySmaaPresetDefaults(projectSettings_, projectSettings_.smaaPreset);
+                        }
+                        MarkProjectDirty();
+                    }
+
+                    const bool customSmaa = projectSettings_.smaaPreset == SmaaPreset::Custom;
+                    ImGui::BeginDisabled(!customSmaa);
+
+                    ImGui::TextUnformatted("Threshold");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##ProjectSmaaThreshold", &projectSettings_.smaaThreshold, 0.005f, 0.01f, 0.2f, "%.3f"))
+                    {
+                        ClampSmaaSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextUnformatted("Max Search Steps");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragInt("##ProjectSmaaMaxSearchSteps", &projectSettings_.smaaMaxSearchSteps, 1.0f, 1, 64, "%d"))
+                    {
+                        ClampSmaaSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextUnformatted("Diag Steps");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragInt("##ProjectSmaaMaxSearchStepsDiag", &projectSettings_.smaaMaxSearchStepsDiag, 1.0f, 0, 64, "%d"))
+                    {
+                        ClampSmaaSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextUnformatted("Corner Rounding");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragInt("##ProjectSmaaCornerRounding", &projectSettings_.smaaCornerRounding, 1.0f, 0, 100, "%d"))
+                    {
+                        ClampSmaaSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::EndDisabled();
+                    ImGui::TextDisabled("These settings apply to the whole project instead of individual exposure volumes.");
+                });
+
+            if (!anySectionVisible)
             {
-                ClampSmaaSettings(projectSettings_);
-                MarkProjectDirty();
+                ImGui::TextDisabled("No matching settings found.");
             }
 
-            ImGui::TextUnformatted("Max Search Steps");
-            ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::DragInt("##ProjectSmaaMaxSearchSteps", &projectSettings_.smaaMaxSearchSteps, 1.0f, 1, 64, "%d"))
-            {
-                ClampSmaaSettings(projectSettings_);
-                MarkProjectDirty();
-            }
-
-            ImGui::TextUnformatted("Diag Steps");
-            ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::DragInt("##ProjectSmaaMaxSearchStepsDiag", &projectSettings_.smaaMaxSearchStepsDiag, 1.0f, 0, 64, "%d"))
-            {
-                ClampSmaaSettings(projectSettings_);
-                MarkProjectDirty();
-            }
-
-            ImGui::TextUnformatted("Corner Rounding");
-            ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::DragInt("##ProjectSmaaCornerRounding", &projectSettings_.smaaCornerRounding, 1.0f, 0, 100, "%d"))
-            {
-                ClampSmaaSettings(projectSettings_);
-                MarkProjectDirty();
-            }
-
-            ImGui::EndDisabled();
-            ImGui::TextDisabled("These settings apply to the whole project instead of individual exposure volumes.");
+            ImGui::EndChild();
             ImGui::End();
         }
 

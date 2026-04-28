@@ -17,6 +17,8 @@
             saveStatusMessage_.clear();
             launcherSection_ = LauncherSection::Projects;
             currentProject_ = Neo::Core::Project{};
+            projectSettings_ = DefaultProjectSettingsState();
+            ResetFramePacing();
 
             const std::string currentLocation = std::filesystem::current_path().generic_string();
             recentProjectsFile_ = std::filesystem::current_path() / "NeoEngine.recent";
@@ -171,6 +173,7 @@
             saveStatusMessage_ = "Loaded project";
             contentDrawerOpen_ = false;
             contentSearch_[0] = '\0';
+            projectSettingsSearch_[0] = '\0';
             contentFolder_.clear();
             selectedContentItem_ = 0;
             contentCategory_ = ContentCategory::All;
@@ -181,6 +184,7 @@
             staticMeshEditorEditTransactionActive_ = false;
             staticMeshEditorGizmoActive_ = false;
             meshCollisionSettings_.clear();
+            ResetFramePacing();
             SyncCameraNodeFromCameraState();
             physics_.ClearSceneBodies();
             QueueExistingProjectTexturesForCompression();
