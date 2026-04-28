@@ -352,7 +352,6 @@
             PointLightGpu pointLights[kMaxPointLights]{};
             float lightCounts[4]{};
             float postProcessParams[4]{};
-            PostProcessVolumeGpu postProcessVolumes[kMaxPostProcessVolumes]{};
         };
 
         struct GeometryDrawItem
@@ -478,10 +477,21 @@
             sceneFrameConstantBuffer_.Reset();
             sceneObjectConstantBuffer_.Reset();
             sceneLightingConstantBuffer_.Reset();
+            scenePostProcessVolumeBuffer_.Reset();
+            scenePostProcessVolumeBufferMapped_ = nullptr;
+            scenePostProcessVolumeBufferCapacity_ = 0;
+            if (scenePostProcessVolumeDisplaySrvAllocated_)
+            {
+                descriptorAllocator_.Free(scenePostProcessVolumeSrvCpu_);
+                scenePostProcessVolumeSrvCpu_ = {};
+                scenePostProcessVolumeSrvGpu_ = {};
+                scenePostProcessVolumeDisplaySrvAllocated_ = false;
+            }
             scenePresentationTextureId_ = 0;
             sceneColorDisplaySrvAllocated_ = false;
             scenePresentationDisplaySrvAllocated_ = false;
             sceneSmaaDisplaySrvAllocated_ = false;
+            scenePostProcessVolumeDisplaySrvAllocated_ = false;
             wicFactory_.Reset();
             if (rendererComInitialized_)
             {

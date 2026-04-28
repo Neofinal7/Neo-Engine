@@ -9,6 +9,7 @@
             const CameraState& camera,
             const PhysicsWorld& physics,
             const std::filesystem::path& contentRoot,
+            const ProjectSettingsState& projectSettings,
             ViewportMode viewportMode,
             bool showEditorOverlays,
             GizmoMode gizmoMode,
@@ -249,9 +250,9 @@
 
             UINT directionalLightCount = 0;
             UINT pointLightCount = 0;
-            UINT postProcessVolumeCount = 0;
             bool hasSkyAtmosphere = false;
-            PostProcessVolumeState activePostProcessVolume = DefaultPostProcessVolumeState();
+            std::vector<PostProcessVolumeGpu> postProcessVolumeData{};
+            postProcessVolumeData.reserve(sceneNodes.size());
 
             auto addDirectionalLight = [&](const SceneNodeState& node, const TransformState& transform)
                 {
@@ -304,12 +305,7 @@
 
             auto addPostProcessVolume = [&](const SceneNodeState& node, const TransformState& transform)
                 {
-                    if (postProcessVolumeCount >= kMaxPostProcessVolumes)
-                    {
-                        return;
-                    }
-
-                    PostProcessVolumeGpu& volume = lightingConstants.postProcessVolumes[postProcessVolumeCount++];
+                    PostProcessVolumeGpu volume{};
                     volume.centerExposure[0] = transform.position[0];
                     volume.centerExposure[1] = transform.position[1];
                     volume.centerExposure[2] = transform.position[2];
@@ -318,6 +314,7 @@
                     volume.extentUnbound[1] = std::max(std::fabs(transform.scale[1]) * 0.5f, 0.001f);
                     volume.extentUnbound[2] = std::max(std::fabs(transform.scale[2]) * 0.5f, 0.001f);
                     volume.extentUnbound[3] = node.postProcessVolume.unbound ? 1.0f : 0.0f;
+                    postProcessVolumeData.push_back(volume);
                 };
 
             auto makeObjectConstants = [&](const TransformState& transform)
@@ -553,20 +550,6 @@
 
                 case SceneNodeKind::PostProcessVolume:
                 {
-                    const Vec3f center{ getRenderTransform().position[0], getRenderTransform().position[1], getRenderTransform().position[2] };
-                    const Vec3f extent
-                    {
-                        std::fabs(getRenderTransform().scale[0]) * 0.5f,
-                        std::fabs(getRenderTransform().scale[1]) * 0.5f,
-                        std::fabs(getRenderTransform().scale[2]) * 0.5f
-                    };
-                    if (node.postProcessVolume.unbound
-                        || (std::fabs(cameraPosition.x - center.x) <= extent.x
-                            && std::fabs(cameraPosition.y - center.y) <= extent.y
-                            && std::fabs(cameraPosition.z - center.z) <= extent.z))
-                    {
-                        activePostProcessVolume = node.postProcessVolume;
-                    }
                     addPostProcessVolume(node, getRenderTransform());
                     if (showEditorOverlays && !lineScratchValid)
                     {
@@ -656,7 +639,7 @@
             lightingConstants.lightCounts[0] = static_cast<float>(directionalLightCount);
             lightingConstants.lightCounts[1] = static_cast<float>(pointLightCount);
             lightingConstants.lightCounts[2] = hasSkyAtmosphere ? 1.0f : 0.0f;
-            lightingConstants.postProcessParams[0] = static_cast<float>(postProcessVolumeCount);
+            lightingConstants.postProcessParams[0] = static_cast<float>(postProcessVolumeData.size());
             lightingConstants.postProcessParams[1] = 1.0f;
             lightingConstants.postProcessParams[2] = 0.0f;
             lightingConstants.postProcessParams[3] = 0.0f;
@@ -684,6 +667,41 @@
 
             std::memcpy(sceneFrameConstantBufferMapped_, &sceneFrameConstants, sizeof(sceneFrameConstants));
             std::memcpy(sceneLightingConstantBufferMapped_, &lightingConstants, sizeof(lightingConstants));
+
+            const UINT postProcessVolumeCapacityBytes = std::max<UINT>(
+                static_cast<UINT>(sizeof(PostProcessVolumeGpu)),
+                static_cast<UINT>(postProcessVolumeData.size() * sizeof(PostProcessVolumeGpu)));
+            const bool postProcessVolumeBufferRecreated = EnsureConstantBufferCapacity(
+                scenePostProcessVolumeBuffer_,
+                scenePostProcessVolumeBufferMapped_,
+                scenePostProcessVolumeBufferCapacity_,
+                postProcessVolumeCapacityBytes);
+            if (!scenePostProcessVolumeDisplaySrvAllocated_)
+            {
+                sceneDescriptorAllocator_.Allocate(&scenePostProcessVolumeSrvCpu_, &scenePostProcessVolumeSrvGpu_);
+                scenePostProcessVolumeDisplaySrvAllocated_ = true;
+            }
+            if (postProcessVolumeBufferRecreated || scenePostProcessVolumeSrvGpu_.ptr == 0)
+            {
+                D3D12_SHADER_RESOURCE_VIEW_DESC postProcessVolumeSrvDesc{};
+                postProcessVolumeSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+                postProcessVolumeSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                postProcessVolumeSrvDesc.Format = DXGI_FORMAT_UNKNOWN;
+                postProcessVolumeSrvDesc.Buffer.FirstElement = 0;
+                postProcessVolumeSrvDesc.Buffer.NumElements = std::max<UINT>(1u, scenePostProcessVolumeBufferCapacity_ / sizeof(PostProcessVolumeGpu));
+                postProcessVolumeSrvDesc.Buffer.StructureByteStride = sizeof(PostProcessVolumeGpu);
+                postProcessVolumeSrvDesc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_NONE;
+                device_->CreateShaderResourceView(scenePostProcessVolumeBuffer_.Get(), &postProcessVolumeSrvDesc, scenePostProcessVolumeSrvCpu_);
+            }
+
+            if (!postProcessVolumeData.empty())
+            {
+                std::memcpy(scenePostProcessVolumeBufferMapped_, postProcessVolumeData.data(), postProcessVolumeData.size() * sizeof(PostProcessVolumeGpu));
+            }
+            else if (scenePostProcessVolumeBufferMapped_ != nullptr)
+            {
+                std::memset(scenePostProcessVolumeBufferMapped_, 0, sizeof(PostProcessVolumeGpu));
+            }
 
             const D3D12_GPU_VIRTUAL_ADDRESS objectBufferBaseAddress = sceneObjectConstantBuffer_->GetGPUVirtualAddress();
             const UINT defaultWhiteIndex = SceneSrvDescriptorIndex(defaultWhiteTextureSrv_);
@@ -787,6 +805,7 @@
             commandList_->SetGraphicsRootDescriptorTable(2, sceneGBufferNormalSrvGpu_);
             commandList_->SetGraphicsRootDescriptorTable(3, sceneGBufferMaterialSrvGpu_);
             commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
+            commandList_->SetGraphicsRootDescriptorTable(5, scenePostProcessVolumeSrvGpu_);
             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             commandList_->DrawInstanced(3, 1, 0, 0);
             const D3D12_RESOURCE_BARRIER restoreDepthBarrier =
@@ -813,7 +832,7 @@
                 commandList_->DrawInstanced(overlayLineVertexCount, 1, 0, 0);
             }
 
-            ExecuteSmaaPasses(activePostProcessVolume);
+            ExecuteSmaaPasses(projectSettings);
             constexpr std::uint64_t kTextureBudgetEnforcementIntervalMs = 250u;
             if (textureStreamingTickMs_ >= nextTextureBudgetEnforcementTickMs_)
             {

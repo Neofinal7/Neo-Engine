@@ -1342,6 +1342,7 @@
 
             BeginEditorDockHost(rootPos, ImVec2(rootSize.x, contentHeight), viewport->ID);
             DrawViewportWindow(deltaSeconds);
+            DrawProjectSettingsWindow();
             DrawStaticMeshEditorWindow(deltaSeconds);
             if (mode_ == AppMode::Launcher)
             {
@@ -1764,18 +1765,130 @@
             ImGui::DockBuilderSetNodeSize(dockspaceId, size);
 
             ImGuiID dockMainId = dockspaceId;
+            ImGuiID dockLeftId = ImGui::DockBuilderSplitNode(dockMainId, ImGuiDir_Left, 0.28f, nullptr, &dockMainId);
             ImGuiID dockRightId = ImGui::DockBuilderSplitNode(dockMainId, ImGuiDir_Right, 0.33f, nullptr, &dockMainId);
             ImGuiID dockOutlinerId = dockRightId;
             ImGuiID dockInspectorId = ImGui::DockBuilderSplitNode(dockRightId, ImGuiDir_Down, 0.45f, nullptr, &dockOutlinerId);
 
             ImGui::DockBuilderDockWindow("Viewport", dockMainId);
+            ImGui::DockBuilderDockWindow("Project Settings", dockLeftId);
             ImGui::DockBuilderDockWindow("Static Mesh Editor", dockMainId);
             ImGui::DockBuilderDockWindow("Outliner", dockOutlinerId);
             ImGui::DockBuilderDockWindow("Inspector", dockInspectorId);
             ImGui::DockBuilderFinish(dockspaceId);
 
             viewportDockId_ = dockMainId;
+            projectSettingsDockId_ = dockLeftId;
             dockLayoutInitialized_ = true;
+        }
+
+
+        void DrawProjectSettingsWindow()
+        {
+            if (!projectSettingsWindowOpen_)
+            {
+                return;
+            }
+
+            if (projectSettingsDockId_ != 0)
+            {
+                ImGui::SetNextWindowDockID(projectSettingsDockId_, ImGuiCond_FirstUseEver);
+            }
+
+            bool open = projectSettingsWindowOpen_;
+            const bool visible = ImGui::Begin("Project Settings", &open);
+            projectSettingsWindowOpen_ = open;
+            if (!visible)
+            {
+                ImGui::End();
+                return;
+            }
+
+            ImGui::TextDisabled("Project-wide rendering settings");
+            ImGui::Separator();
+
+            if (!currentProject_.IsValid())
+            {
+                ImGui::TextDisabled("No project is currently loaded.");
+                ImGui::End();
+                return;
+            }
+
+            const ProjectSettingsState defaultSettings = DefaultProjectSettingsState();
+            ImGui::Text("Project: %s", currentProject_.Info().name.c_str());
+            ImGui::TextDisabled("%s", currentProject_.RootPath().generic_string().c_str());
+            ImGui::Spacing();
+
+            ImGui::TextDisabled("SMAA");
+            ImGui::TextUnformatted("Enabled");
+            if (ImGui::SmallButton("Reset##ProjectSmaaEnabled"))
+            {
+                projectSettings_.smaaEnabled = defaultSettings.smaaEnabled;
+                MarkProjectDirty();
+            }
+            ImGui::SameLine();
+            if (ImGui::Checkbox("##ProjectSmaaEnabled", &projectSettings_.smaaEnabled))
+            {
+                MarkProjectDirty();
+            }
+
+            ImGui::TextUnformatted("Preset");
+            if (ImGui::SmallButton("Reset##ProjectSmaaPreset"))
+            {
+                projectSettings_.smaaPreset = defaultSettings.smaaPreset;
+                ApplySmaaPresetDefaults(projectSettings_, defaultSettings.smaaPreset);
+                projectSettings_.smaaEnabled = defaultSettings.smaaEnabled;
+                MarkProjectDirty();
+            }
+            int smaaPresetIndex = static_cast<int>(projectSettings_.smaaPreset);
+            if (ImGui::Combo("##ProjectSmaaPreset", &smaaPresetIndex, "Low\0Med\0High\0Ultra\0Custom\0"))
+            {
+                projectSettings_.smaaPreset = static_cast<SmaaPreset>(std::clamp(smaaPresetIndex, 0, 4));
+                if (projectSettings_.smaaPreset != SmaaPreset::Custom)
+                {
+                    ApplySmaaPresetDefaults(projectSettings_, projectSettings_.smaaPreset);
+                }
+                MarkProjectDirty();
+            }
+
+            const bool customSmaa = projectSettings_.smaaPreset == SmaaPreset::Custom;
+            ImGui::BeginDisabled(!customSmaa);
+
+            ImGui::TextUnformatted("Threshold");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragFloat("##ProjectSmaaThreshold", &projectSettings_.smaaThreshold, 0.005f, 0.01f, 0.2f, "%.3f"))
+            {
+                ClampSmaaSettings(projectSettings_);
+                MarkProjectDirty();
+            }
+
+            ImGui::TextUnformatted("Max Search Steps");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragInt("##ProjectSmaaMaxSearchSteps", &projectSettings_.smaaMaxSearchSteps, 1.0f, 1, 64, "%d"))
+            {
+                ClampSmaaSettings(projectSettings_);
+                MarkProjectDirty();
+            }
+
+            ImGui::TextUnformatted("Diag Steps");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragInt("##ProjectSmaaMaxSearchStepsDiag", &projectSettings_.smaaMaxSearchStepsDiag, 1.0f, 0, 64, "%d"))
+            {
+                ClampSmaaSettings(projectSettings_);
+                MarkProjectDirty();
+            }
+
+            ImGui::TextUnformatted("Corner Rounding");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragInt("##ProjectSmaaCornerRounding", &projectSettings_.smaaCornerRounding, 1.0f, 0, 100, "%d"))
+            {
+                ClampSmaaSettings(projectSettings_);
+                MarkProjectDirty();
+            }
+
+            ImGui::EndDisabled();
+            ImGui::TextDisabled("These settings apply to the whole project instead of individual exposure volumes.");
+            ImGui::End();
         }
 
 
@@ -2337,85 +2450,6 @@
                         node.postProcessVolume.exposure = std::max(0.05f, node.postProcessVolume.exposure);
                         MarkProjectDirty();
                     }
-                    ImGui::Spacing();
-                    ImGui::TextDisabled("SMAA");
-                    ImGui::TextUnformatted("Enabled");
-                    resetNodeProperty("PostProcessVolumeSmaaEnabled", node.postProcessVolume.smaaEnabled == defaultVolume.smaaEnabled, [&] { node.postProcessVolume.smaaEnabled = defaultVolume.smaaEnabled; });
-                    if (ImGui::Checkbox("##PostProcessVolumeSmaaEnabled", &node.postProcessVolume.smaaEnabled))
-                    {
-                        BeginSceneEditTransaction();
-                        MarkProjectDirty();
-                    }
-
-                    ImGui::TextUnformatted("Preset");
-                    const bool smaaPresetIsDefault = node.postProcessVolume.smaaEnabled == defaultVolume.smaaEnabled
-                        && node.postProcessVolume.smaaPreset == defaultVolume.smaaPreset
-                        && InspectorFloatIsDefault(node.postProcessVolume.smaaThreshold, defaultVolume.smaaThreshold)
-                        && node.postProcessVolume.smaaMaxSearchSteps == defaultVolume.smaaMaxSearchSteps
-                        && node.postProcessVolume.smaaMaxSearchStepsDiag == defaultVolume.smaaMaxSearchStepsDiag
-                        && node.postProcessVolume.smaaCornerRounding == defaultVolume.smaaCornerRounding;
-                    resetNodeProperty("PostProcessVolumeSmaaPreset", smaaPresetIsDefault, [&]
-                        {
-                            node.postProcessVolume.smaaPreset = defaultVolume.smaaPreset;
-                            ApplySmaaPresetDefaults(node.postProcessVolume, defaultVolume.smaaPreset);
-                            node.postProcessVolume.smaaEnabled = defaultVolume.smaaEnabled;
-                        });
-                    int smaaPresetIndex = static_cast<int>(node.postProcessVolume.smaaPreset);
-                    if (ImGui::Combo("##PostProcessVolumeSmaaPreset", &smaaPresetIndex, "Low\0Med\0High\0Ultra\0Custom\0"))
-                    {
-                        BeginSceneEditTransaction();
-                        node.postProcessVolume.smaaPreset = static_cast<SmaaPreset>(std::clamp(smaaPresetIndex, 0, 4));
-                        if (node.postProcessVolume.smaaPreset != SmaaPreset::Custom)
-                        {
-                            ApplySmaaPresetDefaults(node.postProcessVolume, node.postProcessVolume.smaaPreset);
-                        }
-                        MarkProjectDirty();
-                    }
-
-                    const bool customSmaa = node.postProcessVolume.smaaPreset == SmaaPreset::Custom;
-                    ImGui::BeginDisabled(!customSmaa);
-                    ImGui::TextUnformatted("Threshold");
-                    resetNodeProperty("PostProcessVolumeSmaaThreshold", InspectorFloatIsDefault(node.postProcessVolume.smaaThreshold, defaultVolume.smaaThreshold), [&] { node.postProcessVolume.smaaThreshold = defaultVolume.smaaThreshold; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeSmaaThreshold", &node.postProcessVolume.smaaThreshold, 0.005f, 0.01f, 0.2f, "%.3f"))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampSmaaSettings(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-
-                    ImGui::TextUnformatted("Max Search Steps");
-                    resetNodeProperty("PostProcessVolumeSmaaMaxSearchSteps", node.postProcessVolume.smaaMaxSearchSteps == defaultVolume.smaaMaxSearchSteps, [&] { node.postProcessVolume.smaaMaxSearchSteps = defaultVolume.smaaMaxSearchSteps; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragInt("##PostProcessVolumeSmaaMaxSearchSteps", &node.postProcessVolume.smaaMaxSearchSteps, 1.0f, 1, 64, "%d"))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampSmaaSettings(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-
-                    ImGui::TextUnformatted("Diag Steps");
-                    resetNodeProperty("PostProcessVolumeSmaaMaxSearchStepsDiag", node.postProcessVolume.smaaMaxSearchStepsDiag == defaultVolume.smaaMaxSearchStepsDiag, [&] { node.postProcessVolume.smaaMaxSearchStepsDiag = defaultVolume.smaaMaxSearchStepsDiag; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragInt("##PostProcessVolumeSmaaMaxSearchStepsDiag", &node.postProcessVolume.smaaMaxSearchStepsDiag, 1.0f, 0, 64, "%d"))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampSmaaSettings(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-
-                    ImGui::TextUnformatted("Corner Rounding");
-                    resetNodeProperty("PostProcessVolumeSmaaCornerRounding", node.postProcessVolume.smaaCornerRounding == defaultVolume.smaaCornerRounding, [&] { node.postProcessVolume.smaaCornerRounding = defaultVolume.smaaCornerRounding; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragInt("##PostProcessVolumeSmaaCornerRounding", &node.postProcessVolume.smaaCornerRounding, 1.0f, 0, 100, "%d"))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampSmaaSettings(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-
-                    ImGui::TextDisabled("Set diag steps or corner rounding to 0 to disable those parts for custom tuning.");
-                    ImGui::EndDisabled();
                     ImGui::EndDisabled();
                     break;
                 }
@@ -2657,6 +2691,12 @@
                 SaveAll();
             }
             ImGui::SameLine();
+            if (ImGui::Button("Project Settings", ImVec2(122.0f, 0.0f)))
+            {
+                projectSettingsWindowOpen_ = true;
+                ImGui::SetWindowFocus("Project Settings");
+            }
+            ImGui::SameLine();
             if (ImGui::Button("Stats", ImVec2(64.0f, 0.0f)))
             {
                 ImGui::OpenPopup("##ViewportStatsPopup");
@@ -2711,6 +2751,7 @@
                 camera_,
                 physics_,
                 currentProject_.ContentPath(),
+                projectSettings_,
                 viewportMode_,
                 showEditorOverlays_,
                 gizmoMode_,
@@ -2957,8 +2998,6 @@
                         ImGui::Text("Exposure volume.");
                         ImGui::Text("Mode: %s", node->postProcessVolume.unbound ? "Unbound" : "Bounded");
                         ImGui::Text("Exposure: %.2f", node->postProcessVolume.exposure);
-                        ImGui::Text("SMAA: %s", node->postProcessVolume.smaaEnabled ? "Enabled" : "Disabled");
-                        ImGui::Text("SMAA Preset: %s", SmaaPresetLabel(node->postProcessVolume.smaaPreset));
                     }
                 }
             }

@@ -61,6 +61,12 @@
             file << "statsDisplayMode=" << static_cast<int>(statsDisplayMode_) << '\n';
             file << "viewportMode=" << static_cast<int>(viewportMode_) << '\n';
             file << "gizmoMode=" << static_cast<int>(gizmoMode_) << '\n';
+            file << "projectSmaaEnabled=" << (projectSettings_.smaaEnabled ? 1 : 0) << '\n';
+            file << "projectSmaaPreset=" << static_cast<int>(projectSettings_.smaaPreset) << '\n';
+            file << "projectSmaaThreshold=" << projectSettings_.smaaThreshold << '\n';
+            file << "projectSmaaMaxSearchSteps=" << projectSettings_.smaaMaxSearchSteps << '\n';
+            file << "projectSmaaMaxSearchStepsDiag=" << projectSettings_.smaaMaxSearchStepsDiag << '\n';
+            file << "projectSmaaCornerRounding=" << projectSettings_.smaaCornerRounding << '\n';
             file << "sceneCount=" << sceneNodes_.size() << '\n';
 
             for (size_t i = 0; i < sceneNodes_.size(); ++i)
@@ -98,12 +104,6 @@
                 file << "scene." << i << ".skyParams=" << node.sky.density << ',' << node.sky.haze << '\n';
                 file << "scene." << i << ".postProcessUnbound=" << (node.postProcessVolume.unbound ? 1 : 0) << '\n';
                 file << "scene." << i << ".postProcessExposure=" << node.postProcessVolume.exposure << '\n';
-                file << "scene." << i << ".postProcessSmaaEnabled=" << (node.postProcessVolume.smaaEnabled ? 1 : 0) << '\n';
-                file << "scene." << i << ".postProcessSmaaPreset=" << static_cast<int>(node.postProcessVolume.smaaPreset) << '\n';
-                file << "scene." << i << ".postProcessSmaaThreshold=" << node.postProcessVolume.smaaThreshold << '\n';
-                file << "scene." << i << ".postProcessSmaaMaxSearchSteps=" << node.postProcessVolume.smaaMaxSearchSteps << '\n';
-                file << "scene." << i << ".postProcessSmaaMaxSearchStepsDiag=" << node.postProcessVolume.smaaMaxSearchStepsDiag << '\n';
-                file << "scene." << i << ".postProcessSmaaCornerRounding=" << node.postProcessVolume.smaaCornerRounding << '\n';
             }
 
             return static_cast<bool>(file);
@@ -200,6 +200,30 @@
                     else if (key == "gizmoMode")
                     {
                         gizmoMode_ = static_cast<GizmoMode>(std::clamp(std::stoi(value), 0, 2));
+                    }
+                    else if (key == "projectSmaaEnabled")
+                    {
+                        projectSettings_.smaaEnabled = std::stoi(value) != 0;
+                    }
+                    else if (key == "projectSmaaPreset")
+                    {
+                        projectSettings_.smaaPreset = static_cast<SmaaPreset>(std::clamp(std::stoi(value), 0, 4));
+                    }
+                    else if (key == "projectSmaaThreshold")
+                    {
+                        projectSettings_.smaaThreshold = std::stof(value);
+                    }
+                    else if (key == "projectSmaaMaxSearchSteps")
+                    {
+                        projectSettings_.smaaMaxSearchSteps = std::stoi(value);
+                    }
+                    else if (key == "projectSmaaMaxSearchStepsDiag")
+                    {
+                        projectSettings_.smaaMaxSearchStepsDiag = std::stoi(value);
+                    }
+                    else if (key == "projectSmaaCornerRounding")
+                    {
+                        projectSettings_.smaaCornerRounding = std::stoi(value);
                     }
                     else if (key == "sceneCount")
                     {
@@ -359,37 +383,14 @@
                         {
                             node.postProcessVolume.exposure = std::stof(value);
                         }
-                        else if (field == "postProcessSmaaEnabled")
-                        {
-                            node.postProcessVolume.smaaEnabled = std::stoi(value) != 0;
-                        }
-                        else if (field == "postProcessSmaaPreset")
-                        {
-                            node.postProcessVolume.smaaPreset = static_cast<SmaaPreset>(std::clamp(std::stoi(value), 0, 4));
-                        }
-                        else if (field == "postProcessSmaaThreshold")
-                        {
-                            node.postProcessVolume.smaaThreshold = std::stof(value);
-                        }
-                        else if (field == "postProcessSmaaMaxSearchSteps")
-                        {
-                            node.postProcessVolume.smaaMaxSearchSteps = std::stoi(value);
-                        }
-                        else if (field == "postProcessSmaaMaxSearchStepsDiag")
-                        {
-                            node.postProcessVolume.smaaMaxSearchStepsDiag = std::stoi(value);
-                        }
-                        else if (field == "postProcessSmaaCornerRounding")
-                        {
-                            node.postProcessVolume.smaaCornerRounding = std::stoi(value);
-                        }
-                        ClampSmaaSettings(node.postProcessVolume);
                     }
                 }
             }
             catch (...)
             {
             }
+
+            ClampSmaaSettings(projectSettings_);
 
             EnsureSelectionStorageMatchesSceneNodes();
             if (sceneNodes_.empty())

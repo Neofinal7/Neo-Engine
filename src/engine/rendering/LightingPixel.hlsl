@@ -34,8 +34,9 @@ cbuffer LightingConstants : register(b0)
     PointLightData pointLights[64];
     float4 lightCounts;
     float4 postProcessParams;
-    PostProcessVolumeData postProcessVolumes[8];
 };
+
+StructuredBuffer<PostProcessVolumeData> postProcessVolumes : register(t4);
 
 Texture2D gbufferAlbedo : register(t0);
 Texture2D gbufferNormal : register(t1);

@@ -86,6 +86,7 @@
         ComPtr<ID3D12Resource> sceneFrameConstantBuffer_;
         ComPtr<ID3D12Resource> sceneObjectConstantBuffer_;
         ComPtr<ID3D12Resource> sceneLightingConstantBuffer_;
+        ComPtr<ID3D12Resource> scenePostProcessVolumeBuffer_;
         ComPtr<ID3D12Resource> defaultWhiteTexture_;
         ComPtr<ID3D12Resource> defaultBlackTexture_;
         ComPtr<ID3D12Resource> defaultNormalTexture_;
@@ -94,12 +95,14 @@
         std::uint8_t* sceneFrameConstantBufferMapped_ = nullptr;
         std::uint8_t* sceneObjectConstantBufferMapped_ = nullptr;
         std::uint8_t* sceneLightingConstantBufferMapped_ = nullptr;
+        std::uint8_t* scenePostProcessVolumeBufferMapped_ = nullptr;
         SceneVertex* sceneLineMapped_ = nullptr;
         SceneVertex* sceneOverlayLineMapped_ = nullptr;
         UINT sceneRtvDescriptorSize_ = 0;
         UINT sceneFrameConstantBufferCapacity_ = 0;
         UINT sceneObjectConstantBufferCapacity_ = 0;
         UINT sceneLightingConstantBufferCapacity_ = 0;
+        UINT scenePostProcessVolumeBufferCapacity_ = 0;
         UINT sceneLineVertexCapacity_ = 0;
         UINT sceneOverlayLineVertexCapacity_ = 0;
         D3D12_VERTEX_BUFFER_VIEW sceneLineVbv_{};
@@ -142,12 +145,15 @@
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaOutputSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaAreaSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaSearchSrvGpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE scenePostProcessVolumeSrvCpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE scenePostProcessVolumeSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE defaultWhiteTextureSrv_{};
         D3D12_GPU_DESCRIPTOR_HANDLE defaultBlackTextureSrv_{};
         D3D12_GPU_DESCRIPTOR_HANDLE defaultNormalTextureSrv_{};
         bool sceneColorDisplaySrvAllocated_ = false;
         bool scenePresentationDisplaySrvAllocated_ = false;
         bool sceneSmaaDisplaySrvAllocated_ = false;
+        bool scenePostProcessVolumeDisplaySrvAllocated_ = false;
         ImTextureID scenePresentationTextureId_ = 0;
         UINT sceneWidth_ = 0;
         UINT sceneHeight_ = 0;

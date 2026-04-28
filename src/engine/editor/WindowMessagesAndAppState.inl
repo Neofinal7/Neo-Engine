@@ -793,6 +793,7 @@
         bool dockLayoutInitialized_ = false;
 
         ImGuiID viewportDockId_ = 0;
+        ImGuiID projectSettingsDockId_ = 0;
         float saveStatusTimer_ = 0.0f;
 
         std::string saveStatusMessage_{};
@@ -818,6 +819,7 @@
         std::vector<std::filesystem::path> recentProjects_{};
 
         Neo::Core::Project currentProject_{};
+        ProjectSettingsState projectSettings_{};
 
         int selectedSceneNode_ = -1;
 
@@ -830,6 +832,7 @@
         std::string contentFolder_{};
 
         bool staticMeshEditorOpen_ = false;
+        bool projectSettingsWindowOpen_ = true;
 
         std::string staticMeshEditorAssetPath_{};
 

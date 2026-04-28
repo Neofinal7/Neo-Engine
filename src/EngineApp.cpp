@@ -80,6 +80,7 @@ namespace
 #include "engine/common/EngineAppAssets.inl"
 #include "engine/math/EngineAppGeometry.inl"
 #include "engine/rendering/PostProcessVolume.inl"
+#include "engine/common/ProjectSettings.inl"
 #include "engine/math/EngineAppScene.inl"
 #include "engine/physics/EngineAppPhysics.inl"
 #include "engine/rendering/EngineAppRendererPart1.inl"

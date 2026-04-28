@@ -1,7 +1,7 @@
 // SMAA integration helpers: shader pipeline creation, LUT upload, and three-pass execution.
 // This file is included by EngineAppRendererPart2.inl and lives inside Dx12Renderer.
 
-        std::string SmaaVariantKey(const PostProcessVolumeState& settings) const
+        std::string SmaaVariantKey(const ProjectSettingsState& settings) const
         {
             if (settings.smaaPreset != SmaaPreset::Custom)
             {
@@ -20,7 +20,7 @@
             return buffer;
         }
 
-        std::string SmaaDefineBlock(PostProcessVolumeState settings) const
+        std::string SmaaDefineBlock(ProjectSettingsState settings) const
         {
             ClampSmaaSettings(settings);
 
@@ -103,9 +103,9 @@
             return CompileShaderDxil(compiledSource, shaderPath.generic_string().c_str(), entryPoint, target, outError);
         }
 
-        SmaaPipelineVariant& EnsureSmaaPipelineVariant(const PostProcessVolumeState& settings)
+        SmaaPipelineVariant& EnsureSmaaPipelineVariant(const ProjectSettingsState& settings)
         {
-            PostProcessVolumeState normalizedSettings = settings;
+            ProjectSettingsState normalizedSettings = settings;
             ClampSmaaSettings(normalizedSettings);
 
             const std::string variantKey = SmaaVariantKey(normalizedSettings);
@@ -305,7 +305,7 @@
                 device_->CreateRootSignature(0, smaaRootSignatureBlob->GetBufferPointer(), smaaRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneSmaaRootSignature_)),
                 "Failed to create SMAA root signature.");
             smaaPipelineVariants_.clear();
-            (void)EnsureSmaaPipelineVariant(DefaultPostProcessVolumeState());
+            (void)EnsureSmaaPipelineVariant(DefaultProjectSettingsState());
         }
 
         bool CreateSmaaLookupTexture(
@@ -456,15 +456,15 @@
             }
         }
 
-        void ExecuteSmaaPasses(const PostProcessVolumeState& smaaSettings)
+        void ExecuteSmaaPasses(const ProjectSettingsState& projectSettings)
         {
-            if (!smaaSettings.smaaEnabled)
+            if (!projectSettings.smaaEnabled)
             {
                 scenePresentationTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
                 return;
             }
 
-            const SmaaPipelineVariant& smaaVariant = EnsureSmaaPipelineVariant(smaaSettings);
+            const SmaaPipelineVariant& smaaVariant = EnsureSmaaPipelineVariant(projectSettings);
             const bool smaaReady = sceneWidth_ > 0
                 && sceneHeight_ > 0
                 && sceneColorTexture_ != nullptr

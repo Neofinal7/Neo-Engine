@@ -174,6 +174,7 @@
             contentCategory_ = ContentCategory::All;
             staticMeshEditorOpen_ = false;
             staticMeshEditorAssetPath_.clear();
+            projectSettingsWindowOpen_ = true;
             staticMeshEditorUndoStack_.clear();
             staticMeshEditorEditTransactionActive_ = false;
             staticMeshEditorGizmoActive_ = false;
@@ -202,6 +203,7 @@
             simulationPaused_ = false;
             viewportCameraActive_ = false;
             camera_ = CameraState{};
+            projectSettings_ = DefaultProjectSettingsState();
             ResetSceneGraphToDefaults();
             UpdateWindowTitle();
         }
