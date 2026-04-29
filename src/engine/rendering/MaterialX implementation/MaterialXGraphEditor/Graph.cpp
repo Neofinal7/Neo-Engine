@@ -2943,9 +2943,21 @@ void Graph::loadGraphFromFile(bool prompt)
 
 void Graph::saveGraphToFile()
 {
-    _fileDialogSave.setTypeFilters(_mtlxFilter);
-    _fileDialogSave.setTitle("Save File As");
-    _fileDialogSave.open();
+    if (_materialFilename.isEmpty())
+    {
+        std::cerr << "*** Unable to save MaterialX graph: no material file is open ***" << std::endl;
+        return;
+    }
+
+    std::string message;
+    if (!_graphDoc->validate(&message))
+    {
+        std::cerr << "*** Validation warnings for " << _materialFilename.getBaseName() << " ***" << std::endl;
+        std::cerr << message;
+    }
+
+    savePosition();
+    saveDocument(_materialFilename);
 }
 
 void Graph::loadGeometry()
@@ -4576,28 +4588,7 @@ void Graph::drawGraph(ImVec2 mousePos)
     }
 
     ed::Suspend();
-    _fileDialogSave.display();
-
-    // Save file
-    if (_fileDialogSave.hasSelected())
-    {
-        std::string message;
-        if (!_graphDoc->validate(&message))
-        {
-            std::cerr << "*** Validation warnings for " << _materialFilename.getBaseName() << " ***" << std::endl;
-            std::cerr << message;
-        }
-        _materialFilename = _fileDialogSave.getSelected();
-        ed::Resume();
-        savePosition();
-
-        saveDocument(_materialFilename);
-        _fileDialogSave.clearSelected();
-    }
-    else
-    {
-        ed::Resume();
-    }
+    ed::Resume();
 
     ed::End();
     if (!_embeddedMode)

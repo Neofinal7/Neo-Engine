@@ -3519,7 +3519,7 @@
 
             if (viewportDockId_ != 0)
             {
-                ImGui::SetNextWindowDockID(viewportDockId_, ImGuiCond_FirstUseEver);
+                ImGui::SetNextWindowDockID(viewportDockId_, ImGuiCond_Always);
             }
 
             bool open = materialEditorOpen_;
