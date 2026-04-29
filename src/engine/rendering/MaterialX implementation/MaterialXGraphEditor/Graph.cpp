@@ -13,7 +13,9 @@
 #include <widgets.h>
 
 #include <cctype>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 
 namespace
 {
@@ -4594,6 +4596,21 @@ void Graph::drawGraph(ImVec2 mousePos)
     if (!_embeddedMode)
     {
         ImGui::End();
+    }
+
+    if (_embeddedMode
+        && !_materialFilename.isEmpty())
+    {
+        std::ifstream currentFile(_materialFilename);
+        std::ostringstream currentContents;
+        currentContents << currentFile.rdbuf();
+
+        mx::XmlWriteOptions writeOptions;
+        const std::string documentContents = mx::writeToXmlString(_graphDoc, &writeOptions);
+        if (!currentFile || currentContents.str() != documentContents)
+        {
+            saveGraphToFile();
+        }
     }
 
     _fileDialog.display();
