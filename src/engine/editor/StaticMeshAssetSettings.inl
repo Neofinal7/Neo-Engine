@@ -3,7 +3,6 @@
 // Source: EngineAppImplPart1.inl.bak1, EngineAppImplPart2.inl.bak1
 // This file is included from EngineAppImplPart1.inl. Do not compile it separately.
 
-
         void PushStaticMeshEditorUndoSnapshot(const std::string& relativePath, const MeshCollisionSettings& settings)
         {
             if (relativePath.empty())
@@ -323,6 +322,61 @@
             staticMeshEditorOpen_ = true;
             (void)MeshCollisionSettingsForAsset(relativePath);
             FrameStaticMeshEditorCameraToBounds(StaticMeshPreviewForAsset(relativePath).bounds);
+        }
+
+
+        void OpenMaterialEditor(const std::string& relativePath)
+        {
+            if (relativePath.empty())
+            {
+                return;
+            }
+
+            materialEditorAssetPath_ = relativePath;
+            materialEditorOpen_ = true;
+            materialEditorStatus_.clear();
+            const std::filesystem::path materialPath = ResolveAssetPath(currentProject_.ContentPath(), relativePath);
+            std::string errorMessage;
+            if (!Neo::MaterialXAsset::LoadDocument(materialPath, materialEditorParameters_, &errorMessage))
+            {
+                materialEditorParameters_ = Neo::MaterialXAsset::DefaultParameters(materialPath.stem().generic_string());
+                materialEditorStatus_ = errorMessage;
+            }
+            else
+            {
+                materialEditorParameters_.name = materialPath.stem().generic_string();
+            }
+        }
+
+
+        void OpenMaterialGraphEditor(const std::string& relativePath)
+        {
+            if (relativePath.empty())
+            {
+                return;
+            }
+
+            const std::filesystem::path materialPath = ResolveAssetPath(currentProject_.ContentPath(), relativePath);
+            materialEditorAssetPath_ = relativePath;
+            materialEditorOpen_ = true;
+            materialEditorStatus_.clear();
+
+            if (!materialGraphEditorSession_)
+            {
+                materialGraphEditorSession_ = std::make_unique<MaterialXGraphEditorSession>();
+            }
+
+            const std::filesystem::path materialXRoot = std::filesystem::current_path() / "third_party" / "MaterialX";
+            if (materialGraphEditorSession_->Open(materialPath, materialXRoot))
+            {
+                saveStatusMessage_ = "Opened MaterialX Graph Editor";
+                saveStatusTimer_ = 2.0f;
+            }
+            else
+            {
+                saveStatusMessage_ = "Failed to open MaterialX Graph Editor";
+                saveStatusTimer_ = 3.0f;
+            }
         }
 
 

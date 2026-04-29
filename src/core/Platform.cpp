@@ -1,5 +1,6 @@
 #include "neo/core/Platform.h"
 
+#include <vector>
 #include <thread>
 #include <string>
 
@@ -43,5 +44,68 @@ namespace Neo::Core
         }
 
         return SetProcessDPIAware() != 0;
+    }
+
+    bool Platform::LaunchProcess(const std::filesystem::path& executablePath, std::wstring_view arguments, std::string* outError)
+    {
+        if (executablePath.empty())
+        {
+            if (outError != nullptr)
+            {
+                *outError = "Executable path is empty.";
+            }
+            return false;
+        }
+
+        std::error_code ec;
+        if (!std::filesystem::exists(executablePath, ec) || ec)
+        {
+            if (outError != nullptr)
+            {
+                *outError = "Executable not found: " + executablePath.generic_string();
+            }
+            return false;
+        }
+
+        std::wstring commandLine = L"\"";
+        commandLine += executablePath.wstring();
+        commandLine += L"\"";
+        if (!arguments.empty())
+        {
+            commandLine += L" ";
+            commandLine += arguments;
+        }
+        commandLine.push_back(L'\0');
+
+        STARTUPINFOW startupInfo{};
+        startupInfo.cb = sizeof(startupInfo);
+        PROCESS_INFORMATION processInfo{};
+
+        std::wstring workingDirectory = executablePath.parent_path().wstring();
+        BOOL created = CreateProcessW(
+            nullptr,
+            commandLine.data(),
+            nullptr,
+            nullptr,
+            FALSE,
+            CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+            nullptr,
+            workingDirectory.empty() ? nullptr : workingDirectory.c_str(),
+            &startupInfo,
+            &processInfo);
+
+        if (!created)
+        {
+            if (outError != nullptr)
+            {
+                const DWORD error = GetLastError();
+                *outError = "Failed to launch process (" + std::to_string(error) + "): " + executablePath.generic_string();
+            }
+            return false;
+        }
+
+        CloseHandle(processInfo.hThread);
+        CloseHandle(processInfo.hProcess);
+        return true;
     }
 }

@@ -37,6 +37,8 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 
+#include "engine/rendering/MaterialX implementation/MaterialXGraphEditor/MaterialXGraphEditorSession.h"
+
 #include <imgui.h>
 #include <imgui_impl_dx12.h>
 #include <imgui_impl_win32.h>
@@ -51,6 +53,7 @@
 #include <neo/core/Platform.h>
 #include <neo/core/Profiler.h>
 #include <neo/assets/MeshImporter.h>
+#include "engine/rendering/MaterialX implementation/MaterialXMaterialAsset.h"
 
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>

@@ -3,7 +3,6 @@
 // Source: EngineAppImplPart1.inl.bak1, EngineAppImplPart2.inl.bak1
 // This file is included from EngineAppImplPart1.inl. Do not compile it separately.
 
-
         std::string NextSceneNodeName(SceneNodeKind kind) const
         {
             const char* baseName = "Object";
@@ -55,13 +54,159 @@
 
         std::filesystem::path DefaultShaderAbsolutePath() const
         {
-            return currentProject_.ContentPath() / "Shaders" / "DefaultPbr.hlsl";
+            return currentProject_.ContentPath() / "Materials" / "DefaultPbr.mtlx";
         }
 
 
         std::string DefaultShaderRelativePath() const
         {
-            return "Shaders/DefaultPbr.hlsl";
+            return "Materials/DefaultPbr.mtlx";
+        }
+
+
+        std::filesystem::path MaterialXGraphEditorExecutablePath() const
+        {
+            std::array<wchar_t, MAX_PATH> moduleBuffer{};
+            const DWORD length = GetModuleFileNameW(nullptr, moduleBuffer.data(), static_cast<DWORD>(moduleBuffer.size()));
+            std::filesystem::path executableDirectory = length > 0
+                ? std::filesystem::path(moduleBuffer.data()).parent_path()
+                : std::filesystem::current_path();
+
+            const std::filesystem::path candidate = executableDirectory / "MaterialXGraphEditor.exe";
+            std::error_code ec;
+            if (std::filesystem::exists(candidate, ec) && !ec)
+            {
+                return candidate;
+            }
+
+            const std::filesystem::path fallback = std::filesystem::current_path() / "MaterialXGraphEditor.exe";
+            ec.clear();
+            if (std::filesystem::exists(fallback, ec) && !ec)
+            {
+                return fallback;
+            }
+
+            return candidate;
+        }
+
+
+        bool LaunchMaterialXGraphEditor(const std::filesystem::path& materialPath) const
+        {
+            if (materialPath.empty())
+            {
+                return false;
+            }
+
+            const std::filesystem::path graphEditorPath = MaterialXGraphEditorExecutablePath();
+            const std::filesystem::path materialXRoot = std::filesystem::current_path() / "third_party" / "MaterialX";
+            const std::wstring arguments =
+                L"--material \"" + materialPath.wstring() + L"\" --path \"" + materialXRoot.wstring() + L"\"";
+
+            std::string errorMessage;
+            if (!Neo::Core::Platform::LaunchProcess(graphEditorPath, arguments, &errorMessage))
+            {
+                Neo::Core::Platform::DebugPrint(errorMessage);
+                Neo::Core::Platform::DebugPrint("\n");
+                return false;
+            }
+            return true;
+        }
+
+
+        HWND FindMaterialXGraphEditorWindow() const
+        {
+            return FindWindowW(nullptr, L"MaterialX Graph Editor");
+        }
+
+
+        void AttachMaterialXGraphEditorWindow(HWND graphWindow)
+        {
+            if (!graphWindow || !hwnd_)
+            {
+                return;
+            }
+
+            const LONG_PTR style = GetWindowLongPtrW(graphWindow, GWL_STYLE);
+            const LONG_PTR newStyle =
+                (style & ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZE | WS_MAXIMIZE | WS_SYSMENU)) |
+                WS_CHILD |
+                WS_VISIBLE |
+                WS_CLIPSIBLINGS |
+                WS_CLIPCHILDREN;
+
+            SetWindowLongPtrW(graphWindow, GWL_STYLE, newStyle);
+            SetParent(graphWindow, hwnd_);
+            SetWindowPos(
+                graphWindow,
+                nullptr,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+            materialGraphEditorAttached_ = true;
+        }
+
+
+        void ReleaseMaterialXGraphEditorWindow()
+        {
+            if (materialGraphEditorWindow_ && IsWindow(materialGraphEditorWindow_))
+            {
+                ShowWindow(materialGraphEditorWindow_, SW_HIDE);
+            }
+
+            materialGraphEditorWindow_ = nullptr;
+            materialGraphEditorAttached_ = false;
+            materialGraphEditorLaunchRequested_ = false;
+        }
+
+
+        void UpdateMaterialXGraphEditorDocking(const std::filesystem::path& materialPath, const ImVec2& hostPos, const ImVec2& hostSize)
+        {
+            if (materialPath.empty() || !materialEditorOpen_)
+            {
+                ReleaseMaterialXGraphEditorWindow();
+                return;
+            }
+
+            if (!materialGraphEditorWindow_ || !IsWindow(materialGraphEditorWindow_))
+            {
+                materialGraphEditorWindow_ = FindMaterialXGraphEditorWindow();
+                if (!materialGraphEditorWindow_)
+                {
+                    if (!materialGraphEditorLaunchRequested_)
+                    {
+                        if (LaunchMaterialXGraphEditor(materialPath))
+                        {
+                            materialGraphEditorLaunchRequested_ = true;
+                            saveStatusMessage_ = "Launching MaterialX Graph Editor";
+                            saveStatusTimer_ = 2.0f;
+                        }
+                    }
+                    return;
+                }
+
+                AttachMaterialXGraphEditorWindow(materialGraphEditorWindow_);
+                materialGraphEditorLaunchRequested_ = false;
+            }
+
+            if (!materialGraphEditorWindow_ || !IsWindow(materialGraphEditorWindow_))
+            {
+                ReleaseMaterialXGraphEditorWindow();
+                return;
+            }
+
+            POINT topLeft{ static_cast<LONG>(std::lround(hostPos.x)), static_cast<LONG>(std::lround(hostPos.y)) };
+            if (!ScreenToClient(hwnd_, &topLeft))
+            {
+                topLeft.x = 0;
+                topLeft.y = 0;
+            }
+
+            const int width = std::max(1, static_cast<int>(std::lround(hostSize.x)));
+            const int height = std::max(1, static_cast<int>(std::lround(hostSize.y)));
+            MoveWindow(materialGraphEditorWindow_, topLeft.x, topLeft.y, width, height, TRUE);
+            ShowWindow(materialGraphEditorWindow_, SW_SHOW);
         }
 
 
@@ -839,8 +984,16 @@
 
         bool staticMeshEditorOpen_ = false;
         bool projectSettingsWindowOpen_ = false;
+        bool materialEditorOpen_ = false;
+        bool materialGraphEditorAttached_ = false;
+        bool materialGraphEditorLaunchRequested_ = false;
 
         std::string staticMeshEditorAssetPath_{};
+        std::string materialEditorAssetPath_{};
+        HWND materialGraphEditorWindow_ = nullptr;
+        std::unique_ptr<MaterialXGraphEditorSession> materialGraphEditorSession_{};
+        Neo::MaterialXAsset::MaterialParameters materialEditorParameters_{};
+        std::string materialEditorStatus_{};
 
         StaticMeshPreviewMode staticMeshPreviewMode_ = StaticMeshPreviewMode::Solid;
         CameraState staticMeshEditorCamera_{ { 0.0f, 1.5f, -6.0f }, 0.0f, 0.0f, 7.5f, 0.12f };

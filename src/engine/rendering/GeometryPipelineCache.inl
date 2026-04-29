@@ -56,6 +56,65 @@
                 return defaultGeometryPso_.Get();
             }
 
+            const std::string extension = ToLowerAsciiCopy(resolvedShaderPath.extension().generic_string());
+            if (extension == ".mtlx")
+            {
+                ShaderCacheEntry& entry = shaderCache_[NormalizeAssetKey(resolvedShaderPath)];
+                std::error_code ec;
+                const std::filesystem::file_time_type lastWriteTime = std::filesystem::last_write_time(resolvedShaderPath, ec);
+                if (ec)
+                {
+                    entry.dirty = false;
+                    entry.error = "Failed to stat material: " + resolvedShaderPath.generic_string();
+                    return entry.pipelineState != nullptr ? entry.pipelineState.Get() : defaultGeometryPso_.Get();
+                }
+
+                if (entry.compiled && entry.hasTimestamp && entry.lastWriteTime == lastWriteTime && entry.pipelineState != nullptr)
+                {
+                    entry.lastValidatedFrame = textureStreamingTickMs_;
+                    entry.dirty = false;
+                    return entry.pipelineState.Get();
+                }
+
+                Neo::MaterialXAsset::MaterialParameters materialParameters;
+                std::string loadError;
+                if (!Neo::MaterialXAsset::LoadDocument(resolvedShaderPath, materialParameters, &loadError))
+                {
+                    entry.absolutePath = resolvedShaderPath;
+                    entry.lastWriteTime = lastWriteTime;
+                    entry.hasTimestamp = true;
+                    entry.lastValidatedFrame = textureStreamingTickMs_;
+                    entry.dirty = false;
+                    entry.error = loadError;
+                    return entry.pipelineState != nullptr ? entry.pipelineState.Get() : defaultGeometryPso_.Get();
+                }
+
+                const std::string fullShaderSource = BuildMaterialPixelShaderSource(Neo::MaterialXAsset::BuildShaderSource(materialParameters));
+                std::string errorMessage;
+                const CompiledShader pixelShader = CompileShaderDxil(fullShaderSource, resolvedShaderPath.string().c_str(), "main", "ps_6_6", &errorMessage);
+                if (pixelShader.bytecode == nullptr)
+                {
+                    entry.absolutePath = resolvedShaderPath;
+                    entry.lastWriteTime = lastWriteTime;
+                    entry.hasTimestamp = true;
+                    entry.lastValidatedFrame = textureStreamingTickMs_;
+                    entry.dirty = false;
+                    entry.error = errorMessage;
+                    return entry.pipelineState != nullptr ? entry.pipelineState.Get() : defaultGeometryPso_.Get();
+                }
+
+                entry.absolutePath = resolvedShaderPath;
+                entry.lastWriteTime = lastWriteTime;
+                entry.hasTimestamp = true;
+                entry.compiled = true;
+                entry.lastValidatedFrame = textureStreamingTickMs_;
+                entry.dirty = false;
+                entry.error.clear();
+                entry.pipelineState = CreateGeometryPipelineState(pixelShader);
+                RegisterSceneDependencyChange();
+                return entry.pipelineState.Get();
+            }
+
             ShaderCacheEntry& entry = shaderCache_[NormalizeAssetKey(resolvedShaderPath)];
             if (!entry.dirty)
             {

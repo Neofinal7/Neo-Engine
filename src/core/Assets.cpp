@@ -220,15 +220,11 @@ namespace Neo::Core
         {
             return "Audio";
         }
-        if (extension == ".hlsl")
-        {
-            return "Shader";
-        }
         if (extension == ".json" || extension == ".ini" || extension == ".txt" || extension == ".lua")
         {
             return "Data";
         }
-        if (extension == ".material" || extension == ".mat")
+        if (extension == ".material" || extension == ".mat" || extension == ".mtlx")
         {
             return "Material";
         }

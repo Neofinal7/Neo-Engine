@@ -23,28 +23,10 @@
                 return false;
             }
 
-            std::error_code ec;
-            const std::filesystem::path shaderDirectory = currentProject_.ContentPath() / "Shaders";
-            std::filesystem::create_directories(shaderDirectory, ec);
-            if (ec)
-            {
-                return false;
-            }
-
-            const std::filesystem::path shaderPath = DefaultShaderAbsolutePath();
-            if (std::filesystem::exists(shaderPath))
-            {
-                return true;
-            }
-
-            std::ofstream file(shaderPath, std::ios::trunc);
-            if (!file)
-            {
-                return false;
-            }
-
-            file << DefaultPbrShaderTemplate();
-            return static_cast<bool>(file);
+            const std::filesystem::path materialPath = DefaultShaderAbsolutePath();
+            const Neo::MaterialXAsset::MaterialParameters parameters = Neo::MaterialXAsset::DefaultParameters("DefaultPbr");
+            std::string errorMessage;
+            return Neo::MaterialXAsset::EnsureDocument(materialPath, parameters, &errorMessage);
         }
 
 

@@ -80,7 +80,7 @@
                 file << "scene." << i << ".rot=" << node.transform.rotation[0] << ',' << node.transform.rotation[1] << ',' << node.transform.rotation[2] << '\n';
                 file << "scene." << i << ".scl=" << node.transform.scale[0] << ',' << node.transform.scale[1] << ',' << node.transform.scale[2] << '\n';
                 file << "scene." << i << ".asset=" << node.assetPath << '\n';
-                file << "scene." << i << ".shader=" << node.material.shaderPath << '\n';
+                file << "scene." << i << ".material=" << node.material.shaderPath << '\n';
                 file << "scene." << i << ".texBaseColor=" << node.material.baseColorTexture << '\n';
                 file << "scene." << i << ".texNormal=" << node.material.normalTexture << '\n';
                 file << "scene." << i << ".texMetallic=" << node.material.metallicTexture << '\n';
@@ -291,7 +291,7 @@
                         {
                             node.assetPath = value;
                         }
-                        else if (field == "shader")
+                        else if (field == "shader" || field == "material")
                         {
                             node.material.shaderPath = value;
                         }

@@ -1,7 +1,9 @@
 #pragma once
 
 #include <chrono>
+#include <filesystem>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace Neo::Core
@@ -21,5 +23,6 @@ namespace Neo::Core
         static void YieldThread();
         static void SleepFor(std::chrono::milliseconds duration);
         static bool EnableHighDpiAwareness();
+        static bool LaunchProcess(const std::filesystem::path& executablePath, std::wstring_view arguments, std::string* outError = nullptr);
     };
 }

@@ -768,13 +768,13 @@
 
         std::size_t PrecompileMaterialShaders(const std::filesystem::path& contentRoot, const std::vector<SceneNodeState>& sceneNodes)
         {
-            std::vector<std::filesystem::path> shaderPaths;
+            std::vector<std::filesystem::path> materialPaths;
 
             for (const SceneNodeState& node : sceneNodes)
             {
                 if (IsMaterialMeshNodeKind(node.kind) && !node.material.shaderPath.empty())
                 {
-                    shaderPaths.push_back(ResolveProjectAssetPath(contentRoot, node.material.shaderPath));
+                    materialPaths.push_back(ResolveProjectAssetPath(contentRoot, node.material.shaderPath));
                 }
             }
 
@@ -797,18 +797,18 @@
                         continue;
                     }
 
-                    if (ToLowerAsciiCopy(entry.path().extension().generic_string()) == ".hlsl")
+                    if (ToLowerAsciiCopy(entry.path().extension().generic_string()) == ".mtlx")
                     {
-                        shaderPaths.push_back(entry.path().lexically_normal());
+                        materialPaths.push_back(entry.path().lexically_normal());
                     }
                 }
             }
 
-            std::sort(shaderPaths.begin(), shaderPaths.end());
-            shaderPaths.erase(std::unique(shaderPaths.begin(), shaderPaths.end()), shaderPaths.end());
+            std::sort(materialPaths.begin(), materialPaths.end());
+            materialPaths.erase(std::unique(materialPaths.begin(), materialPaths.end()), materialPaths.end());
 
             std::size_t compiledCount = 0;
-            for (const std::filesystem::path& shaderPath : shaderPaths)
+            for (const std::filesystem::path& shaderPath : materialPaths)
             {
                 if (shaderPath.empty())
                 {

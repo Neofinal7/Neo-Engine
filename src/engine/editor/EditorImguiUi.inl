@@ -3,7 +3,6 @@
 // Source: EngineAppImplPart1.inl.bak1, EngineAppImplPart2.inl.bak1
 // This file is included from EngineAppImplPart1.inl. Do not compile it separately.
 
-
         TransformState DefaultInspectorResetTransform(const SceneNodeState& node)
         {
             TransformState transform{};
@@ -813,9 +812,9 @@
                 return;
             }
 
-            ImGui::TextDisabled("Create HLSL Material Shader");
+            ImGui::TextDisabled("Create MaterialX Material");
             ImGui::Separator();
-            ImGui::TextWrapped("This writes a new .hlsl file under Content/Shaders. After creation, pick it from a mesh's Shader dropdown.");
+            ImGui::TextWrapped("This writes a new .mtlx file under Content/Materials. After creation, pick it from a mesh's Material dropdown.");
             ImGui::Spacing();
             ImGui::SetNextItemWidth(260.0f);
             ImGui::InputText("Name", createShaderName_.data(), createShaderName_.size());
@@ -855,10 +854,10 @@
             ImGui::SetNextItemWidth(-1.0f);
             if (ImGui::BeginCombo(comboId, preview))
             {
-                ImGui::TextDisabled("Search and select a material shader from the current project's Content folder.");
+                ImGui::TextDisabled("Search and select a MaterialX material from the current project's Content folder.");
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 const std::string searchId = std::string(comboId) + "Search";
-                ImGui::InputTextWithHint(searchId.c_str(), "Search material shaders", shaderSearch_.data(), shaderSearch_.size());
+                ImGui::InputTextWithHint(searchId.c_str(), "Search materials", shaderSearch_.data(), shaderSearch_.size());
                 ImGui::Separator();
 
                 std::vector<std::pair<std::string, std::string>> shaderAssets;
@@ -877,7 +876,7 @@
 
                 assetDatabase_.VisitEntries([&](const Neo::Core::AssetRecord& asset, std::size_t)
                     {
-                        if (asset.type != "Shader")
+                        if (asset.type != "Material")
                         {
                             return;
                         }
@@ -891,18 +890,18 @@
                     });
 
                 const std::string defaultShaderPath = DefaultShaderRelativePath();
-                const std::string defaultShaderSearchKey = ToLowerAsciiCopy(defaultShaderPath + " DefaultPbr.hlsl");
+                const std::string defaultShaderSearchKey = ToLowerAsciiCopy(defaultShaderPath + " DefaultPbr.mtlx");
                 if ((queryLower.empty() || defaultShaderSearchKey.find(queryLower) != std::string::npos)
                     && currentProject_.IsValid()
                     && std::filesystem::exists(DefaultShaderAbsolutePath()))
                 {
-                    addShaderAsset(defaultShaderPath, "DefaultPbr.hlsl");
+                    addShaderAsset(defaultShaderPath, "DefaultPbr.mtlx");
                 }
 
                 if (shaderAssets.empty())
                 {
-                    ImGui::TextDisabled("No material shader assets found.");
-                    ImGui::TextWrapped("Use the Content Drawer to create a shader first.");
+                    ImGui::TextDisabled("No MaterialX material assets found.");
+                    ImGui::TextWrapped("Use the Content Drawer to create a material first.");
                 }
                 else
                 {
@@ -946,12 +945,12 @@
                 ImGui::EndCombo();
             }
 
-            if (ImGui::Button("Create Material Shader"))
+            if (ImGui::Button("Create Material"))
             {
                 OpenCreateShaderPopup();
             }
             ImGui::SameLine();
-            ImGui::TextDisabled("Stored under Content/Shaders.");
+            ImGui::TextDisabled("Stored under Content/Materials.");
             DrawCreateShaderPopup();
             return changed;
         }
@@ -959,7 +958,7 @@
 
         bool DrawMaterialShaderSelector(SceneNodeState& node)
         {
-            return DrawShaderPathSelector(node.material.shaderPath, "Material Shader", "##MaterialShader", true);
+            return DrawShaderPathSelector(node.material.shaderPath, "Material", "##MaterialShader", true);
         }
 
 
@@ -982,7 +981,7 @@
             std::string comboId = std::string("##") + label;
             if (ImGui::BeginCombo(comboId.c_str(), preview))
             {
-                ImGui::TextDisabled("Pick any texture from this project's Content folder. <auto> uses shader-folder or imported mesh defaults.");
+                ImGui::TextDisabled("Pick any texture from this project's Content folder. <auto> uses material-folder or imported mesh defaults.");
                 ImGui::Separator();
                 if (ImGui::Selectable("<auto>", selectedTexture.empty()))
                 {
@@ -1044,12 +1043,12 @@
         void DrawHlslMaterialTextureSlot(TextureSemantic semantic) const
         {
             const char* label = TextureSemanticLabel(semantic);
-            char value[] = "HLSL";
+            char value[] = "Material";
 
             ImGui::TextUnformatted(label);
             ImGui::SetNextItemWidth(-1.0f);
             ImGui::BeginDisabled();
-            const std::string inputId = std::string("##") + label + "HLSL";
+            const std::string inputId = std::string("##") + label + "Material";
             ImGui::InputText(inputId.c_str(), value, static_cast<std::size_t>(std::size(value)), ImGuiInputTextFlags_ReadOnly);
             ImGui::EndDisabled();
         }
@@ -1260,43 +1259,26 @@
                 return false;
             }
 
-            std::string sanitizedName = shaderName;
-            for (char& ch : sanitizedName)
-            {
-                if (!(std::isalnum(static_cast<unsigned char>(ch)) != 0 || ch == '_' || ch == '-'))
-                {
-                    ch = '_';
-                }
-            }
-
-            std::error_code ec;
-            const std::filesystem::path shaderDirectory = currentProject_.ContentPath() / "Shaders";
-            std::filesystem::create_directories(shaderDirectory, ec);
-            if (ec)
-            {
-                return false;
-            }
-
-            const std::filesystem::path fileName = sanitizedName + ".hlsl";
-            const std::filesystem::path shaderPath = MakeUniquePath(shaderDirectory, fileName);
-            std::ofstream file(shaderPath, std::ios::trunc);
-            if (!file)
-            {
-                return false;
-            }
-
-            file << DefaultPbrShaderTemplate();
-            const bool success = static_cast<bool>(file);
+            const std::string sanitizedName = Neo::MaterialXAsset::SanitizeName(shaderName);
+            const std::filesystem::path materialDirectory = currentProject_.ContentPath() / "Materials";
+            const std::filesystem::path fileName = sanitizedName + ".mtlx";
+            const std::filesystem::path materialPath = MakeUniquePath(materialDirectory, fileName);
+            std::string errorMessage;
+            const bool success = Neo::MaterialXAsset::WriteDocument(
+                materialPath,
+                Neo::MaterialXAsset::DefaultParameters(sanitizedName),
+                &errorMessage);
             if (success)
             {
                 assetDatabase_.Refresh();
                 contentDrawerOpen_ = true;
-                contentFolder_ = "Shaders";
+                contentFolder_ = "Materials";
                 std::snprintf(contentSearch_.data(), contentSearch_.size(), "%s", sanitizedName.c_str());
                 std::snprintf(shaderSearch_.data(), shaderSearch_.size(), "%s", sanitizedName.c_str());
-                saveStatusMessage_ = "Created shader";
+                saveStatusMessage_ = "Created material";
                 saveStatusTimer_ = 2.0f;
                 MarkProjectDirty();
+                OpenMaterialGraphEditor((std::filesystem::path("Materials") / (sanitizedName + ".mtlx")).generic_string());
             }
             return success;
         }
@@ -1352,6 +1334,7 @@
                 DrawViewportWindow(deltaSeconds);
                 DrawProjectSettingsWindow();
                 DrawStaticMeshEditorWindow(deltaSeconds);
+                DrawMaterialEditorWindow();
                 if (mode_ == AppMode::Launcher)
                 {
                     return;
@@ -1620,9 +1603,9 @@
             ImGui::SetCursorScreenPos(ImVec2(panelPos.x + 24.0f, panelPos.y + 126.0f));
             ImGui::TextDisabled("Current step: %s", projectLoadMessage_.c_str());
             ImGui::SetCursorScreenPos(ImVec2(panelPos.x + 24.0f, panelPos.y + 150.0f));
-            if (projectLoadMessage_ == "Compiling shaders" && projectLoadShaderCompileCount_ > 0)
+            if (projectLoadMessage_ == "Preparing materials" && projectLoadShaderCompileCount_ > 0)
             {
-                ImGui::TextDisabled("Warming %zu material shader%s for smooth viewport playback.",
+                ImGui::TextDisabled("Warming %zu material%s for smooth viewport playback.",
                     projectLoadShaderCompileCount_,
                     projectLoadShaderCompileCount_ == 1 ? "" : "s");
             }
@@ -2269,7 +2252,7 @@
                     ImGui::TextDisabled("Static Mesh");
                     ImGui::Separator();
                     ImGui::Text("Asset: %s", node.assetPath.empty() ? "<unset>" : node.assetPath.c_str());
-                    ImGui::Text("Shader: %s", node.material.shaderPath.empty() ? "<unset>" : node.material.shaderPath.c_str());
+                    ImGui::Text("Material: %s", node.material.shaderPath.empty() ? "<unset>" : node.material.shaderPath.c_str());
 
                     DrawMaterialControls(node);
                     DrawMobilityPhysicsControls(node, selectedNodeIndex);
@@ -3219,7 +3202,7 @@
             ImGui::Spacing();
             ImGui::Separator();
             ImGui::TextDisabled("Defaults");
-            settingsChanged = DrawShaderPathSelector(collisionSettings.defaultShaderPath, "Default Shader", "##StaticMeshDefaultShader", false) || settingsChanged;
+            settingsChanged = DrawShaderPathSelector(collisionSettings.defaultShaderPath, "Default Material", "##StaticMeshDefaultShader", false) || settingsChanged;
             ImGui::TextUnformatted("Default Scale");
             ImGui::SetNextItemWidth(-1.0f);
             if (ImGui::DragFloat3("##StaticMeshDefaultScale", collisionSettings.defaultScale.data(), 0.02f, 0.05f, 100.0f, "%.2f"))
@@ -3500,6 +3483,118 @@
         }
 
 
+        void SaveMaterialEditor()
+        {
+            if (materialEditorAssetPath_.empty())
+            {
+                return;
+            }
+
+            const std::filesystem::path materialPath = ResolveAssetPath(currentProject_.ContentPath(), materialEditorAssetPath_);
+            materialEditorParameters_.name = materialPath.stem().generic_string();
+            std::string errorMessage;
+            if (Neo::MaterialXAsset::WriteDocument(materialPath, materialEditorParameters_, &errorMessage))
+            {
+                assetDatabase_.Refresh();
+                saveStatusMessage_ = "Saved material";
+                saveStatusTimer_ = 2.0f;
+                materialEditorStatus_.clear();
+                MarkProjectDirty();
+            }
+            else
+            {
+                materialEditorStatus_ = errorMessage;
+                saveStatusMessage_ = errorMessage;
+                saveStatusTimer_ = 3.0f;
+            }
+        }
+
+
+        void DrawMaterialEditorWindow()
+        {
+            if (!materialEditorOpen_)
+            {
+                return;
+            }
+
+            if (viewportDockId_ != 0)
+            {
+                ImGui::SetNextWindowDockID(viewportDockId_, ImGuiCond_FirstUseEver);
+            }
+
+            bool open = materialEditorOpen_;
+            const bool visible = ImGui::Begin("MaterialX Editor", &open);
+            materialEditorOpen_ = open;
+            if (!materialEditorOpen_ || !visible)
+            {
+                ImGui::End();
+                return;
+            }
+
+            if (materialEditorAssetPath_.empty())
+            {
+                ImGui::TextDisabled("No material asset open.");
+                ImGui::End();
+                return;
+            }
+
+            const std::filesystem::path materialPath = ResolveAssetPath(currentProject_.ContentPath(), materialEditorAssetPath_);
+            ImGui::TextDisabled("MaterialX Material Editor");
+            ImGui::Separator();
+            ImGui::Text("Asset: %s", materialPath.filename().generic_string().c_str());
+            ImGui::TextDisabled("%s", materialEditorAssetPath_.c_str());
+            ImGui::Spacing();
+            if (!materialEditorStatus_.empty())
+            {
+                ImGui::TextWrapped("%s", materialEditorStatus_.c_str());
+                ImGui::Spacing();
+            }
+
+            if (ImGui::Button("Save Material"))
+            {
+                SaveMaterialEditor();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Reset To Default"))
+            {
+                materialEditorParameters_ = Neo::MaterialXAsset::DefaultParameters(materialPath.stem().generic_string());
+                materialEditorStatus_.clear();
+                MarkProjectDirty();
+            }
+
+            ImGui::Spacing();
+            ImGui::TextDisabled("The MaterialX graph editor is now embedded in Neo's dockspace.");
+            ImGui::TextDisabled("Use the graph tab to add nodes with TAB and build the material graph.");
+
+            ImGui::Spacing();
+            if (!materialGraphEditorSession_)
+            {
+                materialGraphEditorSession_ = std::make_unique<MaterialXGraphEditorSession>();
+            }
+
+            if (!materialGraphEditorSession_->IsOpen()
+                || materialGraphEditorSession_->MaterialPath() != std::filesystem::absolute(materialPath))
+            {
+                const std::filesystem::path materialXRoot = std::filesystem::current_path() / "third_party" / "MaterialX";
+                if (!materialGraphEditorSession_->Open(materialPath, materialXRoot))
+                {
+                    ImGui::TextDisabled("Unable to open the embedded MaterialX graph editor.");
+                }
+            }
+
+            if (viewportDockId_ != 0)
+            {
+                materialGraphEditorSession_->Draw(viewportDockId_);
+            }
+            else
+            {
+                materialGraphEditorSession_->Draw(0);
+            }
+
+            ImGui::End();
+        }
+
+
         void DrawContentDrawer(const ImVec2& pos, const ImVec2& size)
         {
             const float animatedHeight = size.y;
@@ -3591,7 +3686,7 @@
                         OpenCreateFolderPopup();
                     }
                     ImGui::SameLine();
-                    if (ImGui::Button("Create Shader"))
+                    if (ImGui::Button("Create Material"))
                     {
                         OpenCreateShaderPopup();
                     }
@@ -3608,7 +3703,7 @@
                     ImGui::SameLine();
                     ImGui::TextDisabled("|");
                     ImGui::SameLine();
-                    ImGui::TextDisabled("Create shaders here, then assign them in a mesh inspector.");
+                    ImGui::TextDisabled("Create materials here, then assign them in a mesh inspector.");
 
                     ImGui::Spacing();
                     if (!contentFolder_.empty())
@@ -3732,7 +3827,7 @@
                         {
                             OpenCreateFolderPopup();
                         }
-                        if (ImGui::MenuItem("Create Shader"))
+                        if (ImGui::MenuItem("Create Material"))
                         {
                             OpenCreateShaderPopup();
                         }
@@ -3851,6 +3946,10 @@
                             {
                                 OpenStaticMeshEditor(asset.relativePath);
                             }
+                            if (doubleClicked && asset.type == "Material")
+                            {
+                                OpenMaterialGraphEditor(asset.relativePath);
+                            }
                             if (ImGui::BeginPopupContextItem("##AssetContext"))
                             {
                                 if (asset.type == "Mesh")
@@ -3862,6 +3961,17 @@
                                     if (ImGui::MenuItem("Add Instance To Scene"))
                                     {
                                         AddStaticMeshNode(asset.relativePath);
+                                    }
+                                }
+                                else if (asset.type == "Material")
+                                {
+                                    if (ImGui::MenuItem("Open Material Graph Editor"))
+                                    {
+                                        OpenMaterialGraphEditor(asset.relativePath);
+                                    }
+                                    if (ImGui::MenuItem("Open Material Editor"))
+                                    {
+                                        OpenMaterialEditor(asset.relativePath);
                                     }
                                 }
                                 else if (asset.type == "Source Mesh")

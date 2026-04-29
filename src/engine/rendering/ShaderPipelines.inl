@@ -63,7 +63,11 @@
                 };
 
             const CompiledShader geometryVertexShader = compileShader(kGeometryVertexShaderSource, "EmbeddedGeometryVS", "main", "vs_6_6");
-            const CompiledShader defaultGeometryPixelShader = compileShader(BuildMaterialPixelShaderSource(DefaultPbrShaderTemplate()), "EmbeddedDefaultMaterialPS", "main", "ps_6_6");
+            const CompiledShader defaultGeometryPixelShader = compileShader(
+                BuildMaterialPixelShaderSource(Neo::MaterialXAsset::BuildShaderSource(Neo::MaterialXAsset::DefaultParameters("DefaultPbr"))),
+                "EmbeddedDefaultMaterialPS",
+                "main",
+                "ps_6_6");
             const CompiledShader lineVertexShader = compileShader(kLineVertexShaderSource, "EmbeddedLineVS", "main", "vs_6_6");
             const CompiledShader linePixelShader = compileShader(kLinePixelShaderSource, "EmbeddedLinePS", "main", "ps_6_6");
             const CompiledShader lightingVertexShader = compileShader(kLightingVertexShaderSource, "EmbeddedLightingVS", "main", "vs_6_6");

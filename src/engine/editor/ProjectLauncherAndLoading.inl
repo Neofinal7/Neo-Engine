@@ -229,7 +229,7 @@
                 "Loading content database",
                 "Refreshing asset index",
                 "Loading editor state",
-                "Compiling shaders",
+                "Preparing materials",
                 "Preparing viewport and UI"
             };
 
@@ -257,7 +257,7 @@
                     break;
                 case 3:
                     projectLoadShaderCompileCount_ = renderer_.PrecompileMaterialShaders(currentProject_.ContentPath(), sceneNodes_);
-                    projectLoadMessage_ = projectLoadShaderCompileCount_ > 0 ? "Compiling shaders" : "Shader cache ready";
+                    projectLoadMessage_ = projectLoadShaderCompileCount_ > 0 ? "Preparing materials" : "Material cache ready";
                     break;
                 case 4:
                     dockLayoutInitialized_ = false;

@@ -38,6 +38,28 @@ set(ASSIMP_BUILD_OBJ_IMPORTER ON CACHE BOOL "" FORCE)
 set(ASSIMP_BUILD_GLTF_IMPORTER ON CACHE BOOL "" FORCE)
 set(ASSIMP_BUILD_FBX_IMPORTER ON CACHE BOOL "" FORCE)
 
+set(MATERIALX_BUILD_PYTHON OFF CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_VIEWER OFF CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_GRAPH_EDITOR OFF CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_BENCHMARK_TESTS OFF CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_JS OFF CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_OIIO OFF CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_OCIO OFF CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_GEN_GLSL ON CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_GEN_OSL OFF CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_GEN_MDL OFF CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_GEN_MSL OFF CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_GEN_SLANG OFF CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_RENDER ON CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_RENDER_PLATFORMS ON CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_DATA_LIBRARY OFF CACHE BOOL "" FORCE)
+set(MATERIALX_BUILD_MONOLITHIC OFF CACHE BOOL "" FORCE)
+set(DEAR_IMGUI_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGui" CACHE STRING "Path to Dear ImGui" FORCE)
+add_compile_definitions(IMGUI_DEFINE_MATH_OPERATORS)
+
 FetchContent_Declare(
     assimp
     GIT_REPOSITORY https://github.com/assimp/assimp.git
@@ -109,6 +131,7 @@ target_link_libraries(imgui PUBLIC
 )
 
 add_subdirectory(third_party/JoltPhysics/Build _EXCLUDE_FROM_ALL)
+add_subdirectory(third_party/MaterialX _EXCLUDE_FROM_ALL_MaterialX)
 
 add_executable(NeoEngine WIN32
     src/EngineApp.cpp
@@ -125,9 +148,29 @@ add_executable(NeoEngine WIN32
     third_party/ImGuizmo/ImGuizmo.cpp
 )
 
+target_sources(NeoEngine PRIVATE
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/Graph.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/Layout.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/UiNode.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/FileDialog.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/RenderView.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/MaterialXGraphEditorSession.cpp"
+    "third_party/imgui/misc/cpp/imgui_stdlib.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor/crude_json.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor/imgui_canvas.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor/imgui_node_editor.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor/imgui_node_editor_api.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor/examples/blueprints-example/utilities/drawing.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor/examples/blueprints-example/utilities/widgets.cpp"
+)
+
 target_include_directories(NeoEngine PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ImGuizmo
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ImGuizmo"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui/misc/cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/rendering/MaterialX implementation"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor/examples/blueprints-example/utilities"
 )
 
 target_compile_definitions(NeoEngine PRIVATE
@@ -155,6 +198,12 @@ target_link_libraries(NeoEngine PRIVATE
     imgui
     Jolt
     assimp
+    MaterialXCore
+    MaterialXFormat
+    MaterialXGenShader
+    MaterialXGenGlsl
+    MaterialXRender
+    MaterialXRenderGlsl
     d3d12
     dxgi
     dxcompiler
