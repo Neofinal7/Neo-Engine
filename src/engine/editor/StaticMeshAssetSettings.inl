@@ -346,6 +346,8 @@
             {
                 materialEditorParameters_.name = materialPath.stem().generic_string();
             }
+
+            FrameMaterialEditorPreviewCamera();
         }
 
 

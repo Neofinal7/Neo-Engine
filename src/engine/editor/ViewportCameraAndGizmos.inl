@@ -367,6 +367,14 @@
         }
 
 
+        void FrameMaterialEditorPreviewCamera()
+        {
+            materialEditorPreviewCamera_.position = { 0.0f, 0.12f, 6.75f };
+            materialEditorPreviewCamera_.yawDegrees = 180.0f;
+            materialEditorPreviewCamera_.pitchDegrees = -4.0f;
+        }
+
+
         void UpdateStaticMeshPreviewCamera(float deltaSeconds, bool previewHovered)
         {
             const bool windowFocused = GetForegroundWindow() == hwnd_;
@@ -446,4 +454,113 @@
             }
 
             ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+        }
+
+
+        void UpdateMaterialPreviewCamera(float deltaSeconds, bool previewHovered)
+        {
+            const bool windowFocused = GetForegroundWindow() == hwnd_;
+            const bool rightMouseDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+            const float scrollDelta = ImGui::GetIO().MouseWheel;
+
+            if (!materialEditorPreviewCameraActive_)
+            {
+                if (!windowFocused || !previewHovered || (!rightMouseDown && std::fabs(scrollDelta) <= 0.0f))
+                {
+                    return;
+                }
+
+                if (rightMouseDown)
+                {
+                    materialEditorPreviewCameraActive_ = true;
+                    SetCapture(hwnd_);
+                    GetCursorPos(&materialEditorPreviewCameraAnchorScreen_);
+                }
+            }
+
+            if (!windowFocused)
+            {
+                materialEditorPreviewCameraActive_ = false;
+                if (GetCapture() == hwnd_)
+                {
+                    ReleaseCapture();
+                }
+                return;
+            }
+
+            if (!rightMouseDown)
+            {
+                materialEditorPreviewCameraActive_ = false;
+                if (GetCapture() == hwnd_)
+                {
+                    ReleaseCapture();
+                }
+            }
+
+            if (materialEditorPreviewCameraActive_ && rightMouseDown)
+            {
+                POINT currentCursorScreen{};
+                GetCursorPos(&currentCursorScreen);
+
+                const float mouseDeltaX = static_cast<float>(currentCursorScreen.x - materialEditorPreviewCameraAnchorScreen_.x);
+                const float mouseDeltaY = static_cast<float>(currentCursorScreen.y - materialEditorPreviewCameraAnchorScreen_.y);
+                if (std::fabs(mouseDeltaX) > 0.0f || std::fabs(mouseDeltaY) > 0.0f)
+                {
+                    materialEditorPreviewCamera_.yawDegrees += mouseDeltaX * materialEditorPreviewCamera_.lookSensitivity;
+                    materialEditorPreviewCamera_.pitchDegrees = std::clamp(materialEditorPreviewCamera_.pitchDegrees - mouseDeltaY * materialEditorPreviewCamera_.lookSensitivity, -89.0f, 89.0f);
+                    SetCursorPos(materialEditorPreviewCameraAnchorScreen_.x, materialEditorPreviewCameraAnchorScreen_.y);
+                }
+            }
+
+            const bool fastMove = (GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0 || (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0;
+            const bool slowMove = (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0 || (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
+            float movementSpeed = materialEditorPreviewCamera_.moveSpeed;
+            if (fastMove)
+            {
+                movementSpeed *= 3.0f;
+            }
+            else if (slowMove)
+            {
+                movementSpeed *= 0.35f;
+            }
+
+            const Vec3f forward = GetCameraForward(materialEditorPreviewCamera_.yawDegrees, materialEditorPreviewCamera_.pitchDegrees);
+            const Vec3f worldUp{ 0.0f, 1.0f, 0.0f };
+            Vec3f right = Cross(worldUp, Vec3f{ forward.x, 0.0f, forward.z });
+            if (LengthSquared(right) <= 0.000001f)
+            {
+                constexpr float kPi = 3.14159265358979323846f;
+                const float yawRadians = materialEditorPreviewCamera_.yawDegrees * kPi / 180.0f;
+                right = Vec3f{ std::cos(yawRadians), 0.0f, -std::sin(yawRadians) };
+            }
+            right = Normalize(right);
+
+            Vec3f movement{};
+            if ((GetAsyncKeyState('W') & 0x8000) != 0) { movement += forward; }
+            if ((GetAsyncKeyState('S') & 0x8000) != 0) { movement -= forward; }
+            if ((GetAsyncKeyState('D') & 0x8000) != 0) { movement += right; }
+            if ((GetAsyncKeyState('A') & 0x8000) != 0) { movement -= right; }
+            if ((GetAsyncKeyState('E') & 0x8000) != 0) { movement += worldUp; }
+            if ((GetAsyncKeyState('Q') & 0x8000) != 0) { movement -= worldUp; }
+
+            if (LengthSquared(movement) > 0.0001f)
+            {
+                movement = Normalize(movement) * (movementSpeed * deltaSeconds);
+                materialEditorPreviewCamera_.position[0] += movement.x;
+                materialEditorPreviewCamera_.position[1] += movement.y;
+                materialEditorPreviewCamera_.position[2] += movement.z;
+            }
+
+            if (previewHovered && std::fabs(scrollDelta) > 0.0f)
+            {
+                const Vec3f zoom = forward * (scrollDelta * movementSpeed * 0.65f);
+                materialEditorPreviewCamera_.position[0] += zoom.x;
+                materialEditorPreviewCamera_.position[1] += zoom.y;
+                materialEditorPreviewCamera_.position[2] += zoom.z;
+            }
+
+            if (materialEditorPreviewCameraActive_)
+            {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+            }
         }

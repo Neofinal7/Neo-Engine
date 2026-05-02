@@ -1334,7 +1334,7 @@
                 DrawViewportWindow(deltaSeconds);
                 DrawProjectSettingsWindow();
                 DrawStaticMeshEditorWindow(deltaSeconds);
-                DrawMaterialEditorWindow();
+                DrawMaterialEditorWindow(deltaSeconds);
                 if (mode_ == AppMode::Launcher)
                 {
                     return;
@@ -3513,7 +3513,7 @@
         }
 
 
-        void DrawMaterialEditorWindow()
+        void DrawMaterialEditorWindow(float deltaSeconds)
         {
             if (!materialEditorOpen_)
             {
@@ -3530,6 +3530,11 @@
             materialEditorOpen_ = open;
             if (!materialEditorOpen_ || !visible)
             {
+                materialEditorPreviewCameraActive_ = false;
+                if (GetCapture() == hwnd_)
+                {
+                    ReleaseCapture();
+                }
                 ImGui::End();
                 return;
             }
@@ -3578,6 +3583,7 @@
                 materialEditorParameters_ = Neo::MaterialXAsset::DefaultParameters(materialPath.stem().generic_string());
                 materialEditorStatus_.clear();
                 materialEditorPreviewTimestampValid_ = false;
+                FrameMaterialEditorPreviewCamera();
                 MarkProjectDirty();
             }
 
@@ -3634,7 +3640,14 @@
                 ImGui::TextDisabled("|");
                 ImGui::SameLine();
                 ImGui::TextDisabled("Isolated asset view");
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Frame"))
+                {
+                    FrameMaterialEditorPreviewCamera();
+                }
                 ImGui::Separator();
+                ImGui::TextDisabled("RMB drag to orbit | WASD to fly | Wheel to zoom");
+                ImGui::Spacing();
 
                 const Neo::MaterialXAsset::MaterialParameters previewParameters = materialEditorParameters_;
                 const ImVec2 previewPos = ImGui::GetCursorScreenPos();
@@ -3646,10 +3659,12 @@
                 drawList->AddRectFilled(previewPos, previewMax, IM_COL32(12, 16, 22, 255), 8.0f);
                 drawList->AddRect(previewPos, previewMax, IM_COL32(80, 98, 116, 255), 8.0f, 0, 1.0f);
 
-                const Vec3f cameraPosition{ 0.0f, 0.06f, 4.65f };
-                const Vec3f cameraTarget{ 0.0f, 0.0f, 0.0f };
-                const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraTarget, Vec3f{ 0.0f, 1.0f, 0.0f });
-                const Mat4f projectionMatrix = PerspectiveFovLH(28.0f, std::max(0.001f, previewSize.x) / std::max(0.001f, previewSize.y), 0.02f, 100.0f);
+                UpdateMaterialPreviewCamera(deltaSeconds, ImGui::IsMouseHoveringRect(previewPos, previewMax, true));
+
+                const Vec3f cameraPosition{ materialEditorPreviewCamera_.position[0], materialEditorPreviewCamera_.position[1], materialEditorPreviewCamera_.position[2] };
+                const Vec3f cameraForward = GetCameraForward(materialEditorPreviewCamera_.yawDegrees, materialEditorPreviewCamera_.pitchDegrees);
+                const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraPosition + cameraForward, Vec3f{ 0.0f, 1.0f, 0.0f });
+                const Mat4f projectionMatrix = PerspectiveFovLH(55.0f, std::max(0.001f, previewSize.x) / std::max(0.001f, previewSize.y), 0.02f, 100.0f);
                 const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
 
                 struct PreviewFace
@@ -3668,7 +3683,7 @@
                 faces.reserve(kCubeFaces.size());
 
                 TransformState previewTransform{};
-                previewTransform.rotation = { 0.55f, 0.75f, 0.0f };
+                previewTransform.rotation = { 16.0f, 34.0f, 0.0f };
                 previewTransform.scale = { RADIUS * 1.6f, RADIUS * 1.6f, RADIUS * 1.6f };
                 const Mat4f model = ComposeTransform(previewTransform);
 
