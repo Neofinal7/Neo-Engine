@@ -64,7 +64,7 @@ function Initialize-Submodules {
 
     Invoke-Checked `
         -FilePath $Git `
-        -Arguments @('submodule', 'update', '--init', '--recursive') `
+        -Arguments @('submodule', 'update', '--init', '--', 'third_party/MaterialX', 'src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor') `
         -FailureMessage 'Failed to initialize git submodules.'
 }
 
