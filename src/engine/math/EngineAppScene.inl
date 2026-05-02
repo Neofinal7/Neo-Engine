@@ -427,9 +427,9 @@
         float haze = 0.35f;
         float sunsetStrength = 1.85f;
         float nightStrength = 1.40f;
-        float twilightRange = 0.35f;
-        float nightRange = 0.55f;
-        float sunTintStrength = 0.55f;
+        float twilightRange = 0.518f;
+        float nightRange = 0.454f;
+        float sunTintStrength = 0.72f;
     };
 
 

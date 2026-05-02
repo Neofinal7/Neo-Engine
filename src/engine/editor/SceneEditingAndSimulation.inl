@@ -44,12 +44,12 @@
             LightState light{};
             if (kind == SceneNodeKind::DirectionalLight)
             {
-                light.intensity = 3.2f;
+                light.intensity = 3.6f;
                 light.range = 0.0f;
                 light.sourceRadius = 0.55f;
-                light.sunIntensity = 1.0f;
-                light.sunSize = 0.075f;
-                light.sunDiskSharpness = 0.75f;
+                light.sunIntensity = 1.2f;
+                light.sunSize = 0.09f;
+                light.sunDiskSharpness = 0.460f;
             }
             else if (kind == SceneNodeKind::PointLight)
             {
@@ -63,7 +63,7 @@
                 light.color = { 0.18f, 0.39f, 0.92f };
                 // Leave a little headroom so the atmosphere still feels natural
                 // after the scene is tone mapped.
-                light.intensity = 1.35f;
+                light.intensity = 1.0f;
                 light.range = 0.0f;
             }
             else if (kind == SceneNodeKind::SkyLight)
