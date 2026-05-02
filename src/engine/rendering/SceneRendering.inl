@@ -245,8 +245,12 @@
             lightingConstants.skyLightGround[3] = 1.0f;
             lightingConstants.atmosphereParams[0] = 1.25f;
             lightingConstants.atmosphereParams[1] = 0.35f;
-            lightingConstants.atmosphereParams[2] = 0.0f;
-            lightingConstants.atmosphereParams[3] = 0.0f;
+            lightingConstants.atmosphereParams[2] = 1.85f;
+            lightingConstants.atmosphereParams[3] = 1.40f;
+            lightingConstants.atmosphereBlendParams[0] = 0.35f;
+            lightingConstants.atmosphereBlendParams[1] = 0.55f;
+            lightingConstants.atmosphereBlendParams[2] = 0.55f;
+            lightingConstants.atmosphereBlendParams[3] = 0.0f;
 
             UINT directionalLightCount = 0;
             UINT pointLightCount = 0;
@@ -524,8 +528,12 @@
                     lightingConstants.skyGround[3] = 1.0f;
                     lightingConstants.atmosphereParams[0] = std::max(node.sky.density, 0.01f);
                     lightingConstants.atmosphereParams[1] = std::max(node.sky.haze, 0.0f);
-                    lightingConstants.atmosphereParams[2] = 0.0f;
-                    lightingConstants.atmosphereParams[3] = 0.0f;
+                    lightingConstants.atmosphereParams[2] = std::max(node.sky.sunsetStrength, 0.0f);
+                    lightingConstants.atmosphereParams[3] = std::max(node.sky.nightStrength, 0.0f);
+                    lightingConstants.atmosphereBlendParams[0] = std::max(node.sky.twilightRange, 0.01f);
+                    lightingConstants.atmosphereBlendParams[1] = std::max(node.sky.nightRange, 0.01f);
+                    lightingConstants.atmosphereBlendParams[2] = std::clamp(node.sky.sunTintStrength, 0.0f, 1.0f);
+                    lightingConstants.atmosphereBlendParams[3] = 0.0f;
                     hasSkyAtmosphere = lightingConstants.skyZenith[3] > 0.0f;
                     if (showEditorOverlays && !lineScratchValid)
                     {

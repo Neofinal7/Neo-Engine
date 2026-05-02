@@ -425,6 +425,11 @@
         std::array<float, 3> groundColor{ 0.015f, 0.018f, 0.022f };
         float density = 1.25f;
         float haze = 0.35f;
+        float sunsetStrength = 1.85f;
+        float nightStrength = 1.40f;
+        float twilightRange = 0.35f;
+        float nightRange = 0.55f;
+        float sunTintStrength = 0.55f;
     };
 
 

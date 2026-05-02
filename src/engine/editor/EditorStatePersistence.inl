@@ -103,7 +103,7 @@
                     << node.light.sunDiskSharpness << '\n';
                 file << "scene." << i << ".skyHorizon=" << node.sky.horizonColor[0] << ',' << node.sky.horizonColor[1] << ',' << node.sky.horizonColor[2] << '\n';
                 file << "scene." << i << ".skyGround=" << node.sky.groundColor[0] << ',' << node.sky.groundColor[1] << ',' << node.sky.groundColor[2] << '\n';
-                file << "scene." << i << ".skyParams=" << node.sky.density << ',' << node.sky.haze << '\n';
+                file << "scene." << i << ".skyParams=" << node.sky.density << ',' << node.sky.haze << ',' << node.sky.sunsetStrength << ',' << node.sky.nightStrength << ',' << node.sky.twilightRange << ',' << node.sky.nightRange << ',' << node.sky.sunTintStrength << '\n';
                 file << "scene." << i << ".postProcessUnbound=" << (node.postProcessVolume.unbound ? 1 : 0) << '\n';
                 file << "scene." << i << ".postProcessExposure=" << node.postProcessVolume.exposure << '\n';
             }
@@ -381,9 +381,39 @@
                         }
                         else if (field == "skyParams")
                         {
-                            std::sscanf(value.c_str(), "%f,%f",
+                            float sunsetStrength = node.sky.sunsetStrength;
+                            float nightStrength = node.sky.nightStrength;
+                            float twilightRange = node.sky.twilightRange;
+                            float nightRange = node.sky.nightRange;
+                            float sunTintStrength = node.sky.sunTintStrength;
+                            const int parsed = std::sscanf(value.c_str(), "%f,%f,%f,%f,%f,%f,%f",
                                 &node.sky.density,
-                                &node.sky.haze);
+                                &node.sky.haze,
+                                &sunsetStrength,
+                                &nightStrength,
+                                &twilightRange,
+                                &nightRange,
+                                &sunTintStrength);
+                            if (parsed >= 3)
+                            {
+                                node.sky.sunsetStrength = sunsetStrength;
+                            }
+                            if (parsed >= 4)
+                            {
+                                node.sky.nightStrength = nightStrength;
+                            }
+                            if (parsed >= 5)
+                            {
+                                node.sky.twilightRange = twilightRange;
+                            }
+                            if (parsed >= 6)
+                            {
+                                node.sky.nightRange = nightRange;
+                            }
+                            if (parsed >= 7)
+                            {
+                                node.sky.sunTintStrength = sunTintStrength;
+                            }
                         }
                         else if (field == "postProcessUnbound")
                         {

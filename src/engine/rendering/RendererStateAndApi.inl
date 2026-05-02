@@ -348,6 +348,7 @@
             float skyLight[4]{};
             float skyLightGround[4]{};
             float atmosphereParams[4]{};
+            float atmosphereBlendParams[4]{};
             DirectionalLightGpu directionalLights[kMaxDirectionalLights]{};
             PointLightGpu pointLights[kMaxPointLights]{};
             float lightCounts[4]{};

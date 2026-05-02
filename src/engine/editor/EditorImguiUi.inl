@@ -2478,6 +2478,46 @@
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
+                    ImGui::TextUnformatted("Sunset Strength");
+                    resetNodeProperty("SkyAtmosphereSunsetStrength", InspectorFloatIsDefault(node.sky.sunsetStrength, defaultSky.sunsetStrength), [&] { node.sky.sunsetStrength = SkyState{}.sunsetStrength; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::SliderFloat("##SkyAtmosphereSunsetStrength", &node.sky.sunsetStrength, 0.0f, 4.0f, "%.3f"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Night Strength");
+                    resetNodeProperty("SkyAtmosphereNightStrength", InspectorFloatIsDefault(node.sky.nightStrength, defaultSky.nightStrength), [&] { node.sky.nightStrength = SkyState{}.nightStrength; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::SliderFloat("##SkyAtmosphereNightStrength", &node.sky.nightStrength, 0.0f, 4.0f, "%.3f"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Twilight Range");
+                    resetNodeProperty("SkyAtmosphereTwilightRange", InspectorFloatIsDefault(node.sky.twilightRange, defaultSky.twilightRange), [&] { node.sky.twilightRange = SkyState{}.twilightRange; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::SliderFloat("##SkyAtmosphereTwilightRange", &node.sky.twilightRange, 0.02f, 1.5f, "%.3f"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Night Range");
+                    resetNodeProperty("SkyAtmosphereNightRange", InspectorFloatIsDefault(node.sky.nightRange, defaultSky.nightRange), [&] { node.sky.nightRange = SkyState{}.nightRange; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::SliderFloat("##SkyAtmosphereNightRange", &node.sky.nightRange, 0.02f, 1.5f, "%.3f"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Sun Tint Strength");
+                    resetNodeProperty("SkyAtmosphereSunTintStrength", InspectorFloatIsDefault(node.sky.sunTintStrength, defaultSky.sunTintStrength), [&] { node.sky.sunTintStrength = SkyState{}.sunTintStrength; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::SliderFloat("##SkyAtmosphereSunTintStrength", &node.sky.sunTintStrength, 0.0f, 1.0f, "%.3f"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
                     ImGui::EndDisabled();
                     break;
                 }
