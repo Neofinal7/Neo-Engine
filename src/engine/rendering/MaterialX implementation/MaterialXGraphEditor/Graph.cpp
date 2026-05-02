@@ -3872,7 +3872,7 @@ void Graph::addNodePopup(bool cursor)
 
                 if (subs.size() == 0 || strLower.find(subsLower) != std::string::npos)
                 {
-                    if (ImGui::MenuItem(getUserNodeDefName(nodeName).c_str()) || (ImGui::IsItemFocused() && ImGui::IsKeyPressedMap(ImGuiKey_Enter)))
+                    if (ImGui::MenuItem(getUserNodeDefName(nodeName).c_str()) || (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter)))
                     {
                         addNode(node.getCategory(), getUserNodeDefName(nodeName), node.getType());
                         _addNewNode = true;
@@ -3891,7 +3891,7 @@ void Graph::addNodePopup(bool cursor)
                     std::string prefix = "ND_";
                     if (name.compare(0, prefix.size(), prefix) == 0 && name.compare(prefix.size(), std::string::npos, node.getCategory()) == 0)
                     {
-                        if (ImGui::MenuItem(getUserNodeDefName(name).c_str()) || (ImGui::IsItemFocused() && ImGui::IsKeyPressedMap(ImGuiKey_Enter)))
+                        if (ImGui::MenuItem(getUserNodeDefName(name).c_str()) || (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter)))
                         {
                             addNode(node.getCategory(), getUserNodeDefName(name), node.getType());
                             _addNewNode = true;
@@ -3902,7 +3902,7 @@ void Graph::addNodePopup(bool cursor)
                     {
                         if (ImGui::BeginMenu(node.getCategory().c_str()))
                         {
-                            if (ImGui::MenuItem(getUserNodeDefName(name).c_str()) || (ImGui::IsItemFocused() && ImGui::IsKeyPressedMap(ImGuiKey_Enter)))
+                            if (ImGui::MenuItem(getUserNodeDefName(name).c_str()) || (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter)))
                             {
                                 addNode(node.getCategory(), getUserNodeDefName(name), node.getType());
                                 _addNewNode = true;
@@ -3949,7 +3949,7 @@ void Graph::searchNodePopup(bool cursor)
                 if (node->getName().find(std::string(input)) != std::string::npos)
                 {
 
-                    if (ImGui::MenuItem(node->getName().c_str()) || (ImGui::IsItemFocused() && ImGui::IsKeyPressedMap(ImGuiKey_Enter)))
+                    if (ImGui::MenuItem(node->getName().c_str()) || (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter)))
                     {
                         _searchNodeId = node->getId();
                         memset(input, '\0', sizeof(input));

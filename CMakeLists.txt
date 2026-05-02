@@ -58,7 +58,6 @@ set(MATERIALX_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(MATERIALX_BUILD_DATA_LIBRARY OFF CACHE BOOL "" FORCE)
 set(MATERIALX_BUILD_MONOLITHIC OFF CACHE BOOL "" FORCE)
 set(DEAR_IMGUI_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGui" CACHE STRING "Path to Dear ImGui" FORCE)
-add_compile_definitions(IMGUI_DEFINE_MATH_OPERATORS)
 
 FetchContent_Declare(
     assimp
@@ -178,6 +177,7 @@ target_compile_definitions(NeoEngine PRIVATE
     _UNICODE
     NOMINMAX
     WIN32_LEAN_AND_MEAN
+    IMGUI_DEFINE_MATH_OPERATORS
 )
 
 if (MSVC)

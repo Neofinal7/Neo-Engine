@@ -1,0 +1,245 @@
+diff --git a/imgui_canvas.cpp b/imgui_canvas.cpp
+index c71a413..afb2b6b 100644
+--- a/imgui_canvas.cpp
++++ b/imgui_canvas.cpp
+@@ -162,9 +162,8 @@ void ImGuiEx::Canvas::End()
+ 
+     ImGui::GetCurrentWindow()->DC.CursorMaxPos = m_WindowCursorMaxBackup;
+ 
+-    ImGui::SetItemAllowOverlap();
+-
+     // Emit dummy widget matching bounds of the canvas.
++    ImGui::SetNextItemAllowOverlap();
+     ImGui::SetCursorScreenPos(m_WidgetPosition);
+     ImGui::Dummy(m_WidgetSize);
+ 
+diff --git a/imgui_extra_math.h b/imgui_extra_math.h
+index 3022055..7674b49 100644
+--- a/imgui_extra_math.h
++++ b/imgui_extra_math.h
+@@ -16,9 +16,6 @@
+ 
+ //------------------------------------------------------------------------------
+ # include <imgui.h>
+-# ifndef IMGUI_DEFINE_MATH_OPERATORS
+-#     define IMGUI_DEFINE_MATH_OPERATORS
+-# endif
+ # include <imgui_internal.h>
+ 
+ 
+@@ -30,10 +27,12 @@ struct ImLine
+ 
+ 
+ //------------------------------------------------------------------------------
++# ifndef IMGUI_DEFINE_MATH_OPERATORS_IMPLEMENTED
+ inline bool operator==(const ImVec2& lhs, const ImVec2& rhs);
+ inline bool operator!=(const ImVec2& lhs, const ImVec2& rhs);
+ inline ImVec2 operator*(const float lhs, const ImVec2& rhs);
+ inline ImVec2 operator-(const ImVec2& lhs);
++# endif
+ 
+ 
+ //------------------------------------------------------------------------------
+diff --git a/imgui_extra_math.inl b/imgui_extra_math.inl
+index 13cf990..e3b10bb 100644
+--- a/imgui_extra_math.inl
++++ b/imgui_extra_math.inl
+@@ -19,6 +19,7 @@
+ 
+ 
+ //------------------------------------------------------------------------------
++# ifndef IMGUI_DEFINE_MATH_OPERATORS_IMPLEMENTED
+ inline bool operator==(const ImVec2& lhs, const ImVec2& rhs)
+ {
+     return lhs.x == rhs.x && lhs.y == rhs.y;
+@@ -38,6 +39,7 @@ inline ImVec2 operator-(const ImVec2& lhs)
+ {
+     return ImVec2(-lhs.x, -lhs.y);
+ }
++# endif
+ 
+ 
+ //------------------------------------------------------------------------------
+diff --git a/imgui_node_editor.cpp b/imgui_node_editor.cpp
+index 3e15392..7bcf9d2 100644
+--- a/imgui_node_editor.cpp
++++ b/imgui_node_editor.cpp
+@@ -20,6 +20,12 @@
+ # include <streambuf>
+ # include <type_traits>
+ 
++static void ImRectFloor(ImRect& rect)
++{
++    rect.Min = ImFloor(rect.Min);
++    rect.Max = ImFloor(rect.Max);
++}
++
+ // https://stackoverflow.com/a/8597498
+ # define DECLARE_HAS_NESTED(Name, Member)                                          \
+                                                                                    \
+@@ -40,34 +46,14 @@ namespace ax {
+ namespace NodeEditor {
+ namespace Detail {
+ 
+-# define DECLARE_KEY_TESTER(Key)                                                                    \
+-    DECLARE_HAS_NESTED(Key, Key)                                                                    \
+-    struct KeyTester_ ## Key                                                                        \
+-    {                                                                                               \
+-        template <typename T>                                                                       \
+-        static int Get(typename std::enable_if<has_nested_ ## Key<ImGuiKey_>::value, T>::type*)     \
+-        {                                                                                           \
+-            return ImGui::GetKeyIndex(T::Key);                                                      \
+-        }                                                                                           \
+-                                                                                                    \
+-        template <typename T>                                                                       \
+-        static int Get(typename std::enable_if<!has_nested_ ## Key<ImGuiKey_>::value, T>::type*)    \
+-        {                                                                                           \
+-            return -1;                                                                              \
+-        }                                                                                           \
+-    }
+-
+-DECLARE_KEY_TESTER(ImGuiKey_F);
+-DECLARE_KEY_TESTER(ImGuiKey_D);
+-
+-static inline int GetKeyIndexForF()
++static inline ImGuiKey GetKeyForF()
+ {
+-    return KeyTester_ImGuiKey_F::Get<ImGuiKey_>(nullptr);
++    return ImGuiKey_F;
+ }
+ 
+-static inline int GetKeyIndexForD()
++static inline ImGuiKey GetKeyForD()
+ {
+-    return KeyTester_ImGuiKey_D::Get<ImGuiKey_>(nullptr);
++    return ImGuiKey_D;
+ }
+ 
+ } // namespace Detail
+@@ -1634,7 +1620,7 @@ void ed::EditorContext::SetNodePosition(NodeId nodeId, const ImVec2& position)
+     if (node->m_Bounds.Min != position)
+     {
+         node->m_Bounds.Translate(position - node->m_Bounds.Min);
+-        node->m_Bounds.Floor();
++        ImRectFloor(node->m_Bounds);
+         MakeDirty(NodeEditor::SaveReasonFlags::Position, node);
+     }
+ }
+@@ -1654,7 +1640,7 @@ void ed::EditorContext::SetGroupSize(NodeId nodeId, const ImVec2& size)
+     {
+         node->m_GroupBounds.Min = node->m_Bounds.Min;
+         node->m_GroupBounds.Max = node->m_Bounds.Min + size;
+-        node->m_GroupBounds.Floor();
++        ImRectFloor(node->m_GroupBounds);
+         MakeDirty(NodeEditor::SaveReasonFlags::Size, node);
+     }
+ }
+@@ -1732,10 +1718,10 @@ void ed::EditorContext::UpdateNodeState(Node* node)
+ 
+     node->m_Bounds.Min      = settings->m_Location;
+     node->m_Bounds.Max      = node->m_Bounds.Min + settings->m_Size;
+-    node->m_Bounds.Floor();
++    ImRectFloor(node->m_Bounds);
+     node->m_GroupBounds.Min = settings->m_Location;
+     node->m_GroupBounds.Max = node->m_GroupBounds.Min + settings->m_GroupSize;
+-    node->m_GroupBounds.Floor();
++    ImRectFloor(node->m_GroupBounds);
+ }
+ 
+ void ed::EditorContext::RemoveSettings(Object* object)
+@@ -2548,7 +2534,7 @@ ed::Control ed::EditorContext::BuildControl(bool allowOffscreen)
+ 
+ # if IMGUI_VERSION_NUM >= 17909
+     if (m_IsHoveredWithoutOverlapp)
+-        ImGui::SetItemUsingMouseWheel();
++        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+ # endif
+ 
+     return Control(hotObject, activeObject, clickedObject, doubleClickedObject,
+@@ -3314,7 +3300,7 @@ ed::EditorAction::AcceptResult ed::NavigateAction::Accept(const Control& control
+ 
+     auto& io = ImGui::GetIO();
+ 
+-    if (Editor->CanAcceptUserInput() && ImGui::IsKeyPressed(GetKeyIndexForF()) && Editor->AreShortcutsEnabled())
++    if (Editor->CanAcceptUserInput() && ImGui::IsKeyPressed(GetKeyForF()) && Editor->AreShortcutsEnabled())
+     {
+         const auto zoomMode = io.KeyShift ? NavigateAction::ZoomMode::WithMargin : NavigateAction::ZoomMode::None;
+ 
+@@ -3755,7 +3741,7 @@ bool ed::SizeAction::Process(const Control& control)
+         if ((m_Pivot & NodeRegion::Right) == NodeRegion::Right)
+             newBounds.Max.x = ImMax(newBounds.Min.x + minimumSize.x, Editor->AlignPointToGrid(newBounds.Max.x + dragOffset.x));
+ 
+-        newBounds.Floor();
++        ImRectFloor(newBounds);
+ 
+         m_LastSize = newBounds.GetSize();
+ 
+@@ -4347,15 +4333,15 @@ ed::EditorAction::AcceptResult ed::ShortcutAction::Accept(const Control& control
+     Action candidateAction = None;
+ 
+     auto& io = ImGui::GetIO();
+-    if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_X)))
++    if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_X))
+         candidateAction = Cut;
+-    if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_C)))
++    if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_C))
+         candidateAction = Copy;
+-    if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_V)))
++    if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_V))
+         candidateAction = Paste;
+-    if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(GetKeyIndexForD()))
++    if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(GetKeyForD()))
+         candidateAction = Duplicate;
+-    if (!io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Space)))
++    if (!io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_Space))
+         candidateAction = CreateNode;
+ 
+     if (candidateAction != None)
+@@ -4909,7 +4895,7 @@ ed::EditorAction::AcceptResult ed::DeleteItemsAction::Accept(const Control& cont
+         return False;
+ 
+     auto& io = ImGui::GetIO();
+-    if (Editor->CanAcceptUserInput() && ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Delete)) && Editor->AreShortcutsEnabled())
++    if (Editor->CanAcceptUserInput() && ImGui::IsKeyPressed(ImGuiKey_Delete) && Editor->AreShortcutsEnabled())
+     {
+         auto& selection = Editor->GetSelectedObjects();
+         if (!selection.empty())
+@@ -5265,7 +5251,7 @@ void ed::NodeBuilder::End()
+     ImGui::EndGroup();
+ 
+     m_NodeRect = ImGui_GetItemRect();
+-    m_NodeRect.Floor();
++    ImRectFloor(m_NodeRect);
+ 
+     if (m_CurrentNode->m_Bounds.GetSize() != m_NodeRect.GetSize())
+     {
+@@ -5373,7 +5359,7 @@ void ed::NodeBuilder::PinRect(const ImVec2& a, const ImVec2& b)
+     IM_ASSERT(nullptr != m_CurrentPin);
+ 
+     m_CurrentPin->m_Bounds = ImRect(a, b);
+-    m_CurrentPin->m_Bounds.Floor();
++    ImRectFloor(m_CurrentPin->m_Bounds);
+     m_ResolvePinRect     = false;
+ }
+ 
+@@ -5423,7 +5409,7 @@ void ed::NodeBuilder::Group(const ImVec2& size)
+         ImGui::Dummy(size);
+ 
+     m_GroupBounds = ImGui_GetItemRect();
+-    m_GroupBounds.Floor();
++    ImRectFloor(m_GroupBounds);
+ }
+ 
+ ImDrawList* ed::NodeBuilder::GetUserBackgroundDrawList() const
+diff --git a/imgui_node_editor_internal.h b/imgui_node_editor_internal.h
+index 4c57725..ead98a7 100644
+--- a/imgui_node_editor_internal.h
++++ b/imgui_node_editor_internal.h
+@@ -20,7 +20,6 @@
+ 
+ //------------------------------------------------------------------------------
+ # include <imgui.h>
+-# define IMGUI_DEFINE_MATH_OPERATORS
+ # include <imgui_internal.h>
+ # include "imgui_extra_math.h"
+ # include "imgui_bezier_math.h"
