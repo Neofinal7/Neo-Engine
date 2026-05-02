@@ -101,6 +101,11 @@ class Graph
         _embeddedMode = embedded;
     }
 
+    void setEmbeddedPreviewTexture(ImTextureID texture)
+    {
+        _embeddedPreviewTexture = texture;
+    }
+
     mx::DocumentPtr loadDocument(const mx::FilePath& filename);
     void drawGraph(ImVec2 mousePos);
 
@@ -362,6 +367,7 @@ class Graph
 
     // Options
     bool _saveNodePositions;
+    ImTextureID _embeddedPreviewTexture = 0;
 };
 
 #endif

@@ -13,6 +13,7 @@ public:
     bool Open(const std::filesystem::path& materialPath, const std::filesystem::path& materialXRoot);
     void Close();
     void Draw(ImGuiID dockId);
+    void SetPreviewTexture(ImTextureID texture);
 
     bool IsOpen() const
     {

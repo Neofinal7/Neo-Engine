@@ -131,3 +131,11 @@ void MaterialXGraphEditorSession::Draw(ImGuiID dockId)
         impl_->graph->drawGraph(ImGui::GetMousePos());
         ax::NodeEditor::SetCurrentEditor(previousContext);
 }
+
+void MaterialXGraphEditorSession::SetPreviewTexture(ImTextureID texture)
+{
+        if (impl_ && impl_->graph)
+        {
+            impl_->graph->setEmbeddedPreviewTexture(texture);
+        }
+}

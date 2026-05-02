@@ -3584,10 +3584,12 @@
 
             if (viewportDockId_ != 0)
             {
+                materialGraphEditorSession_->SetPreviewTexture(renderer_.SceneTextureId());
                 materialGraphEditorSession_->Draw(viewportDockId_);
             }
             else
             {
+                materialGraphEditorSession_->SetPreviewTexture(renderer_.SceneTextureId());
                 materialGraphEditorSession_->Draw(0);
             }
 
