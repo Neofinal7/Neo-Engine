@@ -3164,19 +3164,8 @@ void Graph::graphButtons()
     }
     else if (_embeddedMode)
     {
-        const ImVec2 previewAvail = ImGui::GetContentRegionAvail();
-        const float previewWidth = std::max(240.0f, previewAvail.x);
-        const float previewHeight = std::max(220.0f, previewAvail.y * 0.42f);
-        if (_embeddedPreviewTexture != 0)
-        {
-            ImGui::TextDisabled("Material preview");
-            ImGui::Image(_embeddedPreviewTexture, ImVec2(previewWidth, previewHeight), ImVec2(0, 0), ImVec2(1, 1));
-        }
-        else
-        {
-            ImGui::TextDisabled("Material preview is not connected.");
-            ImGui::TextDisabled("The embedded editor can accept a DX12 scene texture for preview.");
-        }
+        ImGui::TextDisabled("Material preview is shown in Neo's MaterialX editor pane.");
+        ImGui::TextDisabled("Use the outer preview panel for the isolated asset view.");
     }
 
     ImGui::Separator();

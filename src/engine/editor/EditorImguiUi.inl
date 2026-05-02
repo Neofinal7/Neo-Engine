@@ -3495,6 +3495,9 @@
             std::string errorMessage;
             if (Neo::MaterialXAsset::WriteDocument(materialPath, materialEditorParameters_, &errorMessage))
             {
+                std::error_code ec;
+                materialEditorPreviewTimestamp_ = std::filesystem::last_write_time(materialPath, ec);
+                materialEditorPreviewTimestampValid_ = !ec;
                 assetDatabase_.Refresh();
                 saveStatusMessage_ = "Saved material";
                 saveStatusTimer_ = 2.0f;
@@ -3539,6 +3542,7 @@
             }
 
             const std::filesystem::path materialPath = ResolveAssetPath(currentProject_.ContentPath(), materialEditorAssetPath_);
+            const std::filesystem::path materialXRoot = std::filesystem::current_path() / "third_party" / "MaterialX";
             ImGui::TextDisabled("MaterialX Material Editor");
             ImGui::Separator();
             ImGui::Text("Asset: %s", materialPath.filename().generic_string().c_str());
@@ -3550,6 +3554,20 @@
                 ImGui::Spacing();
             }
 
+            if (!materialGraphEditorSession_)
+            {
+                materialGraphEditorSession_ = std::make_unique<MaterialXGraphEditorSession>();
+            }
+
+            if (!materialGraphEditorSession_->IsOpen()
+                || materialGraphEditorSession_->MaterialPath() != std::filesystem::absolute(materialPath))
+            {
+                if (!materialGraphEditorSession_->Open(materialPath, materialXRoot))
+                {
+                    ImGui::TextDisabled("Unable to open the embedded MaterialX graph editor.");
+                }
+            }
+
             if (ImGui::Button("Save Material"))
             {
                 SaveMaterialEditor();
@@ -3559,39 +3577,186 @@
             {
                 materialEditorParameters_ = Neo::MaterialXAsset::DefaultParameters(materialPath.stem().generic_string());
                 materialEditorStatus_.clear();
+                materialEditorPreviewTimestampValid_ = false;
                 MarkProjectDirty();
             }
 
             ImGui::Spacing();
-            ImGui::TextDisabled("The MaterialX graph editor is now embedded in Neo's dockspace.");
-            ImGui::TextDisabled("Use the graph tab to add nodes with TAB and build the material graph.");
-
-            ImGui::Spacing();
-            if (!materialGraphEditorSession_)
+            const std::filesystem::path absoluteMaterialPath = std::filesystem::absolute(materialPath);
+            if (materialGraphEditorSession_
+                && materialGraphEditorSession_->IsOpen()
+                && materialGraphEditorSession_->MaterialPath() == absoluteMaterialPath)
             {
-                materialGraphEditorSession_ = std::make_unique<MaterialXGraphEditorSession>();
+                Neo::MaterialXAsset::MaterialParameters livePreviewParameters = materialEditorParameters_;
+                if (materialGraphEditorSession_->CaptureMaterialParameters(livePreviewParameters))
+                {
+                    materialEditorParameters_ = livePreviewParameters;
+                }
+            }
+            else if (!materialEditorPreviewTimestampValid_)
+            {
+                std::error_code ec;
+                materialEditorPreviewTimestamp_ = std::filesystem::last_write_time(materialPath, ec);
+                materialEditorPreviewTimestampValid_ = !ec;
             }
 
-            if (!materialGraphEditorSession_->IsOpen()
-                || materialGraphEditorSession_->MaterialPath() != std::filesystem::absolute(materialPath))
+            if (!materialGraphEditorSession_
+                || !materialGraphEditorSession_->IsOpen()
+                || materialGraphEditorSession_->MaterialPath() != absoluteMaterialPath)
             {
-                const std::filesystem::path materialXRoot = std::filesystem::current_path() / "third_party" / "MaterialX";
-                if (!materialGraphEditorSession_->Open(materialPath, materialXRoot))
+                std::error_code previewEc;
+                const std::filesystem::file_time_type currentWriteTime = std::filesystem::last_write_time(materialPath, previewEc);
+                if (!previewEc && (!materialEditorPreviewTimestampValid_ || currentWriteTime != materialEditorPreviewTimestamp_))
                 {
-                    ImGui::TextDisabled("Unable to open the embedded MaterialX graph editor.");
+                    Neo::MaterialXAsset::MaterialParameters previewParameters = materialEditorParameters_;
+                    std::string previewErrorMessage;
+                    if (Neo::MaterialXAsset::LoadDocument(materialPath, previewParameters, &previewErrorMessage))
+                    {
+                        materialEditorParameters_ = previewParameters;
+                        materialEditorPreviewTimestamp_ = currentWriteTime;
+                        materialEditorPreviewTimestampValid_ = true;
+                    }
+                    else if (!previewErrorMessage.empty())
+                    {
+                        materialEditorStatus_ = previewErrorMessage;
+                    }
                 }
             }
 
+            const float contentHeight = ImGui::GetContentRegionAvail().y;
+            const float leftPaneWidth = std::clamp(ImGui::GetContentRegionAvail().x * 0.25f, 280.0f, 360.0f);
+
+            ImGui::BeginChild("##MaterialEditorLayout", ImVec2(0.0f, contentHeight), false);
+            ImGui::BeginChild("##MaterialPreviewPane", ImVec2(leftPaneWidth, 0.0f), true);
+            {
+                ImGui::TextDisabled("Material Preview");
+                ImGui::SameLine();
+                ImGui::TextDisabled("|");
+                ImGui::SameLine();
+                ImGui::TextDisabled("Isolated asset view");
+                ImGui::Separator();
+
+                const Neo::MaterialXAsset::MaterialParameters previewParameters = materialEditorParameters_;
+                const ImVec2 previewPos = ImGui::GetCursorScreenPos();
+                const ImVec2 available = ImGui::GetContentRegionAvail();
+                const ImVec2 previewSize(std::max(available.x - 8.0f, 240.0f), std::max(available.y - 28.0f, 220.0f));
+                ImGui::Dummy(previewSize);
+                ImDrawList* drawList = ImGui::GetWindowDrawList();
+                const ImVec2 previewMax(previewPos.x + previewSize.x, previewPos.y + previewSize.y);
+                drawList->AddRectFilled(previewPos, previewMax, IM_COL32(12, 16, 22, 255), 8.0f);
+                drawList->AddRect(previewPos, previewMax, IM_COL32(80, 98, 116, 255), 8.0f, 0, 1.0f);
+
+                const Vec3f cameraPosition{ 0.0f, 0.06f, 4.65f };
+                const Vec3f cameraTarget{ 0.0f, 0.0f, 0.0f };
+                const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraTarget, Vec3f{ 0.0f, 1.0f, 0.0f });
+                const Mat4f projectionMatrix = PerspectiveFovLH(28.0f, std::max(0.001f, previewSize.x) / std::max(0.001f, previewSize.y), 0.02f, 100.0f);
+                const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
+
+                struct PreviewFace
+                {
+                    float depth = 0.0f;
+                    ImVec2 p0{};
+                    ImVec2 p1{};
+                    ImVec2 p2{};
+                    ImVec2 p3{};
+                    Vec3f normal{};
+                };
+
+                constexpr float RADIUS = 0.78f;
+                const Vec3f lightDir = Normalize(Vec3f{ -0.32f, 0.78f, -0.55f });
+                std::vector<PreviewFace> faces;
+                faces.reserve(kCubeFaces.size());
+
+                TransformState previewTransform{};
+                previewTransform.rotation = { 0.55f, 0.75f, 0.0f };
+                previewTransform.scale = { RADIUS * 1.6f, RADIUS * 1.6f, RADIUS * 1.6f };
+                const Mat4f model = ComposeTransform(previewTransform);
+
+                std::array<Vec3f, kUnitCubeCorners.size()> corners{};
+                for (std::size_t index = 0; index < kUnitCubeCorners.size(); ++index)
+                {
+                    corners[index] = ExtractPoint3(TransformPoint(kUnitCubeCorners[index], model));
+                }
+
+                std::array<Vec3f, kCubeFaceNormals.size()> faceNormals{};
+                for (std::size_t faceIndex = 0; faceIndex < kCubeFaceNormals.size(); ++faceIndex)
+                {
+                    faceNormals[faceIndex] = Normalize(TransformVector(kCubeFaceNormals[faceIndex], model));
+                }
+
+                auto projectFace = [&](std::size_t faceIndex)
+                    {
+                        const auto& face = kCubeFaces[faceIndex];
+                        ImVec2 p0{};
+                        ImVec2 p1{};
+                        ImVec2 p2{};
+                        ImVec2 p3{};
+                        if (!ProjectToViewport(corners[static_cast<std::size_t>(face[0])], viewProj, previewPos, previewSize, p0)
+                            || !ProjectToViewport(corners[static_cast<std::size_t>(face[1])], viewProj, previewPos, previewSize, p1)
+                            || !ProjectToViewport(corners[static_cast<std::size_t>(face[2])], viewProj, previewPos, previewSize, p2)
+                            || !ProjectToViewport(corners[static_cast<std::size_t>(face[3])], viewProj, previewPos, previewSize, p3))
+                        {
+                            return;
+                        }
+
+                        const Vec3f view0 = ExtractPoint3(TransformPoint(corners[static_cast<std::size_t>(face[0])], viewMatrix));
+                        const Vec3f view1 = ExtractPoint3(TransformPoint(corners[static_cast<std::size_t>(face[1])], viewMatrix));
+                        const Vec3f view2 = ExtractPoint3(TransformPoint(corners[static_cast<std::size_t>(face[2])], viewMatrix));
+                        const Vec3f view3 = ExtractPoint3(TransformPoint(corners[static_cast<std::size_t>(face[3])], viewMatrix));
+                        const float depth = (view0.z + view1.z + view2.z + view3.z) * 0.25f;
+                        faces.push_back(PreviewFace{ depth, p0, p1, p2, p3, faceNormals[faceIndex] });
+                    };
+
+                for (std::size_t faceIndex = 0; faceIndex < kCubeFaces.size(); ++faceIndex)
+                {
+                    projectFace(faceIndex);
+                }
+
+                std::sort(faces.begin(), faces.end(), [](const PreviewFace& left, const PreviewFace& right)
+                    {
+                        return left.depth > right.depth;
+                    });
+
+                auto colorToU32 = [&](const Vec3f& normal)
+                    {
+                        const float shade = 0.28f + std::max(0.0f, Dot(normal, lightDir)) * 0.72f;
+                        const float alpha = std::clamp(previewParameters.opacity, 0.0f, 1.0f);
+                        const int r = static_cast<int>(std::clamp(previewParameters.baseColor[0] * shade * 255.0f, 0.0f, 255.0f));
+                        const int g = static_cast<int>(std::clamp(previewParameters.baseColor[1] * shade * 255.0f, 0.0f, 255.0f));
+                        const int b = static_cast<int>(std::clamp(previewParameters.baseColor[2] * shade * 255.0f, 0.0f, 255.0f));
+                        return IM_COL32(r, g, b, static_cast<int>(alpha * 255.0f));
+                    };
+
+                const ImVec2 whitePixelUv = ImGui::GetFontTexUvWhitePixel();
+                for (const PreviewFace& face : faces)
+                {
+                    const ImU32 faceColor = colorToU32(face.normal);
+                    drawList->PrimReserve(6, 6);
+                    drawList->PrimVtx(face.p0, whitePixelUv, faceColor);
+                    drawList->PrimVtx(face.p1, whitePixelUv, faceColor);
+                    drawList->PrimVtx(face.p2, whitePixelUv, faceColor);
+                    drawList->PrimVtx(face.p0, whitePixelUv, faceColor);
+                    drawList->PrimVtx(face.p2, whitePixelUv, faceColor);
+                    drawList->PrimVtx(face.p3, whitePixelUv, faceColor);
+                }
+
+                drawList->AddText(ImVec2(previewPos.x + 12.0f, previewMax.y - 22.0f), IM_COL32(210, 220, 230, 255), materialPath.filename().generic_string().c_str());
+            }
+            ImGui::EndChild();
+
+            ImGui::SameLine();
+            ImGui::BeginChild("##MaterialGraphPane", ImVec2(0.0f, 0.0f), true);
+
             if (viewportDockId_ != 0)
             {
-                materialGraphEditorSession_->SetPreviewTexture(renderer_.SceneTextureId());
                 materialGraphEditorSession_->Draw(viewportDockId_);
             }
             else
             {
-                materialGraphEditorSession_->SetPreviewTexture(renderer_.SceneTextureId());
                 materialGraphEditorSession_->Draw(0);
             }
+            ImGui::EndChild();
+            ImGui::EndChild();
 
             ImGui::End();
         }

@@ -108,6 +108,10 @@ class Graph
 
     mx::DocumentPtr loadDocument(const mx::FilePath& filename);
     void drawGraph(ImVec2 mousePos);
+    mx::DocumentPtr getDocument() const
+    {
+        return _graphDoc;
+    }
 
     RenderViewPtr getRenderer()
     {

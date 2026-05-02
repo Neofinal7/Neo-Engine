@@ -1,5 +1,6 @@
 #include <MaterialXGraphEditor/MaterialXGraphEditorSession.h>
 
+#include <MaterialXMaterialAsset.h>
 #include <MaterialXGraphEditor/Graph.h>
 #include <MaterialXFormat/Environ.h>
 #include <imgui_node_editor.h>
@@ -138,4 +139,20 @@ void MaterialXGraphEditorSession::SetPreviewTexture(ImTextureID texture)
         {
             impl_->graph->setEmbeddedPreviewTexture(texture);
         }
+}
+
+bool MaterialXGraphEditorSession::CaptureMaterialParameters(Neo::MaterialXAsset::MaterialParameters& outParameters) const
+{
+        if (!impl_ || !impl_->graph)
+        {
+            return false;
+        }
+
+        const mx::DocumentPtr document = impl_->graph->getDocument();
+        if (!document)
+        {
+            return false;
+        }
+
+        return Neo::MaterialXAsset::PopulateParametersFromDocument(document, materialPath_, outParameters);
 }

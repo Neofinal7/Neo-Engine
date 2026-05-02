@@ -994,6 +994,8 @@
         std::unique_ptr<MaterialXGraphEditorSession> materialGraphEditorSession_{};
         Neo::MaterialXAsset::MaterialParameters materialEditorParameters_{};
         std::string materialEditorStatus_{};
+        std::filesystem::file_time_type materialEditorPreviewTimestamp_{};
+        bool materialEditorPreviewTimestampValid_ = false;
 
         StaticMeshPreviewMode staticMeshPreviewMode_ = StaticMeshPreviewMode::Solid;
         CameraState staticMeshEditorCamera_{ { 0.0f, 1.5f, -6.0f }, 0.0f, 0.0f, 7.5f, 0.12f };

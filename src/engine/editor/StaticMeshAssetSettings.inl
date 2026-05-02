@@ -360,6 +360,7 @@
             materialEditorAssetPath_ = relativePath;
             materialEditorOpen_ = true;
             materialEditorStatus_.clear();
+            materialEditorPreviewTimestampValid_ = false;
 
             if (!materialGraphEditorSession_)
             {
