@@ -64,38 +64,8 @@ function Initialize-Submodules {
 
     Invoke-Checked `
         -FilePath $Git `
-        -Arguments @('submodule', 'update', '--init', '--', 'third_party/MaterialX', 'src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor') `
+        -Arguments @('submodule', 'update', '--init', '--', 'third_party/MaterialX') `
         -FailureMessage 'Failed to initialize git submodules.'
-}
-
-function Apply-SubmodulePatches {
-    param([string]$Git)
-
-    $nodeEditorDir = Join-Path $repoRoot 'src\engine\rendering\MaterialX implementation\MaterialXGraphEditor\External\ImGuiNodeEditor'
-    $patchFile = Join-Path $repoRoot 'patches\imgui-node-editor-imgui-compat.patch'
-
-    if (-not (Test-Path $patchFile)) {
-        return
-    }
-
-    if (-not (Test-Path (Join-Path $nodeEditorDir 'imgui_node_editor.cpp'))) {
-        throw "ImGuiNodeEditor submodule is missing after initialization."
-    }
-
-    $previousErrorActionPreference = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    & $Git -C $nodeEditorDir apply --reverse --check $patchFile 2>$null
-    $patchAlreadyApplied = $LASTEXITCODE -eq 0
-    $ErrorActionPreference = $previousErrorActionPreference
-
-    if ($patchAlreadyApplied) {
-        return
-    }
-
-    Invoke-Checked `
-        -FilePath $Git `
-        -Arguments @('-C', $nodeEditorDir, 'apply', $patchFile) `
-        -FailureMessage 'Failed to apply ImGuiNodeEditor compatibility patch.'
 }
 
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -108,7 +78,6 @@ Write-Host "Preset: $Preset"
 Write-Host "Target: $Target"
 
 Initialize-Submodules -Git $git
-Apply-SubmodulePatches -Git $git
 
 Invoke-Checked `
     -FilePath $cmake `
