@@ -43,34 +43,29 @@ struct PSInput
     float2 uv : TEXCOORD0;
 };
 
-float TonemapActive()
-{
-    return saturate(postProcessParams.y);
-}
-
 float DirectionalHdrScale()
 {
-    return lerp(1.0, 6.0, TonemapActive());
+    return 1.0;
 }
 
 float PointHdrScale()
 {
-    return lerp(1.0, 10.0, TonemapActive());
+    return 1.0;
 }
 
 float SunDiskHdrScale()
 {
-    return lerp(1.0, 24.0, TonemapActive());
+    return 1.0;
 }
 
 float SkyHdrScale()
 {
-    return lerp(1.0, 1.35, TonemapActive());
+    return 1.0;
 }
 
 float SkyAmbientHdrScale()
 {
-    return lerp(1.0, 1.20, TonemapActive());
+    return 1.0;
 }
 
 float GetSunElevation()

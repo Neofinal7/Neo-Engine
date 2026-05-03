@@ -61,6 +61,8 @@ struct PSInput
     float2 uv : TEXCOORD0;
 };
 
+static const float3 kLuminanceWeights = float3(0.2126, 0.7152, 0.0722);
+
 float3 ReconstructWorldPosition(float2 uv, float depth)
 {
     float2 ndc = float2(uv.x * 2.0 - 1.0, (1.0 - uv.y) * 2.0 - 1.0);
@@ -113,7 +115,7 @@ float3 ApplyExposure(float3 color, float exposure)
 
 float3 ApplySaturation(float3 color, float saturation)
 {
-    float luminance = dot(color, float3(0.2126, 0.7152, 0.0722));
+    float luminance = dot(color, kLuminanceWeights);
     return lerp(luminance.xxx, color, saturation);
 }
 
@@ -126,29 +128,26 @@ float3 ApplyContrast(float3 color, float contrast)
 
 float3 ApplyShadowsAndHighlights(float3 color, float shadows, float highlight)
 {
-    float luminance = dot(color, float3(0.2126, 0.7152, 0.0722));
+    float luminance = dot(color, kLuminanceWeights);
     float shadowWeight = 1.0 - smoothstep(0.08, 0.55, luminance);
     float highlightWeight = smoothstep(0.40, 0.96, luminance);
 
-    // Shadows: lift/compress only in dark regions.
-    float3 shadowTarget = shadows >= 1.0
-        ? color + (1.0.xxx - color) * (shadows - 1.0)
-        : color * shadows;
+    // Shadows: scale the original color so the hue stays intact while the mask
+    // decides where the lift applies.
+    float3 shadowTarget = color * max(shadows, 0.0);
     color = lerp(color, shadowTarget, shadowWeight);
 
-    // Highlights: recover/compress only in bright regions.
-    float3 highlightTarget = highlight >= 1.0
-        ? color + (1.0.xxx - color) * (highlight - 1.0)
-        : color * highlight;
+    // Highlights follow the same rule to avoid pushing chroma toward white.
+    float3 highlightTarget = color * max(highlight, 0.0);
     color = lerp(color, highlightTarget, highlightWeight);
 
-    return saturate(color);
+    return max(color, 0.0.xxx);
 }
 
 float3 ApplyMidtones(float3 color, float gamma)
 {
     // Gamma parameter acts as midtone shaping in display-linear space.
-    return pow(saturate(color), 1.0 / max(gamma, 0.001));
+    return pow(max(color, 0.0.xxx), 1.0 / max(gamma, 0.001));
 }
 
 float3 ApplyBrightness(float3 color, float brightness)
@@ -158,14 +157,12 @@ float3 ApplyBrightness(float3 color, float brightness)
 
 float3 TonemapReinhard(float3 color)
 {
-    // Luminance-preserving extended Reinhard with a scene white point.
-    // This keeps chroma stable and offers a softer shoulder than per-channel Reinhard.
+    // Per-channel extended Reinhard: keeps roll-off smooth and preserves color
+    // level separation for saturated channels (for example red ramps).
     const float whitePoint = max(reinhardWhitePoint, 0.001);
     const float whitePoint2 = whitePoint * whitePoint;
-    const float luminance = max(dot(color, float3(0.2126, 0.7152, 0.0722)), 1e-5);
-    const float mappedLuminance = (luminance * (1.0 + luminance / whitePoint2)) / (1.0 + luminance);
-    const float scale = mappedLuminance / luminance;
-    return max(color * scale, 0.0.xxx);
+    const float3 numerator = color * (1.0.xxx + color / whitePoint2);
+    return max(numerator / (1.0.xxx + color), 0.0.xxx);
 }
 
 float3 RRTAndODTFit(float3 v)
@@ -193,15 +190,18 @@ float3 TonemapACES(float3 color)
         { -0.00327, -0.07276,  1.07602 }
     };
 
-    const float shoulder = max(acesShoulder, 0.001);
-    const float3 shoulderAdjusted = color / (1.0.xxx + color * max(shoulder - 1.0, 0.0));
+    // Keep a mild shoulder by default to reduce hard channel clipping while
+    // still allowing user tuning from the ACES shoulder control.
+    const float shoulder = max(acesShoulder, 0.05);
+    const float shoulderCompression = 1.0 + shoulder * 0.35;
+    const float3 shoulderAdjusted = color / (1.0.xxx + color * (shoulderCompression - 1.0));
 
     float3 aces = mul(ACESInputMat, shoulderAdjusted);
     aces = RRTAndODTFit(aces);
     aces = mul(ACESOutputMat, aces);
     const float strength = max(acesStrength, 0.0);
     const float3 reinhardBase = TonemapReinhard(color);
-    return saturate(reinhardBase + (aces - reinhardBase) * strength);
+    return max(reinhardBase + (aces - reinhardBase) * strength, 0.0.xxx);
 }
 
 float3 ApplyTonemapOperator(float3 color)
@@ -233,24 +233,10 @@ void ResolveTonemapOperatorDefaults(
     shadowScale = 1.0;
     highlightScale = 1.0;
 
-    // Calibrated defaults so tonemapped output is usable at neutral volume settings.
-    if (tonemapOperator == 1) // Reinhard
+    if (tonemapOperator == 2)
     {
-        exposureScale = 0.52;
-        saturationScale = 1.10;
-        gammaScale = 0.76;
-        contrastScale = 1.10;
-        shadowScale = 1.04;
-        highlightScale = 0.95;
-    }
-    else if (tonemapOperator == 2) // ACES
-    {
-        exposureScale = 0.44;
-        saturationScale = 1.08;
-        gammaScale = 0.72;
-        contrastScale = 1.08;
-        shadowScale = 1.03;
-        highlightScale = 0.96;
+        // Lift ACES midtones slightly so shadow detail survives its stronger toe.
+        gammaScale = 1.10;
     }
 }
 
@@ -295,12 +281,12 @@ float4 main(PSInput input) : SV_Target
     float3 mapped = ApplyTonemapOperator(exposed);
 
     // Grade in post-tonemap display-linear space so controls remain stable.
-    float3 graded = ApplyShadowsAndHighlights(saturate(mapped), shadows, highlight);
+    float3 graded = ApplyShadowsAndHighlights(max(mapped, 0.0.xxx), shadows, highlight);
     graded = ApplyBrightness(graded, brightness);
     graded = ApplyMidtones(graded, gamma);
     graded = ApplyContrast(graded, contrast);
     graded = ApplySaturation(graded, saturation);
 
-    float3 display = pow(saturate(graded), 1.0 / max(outputGamma, 0.001));
+    float3 display = saturate(pow(max(graded, 0.0.xxx), 1.0 / max(outputGamma, 0.001)));
     return float4(display, 1.0);
 }
