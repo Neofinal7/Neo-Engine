@@ -50,6 +50,9 @@
             const std::string kLightingPixelShaderSource =
                 loadRendererShaderSource("LightingPixel.hlsl");
 
+            const std::string kTonemapPixelShaderSource =
+                loadRendererShaderSource("TonemapPixel.hlsl");
+
 
             auto compileShader = [&](std::string_view source, const char* sourceName, const char* entryPoint, const char* target) -> CompiledShader
                 {
@@ -72,6 +75,7 @@
             const CompiledShader linePixelShader = compileShader(kLinePixelShaderSource, "EmbeddedLinePS", "main", "ps_6_6");
             const CompiledShader lightingVertexShader = compileShader(kLightingVertexShaderSource, "EmbeddedLightingVS", "main", "vs_6_6");
             const CompiledShader lightingPixelShader = compileShader(kLightingPixelShaderSource, "EmbeddedLightingPS", "main", "ps_6_6");
+            const CompiledShader tonemapPixelShader = compileShader(kTonemapPixelShaderSource, "EmbeddedTonemapPS", "main", "ps_6_6");
 
             D3D12_DESCRIPTOR_RANGE geometryTextureRange{};
             geometryTextureRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -179,12 +183,59 @@
             lineRootSignatureDesc.pParameters = &lineRootParameter;
             lineRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 
+            D3D12_DESCRIPTOR_RANGE tonemapRanges[3]{};
+            for (UINT index = 0; index < 3; ++index)
+            {
+                tonemapRanges[index].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+                tonemapRanges[index].NumDescriptors = 1;
+                tonemapRanges[index].BaseShaderRegister = index;
+                tonemapRanges[index].OffsetInDescriptorsFromTableStart = 0;
+            }
+
+            D3D12_ROOT_PARAMETER tonemapRootParameters[5]{};
+            tonemapRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+            tonemapRootParameters[0].Descriptor.ShaderRegister = 0;
+            tonemapRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+            tonemapRootParameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+            tonemapRootParameters[1].Constants.Num32BitValues = 8;
+            tonemapRootParameters[1].Constants.ShaderRegister = 1;
+            tonemapRootParameters[1].Constants.RegisterSpace = 0;
+            tonemapRootParameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+            for (UINT index = 0; index < 3; ++index)
+            {
+                tonemapRootParameters[index + 2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+                tonemapRootParameters[index + 2].DescriptorTable.NumDescriptorRanges = 1;
+                tonemapRootParameters[index + 2].DescriptorTable.pDescriptorRanges = &tonemapRanges[index];
+                tonemapRootParameters[index + 2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+            }
+
+            D3D12_STATIC_SAMPLER_DESC tonemapSampler{};
+            tonemapSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+            tonemapSampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            tonemapSampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            tonemapSampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            tonemapSampler.ShaderRegister = 0;
+            tonemapSampler.RegisterSpace = 0;
+            tonemapSampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+            tonemapSampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+            tonemapSampler.MinLOD = 0.0f;
+            tonemapSampler.MaxLOD = D3D12_FLOAT32_MAX;
+
+            D3D12_ROOT_SIGNATURE_DESC tonemapRootSignatureDesc{};
+            tonemapRootSignatureDesc.NumParameters = static_cast<UINT>(std::size(tonemapRootParameters));
+            tonemapRootSignatureDesc.pParameters = tonemapRootParameters;
+            tonemapRootSignatureDesc.NumStaticSamplers = 1;
+            tonemapRootSignatureDesc.pStaticSamplers = &tonemapSampler;
+            tonemapRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+
             ValidateShaderRootSignature(geometryVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, geometryRootSignatureDesc, "geometry vertex root signature");
             ValidateShaderRootSignature(defaultGeometryPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, geometryRootSignatureDesc, "geometry pixel root signature");
             ValidateShaderRootSignature(lineVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, lineRootSignatureDesc, "line vertex root signature");
             ValidateShaderRootSignature(linePixelShader, D3D12_SHADER_VISIBILITY_PIXEL, lineRootSignatureDesc, "line pixel root signature");
             ValidateShaderRootSignature(lightingVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, lightingRootSignatureDesc, "lighting vertex root signature");
             ValidateShaderRootSignature(lightingPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, lightingRootSignatureDesc, "lighting pixel root signature");
+            ValidateShaderRootSignature(lightingVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, tonemapRootSignatureDesc, "tonemap vertex root signature");
+            ValidateShaderRootSignature(tonemapPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, tonemapRootSignatureDesc, "tonemap pixel root signature");
 
             ComPtr<ID3DBlob> lineRootSignatureBlob;
             ComPtr<ID3DBlob> lineRootSignatureError;
@@ -194,6 +245,15 @@
             ThrowIfFailed(
                 device_->CreateRootSignature(0, lineRootSignatureBlob->GetBufferPointer(), lineRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneLineRootSignature_)),
                 "Failed to create line root signature.");
+
+            ComPtr<ID3DBlob> tonemapRootSignatureBlob;
+            ComPtr<ID3DBlob> tonemapRootSignatureError;
+            ThrowIfFailed(
+                D3D12SerializeRootSignature(&tonemapRootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &tonemapRootSignatureBlob, &tonemapRootSignatureError),
+                "Failed to serialize tonemap root signature.");
+            ThrowIfFailed(
+                device_->CreateRootSignature(0, tonemapRootSignatureBlob->GetBufferPointer(), tonemapRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneTonemapRootSignature_)),
+                "Failed to create tonemap root signature.");
 
             const D3D12_INPUT_ELEMENT_DESC lineInputLayout[] =
             {
@@ -226,6 +286,31 @@
                 lightingPsoDesc.SampleDesc.Count = 1;
                 ThrowIfFailed(device_->CreateGraphicsPipelineState(&lightingPsoDesc, IID_PPV_ARGS(&sceneLightingPso_)),
                     "Failed to create lighting pipeline state.");
+            }
+
+            {
+                D3D12_GRAPHICS_PIPELINE_STATE_DESC tonemapPsoDesc{};
+                tonemapPsoDesc.pRootSignature = sceneTonemapRootSignature_.Get();
+                tonemapPsoDesc.VS = { lightingVertexShader.bytecode->GetBufferPointer(), lightingVertexShader.bytecode->GetBufferSize() };
+                tonemapPsoDesc.PS = { tonemapPixelShader.bytecode->GetBufferPointer(), tonemapPixelShader.bytecode->GetBufferSize() };
+                tonemapPsoDesc.BlendState = {};
+                tonemapPsoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+                tonemapPsoDesc.SampleMask = UINT_MAX;
+                tonemapPsoDesc.RasterizerState = {};
+                tonemapPsoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+                tonemapPsoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+                tonemapPsoDesc.RasterizerState.DepthClipEnable = TRUE;
+                tonemapPsoDesc.DepthStencilState = {};
+                tonemapPsoDesc.DepthStencilState.DepthEnable = FALSE;
+                tonemapPsoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+                tonemapPsoDesc.DepthStencilState.StencilEnable = FALSE;
+                tonemapPsoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+                tonemapPsoDesc.NumRenderTargets = 1;
+                tonemapPsoDesc.RTVFormats[0] = kScenePresentationFormat;
+                tonemapPsoDesc.SampleDesc.Count = 1;
+                ThrowIfFailed(
+                    device_->CreateGraphicsPipelineState(&tonemapPsoDesc, IID_PPV_ARGS(&sceneTonemapPso_)),
+                    "Failed to create tonemap pipeline state.");
             }
 
             auto createLinePso = [&](bool enableDepth, ComPtr<ID3D12PipelineState>& outPso)

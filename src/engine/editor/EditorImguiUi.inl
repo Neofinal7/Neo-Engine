@@ -2008,6 +2008,84 @@
                     ImGui::TextDisabled("These settings apply to the whole project instead of individual exposure volumes.");
                 });
 
+            drawCategory("Post Processing", "post processing tonemap tonemapper aces reinhard none exposure gamma highlight contrast emissive", [&]
+                {
+                    ImGui::TextDisabled("Final fullscreen post pass controls.");
+
+                    ImGui::TextUnformatted("Tonemapper");
+                    if (ImGui::SmallButton("Reset##ProjectTonemapOperator"))
+                    {
+                        projectSettings_.tonemapOperator = defaultSettings.tonemapOperator;
+                        MarkProjectDirty();
+                    }
+                    ImGui::Text("Current: %s", TonemapOperatorLabel(projectSettings_.tonemapOperator));
+                    int tonemapIndex = static_cast<int>(projectSettings_.tonemapOperator);
+                    if (ImGui::Combo("##ProjectTonemapOperator", &tonemapIndex, "None\0Reinhard\0ACES\0"))
+                    {
+                        projectSettings_.tonemapOperator = static_cast<ProjectSettingsState::TonemapOperator>(
+                            std::clamp(
+                                tonemapIndex,
+                                0,
+                                static_cast<int>(ProjectSettingsState::TonemapOperator::Count) - 1));
+                        ClampProjectSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+
+                    const bool reinhardSelected = projectSettings_.tonemapOperator == ProjectSettingsState::TonemapOperator::Reinhard;
+                    const bool acesSelected = projectSettings_.tonemapOperator == ProjectSettingsState::TonemapOperator::Aces;
+
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("Reinhard Controls");
+                    ImGui::BeginDisabled(!reinhardSelected);
+                    ImGui::TextUnformatted("White Point");
+                    if (ImGui::SmallButton("Reset##ProjectTonemapReinhardWhitePoint"))
+                    {
+                        projectSettings_.tonemapReinhardWhitePoint = defaultSettings.tonemapReinhardWhitePoint;
+                        ClampProjectSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##ProjectTonemapReinhardWhitePoint", &projectSettings_.tonemapReinhardWhitePoint, 0.05f, 0.001f, 256.0f, "%.3f"))
+                    {
+                        ClampProjectSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+                    ImGui::EndDisabled();
+
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("ACES Controls");
+                    ImGui::BeginDisabled(!acesSelected);
+                    ImGui::TextUnformatted("Strength");
+                    if (ImGui::SmallButton("Reset##ProjectTonemapAcesStrength"))
+                    {
+                        projectSettings_.tonemapAcesStrength = defaultSettings.tonemapAcesStrength;
+                        ClampProjectSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##ProjectTonemapAcesStrength", &projectSettings_.tonemapAcesStrength, 0.01f, 0.0f, 4.0f, "%.3f"))
+                    {
+                        ClampProjectSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Shoulder");
+                    if (ImGui::SmallButton("Reset##ProjectTonemapAcesShoulder"))
+                    {
+                        projectSettings_.tonemapAcesShoulder = defaultSettings.tonemapAcesShoulder;
+                        ClampProjectSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##ProjectTonemapAcesShoulder", &projectSettings_.tonemapAcesShoulder, 0.01f, 0.05f, 8.0f, "%.3f"))
+                    {
+                        ClampProjectSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+                    ImGui::EndDisabled();
+
+                    ImGui::TextDisabled("Lighting stays HDR; this setting chooses how HDR is mapped to the SDR viewport.");
+                });
+
             if (!anySectionVisible)
             {
                 ImGui::TextDisabled("No matching settings found.");
@@ -2334,15 +2412,16 @@
                         ImGui::SetNextItemWidth(-1.0f);
                         if (ImGui::InputFloat("##DirectionalLightSunSize", &node.light.sunSize, 0.00025f, 0.01f, "%.5f"))
                         {
-                            node.light.sunSize = std::clamp(node.light.sunSize, 0.001f, 0.35f);
+                            node.light.sunSize = std::clamp(node.light.sunSize, 0.0001f, 2.0f);
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
                         }
                         ImGui::TextUnformatted("Sun Disk Sharpness");
                         resetNodeProperty("DirectionalLightSunDiskSharpness", InspectorFloatIsDefault(node.light.sunDiskSharpness, defaultLight.sunDiskSharpness), [&] { node.light.sunDiskSharpness = DefaultLightState(node.kind).sunDiskSharpness; });
                         ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::SliderFloat("##DirectionalLightSunDiskSharpness", &node.light.sunDiskSharpness, 0.0f, 1.0f, "%.3f"))
+                        if (ImGui::DragFloat("##DirectionalLightSunDiskSharpness", &node.light.sunDiskSharpness, 0.01f, 0.0f, 32.0f, "%.3f"))
                         {
+                            node.light.sunDiskSharpness = std::max(node.light.sunDiskSharpness, 0.0f);
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
                         }
@@ -2361,7 +2440,7 @@
                         ImGui::TextUnformatted("Range");
                         resetNodeProperty("PointLightRange", InspectorFloatIsDefault(node.light.range, defaultLight.range), [&] { node.light.range = DefaultLightState(node.kind).range; });
                         ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::DragFloat("##PointLightRange", &node.light.range, 0.1f, 0.1f, 1000.0f, "%.2f"))
+                        if (ImGui::DragFloat("##PointLightRange", &node.light.range, 0.1f, 0.1f, 100000.0f, "%.2f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
@@ -2369,7 +2448,7 @@
                         ImGui::TextUnformatted("Source Radius");
                         resetNodeProperty("PointLightSourceRadius", InspectorFloatIsDefault(node.light.sourceRadius, defaultLight.sourceRadius), [&] { node.light.sourceRadius = DefaultLightState(node.kind).sourceRadius; });
                         ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::DragFloat("##PointLightSourceRadius", &node.light.sourceRadius, 0.01f, 0.01f, 25.0f, "%.2f"))
+                        if (ImGui::DragFloat("##PointLightSourceRadius", &node.light.sourceRadius, 0.01f, 0.001f, 10000.0f, "%.3f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
@@ -2377,7 +2456,7 @@
                         ImGui::TextUnformatted("Falloff");
                         resetNodeProperty("PointLightFalloff", InspectorFloatIsDefault(node.light.falloff, defaultLight.falloff), [&] { node.light.falloff = DefaultLightState(node.kind).falloff; });
                         ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::DragFloat("##PointLightFalloff", &node.light.falloff, 0.05f, 0.25f, 8.0f, "%.2f"))
+                        if (ImGui::DragFloat("##PointLightFalloff", &node.light.falloff, 0.05f, 0.01f, 64.0f, "%.3f"))
                         {
                             BeginSceneEditTransaction();
                             MarkProjectDirty();
@@ -2481,7 +2560,7 @@
                     ImGui::TextUnformatted("Sunset Strength");
                     resetNodeProperty("SkyAtmosphereSunsetStrength", InspectorFloatIsDefault(node.sky.sunsetStrength, defaultSky.sunsetStrength), [&] { node.sky.sunsetStrength = SkyState{}.sunsetStrength; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::SliderFloat("##SkyAtmosphereSunsetStrength", &node.sky.sunsetStrength, 0.0f, 4.0f, "%.3f"))
+                    if (ImGui::DragFloat("##SkyAtmosphereSunsetStrength", &node.sky.sunsetStrength, 0.01f, 0.0f, 64.0f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -2489,7 +2568,7 @@
                     ImGui::TextUnformatted("Night Strength");
                     resetNodeProperty("SkyAtmosphereNightStrength", InspectorFloatIsDefault(node.sky.nightStrength, defaultSky.nightStrength), [&] { node.sky.nightStrength = SkyState{}.nightStrength; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::SliderFloat("##SkyAtmosphereNightStrength", &node.sky.nightStrength, 0.0f, 4.0f, "%.3f"))
+                    if (ImGui::DragFloat("##SkyAtmosphereNightStrength", &node.sky.nightStrength, 0.01f, 0.0f, 64.0f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -2497,7 +2576,7 @@
                     ImGui::TextUnformatted("Twilight Range");
                     resetNodeProperty("SkyAtmosphereTwilightRange", InspectorFloatIsDefault(node.sky.twilightRange, defaultSky.twilightRange), [&] { node.sky.twilightRange = SkyState{}.twilightRange; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::SliderFloat("##SkyAtmosphereTwilightRange", &node.sky.twilightRange, 0.02f, 1.5f, "%.3f"))
+                    if (ImGui::DragFloat("##SkyAtmosphereTwilightRange", &node.sky.twilightRange, 0.01f, 0.001f, 32.0f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -2505,7 +2584,7 @@
                     ImGui::TextUnformatted("Night Range");
                     resetNodeProperty("SkyAtmosphereNightRange", InspectorFloatIsDefault(node.sky.nightRange, defaultSky.nightRange), [&] { node.sky.nightRange = SkyState{}.nightRange; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::SliderFloat("##SkyAtmosphereNightRange", &node.sky.nightRange, 0.02f, 1.5f, "%.3f"))
+                    if (ImGui::DragFloat("##SkyAtmosphereNightRange", &node.sky.nightRange, 0.01f, 0.001f, 32.0f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -2513,7 +2592,7 @@
                     ImGui::TextUnformatted("Sun Tint Strength");
                     resetNodeProperty("SkyAtmosphereSunTintStrength", InspectorFloatIsDefault(node.sky.sunTintStrength, defaultSky.sunTintStrength), [&] { node.sky.sunTintStrength = SkyState{}.sunTintStrength; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::SliderFloat("##SkyAtmosphereSunTintStrength", &node.sky.sunTintStrength, 0.0f, 1.0f, "%.3f"))
+                    if (ImGui::DragFloat("##SkyAtmosphereSunTintStrength", &node.sky.sunTintStrength, 0.01f, 0.0f, 16.0f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -2610,7 +2689,7 @@
                     ImGui::TextUnformatted("Exposure (EV100)");
                     resetNodeProperty("PostProcessVolumeExposure", InspectorFloatIsDefault(node.postProcessVolume.exposure, defaultVolume.exposure), [&] { node.postProcessVolume.exposure = defaultVolume.exposure; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeExposure", &node.postProcessVolume.exposure, 0.1f, -16.0f, 16.0f, "%.2f EV"))
+                    if (ImGui::DragFloat("##PostProcessVolumeExposure", &node.postProcessVolume.exposure, 0.1f, -64.0f, 64.0f, "%.2f EV"))
                     {
                         BeginSceneEditTransaction();
                         ClampPostProcessVolumeState(node.postProcessVolume);
@@ -2619,7 +2698,7 @@
                     ImGui::TextUnformatted("Saturation");
                     resetNodeProperty("PostProcessVolumeSaturation", InspectorFloatIsDefault(node.postProcessVolume.saturation, defaultVolume.saturation), [&] { node.postProcessVolume.saturation = defaultVolume.saturation; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeSaturation", &node.postProcessVolume.saturation, 0.01f, 0.0f, 2.0f, "%.3f"))
+                    if (ImGui::DragFloat("##PostProcessVolumeSaturation", &node.postProcessVolume.saturation, 0.01f, -32.0f, 32.0f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         ClampPostProcessVolumeState(node.postProcessVolume);
@@ -2628,7 +2707,7 @@
                     ImGui::TextUnformatted("Gamma");
                     resetNodeProperty("PostProcessVolumeGamma", InspectorFloatIsDefault(node.postProcessVolume.gamma, defaultVolume.gamma), [&] { node.postProcessVolume.gamma = defaultVolume.gamma; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeGamma", &node.postProcessVolume.gamma, 0.01f, 0.2f, 4.0f, "%.3f"))
+                    if (ImGui::DragFloat("##PostProcessVolumeGamma", &node.postProcessVolume.gamma, 0.01f, 0.001f, 32.0f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         ClampPostProcessVolumeState(node.postProcessVolume);
@@ -2637,7 +2716,7 @@
                     ImGui::TextUnformatted("Highlight");
                     resetNodeProperty("PostProcessVolumeHighlight", InspectorFloatIsDefault(node.postProcessVolume.highlight, defaultVolume.highlight), [&] { node.postProcessVolume.highlight = defaultVolume.highlight; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeHighlight", &node.postProcessVolume.highlight, 0.01f, 0.0f, 2.0f, "%.3f"))
+                    if (ImGui::DragFloat("##PostProcessVolumeHighlight", &node.postProcessVolume.highlight, 0.01f, -32.0f, 32.0f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         ClampPostProcessVolumeState(node.postProcessVolume);
@@ -2646,7 +2725,7 @@
                     ImGui::TextUnformatted("Shadows");
                     resetNodeProperty("PostProcessVolumeShadows", InspectorFloatIsDefault(node.postProcessVolume.shadows, defaultVolume.shadows), [&] { node.postProcessVolume.shadows = defaultVolume.shadows; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeShadows", &node.postProcessVolume.shadows, 0.01f, 0.0f, 2.0f, "%.3f"))
+                    if (ImGui::DragFloat("##PostProcessVolumeShadows", &node.postProcessVolume.shadows, 0.01f, -32.0f, 32.0f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         ClampPostProcessVolumeState(node.postProcessVolume);
@@ -2655,7 +2734,7 @@
                     ImGui::TextUnformatted("Contrast");
                     resetNodeProperty("PostProcessVolumeContrast", InspectorFloatIsDefault(node.postProcessVolume.contrast, defaultVolume.contrast), [&] { node.postProcessVolume.contrast = defaultVolume.contrast; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeContrast", &node.postProcessVolume.contrast, 0.01f, 0.0f, 2.0f, "%.3f"))
+                    if (ImGui::DragFloat("##PostProcessVolumeContrast", &node.postProcessVolume.contrast, 0.01f, -32.0f, 32.0f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         ClampPostProcessVolumeState(node.postProcessVolume);

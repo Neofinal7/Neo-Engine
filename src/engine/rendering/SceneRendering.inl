@@ -280,8 +280,8 @@
                     light.tuning[2] = std::max(node.light.diffuseStrength, 0.0f);
                     light.tuning[3] = std::max(node.light.specularStrength, 0.0f);
                     light.sun[0] = std::max(node.light.sunIntensity, 0.0f);
-                    light.sun[1] = std::clamp(node.light.sunSize, 0.001f, 0.35f);
-                    light.sun[2] = std::clamp(node.light.sunDiskSharpness, 0.0f, 1.0f);
+                    light.sun[1] = std::clamp(node.light.sunSize, 0.0001f, 2.0f);
+                    light.sun[2] = std::max(node.light.sunDiskSharpness, 0.0f);
                     light.sun[3] = 0.0f;
                 };
 
@@ -537,7 +537,7 @@
                     lightingConstants.atmosphereParams[3] = std::max(node.sky.nightStrength, 0.0f);
                     lightingConstants.atmosphereBlendParams[0] = std::max(node.sky.twilightRange, 0.01f);
                     lightingConstants.atmosphereBlendParams[1] = std::max(node.sky.nightRange, 0.01f);
-                    lightingConstants.atmosphereBlendParams[2] = std::clamp(node.sky.sunTintStrength, 0.0f, 1.0f);
+                    lightingConstants.atmosphereBlendParams[2] = std::max(node.sky.sunTintStrength, 0.0f);
                     lightingConstants.atmosphereBlendParams[3] = 0.0f;
                     hasSkyAtmosphere = lightingConstants.skyZenith[3] > 0.0f;
                     if (showEditorOverlays && !lineScratchValid)
@@ -653,7 +653,8 @@
             lightingConstants.lightCounts[1] = static_cast<float>(pointLightCount);
             lightingConstants.lightCounts[2] = hasSkyAtmosphere ? 1.0f : 0.0f;
             lightingConstants.postProcessParams[0] = static_cast<float>(postProcessVolumeData.size());
-            lightingConstants.postProcessParams[1] = 0.0f;
+            const bool tonemapEnabled = projectSettings.tonemapOperator != ProjectSettingsState::TonemapOperator::None;
+            lightingConstants.postProcessParams[1] = tonemapEnabled ? 1.0f : 0.0f;
             lightingConstants.postProcessParams[2] = 1.0f;
             lightingConstants.postProcessParams[3] = 0.0f;
 
@@ -846,6 +847,7 @@
             }
 
             ExecuteSmaaPasses(projectSettings);
+            ExecuteTonemapPass(projectSettings);
             constexpr std::uint64_t kTextureBudgetEnforcementIntervalMs = 250u;
             if (textureStreamingTickMs_ >= nextTextureBudgetEnforcementTickMs_)
             {

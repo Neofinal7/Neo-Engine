@@ -14,14 +14,6 @@ struct PointLightData
     float4 tuning;
 };
 
-struct PostProcessVolumeData
-{
-    float4 centerExposure;
-    float4 extentUnbound;
-    float4 gradingPrimary;
-    float4 gradingSecondary;
-};
-
 cbuffer LightingConstants : register(b0)
 {
     float4x4 inverseViewProj;
@@ -39,8 +31,6 @@ cbuffer LightingConstants : register(b0)
     float4 postProcessParams;
 };
 
-StructuredBuffer<PostProcessVolumeData> postProcessVolumes : register(t4);
-
 Texture2D gbufferAlbedo : register(t0);
 Texture2D gbufferNormal : register(t1);
 Texture2D gbufferMaterial : register(t2);
@@ -52,6 +42,36 @@ struct PSInput
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
 };
+
+float TonemapActive()
+{
+    return saturate(postProcessParams.y);
+}
+
+float DirectionalHdrScale()
+{
+    return lerp(1.0, 6.0, TonemapActive());
+}
+
+float PointHdrScale()
+{
+    return lerp(1.0, 10.0, TonemapActive());
+}
+
+float SunDiskHdrScale()
+{
+    return lerp(1.0, 24.0, TonemapActive());
+}
+
+float SkyHdrScale()
+{
+    return lerp(1.0, 1.35, TonemapActive());
+}
+
+float SkyAmbientHdrScale()
+{
+    return lerp(1.0, 1.20, TonemapActive());
+}
 
 float GetSunElevation()
 {
@@ -129,17 +149,19 @@ float3 EvaluateSunDisk(float3 viewDirection, float3 skyColor)
     }
 
     float sunDot = saturate(dot(viewDirection, sunDirection));
-    float sunIntensity = max(directionalLights[0].sun.x, 0.0);
-    float sunSize = clamp(directionalLights[0].sun.y, 0.001, 0.35);
-    float sharpness = saturate(directionalLights[0].sun.z);
+    float sunIntensity = max(directionalLights[0].sun.x, 0.0) * SunDiskHdrScale();
+    float sunSize = clamp(directionalLights[0].sun.y, 0.0001, 2.0);
+    // Remap unbounded artistic sharpness input into a stable [0..1) shaping factor.
+    float sharpnessControl = max(directionalLights[0].sun.z, 0.0);
+    float sharpness = sharpnessControl / (1.0 + sharpnessControl);
     float sunAngle = sqrt(max(2.0 * (1.0 - sunDot), 0.0));
     float pixelFeather = max(fwidth(sunAngle) * 1.5, 0.00035);
     float diskFeather = max(pixelFeather, sunSize * lerp(0.32, 0.015, sharpness));
     float sunDisk = 1.0 - smoothstep(sunSize - diskFeather, sunSize + diskFeather, sunAngle);
 
     float twilightRange = max(atmosphereBlendParams.x, 0.01);
-    float sunTintStrength = saturate(atmosphereBlendParams.z);
-    float sunsetBlend = saturate((1.0 - smoothstep(0.04, twilightRange, sunHeight)) * sunTintStrength);
+    float sunTintStrength = max(atmosphereBlendParams.z, 0.0);
+    float sunsetBlend = max((1.0 - smoothstep(0.04, twilightRange, sunHeight)) * sunTintStrength, 0.0);
     float3 sunColor = lerp(float3(1.0, 0.985, 0.92), float3(1.0, 0.74, 0.34), sunsetBlend);
     float3 diskColor = sunColor * sunIntensity * sunVisible;
     float3 diskOverSky = (diskColor - skyColor) * sunDisk;
@@ -204,88 +226,6 @@ float3 ReconstructWorldPosition(float2 uv, float depth)
     return world.xyz / max(world.w, 0.0001);
 }
 
-void ResolvePostProcessVolume(
-    float3 worldPosition,
-    out float exposure,
-    out float saturation,
-    out float gamma,
-    out float highlight,
-    out float shadows,
-    out float contrast)
-{
-    exposure = max(postProcessParams.z, 0.0);
-    saturation = 1.0;
-    gamma = 1.0;
-    highlight = 1.0;
-    shadows = 1.0;
-    contrast = 1.0;
-    [loop]
-    for (int i = 0; i < (int)postProcessParams.x; ++i)
-    {
-        float3 center = postProcessVolumes[i].centerExposure.xyz;
-        float volumeExposure = max(postProcessVolumes[i].centerExposure.w, 0.0);
-        float3 extent = max(postProcessVolumes[i].extentUnbound.xyz, float3(0.0, 0.0, 0.0));
-        bool unbound = postProcessVolumes[i].extentUnbound.w > 0.5;
-        if (unbound || all(abs(worldPosition - center) <= extent))
-        {
-            exposure = volumeExposure;
-            saturation = postProcessVolumes[i].gradingPrimary.x;
-            gamma = postProcessVolumes[i].gradingPrimary.y;
-            highlight = postProcessVolumes[i].gradingPrimary.z;
-            shadows = postProcessVolumes[i].gradingPrimary.w;
-            contrast = postProcessVolumes[i].gradingSecondary.x;
-        }
-    }
-}
-
-float3 ApplyExposure(float3 color, float exposure)
-{
-    return max(color * max(exposure, 0.0), 0.0);
-}
-
-float3 ApplySaturation(float3 color, float saturation)
-{
-    float luminance = dot(color, float3(0.2126, 0.7152, 0.0722));
-    return lerp(luminance.xxx, color, saturation);
-}
-
-float3 ApplyContrast(float3 color, float contrast)
-{
-    return (color - 0.5.xxx) * contrast + 0.5.xxx;
-}
-
-float3 ApplyShadowsAndHighlights(float3 color, float shadows, float highlight)
-{
-    float luminance = dot(color, float3(0.2126, 0.7152, 0.0722));
-    float shadowWeight = 1.0 - smoothstep(0.15, 0.65, luminance);
-    float highlightWeight = smoothstep(0.35, 0.9, luminance);
-    color *= lerp(1.0.xxx, shadows.xxx, shadowWeight);
-    color *= lerp(1.0.xxx, highlight.xxx, highlightWeight);
-    return color;
-}
-
-float3 ApplyGamma(float3 color, float gamma)
-{
-    return pow(max(color, 0.0.xxx), 1.0 / max(gamma, 0.001));
-}
-
-float3 ApplyPostProcess(
-    float3 color,
-    float exposure,
-    float saturation,
-    float gamma,
-    float highlight,
-    float shadows,
-    float contrast)
-{
-    color = ApplyExposure(color, exposure);
-    color = ApplySaturation(color, saturation);
-    color = ApplyContrast(color, contrast);
-    color = ApplyShadowsAndHighlights(color, shadows, highlight);
-    color = ApplyGamma(color, gamma);
-    return max(color, 0.0.xxx);
-}
-
 float4 main(PSInput input) : SV_Target
 {
     float depth = depthTexture.Sample(sceneSampler, input.uv).r;
@@ -299,14 +239,7 @@ float4 main(PSInput input) : SV_Target
         float3 skyDirection = normalize(skyWorld - cameraPosition.xyz);
         float3 skyBase = EvaluateSkyBase(skyDirection);
         float3 sky = skyBase + EvaluateSunDisk(skyDirection, skyBase);
-        float exposure;
-        float saturation;
-        float gamma;
-        float highlight;
-        float shadows;
-        float contrast;
-        ResolvePostProcessVolume(cameraPosition.xyz, exposure, saturation, gamma, highlight, shadows, contrast);
-        return float4(ApplyPostProcess(sky * skyZenith.w, exposure, saturation, gamma, highlight, shadows, contrast), 1.0);
+        return float4(max(sky * skyZenith.w * SkyHdrScale(), 0.0.xxx), 1.0);
     }
 
     float4 albedoData = gbufferAlbedo.Sample(sceneSampler, input.uv);
@@ -335,7 +268,7 @@ float4 main(PSInput input) : SV_Target
             specular,
             directionalLights[i].direction.xyz,
             directionalLights[i].colorIntensity.rgb,
-            directionalLights[i].colorIntensity.w,
+            directionalLights[i].colorIntensity.w * DirectionalHdrScale(),
             directionalLights[i].tuning.z,
             directionalLights[i].tuning.w,
             saturate(directionalLights[i].tuning.x * 0.02));
@@ -362,7 +295,7 @@ float4 main(PSInput input) : SV_Target
             specular,
             pointDirection,
             pointLights[i].colorIntensity.rgb,
-            pointLights[i].colorIntensity.w * attenuation,
+            pointLights[i].colorIntensity.w * attenuation * PointHdrScale(),
             pointLights[i].tuning.z,
             pointLights[i].tuning.w,
             saturate(sourceRadius / max(distance, sourceRadius)) * 0.08);
@@ -370,14 +303,7 @@ float4 main(PSInput input) : SV_Target
 
     float hemisphere = saturate(n.y * 0.5 + 0.5);
     float3 skyAmbient = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
-    float3 ambient = skyAmbient * skyLight.w * skyLightGround.w * albedo * lerp(0.35, 0.08, metallic);
+    float3 ambient = skyAmbient * skyLight.w * skyLightGround.w * SkyAmbientHdrScale() * albedo * lerp(0.35, 0.08, metallic);
     float3 color = ambient + lighting;
-    float exposure;
-    float saturation;
-    float gamma;
-    float highlight;
-    float shadows;
-    float contrast;
-    ResolvePostProcessVolume(worldPos, exposure, saturation, gamma, highlight, shadows, contrast);
-    return float4(ApplyPostProcess(color, exposure, saturation, gamma, highlight, shadows, contrast), 1.0);
+    return float4(max(color, 0.0.xxx), 1.0);
 }

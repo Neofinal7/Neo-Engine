@@ -43,6 +43,14 @@
 
     struct ProjectSettingsState
     {
+        enum class TonemapOperator : int
+        {
+            None = 0,
+            Reinhard,
+            Aces,
+            Count
+        };
+
         bool vsyncEnabled = true;
         FrameLimitMode frameLimit = FrameLimitMode::Uncapped;
         bool smaaEnabled = true;
@@ -51,6 +59,10 @@
         int smaaMaxSearchSteps = 16;
         int smaaMaxSearchStepsDiag = 8;
         int smaaCornerRounding = 25;
+        TonemapOperator tonemapOperator = TonemapOperator::Aces;
+        float tonemapReinhardWhitePoint = 4.0f;
+        float tonemapAcesStrength = 1.0f;
+        float tonemapAcesShoulder = 1.0f;
     };
 
     ProjectSettingsState DefaultProjectSettingsState()
@@ -123,6 +135,26 @@
         ClampSmaaSettings(state);
         const int frameLimitIndex = std::clamp(static_cast<int>(state.frameLimit), 0, static_cast<int>(FrameLimitMode::Count) - 1);
         state.frameLimit = static_cast<FrameLimitMode>(frameLimitIndex);
+        const int tonemapIndex = std::clamp(static_cast<int>(state.tonemapOperator), 0, static_cast<int>(ProjectSettingsState::TonemapOperator::Count) - 1);
+        state.tonemapOperator = static_cast<ProjectSettingsState::TonemapOperator>(tonemapIndex);
+        state.tonemapReinhardWhitePoint = std::clamp(state.tonemapReinhardWhitePoint, 0.001f, 256.0f);
+        state.tonemapAcesStrength = std::clamp(state.tonemapAcesStrength, 0.0f, 4.0f);
+        state.tonemapAcesShoulder = std::clamp(state.tonemapAcesShoulder, 0.05f, 8.0f);
+    }
+
+    const char* TonemapOperatorLabel(ProjectSettingsState::TonemapOperator op)
+    {
+        switch (op)
+        {
+        case ProjectSettingsState::TonemapOperator::None:
+            return "None";
+        case ProjectSettingsState::TonemapOperator::Reinhard:
+            return "Reinhard";
+        case ProjectSettingsState::TonemapOperator::Aces:
+            return "ACES";
+        default:
+            return "ACES";
+        }
     }
 
     const char* ProjectSettingsLabel()

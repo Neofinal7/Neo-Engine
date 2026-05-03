@@ -50,13 +50,13 @@
 
     void ClampPostProcessVolumeState(PostProcessVolumeState& state)
     {
-        // Exposure is stored in EV100 stops (manual camera style).
-        state.exposure = std::clamp(state.exposure, -16.0f, 16.0f);
-        state.saturation = std::clamp(state.saturation, 0.0f, 2.0f);
-        state.gamma = std::clamp(state.gamma, 0.2f, 4.0f);
-        state.highlight = std::clamp(state.highlight, 0.0f, 2.0f);
-        state.shadows = std::clamp(state.shadows, 0.0f, 2.0f);
-        state.contrast = std::clamp(state.contrast, 0.0f, 2.0f);
+        // Keep only broad stability guards. Artistic control should remain wide.
+        state.exposure = std::clamp(state.exposure, -64.0f, 64.0f);
+        state.saturation = std::clamp(state.saturation, -32.0f, 32.0f);
+        state.gamma = std::clamp(state.gamma, 0.001f, 32.0f);
+        state.highlight = std::clamp(state.highlight, -32.0f, 32.0f);
+        state.shadows = std::clamp(state.shadows, -32.0f, 32.0f);
+        state.contrast = std::clamp(state.contrast, -32.0f, 32.0f);
     }
 
     float PostProcessExposureScaleFromEv100(float ev100)

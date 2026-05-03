@@ -458,9 +458,9 @@
 
         void ExecuteSmaaPasses(const ProjectSettingsState& projectSettings)
         {
+            sceneSmaaResolvedThisFrame_ = false;
             if (!projectSettings.smaaEnabled)
             {
-                scenePresentationTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
                 return;
             }
 
@@ -486,12 +486,12 @@
 
             if (!smaaReady)
             {
-                scenePresentationTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
                 return;
             }
 
             const D3D12_RESOURCE_BARRIER beginSmaaBarriers[] =
             {
+                TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneSmaaEdgesTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneSmaaBlendTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneSmaaOutputTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)
@@ -542,8 +542,95 @@
             const D3D12_RESOURCE_BARRIER outputToShader =
                 TransitionBarrier(sceneSmaaOutputTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             commandList_->ResourceBarrier(1, &outputToShader);
+            sceneSmaaResolvedThisFrame_ = true;
+        }
 
-            // Keep the public viewport handle pointed at the final presentation
-            // texture, not the raw HDR scene buffer.
-            scenePresentationTextureId_ = static_cast<ImTextureID>((sceneSmaaDisplaySrvAllocated_ ? sceneSmaaSrvGpu_ : sceneSrvGpu_).ptr);
+        void ExecuteTonemapPass(const ProjectSettingsState& projectSettings)
+        {
+            const bool tonemapReady = sceneWidth_ > 0
+                && sceneHeight_ > 0
+                && sceneDepthTexture_ != nullptr
+                && scenePresentationTexture_ != nullptr
+                && sceneTonemapRootSignature_ != nullptr
+                && sceneTonemapPso_ != nullptr
+                && sceneColorTexture_ != nullptr
+                && sceneColorSceneSrvGpu_.ptr != 0
+                && sceneDepthSrvGpu_.ptr != 0
+                && scenePostProcessVolumeSrvGpu_.ptr != 0;
+            if (!tonemapReady)
+            {
+                scenePresentationTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
+                return;
+            }
+
+            const bool useSmaaSource = sceneSmaaResolvedThisFrame_
+                && sceneSmaaOutputTexture_ != nullptr
+                && sceneSmaaOutputSrvGpu_.ptr != 0;
+            const D3D12_GPU_DESCRIPTOR_HANDLE sourceSrv = useSmaaSource ? sceneSmaaOutputSrvGpu_ : sceneColorSceneSrvGpu_;
+            const D3D12_RESOURCE_BARRIER tonemapBarriers[] =
+            {
+                useSmaaSource
+                    ? TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+                    : TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                useSmaaSource
+                    ? TransitionBarrier(scenePresentationTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)
+                    : TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+            };
+            commandList_->ResourceBarrier(static_cast<UINT>(std::size(tonemapBarriers)), tonemapBarriers);
+            if (!useSmaaSource)
+            {
+                const D3D12_RESOURCE_BARRIER toPresentationRt =
+                    TransitionBarrier(scenePresentationTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                commandList_->ResourceBarrier(1, &toPresentationRt);
+            }
+
+            D3D12_VIEWPORT viewport{};
+            viewport.TopLeftX = 0.0f;
+            viewport.TopLeftY = 0.0f;
+            viewport.Width = static_cast<float>(sceneWidth_);
+            viewport.Height = static_cast<float>(sceneHeight_);
+            viewport.MinDepth = 0.0f;
+            viewport.MaxDepth = 1.0f;
+            commandList_->RSSetViewports(1, &viewport);
+
+            D3D12_RECT scissor{};
+            scissor.left = 0;
+            scissor.top = 0;
+            scissor.right = static_cast<LONG>(sceneWidth_);
+            scissor.bottom = static_cast<LONG>(sceneHeight_);
+            commandList_->RSSetScissorRects(1, &scissor);
+
+            ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
+            commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+            commandList_->OMSetRenderTargets(1, &scenePresentationRtv_, FALSE, nullptr);
+            commandList_->SetGraphicsRootSignature(sceneTonemapRootSignature_.Get());
+            commandList_->SetPipelineState(sceneTonemapPso_.Get());
+            commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBuffer_->GetGPUVirtualAddress());
+
+            std::array<std::uint32_t, 8> tonemapConstants{};
+            tonemapConstants[0] = static_cast<std::uint32_t>(projectSettings.tonemapOperator);
+            float exposureBias = 1.0f;
+            std::memcpy(&tonemapConstants[1], &exposureBias, sizeof(float));
+            float outputGamma = 2.2f;
+            std::memcpy(&tonemapConstants[2], &outputGamma, sizeof(float));
+            float reinhardWhitePoint = std::clamp(projectSettings.tonemapReinhardWhitePoint, 0.001f, 256.0f);
+            std::memcpy(&tonemapConstants[3], &reinhardWhitePoint, sizeof(float));
+            float acesStrength = std::clamp(projectSettings.tonemapAcesStrength, 0.0f, 4.0f);
+            std::memcpy(&tonemapConstants[4], &acesStrength, sizeof(float));
+            float acesShoulder = std::clamp(projectSettings.tonemapAcesShoulder, 0.05f, 8.0f);
+            std::memcpy(&tonemapConstants[5], &acesShoulder, sizeof(float));
+            tonemapConstants[6] = 0u;
+            tonemapConstants[7] = 0u;
+            commandList_->SetGraphicsRoot32BitConstants(1, static_cast<UINT>(tonemapConstants.size()), tonemapConstants.data(), 0);
+
+            commandList_->SetGraphicsRootDescriptorTable(2, sourceSrv);
+            commandList_->SetGraphicsRootDescriptorTable(3, sceneDepthSrvGpu_);
+            commandList_->SetGraphicsRootDescriptorTable(4, scenePostProcessVolumeSrvGpu_);
+            commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            commandList_->DrawInstanced(3, 1, 0, 0);
+
+            const D3D12_RESOURCE_BARRIER presentationToShader =
+                TransitionBarrier(scenePresentationTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            commandList_->ResourceBarrier(1, &presentationToShader);
+            scenePresentationTextureId_ = static_cast<ImTextureID>(scenePresentationSrvGpu_.ptr);
         }

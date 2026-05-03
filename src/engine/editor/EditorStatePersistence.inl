@@ -69,6 +69,10 @@
             file << "projectSmaaMaxSearchSteps=" << projectSettings_.smaaMaxSearchSteps << '\n';
             file << "projectSmaaMaxSearchStepsDiag=" << projectSettings_.smaaMaxSearchStepsDiag << '\n';
             file << "projectSmaaCornerRounding=" << projectSettings_.smaaCornerRounding << '\n';
+            file << "projectTonemapOperator=" << static_cast<int>(projectSettings_.tonemapOperator) << '\n';
+            file << "projectTonemapReinhardWhitePoint=" << projectSettings_.tonemapReinhardWhitePoint << '\n';
+            file << "projectTonemapAcesStrength=" << projectSettings_.tonemapAcesStrength << '\n';
+            file << "projectTonemapAcesShoulder=" << projectSettings_.tonemapAcesShoulder << '\n';
             file << "sceneCount=" << sceneNodes_.size() << '\n';
 
             for (size_t i = 0; i < sceneNodes_.size(); ++i)
@@ -239,6 +243,26 @@
                     else if (key == "projectSmaaCornerRounding")
                     {
                         projectSettings_.smaaCornerRounding = std::stoi(value);
+                    }
+                    else if (key == "projectTonemapOperator")
+                    {
+                        projectSettings_.tonemapOperator = static_cast<ProjectSettingsState::TonemapOperator>(
+                            std::clamp(
+                                std::stoi(value),
+                                0,
+                                static_cast<int>(ProjectSettingsState::TonemapOperator::Count) - 1));
+                    }
+                    else if (key == "projectTonemapReinhardWhitePoint")
+                    {
+                        projectSettings_.tonemapReinhardWhitePoint = std::stof(value);
+                    }
+                    else if (key == "projectTonemapAcesStrength")
+                    {
+                        projectSettings_.tonemapAcesStrength = std::stof(value);
+                    }
+                    else if (key == "projectTonemapAcesShoulder")
+                    {
+                        projectSettings_.tonemapAcesShoulder = std::stof(value);
                     }
                     else if (key == "sceneCount")
                     {

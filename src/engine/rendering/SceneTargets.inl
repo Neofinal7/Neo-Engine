@@ -73,6 +73,7 @@
             releaseSceneDescriptor(sceneSmaaOutputSrvCpu_, sceneSmaaOutputSrvGpu_);
 
             scenePresentationTextureId_ = 0;
+            sceneSmaaResolvedThisFrame_ = false;
             sceneColorTexture_.Reset();
             scenePresentationTexture_.Reset();
             sceneDepthTexture_.Reset();
@@ -145,9 +146,9 @@
             sceneSmaaOutputRtv_ = sceneRtvHandle;
 
             D3D12_RESOURCE_DESC presentationDesc = colorDesc;
-            presentationDesc.Format = kSceneColorFormat;
+            presentationDesc.Format = kScenePresentationFormat;
             D3D12_CLEAR_VALUE presentationClear = colorClear;
-            presentationClear.Format = kSceneColorFormat;
+            presentationClear.Format = kScenePresentationFormat;
             ThrowIfFailed(
                 device_->CreateCommittedResource(
                     &heapProps,
@@ -283,7 +284,9 @@
             sceneColorDisplaySrvAllocated_ = true;
 
             descriptorAllocator_.Allocate(&scenePresentationSrvCpu_, &scenePresentationSrvGpu_);
-            device_->CreateShaderResourceView(scenePresentationTexture_.Get(), &sceneColorSrvDesc, scenePresentationSrvCpu_);
+            D3D12_SHADER_RESOURCE_VIEW_DESC scenePresentationSrvDesc = sceneColorSrvDesc;
+            scenePresentationSrvDesc.Format = kScenePresentationFormat;
+            device_->CreateShaderResourceView(scenePresentationTexture_.Get(), &scenePresentationSrvDesc, scenePresentationSrvCpu_);
             scenePresentationDisplaySrvAllocated_ = true;
 
             descriptorAllocator_.Allocate(&sceneSmaaSrvCpu_, &sceneSmaaSrvGpu_);
@@ -335,6 +338,6 @@
             sceneDescriptorAllocator_.Allocate(&sceneSmaaOutputSrvCpu_, &sceneSmaaOutputSrvGpu_);
             device_->CreateShaderResourceView(sceneSmaaOutputTexture_.Get(), &sceneColorSrvDesc, sceneSmaaOutputSrvCpu_);
 
-            scenePresentationTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
+            scenePresentationTextureId_ = static_cast<ImTextureID>(scenePresentationSrvGpu_.ptr);
             ++sceneDependencyEpoch_;
         }

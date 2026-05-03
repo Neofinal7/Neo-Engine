@@ -61,6 +61,7 @@
         ComPtr<ID3D12RootSignature> sceneLightingRootSignature_;
         ComPtr<ID3D12RootSignature> sceneLineRootSignature_;
         ComPtr<ID3D12RootSignature> sceneSmaaRootSignature_;
+        ComPtr<ID3D12RootSignature> sceneTonemapRootSignature_;
         ComPtr<ID3D12PipelineState> defaultGeometryPso_;
         ComPtr<ID3D12PipelineState> sceneLightingPso_;
         ComPtr<ID3D12PipelineState> sceneLinePso_;
@@ -68,6 +69,7 @@
         ComPtr<ID3D12PipelineState> sceneSmaaEdgeDetectionPso_;
         ComPtr<ID3D12PipelineState> sceneSmaaBlendWeightsPso_;
         ComPtr<ID3D12PipelineState> sceneSmaaNeighborhoodBlendPso_;
+        ComPtr<ID3D12PipelineState> sceneTonemapPso_;
         ComPtr<IDxcBlob> sceneGeometryVertexShader_;
         ComPtr<ID3D12DescriptorHeap> sceneSrvHeap_;
         ComPtr<ID3D12DescriptorHeap> sceneRtvHeap_;
@@ -154,6 +156,7 @@
         bool scenePresentationDisplaySrvAllocated_ = false;
         bool sceneSmaaDisplaySrvAllocated_ = false;
         bool scenePostProcessVolumeDisplaySrvAllocated_ = false;
+        bool sceneSmaaResolvedThisFrame_ = false;
         ImTextureID scenePresentationTextureId_ = 0;
         UINT sceneWidth_ = 0;
         UINT sceneHeight_ = 0;
