@@ -220,6 +220,7 @@ float3 ApplyTonemapOperator(float3 color)
 
 void ResolveTonemapOperatorDefaults(
     out float exposureScale,
+    out float brightnessScale,
     out float saturationScale,
     out float gammaScale,
     out float contrastScale,
@@ -227,16 +228,23 @@ void ResolveTonemapOperatorDefaults(
     out float highlightScale)
 {
     exposureScale = 1.0;
+    brightnessScale = 1.0;
     saturationScale = 1.0;
     gammaScale = 1.0;
     contrastScale = 1.0;
     shadowScale = 1.0;
     highlightScale = 1.0;
 
+    if (tonemapOperator == 1)
+    {
+        brightnessScale = 1.40;
+    }
+
     if (tonemapOperator == 2)
     {
+        brightnessScale = 1.40;
         // Lift ACES midtones slightly so shadow detail survives its stronger toe.
-        gammaScale = 1.10;
+        gammaScale = 1.20;
     }
 }
 
@@ -256,6 +264,7 @@ float4 main(PSInput input) : SV_Target
     ResolvePostProcessVolume(worldPos, exposure, brightness, saturation, gamma, highlight, shadows, contrast);
 
     float operatorExposureScale;
+    float operatorBrightnessScale;
     float operatorSaturationScale;
     float operatorGammaScale;
     float operatorContrastScale;
@@ -263,6 +272,7 @@ float4 main(PSInput input) : SV_Target
     float operatorHighlightScale;
     ResolveTonemapOperatorDefaults(
         operatorExposureScale,
+        operatorBrightnessScale,
         operatorSaturationScale,
         operatorGammaScale,
         operatorContrastScale,
@@ -270,6 +280,7 @@ float4 main(PSInput input) : SV_Target
         operatorHighlightScale);
 
     exposure *= operatorExposureScale;
+    brightness *= operatorBrightnessScale;
     saturation *= operatorSaturationScale;
     gamma *= operatorGammaScale;
     contrast *= operatorContrastScale;
