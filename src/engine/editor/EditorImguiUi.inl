@@ -2695,6 +2695,15 @@
                         ClampPostProcessVolumeState(node.postProcessVolume);
                         MarkProjectDirty();
                     }
+                    ImGui::TextUnformatted("Global Brightness");
+                    resetNodeProperty("PostProcessVolumeBrightness", InspectorFloatIsDefault(node.postProcessVolume.brightness, defaultVolume.brightness), [&] { node.postProcessVolume.brightness = defaultVolume.brightness; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##PostProcessVolumeBrightness", &node.postProcessVolume.brightness, 0.01f, 0.0f, 32.0f, "%.3f"))
+                    {
+                        BeginSceneEditTransaction();
+                        ClampPostProcessVolumeState(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
                     ImGui::TextUnformatted("Saturation");
                     resetNodeProperty("PostProcessVolumeSaturation", InspectorFloatIsDefault(node.postProcessVolume.saturation, defaultVolume.saturation), [&] { node.postProcessVolume.saturation = defaultVolume.saturation; });
                     ImGui::SetNextItemWidth(-1.0f);
@@ -3326,6 +3335,7 @@
                         ImGui::Text("Post process volume.");
                         ImGui::Text("Mode: %s", node->postProcessVolume.unbound ? "Unbound" : "Bounded");
                         ImGui::Text("Exposure EV100: %.2f", node->postProcessVolume.exposure);
+                        ImGui::Text("Global Brightness: %.2f", node->postProcessVolume.brightness);
                         ImGui::Text("Saturation: %.2f", node->postProcessVolume.saturation);
                         ImGui::Text("Gamma: %.2f", node->postProcessVolume.gamma);
                         ImGui::Text("Highlight: %.2f", node->postProcessVolume.highlight);

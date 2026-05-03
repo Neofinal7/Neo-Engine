@@ -323,6 +323,7 @@
                     volume.gradingPrimary[2] = node.postProcessVolume.highlight;
                     volume.gradingPrimary[3] = node.postProcessVolume.shadows;
                     volume.gradingSecondary[0] = node.postProcessVolume.contrast;
+                    volume.gradingSecondary[1] = node.postProcessVolume.brightness;
                     postProcessVolumeData.push_back(volume);
                 };
 

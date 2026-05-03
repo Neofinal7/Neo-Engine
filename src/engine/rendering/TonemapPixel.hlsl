@@ -72,6 +72,7 @@ float3 ReconstructWorldPosition(float2 uv, float depth)
 void ResolvePostProcessVolume(
     float3 worldPosition,
     out float exposure,
+    out float brightness,
     out float saturation,
     out float gamma,
     out float highlight,
@@ -79,6 +80,7 @@ void ResolvePostProcessVolume(
     out float contrast)
 {
     exposure = max(postProcessParams.z, 0.0);
+    brightness = 1.0;
     saturation = 1.0;
     gamma = 1.0;
     highlight = 1.0;
@@ -99,6 +101,7 @@ void ResolvePostProcessVolume(
             highlight = postProcessVolumes[i].gradingPrimary.z;
             shadows = postProcessVolumes[i].gradingPrimary.w;
             contrast = postProcessVolumes[i].gradingSecondary.x;
+            brightness = postProcessVolumes[i].gradingSecondary.y;
         }
     }
 }
@@ -146,6 +149,11 @@ float3 ApplyMidtones(float3 color, float gamma)
 {
     // Gamma parameter acts as midtone shaping in display-linear space.
     return pow(saturate(color), 1.0 / max(gamma, 0.001));
+}
+
+float3 ApplyBrightness(float3 color, float brightness)
+{
+    return max(color * max(brightness, 0.0), 0.0.xxx);
 }
 
 float3 TonemapReinhard(float3 color)
@@ -253,12 +261,13 @@ float4 main(PSInput input) : SV_Target
     float3 worldPos = depth > 0.00001 ? ReconstructWorldPosition(input.uv, depth) : cameraPosition.xyz;
 
     float exposure;
+    float brightness;
     float saturation;
     float gamma;
     float highlight;
     float shadows;
     float contrast;
-    ResolvePostProcessVolume(worldPos, exposure, saturation, gamma, highlight, shadows, contrast);
+    ResolvePostProcessVolume(worldPos, exposure, brightness, saturation, gamma, highlight, shadows, contrast);
 
     float operatorExposureScale;
     float operatorSaturationScale;
@@ -287,6 +296,7 @@ float4 main(PSInput input) : SV_Target
 
     // Grade in post-tonemap display-linear space so controls remain stable.
     float3 graded = ApplyShadowsAndHighlights(saturate(mapped), shadows, highlight);
+    graded = ApplyBrightness(graded, brightness);
     graded = ApplyMidtones(graded, gamma);
     graded = ApplyContrast(graded, contrast);
     graded = ApplySaturation(graded, saturation);

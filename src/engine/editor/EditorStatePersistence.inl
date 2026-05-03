@@ -110,6 +110,7 @@
                 file << "scene." << i << ".skyParams=" << node.sky.density << ',' << node.sky.haze << ',' << node.sky.sunsetStrength << ',' << node.sky.nightStrength << ',' << node.sky.twilightRange << ',' << node.sky.nightRange << ',' << node.sky.sunTintStrength << '\n';
                 file << "scene." << i << ".postProcessUnbound=" << (node.postProcessVolume.unbound ? 1 : 0) << '\n';
                 file << "scene." << i << ".postProcessExposureEV100=" << node.postProcessVolume.exposure << '\n';
+                file << "scene." << i << ".postProcessBrightness=" << node.postProcessVolume.brightness << '\n';
                 file << "scene." << i << ".postProcessSaturation=" << node.postProcessVolume.saturation << '\n';
                 file << "scene." << i << ".postProcessGamma=" << node.postProcessVolume.gamma << '\n';
                 file << "scene." << i << ".postProcessHighlight=" << node.postProcessVolume.highlight << '\n';
@@ -461,6 +462,10 @@
                         else if (field == "postProcessExposureEV100")
                         {
                             node.postProcessVolume.exposure = std::stof(value);
+                        }
+                        else if (field == "postProcessBrightness")
+                        {
+                            node.postProcessVolume.brightness = std::stof(value);
                         }
                         else if (field == "postProcessSaturation")
                         {

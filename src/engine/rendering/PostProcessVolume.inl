@@ -14,6 +14,7 @@
     {
         bool unbound = false;
         float exposure = 1.0f;
+        float brightness = 1.0f;
         float saturation = 1.0f;
         float gamma = 1.0f;
         float highlight = 1.0f;
@@ -30,6 +31,7 @@
     };
 
     constexpr float kDefaultPostProcessExposure = 0.0f;
+    constexpr float kDefaultPostProcessBrightness = 1.0f;
     constexpr float kDefaultPostProcessSaturation = 1.0f;
     constexpr float kDefaultPostProcessGamma = 1.0f;
     constexpr float kDefaultPostProcessHighlight = 1.0f;
@@ -40,6 +42,7 @@
     {
         PostProcessVolumeState state{};
         state.exposure = kDefaultPostProcessExposure;
+        state.brightness = kDefaultPostProcessBrightness;
         state.saturation = kDefaultPostProcessSaturation;
         state.gamma = kDefaultPostProcessGamma;
         state.highlight = kDefaultPostProcessHighlight;
@@ -52,6 +55,7 @@
     {
         // Keep only broad stability guards. Artistic control should remain wide.
         state.exposure = std::clamp(state.exposure, -64.0f, 64.0f);
+        state.brightness = std::clamp(state.brightness, 0.0f, 32.0f);
         state.saturation = std::clamp(state.saturation, -32.0f, 32.0f);
         state.gamma = std::clamp(state.gamma, 0.001f, 32.0f);
         state.highlight = std::clamp(state.highlight, -32.0f, 32.0f);
