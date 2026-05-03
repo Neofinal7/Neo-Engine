@@ -16,6 +16,7 @@ public:
     void Draw(ImGuiID dockId);
     void SetPreviewTexture(ImTextureID texture);
     bool CaptureMaterialParameters(Neo::MaterialXAsset::MaterialParameters& outParameters) const;
+    bool SaveGraphDocument() const;
 
     bool IsOpen() const
     {

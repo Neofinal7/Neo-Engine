@@ -156,3 +156,33 @@ bool MaterialXGraphEditorSession::CaptureMaterialParameters(Neo::MaterialXAsset:
 
         return Neo::MaterialXAsset::PopulateParametersFromDocument(document, materialPath_, outParameters);
 }
+
+bool MaterialXGraphEditorSession::SaveGraphDocument() const
+{
+        if (!impl_ || !impl_->graph || materialPath_.empty() || !editorContext_)
+        {
+            return false;
+        }
+
+        try
+        {
+            auto* previousContext = ax::NodeEditor::GetCurrentEditor();
+            ax::NodeEditor::SetCurrentEditor(static_cast<ax::NodeEditor::EditorContext*>(editorContext_));
+            bool saved = false;
+            try
+            {
+                saved = impl_->graph->saveGraphDocument();
+            }
+            catch (...)
+            {
+                ax::NodeEditor::SetCurrentEditor(previousContext);
+                return false;
+            }
+            ax::NodeEditor::SetCurrentEditor(previousContext);
+            return saved;
+        }
+        catch (...)
+        {
+            return false;
+        }
+}

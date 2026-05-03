@@ -3671,8 +3671,27 @@
 
             const std::filesystem::path materialPath = ResolveAssetPath(currentProject_.ContentPath(), materialEditorAssetPath_);
             materialEditorParameters_.name = materialPath.stem().generic_string();
+            const std::filesystem::path absoluteMaterialPath = std::filesystem::absolute(materialPath);
+            bool saved = false;
+
+            if (materialGraphEditorSession_
+                && materialGraphEditorSession_->IsOpen()
+                && materialGraphEditorSession_->MaterialPath() == absoluteMaterialPath)
+            {
+                saved = materialGraphEditorSession_->SaveGraphDocument();
+            }
+
             std::string errorMessage;
-            if (Neo::MaterialXAsset::WriteDocument(materialPath, materialEditorParameters_, &errorMessage))
+            if (!saved)
+            {
+                saved = Neo::MaterialXAsset::WriteDocument(materialPath, materialEditorParameters_, &errorMessage);
+                if (!saved && errorMessage.empty())
+                {
+                    errorMessage = "Failed to save MaterialX graph document.";
+                }
+            }
+
+            if (saved)
             {
                 std::error_code ec;
                 materialEditorPreviewTimestamp_ = std::filesystem::last_write_time(materialPath, ec);

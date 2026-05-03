@@ -113,6 +113,8 @@ class Graph
         return _graphDoc;
     }
 
+    bool saveGraphDocument();
+
     RenderViewPtr getRenderer()
     {
         return _renderer;

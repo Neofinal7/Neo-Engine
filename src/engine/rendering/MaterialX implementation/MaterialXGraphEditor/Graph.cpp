@@ -2945,6 +2945,17 @@ void Graph::loadGraphFromFile(bool prompt)
     }
 }
 
+bool Graph::saveGraphDocument()
+{
+    if (_materialFilename.isEmpty() || !_graphDoc)
+    {
+        return false;
+    }
+
+    saveGraphToFile();
+    return true;
+}
+
 void Graph::saveGraphToFile()
 {
     if (_materialFilename.isEmpty())
