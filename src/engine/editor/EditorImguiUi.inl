@@ -1887,7 +1887,7 @@
                     ImGui::TextDisabled("Project-wide settings are saved with the project.");
                 });
 
-            drawCategory("Presentation", "presentation vsync frame limit fps refresh rate frame pacing timing tearing tonemapping reinhard", [&]
+            drawCategory("Presentation", "presentation vsync frame limit fps refresh rate frame pacing timing tearing", [&]
                 {
                     ImGui::TextDisabled("Controls how the editor presents frames to the screen.");
 
@@ -1928,19 +1928,6 @@
                     {
                         projectSettings_.frameLimit = static_cast<FrameLimitMode>(std::clamp(frameLimitIndex, 0, static_cast<int>(FrameLimitMode::Count) - 1));
                         ResetFramePacing();
-                        MarkProjectDirty();
-                    }
-
-                    ImGui::TextUnformatted("Tonemapping");
-                    if (ImGui::SmallButton("Reset##ProjectTonemapping"))
-                    {
-                        projectSettings_.tonemappingMode = defaultSettings.tonemappingMode;
-                        MarkProjectDirty();
-                    }
-                    int tonemappingModeIndex = static_cast<int>(projectSettings_.tonemappingMode);
-                    if (ImGui::Combo("##ProjectTonemapping", &tonemappingModeIndex, "None\0Reinhard\0"))
-                    {
-                        projectSettings_.tonemappingMode = static_cast<TonemappingMode>(std::clamp(tonemappingModeIndex, 0, static_cast<int>(TonemappingMode::Count) - 1));
                         MarkProjectDirty();
                     }
 
@@ -2589,7 +2576,7 @@
                             node.transform.scale = defaultTransform.scale;
                             node.postProcessVolume = defaultVolume;
                         });
-                    ImGui::TextWrapped("Controls exposure and grading for pixels inside this box. Enable Unbound to make the settings apply everywhere. SMAA can also be tuned here.");
+                    ImGui::TextWrapped("Controls physically-based camera exposure (EV100) and grading for pixels inside this box. Enable Unbound to make the settings apply everywhere. SMAA can also be tuned here.");
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
                     ImGui::TextDisabled("Transform");
                     ImGui::TextUnformatted("Position");
@@ -2620,10 +2607,10 @@
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    ImGui::TextUnformatted("Exposure");
+                    ImGui::TextUnformatted("Exposure (EV100)");
                     resetNodeProperty("PostProcessVolumeExposure", InspectorFloatIsDefault(node.postProcessVolume.exposure, defaultVolume.exposure), [&] { node.postProcessVolume.exposure = defaultVolume.exposure; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeExposure", &node.postProcessVolume.exposure, 0.01f, 0.05f, 16.0f, "%.3f"))
+                    if (ImGui::DragFloat("##PostProcessVolumeExposure", &node.postProcessVolume.exposure, 0.1f, -16.0f, 16.0f, "%.2f EV"))
                     {
                         BeginSceneEditTransaction();
                         ClampPostProcessVolumeState(node.postProcessVolume);
@@ -3259,7 +3246,7 @@
                     {
                         ImGui::Text("Post process volume.");
                         ImGui::Text("Mode: %s", node->postProcessVolume.unbound ? "Unbound" : "Bounded");
-                        ImGui::Text("Exposure: %.2f", node->postProcessVolume.exposure);
+                        ImGui::Text("Exposure EV100: %.2f", node->postProcessVolume.exposure);
                         ImGui::Text("Saturation: %.2f", node->postProcessVolume.saturation);
                         ImGui::Text("Gamma: %.2f", node->postProcessVolume.gamma);
                         ImGui::Text("Highlight: %.2f", node->postProcessVolume.highlight);

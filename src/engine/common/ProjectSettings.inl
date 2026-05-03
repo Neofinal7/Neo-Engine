@@ -41,24 +41,10 @@
         "540 FPS"
     };
 
-    enum class TonemappingMode : std::uint8_t
-    {
-        None = 0,
-        Reinhard = 1,
-        Count
-    };
-
-    constexpr std::array<const char*, static_cast<std::size_t>(TonemappingMode::Count)> kTonemappingModeLabels
-    {
-        "None",
-        "Reinhard"
-    };
-
     struct ProjectSettingsState
     {
         bool vsyncEnabled = true;
         FrameLimitMode frameLimit = FrameLimitMode::Uncapped;
-        TonemappingMode tonemappingMode = TonemappingMode::None;
         bool smaaEnabled = true;
         SmaaPreset smaaPreset = SmaaPreset::High;
         float smaaThreshold = 0.1f;
@@ -113,12 +99,6 @@
         return kFrameLimitLabels[static_cast<std::size_t>(index)];
     }
 
-    const char* TonemappingModeLabel(TonemappingMode mode)
-    {
-        const int index = std::clamp(static_cast<int>(mode), 0, static_cast<int>(TonemappingMode::Count) - 1);
-        return kTonemappingModeLabels[static_cast<std::size_t>(index)];
-    }
-
     int FrameLimitFps(FrameLimitMode mode)
     {
         const int index = std::clamp(static_cast<int>(mode), 0, static_cast<int>(FrameLimitMode::Count) - 1);
@@ -143,8 +123,6 @@
         ClampSmaaSettings(state);
         const int frameLimitIndex = std::clamp(static_cast<int>(state.frameLimit), 0, static_cast<int>(FrameLimitMode::Count) - 1);
         state.frameLimit = static_cast<FrameLimitMode>(frameLimitIndex);
-        const int tonemappingIndex = std::clamp(static_cast<int>(state.tonemappingMode), 0, static_cast<int>(TonemappingMode::Count) - 1);
-        state.tonemappingMode = static_cast<TonemappingMode>(tonemappingIndex);
     }
 
     const char* ProjectSettingsLabel()

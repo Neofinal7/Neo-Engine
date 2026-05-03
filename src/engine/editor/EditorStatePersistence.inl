@@ -63,7 +63,6 @@
             file << "gizmoMode=" << static_cast<int>(gizmoMode_) << '\n';
             file << "projectVsyncEnabled=" << (projectSettings_.vsyncEnabled ? 1 : 0) << '\n';
             file << "projectFrameLimitMode=" << static_cast<int>(projectSettings_.frameLimit) << '\n';
-            file << "projectTonemappingMode=" << static_cast<int>(projectSettings_.tonemappingMode) << '\n';
             file << "projectSmaaEnabled=" << (projectSettings_.smaaEnabled ? 1 : 0) << '\n';
             file << "projectSmaaPreset=" << static_cast<int>(projectSettings_.smaaPreset) << '\n';
             file << "projectSmaaThreshold=" << projectSettings_.smaaThreshold << '\n';
@@ -106,7 +105,7 @@
                 file << "scene." << i << ".skyGround=" << node.sky.groundColor[0] << ',' << node.sky.groundColor[1] << ',' << node.sky.groundColor[2] << '\n';
                 file << "scene." << i << ".skyParams=" << node.sky.density << ',' << node.sky.haze << ',' << node.sky.sunsetStrength << ',' << node.sky.nightStrength << ',' << node.sky.twilightRange << ',' << node.sky.nightRange << ',' << node.sky.sunTintStrength << '\n';
                 file << "scene." << i << ".postProcessUnbound=" << (node.postProcessVolume.unbound ? 1 : 0) << '\n';
-                file << "scene." << i << ".postProcessExposure=" << node.postProcessVolume.exposure << '\n';
+                file << "scene." << i << ".postProcessExposureEV100=" << node.postProcessVolume.exposure << '\n';
                 file << "scene." << i << ".postProcessSaturation=" << node.postProcessVolume.saturation << '\n';
                 file << "scene." << i << ".postProcessGamma=" << node.postProcessVolume.gamma << '\n';
                 file << "scene." << i << ".postProcessHighlight=" << node.postProcessVolume.highlight << '\n';
@@ -216,10 +215,6 @@
                     else if (key == "projectFrameLimitMode")
                     {
                         projectSettings_.frameLimit = static_cast<FrameLimitMode>(std::clamp(std::stoi(value), 0, static_cast<int>(FrameLimitMode::Count) - 1));
-                    }
-                    else if (key == "projectTonemappingMode")
-                    {
-                        projectSettings_.tonemappingMode = static_cast<TonemappingMode>(std::clamp(std::stoi(value), 0, static_cast<int>(TonemappingMode::Count) - 1));
                     }
                     else if (key == "projectSmaaEnabled")
                     {
@@ -434,6 +429,12 @@
                             node.postProcessVolume.unbound = std::stoi(value) != 0;
                         }
                         else if (field == "postProcessExposure")
+                        {
+                            // Legacy exposure (linear multiplier) migration to EV100.
+                            const float legacyExposureScale = std::max(std::stof(value), 0.00001f);
+                            node.postProcessVolume.exposure = -std::log2(legacyExposureScale);
+                        }
+                        else if (field == "postProcessExposureEV100")
                         {
                             node.postProcessVolume.exposure = std::stof(value);
                         }

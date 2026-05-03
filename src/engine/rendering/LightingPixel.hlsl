@@ -243,11 +243,6 @@ float3 ApplyExposure(float3 color, float exposure)
     return max(color * max(exposure, 0.0), 0.0);
 }
 
-float3 ApplyReinhardTonemap(float3 color)
-{
-    return color / (1.0 + color);
-}
-
 float3 ApplySaturation(float3 color, float saturation)
 {
     float luminance = dot(color, float3(0.2126, 0.7152, 0.0722));
@@ -284,11 +279,6 @@ float3 ApplyPostProcess(
     float contrast)
 {
     color = ApplyExposure(color, exposure);
-    if (postProcessParams.y > 0.5)
-    {
-        color = ApplyReinhardTonemap(color);
-    }
-
     color = ApplySaturation(color, saturation);
     color = ApplyContrast(color, contrast);
     color = ApplyShadowsAndHighlights(color, shadows, highlight);

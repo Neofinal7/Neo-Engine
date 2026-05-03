@@ -313,7 +313,7 @@
                     volume.centerExposure[0] = transform.position[0];
                     volume.centerExposure[1] = transform.position[1];
                     volume.centerExposure[2] = transform.position[2];
-                    volume.centerExposure[3] = std::max(node.postProcessVolume.exposure, 0.0f);
+                    volume.centerExposure[3] = PostProcessExposureScaleFromEv100(node.postProcessVolume.exposure);
                     volume.extentUnbound[0] = std::max(std::fabs(transform.scale[0]) * 0.5f, 0.001f);
                     volume.extentUnbound[1] = std::max(std::fabs(transform.scale[1]) * 0.5f, 0.001f);
                     volume.extentUnbound[2] = std::max(std::fabs(transform.scale[2]) * 0.5f, 0.001f);
@@ -653,7 +653,7 @@
             lightingConstants.lightCounts[1] = static_cast<float>(pointLightCount);
             lightingConstants.lightCounts[2] = hasSkyAtmosphere ? 1.0f : 0.0f;
             lightingConstants.postProcessParams[0] = static_cast<float>(postProcessVolumeData.size());
-            lightingConstants.postProcessParams[1] = static_cast<float>(projectSettings.tonemappingMode);
+            lightingConstants.postProcessParams[1] = 0.0f;
             lightingConstants.postProcessParams[2] = 1.0f;
             lightingConstants.postProcessParams[3] = 0.0f;
 

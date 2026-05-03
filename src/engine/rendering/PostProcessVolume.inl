@@ -29,7 +29,7 @@
         float gradingSecondary[4]{};
     };
 
-    constexpr float kDefaultPostProcessExposure = 1.0f;
+    constexpr float kDefaultPostProcessExposure = 0.0f;
     constexpr float kDefaultPostProcessSaturation = 1.0f;
     constexpr float kDefaultPostProcessGamma = 1.0f;
     constexpr float kDefaultPostProcessHighlight = 1.0f;
@@ -50,12 +50,18 @@
 
     void ClampPostProcessVolumeState(PostProcessVolumeState& state)
     {
-        state.exposure = std::clamp(state.exposure, 0.05f, 16.0f);
+        // Exposure is stored in EV100 stops (manual camera style).
+        state.exposure = std::clamp(state.exposure, -16.0f, 16.0f);
         state.saturation = std::clamp(state.saturation, 0.0f, 2.0f);
         state.gamma = std::clamp(state.gamma, 0.2f, 4.0f);
         state.highlight = std::clamp(state.highlight, 0.0f, 2.0f);
         state.shadows = std::clamp(state.shadows, 0.0f, 2.0f);
         state.contrast = std::clamp(state.contrast, 0.0f, 2.0f);
+    }
+
+    float PostProcessExposureScaleFromEv100(float ev100)
+    {
+        return std::exp2(-ev100);
     }
 
     const char* SmaaPresetLabel(SmaaPreset preset)
