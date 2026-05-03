@@ -16,8 +16,8 @@
         float exposure = 1.0f;
         float brightness = 1.0f;
         float saturation = 1.0f;
-        float gamma = 1.0f;
-        float highlight = 1.0f;
+        float gamma = 0.580f;
+        float highlight = 2.600f;
         float shadows = 1.0f;
         float contrast = 1.0f;
     };
@@ -33,8 +33,8 @@
     constexpr float kDefaultPostProcessExposure = 0.0f;
     constexpr float kDefaultPostProcessBrightness = 1.0f;
     constexpr float kDefaultPostProcessSaturation = 1.0f;
-    constexpr float kDefaultPostProcessGamma = 1.0f;
-    constexpr float kDefaultPostProcessHighlight = 1.0f;
+    constexpr float kDefaultPostProcessGamma = 0.580f;
+    constexpr float kDefaultPostProcessHighlight = 2.600f;
     constexpr float kDefaultPostProcessShadows = 1.0f;
     constexpr float kDefaultPostProcessContrast = 1.0f;
 

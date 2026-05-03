@@ -84,8 +84,8 @@ void ResolvePostProcessVolume(
     exposure = max(postProcessParams.z, 0.0);
     brightness = 1.0;
     saturation = 1.0;
-    gamma = 1.0;
-    highlight = 1.0;
+    gamma = 0.580;
+    highlight = 2.600;
     shadows = 1.0;
     contrast = 1.0;
     [loop]
