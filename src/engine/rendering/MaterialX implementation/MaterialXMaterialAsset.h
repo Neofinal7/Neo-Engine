@@ -215,6 +215,7 @@ namespace Neo::MaterialXAsset
     inline std::optional<float> EvaluateFloatInput(const mx::InputPtr& input, int depth);
     inline std::optional<std::array<float, 3>> EvaluateColor3Input(const mx::InputPtr& input, int depth);
     inline std::optional<bool> EvaluateBoolInput(const mx::InputPtr& input, int depth);
+    inline std::optional<std::string> EvaluateFilenameInput(const mx::InputPtr& input, int depth);
 
     inline std::optional<float> EvaluateFloatNode(const mx::NodePtr& node, int depth)
     {
@@ -461,6 +462,172 @@ namespace Neo::MaterialXAsset
         {
             return value;
         }
+        return std::nullopt;
+    }
+
+    inline bool IsImageLikeCategory(std::string_view category)
+    {
+        return category == "image"
+            || category == "tiledimage";
+    }
+
+    inline std::optional<std::string> EvaluateFilenameOutput(const mx::OutputPtr& output, int depth);
+
+    inline std::optional<std::string> EvaluateFilenameNode(const mx::NodePtr& node, int depth)
+    {
+        if (!node || depth > 32)
+        {
+            return std::nullopt;
+        }
+
+        const std::string category = node->getCategory();
+        if (IsImageLikeCategory(category))
+        {
+            if (const mx::InputPtr fileInput = node->getInput("file"))
+            {
+                std::string file(Trim(fileInput->getResolvedValueString()));
+                if (file.empty())
+                {
+                    file = std::string(Trim(fileInput->getValueString()));
+                }
+
+                if (!file.empty())
+                {
+                    return file;
+                }
+            }
+        }
+
+        for (const mx::InputPtr& input : node->getActiveInputs())
+        {
+            if (const std::optional<std::string> resolved = EvaluateFilenameInput(input, depth + 1))
+            {
+                return resolved;
+            }
+        }
+
+        return std::nullopt;
+    }
+
+    inline std::optional<std::string> EvaluateFilenameOutput(const mx::OutputPtr& output, int depth)
+    {
+        if (!output || depth > 32)
+        {
+            return std::nullopt;
+        }
+
+        if (const mx::NodePtr connectedNode = output->getConnectedNode())
+        {
+            if (const std::optional<std::string> resolved = EvaluateFilenameNode(connectedNode, depth + 1))
+            {
+                return resolved;
+            }
+        }
+
+        if (const mx::OutputPtr connectedOutput = output->getConnectedOutput())
+        {
+            if (connectedOutput != output)
+            {
+                if (const std::optional<std::string> resolved = EvaluateFilenameOutput(connectedOutput, depth + 1))
+                {
+                    return resolved;
+                }
+            }
+        }
+
+        return std::nullopt;
+    }
+
+    inline std::optional<std::string> EvaluateFilenameInput(const mx::InputPtr& input, int depth)
+    {
+        if (!input || depth > 32)
+        {
+            return std::nullopt;
+        }
+
+        if (const mx::NodePtr connectedNode = input->getConnectedNode())
+        {
+            if (const std::optional<std::string> resolved = EvaluateFilenameNode(connectedNode, depth + 1))
+            {
+                return resolved;
+            }
+        }
+
+        if (const mx::OutputPtr connectedOutput = input->getConnectedOutput())
+        {
+            if (const std::optional<std::string> resolved = EvaluateFilenameOutput(connectedOutput, depth + 1))
+            {
+                return resolved;
+            }
+        }
+
+        return std::nullopt;
+    }
+
+    inline std::optional<std::string> ResolveTexturePathFromShaderInput(const mx::NodePtr& shaderNode, std::string_view inputName)
+    {
+        if (!shaderNode)
+        {
+            return std::nullopt;
+        }
+
+        if (const mx::InputPtr input = shaderNode->getInput(std::string(inputName)))
+        {
+            return EvaluateFilenameInput(input, 0);
+        }
+
+        return std::nullopt;
+    }
+
+    inline std::optional<std::string> ResolveTexturePath(const std::filesystem::path& path, std::string_view shaderInputName)
+    {
+        try
+        {
+            mx::DocumentPtr doc = mx::createDocument();
+            mx::FileSearchPath searchPath;
+            if (path.has_parent_path())
+            {
+                searchPath.append(mx::FilePath(path.parent_path().generic_string()));
+            }
+
+            mx::XmlReadOptions readOptions;
+            mx::readFromXmlFile(doc, mx::FilePath(path.generic_string()), searchPath, &readOptions);
+            const std::vector<mx::NodePtr> materialNodes = doc->getMaterialNodes();
+            for (const mx::NodePtr& materialNode : materialNodes)
+            {
+                const std::vector<mx::NodePtr> shaderNodes = mx::getShaderNodes(materialNode);
+                for (const mx::NodePtr& shaderNode : shaderNodes)
+                {
+                    if (!shaderNode || shaderNode->getType() != "surfaceshader")
+                    {
+                        continue;
+                    }
+
+                    if (const std::optional<std::string> texturePath = ResolveTexturePathFromShaderInput(shaderNode, shaderInputName))
+                    {
+                        return texturePath;
+                    }
+                }
+            }
+
+            const std::vector<mx::NodePtr> shaderNodes = doc->getNodes("surfaceshader");
+            for (const mx::NodePtr& shaderNode : shaderNodes)
+            {
+                if (!shaderNode)
+                {
+                    continue;
+                }
+
+                if (const std::optional<std::string> texturePath = ResolveTexturePathFromShaderInput(shaderNode, shaderInputName))
+                {
+                    return texturePath;
+                }
+            }
+        }
+        catch (const std::exception&)
+        {
+        }
+
         return std::nullopt;
     }
 

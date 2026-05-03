@@ -336,6 +336,116 @@
                 return {};
             }
 
+            constexpr std::uint64_t kOverrideValidationIntervalMs = 1000u;
+            auto tryLoadCachedPath = [&](const ShaderTextureOverrideCacheEntry& cacheEntry) -> D3D12_GPU_DESCRIPTOR_HANDLE
+                {
+                    if (!cacheEntry.found)
+                    {
+                        return {};
+                    }
+
+                    const std::filesystem::path& cachedPath = cacheEntry.resolvedPath;
+                    const std::filesystem::path loadedPath = ResolveOptimizedTexturePath(cachedPath);
+                    const std::string key = NormalizeAssetKey(loadedPath) + (srgb ? "|srgb" : "|linear");
+                    const auto cacheIt = textureCache_.find(key);
+                    if (cacheIt != textureCache_.end() && cacheIt->second.loaded)
+                    {
+                        return cacheIt->second.srvGpu;
+                    }
+
+                    if (!EnsureTextureLoaded(cachedPath, srgb))
+                    {
+                        return {};
+                    }
+
+                    const auto reloadedIt = textureCache_.find(key);
+                    return reloadedIt != textureCache_.end() ? reloadedIt->second.srvGpu : D3D12_GPU_DESCRIPTOR_HANDLE{};
+                };
+
+            const std::filesystem::path resolvedShaderPath = ResolveProjectAssetPath(contentRoot, shaderPath);
+            const std::string shaderExtension = ToLowerAsciiCopy(resolvedShaderPath.extension().generic_string());
+            if (shaderExtension == ".mtlx")
+            {
+                const char* shaderInputName = "";
+                switch (semantic)
+                {
+                case TextureSemantic::BaseColor:
+                    shaderInputName = "base_color";
+                    break;
+                case TextureSemantic::Normal:
+                    shaderInputName = "normal";
+                    break;
+                case TextureSemantic::Metallic:
+                    shaderInputName = "metalness";
+                    break;
+                case TextureSemantic::Roughness:
+                    shaderInputName = "specular_roughness";
+                    break;
+                case TextureSemantic::Specular:
+                    shaderInputName = "specular";
+                    break;
+                default:
+                    return {};
+                }
+
+                const std::string overrideCacheKey = NormalizeAssetKey(resolvedShaderPath) + "|mtlx|" + shaderInputName;
+                auto overrideCacheIt = shaderTextureOverrideCache_.find(overrideCacheKey);
+                if (overrideCacheIt != shaderTextureOverrideCache_.end()
+                    && overrideCacheIt->second.lastValidatedFrame + kOverrideValidationIntervalMs > textureStreamingTickMs_)
+                {
+                    return tryLoadCachedPath(overrideCacheIt->second);
+                }
+
+                std::filesystem::path resolvedPath{};
+                if (const std::optional<std::string> texturePath = Neo::MaterialXAsset::ResolveTexturePath(resolvedShaderPath, shaderInputName))
+                {
+                    std::filesystem::path candidatePath(*texturePath);
+                    if (!candidatePath.is_absolute())
+                    {
+                        candidatePath = (resolvedShaderPath.parent_path() / candidatePath).lexically_normal();
+                    }
+
+                    std::error_code ec;
+                    if (!std::filesystem::exists(candidatePath, ec) || ec)
+                    {
+                        ec.clear();
+                        std::filesystem::path contentCandidate = (contentRoot / std::filesystem::path(*texturePath)).lexically_normal();
+                        if (std::filesystem::exists(contentCandidate, ec) && !ec)
+                        {
+                            candidatePath = contentCandidate;
+                        }
+                        else
+                        {
+                            ec.clear();
+                            const std::filesystem::path fileNameCandidate = (contentRoot / "Textures" / std::filesystem::path(*texturePath).filename()).lexically_normal();
+                            if (std::filesystem::exists(fileNameCandidate, ec) && !ec)
+                            {
+                                candidatePath = fileNameCandidate;
+                            }
+                        }
+                    }
+
+                    ec.clear();
+                    if (std::filesystem::exists(candidatePath, ec) && !ec)
+                    {
+                        resolvedPath = candidatePath.lexically_normal();
+                    }
+                }
+
+                if (resolvedPath.empty())
+                {
+                    shaderTextureOverrideCache_[overrideCacheKey] = ShaderTextureOverrideCacheEntry{ {}, {}, false, false, textureStreamingTickMs_ };
+                    return {};
+                }
+
+                ShaderTextureOverrideCacheEntry cacheEntry{};
+                cacheEntry.resolvedPath = resolvedPath;
+                cacheEntry.found = true;
+                cacheEntry.lastValidatedFrame = textureStreamingTickMs_;
+                shaderTextureOverrideCache_[overrideCacheKey] = cacheEntry;
+                return tryLoadCachedPath(shaderTextureOverrideCache_[overrideCacheKey]);
+            }
+
             const std::string textureFolderName = MaterialTextureFolderNameFromShader(shaderPath);
             if (textureFolderName.empty())
             {
@@ -349,31 +459,12 @@
                 return {};
             }
 
-            constexpr std::uint64_t kOverrideValidationIntervalMs = 1000u;
             const std::string overrideCacheKey = NormalizeAssetKey(textureDirectory) + "|" + needle;
             auto overrideCacheIt = shaderTextureOverrideCache_.find(overrideCacheKey);
             if (overrideCacheIt != shaderTextureOverrideCache_.end()
                 && overrideCacheIt->second.lastValidatedFrame + kOverrideValidationIntervalMs > textureStreamingTickMs_)
             {
-                if (!overrideCacheIt->second.found)
-                {
-                    return {};
-                }
-
-                // The override cache confirmed this path is valid within the current
-                // validation window. The texture is already resident â€” look it up
-                // directly rather than calling EnsureTextureLoaded (which would stat
-                // the file again, defeating the purpose of the validation window).
-                const std::filesystem::path& cachedPath = overrideCacheIt->second.resolvedPath;
-                const std::filesystem::path loadedPath = ResolveOptimizedTexturePath(cachedPath);
-                const std::string key = NormalizeAssetKey(loadedPath) + (srgb ? "|srgb" : "|linear");
-                const auto cacheIt = textureCache_.find(key);
-                if (cacheIt != textureCache_.end() && cacheIt->second.loaded)
-                {
-                    return cacheIt->second.srvGpu;
-                }
-                // Texture was evicted from the streaming cache; fall through to
-                // re-resolve so it gets reloaded this frame.
+                return tryLoadCachedPath(overrideCacheIt->second);
             }
 
             std::error_code ec;
@@ -396,28 +487,7 @@
                 && (!hasDirectoryTimestamp || overrideCacheIt->second.directoryWriteTime == directoryWriteTime))
             {
                 overrideCacheIt->second.lastValidatedFrame = textureStreamingTickMs_;
-                if (!overrideCacheIt->second.found)
-                {
-                    return {};
-                }
-
-                // Directory has not changed â€” texture path is still valid. Look up
-                // directly in the texture cache instead of calling EnsureTextureLoaded.
-                const std::filesystem::path& cachedPath = overrideCacheIt->second.resolvedPath;
-                const std::filesystem::path loadedPath = ResolveOptimizedTexturePath(cachedPath);
-                const std::string key = NormalizeAssetKey(loadedPath) + (srgb ? "|srgb" : "|linear");
-                const auto cacheIt = textureCache_.find(key);
-                if (cacheIt != textureCache_.end() && cacheIt->second.loaded)
-                {
-                    return cacheIt->second.srvGpu;
-                }
-                // Texture evicted; fall through to reload it.
-                if (!EnsureTextureLoaded(cachedPath, srgb))
-                {
-                    return {};
-                }
-                const auto reloadedIt = textureCache_.find(key);
-                return reloadedIt != textureCache_.end() ? reloadedIt->second.srvGpu : D3D12_GPU_DESCRIPTOR_HANDLE{};
+                return tryLoadCachedPath(overrideCacheIt->second);
             }
 
             std::vector<std::filesystem::path> candidates;
@@ -454,13 +524,5 @@
             std::sort(candidates.begin(), candidates.end());
             const std::filesystem::path& resolvedPath = candidates.front();
             shaderTextureOverrideCache_[overrideCacheKey] = ShaderTextureOverrideCacheEntry{ resolvedPath, directoryWriteTime, hasDirectoryTimestamp, true, textureStreamingTickMs_ };
-            if (!EnsureTextureLoaded(resolvedPath, srgb))
-            {
-                return {};
-            }
-
-            const std::filesystem::path loadedPath = ResolveOptimizedTexturePath(resolvedPath);
-            const std::string key = NormalizeAssetKey(loadedPath) + (srgb ? "|srgb" : "|linear");
-            const auto cacheIt = textureCache_.find(key);
-            return cacheIt != textureCache_.end() ? cacheIt->second.srvGpu : D3D12_GPU_DESCRIPTOR_HANDLE{};
+            return tryLoadCachedPath(shaderTextureOverrideCache_[overrideCacheKey]);
         }
