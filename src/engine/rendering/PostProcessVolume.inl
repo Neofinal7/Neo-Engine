@@ -14,19 +14,48 @@
     {
         bool unbound = false;
         float exposure = 1.0f;
+        float saturation = 1.0f;
+        float gamma = 1.0f;
+        float highlight = 1.0f;
+        float shadows = 1.0f;
+        float contrast = 1.0f;
     };
 
     struct PostProcessVolumeGpu
     {
         float centerExposure[4]{};
         float extentUnbound[4]{};
+        float gradingPrimary[4]{};
+        float gradingSecondary[4]{};
     };
 
     constexpr float kDefaultPostProcessExposure = 1.0f;
+    constexpr float kDefaultPostProcessSaturation = 1.0f;
+    constexpr float kDefaultPostProcessGamma = 1.0f;
+    constexpr float kDefaultPostProcessHighlight = 1.0f;
+    constexpr float kDefaultPostProcessShadows = 1.0f;
+    constexpr float kDefaultPostProcessContrast = 1.0f;
 
     PostProcessVolumeState DefaultPostProcessVolumeState()
     {
-        return PostProcessVolumeState{};
+        PostProcessVolumeState state{};
+        state.exposure = kDefaultPostProcessExposure;
+        state.saturation = kDefaultPostProcessSaturation;
+        state.gamma = kDefaultPostProcessGamma;
+        state.highlight = kDefaultPostProcessHighlight;
+        state.shadows = kDefaultPostProcessShadows;
+        state.contrast = kDefaultPostProcessContrast;
+        return state;
+    }
+
+    void ClampPostProcessVolumeState(PostProcessVolumeState& state)
+    {
+        state.exposure = std::clamp(state.exposure, 0.05f, 16.0f);
+        state.saturation = std::clamp(state.saturation, 0.0f, 2.0f);
+        state.gamma = std::clamp(state.gamma, 0.2f, 4.0f);
+        state.highlight = std::clamp(state.highlight, 0.0f, 2.0f);
+        state.shadows = std::clamp(state.shadows, 0.0f, 2.0f);
+        state.contrast = std::clamp(state.contrast, 0.0f, 2.0f);
     }
 
     const char* SmaaPresetLabel(SmaaPreset preset)

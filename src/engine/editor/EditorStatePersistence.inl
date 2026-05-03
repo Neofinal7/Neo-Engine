@@ -63,6 +63,7 @@
             file << "gizmoMode=" << static_cast<int>(gizmoMode_) << '\n';
             file << "projectVsyncEnabled=" << (projectSettings_.vsyncEnabled ? 1 : 0) << '\n';
             file << "projectFrameLimitMode=" << static_cast<int>(projectSettings_.frameLimit) << '\n';
+            file << "projectTonemappingMode=" << static_cast<int>(projectSettings_.tonemappingMode) << '\n';
             file << "projectSmaaEnabled=" << (projectSettings_.smaaEnabled ? 1 : 0) << '\n';
             file << "projectSmaaPreset=" << static_cast<int>(projectSettings_.smaaPreset) << '\n';
             file << "projectSmaaThreshold=" << projectSettings_.smaaThreshold << '\n';
@@ -106,6 +107,11 @@
                 file << "scene." << i << ".skyParams=" << node.sky.density << ',' << node.sky.haze << ',' << node.sky.sunsetStrength << ',' << node.sky.nightStrength << ',' << node.sky.twilightRange << ',' << node.sky.nightRange << ',' << node.sky.sunTintStrength << '\n';
                 file << "scene." << i << ".postProcessUnbound=" << (node.postProcessVolume.unbound ? 1 : 0) << '\n';
                 file << "scene." << i << ".postProcessExposure=" << node.postProcessVolume.exposure << '\n';
+                file << "scene." << i << ".postProcessSaturation=" << node.postProcessVolume.saturation << '\n';
+                file << "scene." << i << ".postProcessGamma=" << node.postProcessVolume.gamma << '\n';
+                file << "scene." << i << ".postProcessHighlight=" << node.postProcessVolume.highlight << '\n';
+                file << "scene." << i << ".postProcessShadows=" << node.postProcessVolume.shadows << '\n';
+                file << "scene." << i << ".postProcessContrast=" << node.postProcessVolume.contrast << '\n';
             }
 
             return static_cast<bool>(file);
@@ -211,6 +217,10 @@
                     {
                         projectSettings_.frameLimit = static_cast<FrameLimitMode>(std::clamp(std::stoi(value), 0, static_cast<int>(FrameLimitMode::Count) - 1));
                     }
+                    else if (key == "projectTonemappingMode")
+                    {
+                        projectSettings_.tonemappingMode = static_cast<TonemappingMode>(std::clamp(std::stoi(value), 0, static_cast<int>(TonemappingMode::Count) - 1));
+                    }
                     else if (key == "projectSmaaEnabled")
                     {
                         projectSettings_.smaaEnabled = std::stoi(value) != 0;
@@ -262,6 +272,10 @@
                             if (index != kEditorCameraNodeIndex)
                             {
                                 node.kind = static_cast<SceneNodeKind>(std::clamp(std::stoi(value), 0, 11));
+                                if (node.kind == SceneNodeKind::PostProcessVolume)
+                                {
+                                    node.postProcessVolume = DefaultPostProcessVolumeState();
+                                }
                             }
                         }
                         else if (field == "name")
@@ -423,6 +437,26 @@
                         {
                             node.postProcessVolume.exposure = std::stof(value);
                         }
+                        else if (field == "postProcessSaturation")
+                        {
+                            node.postProcessVolume.saturation = std::stof(value);
+                        }
+                        else if (field == "postProcessGamma")
+                        {
+                            node.postProcessVolume.gamma = std::stof(value);
+                        }
+                        else if (field == "postProcessHighlight")
+                        {
+                            node.postProcessVolume.highlight = std::stof(value);
+                        }
+                        else if (field == "postProcessShadows")
+                        {
+                            node.postProcessVolume.shadows = std::stof(value);
+                        }
+                        else if (field == "postProcessContrast")
+                        {
+                            node.postProcessVolume.contrast = std::stof(value);
+                        }
                     }
                 }
             }
@@ -431,6 +465,13 @@
             }
 
             ClampProjectSettings(projectSettings_);
+            for (SceneNodeState& node : sceneNodes_)
+            {
+                if (node.kind == SceneNodeKind::PostProcessVolume)
+                {
+                    ClampPostProcessVolumeState(node.postProcessVolume);
+                }
+            }
 
             EnsureSelectionStorageMatchesSceneNodes();
             if (sceneNodes_.empty())

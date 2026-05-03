@@ -318,6 +318,11 @@
                     volume.extentUnbound[1] = std::max(std::fabs(transform.scale[1]) * 0.5f, 0.001f);
                     volume.extentUnbound[2] = std::max(std::fabs(transform.scale[2]) * 0.5f, 0.001f);
                     volume.extentUnbound[3] = node.postProcessVolume.unbound ? 1.0f : 0.0f;
+                    volume.gradingPrimary[0] = node.postProcessVolume.saturation;
+                    volume.gradingPrimary[1] = node.postProcessVolume.gamma;
+                    volume.gradingPrimary[2] = node.postProcessVolume.highlight;
+                    volume.gradingPrimary[3] = node.postProcessVolume.shadows;
+                    volume.gradingSecondary[0] = node.postProcessVolume.contrast;
                     postProcessVolumeData.push_back(volume);
                 };
 
@@ -648,8 +653,8 @@
             lightingConstants.lightCounts[1] = static_cast<float>(pointLightCount);
             lightingConstants.lightCounts[2] = hasSkyAtmosphere ? 1.0f : 0.0f;
             lightingConstants.postProcessParams[0] = static_cast<float>(postProcessVolumeData.size());
-            lightingConstants.postProcessParams[1] = 1.0f;
-            lightingConstants.postProcessParams[2] = 0.0f;
+            lightingConstants.postProcessParams[1] = static_cast<float>(projectSettings.tonemappingMode);
+            lightingConstants.postProcessParams[2] = 1.0f;
             lightingConstants.postProcessParams[3] = 0.0f;
 
             SceneFrameConstants sceneFrameConstants{};

@@ -18,6 +18,8 @@ struct PostProcessVolumeData
 {
     float4 centerExposure;
     float4 extentUnbound;
+    float4 gradingPrimary;
+    float4 gradingSecondary;
 };
 
 cbuffer LightingConstants : register(b0)
@@ -202,9 +204,21 @@ float3 ReconstructWorldPosition(float2 uv, float depth)
     return world.xyz / max(world.w, 0.0001);
 }
 
-float ResolveExposure(float3 worldPosition)
+void ResolvePostProcessVolume(
+    float3 worldPosition,
+    out float exposure,
+    out float saturation,
+    out float gamma,
+    out float highlight,
+    out float shadows,
+    out float contrast)
 {
-    float exposure = max(postProcessParams.y, 0.0);
+    exposure = max(postProcessParams.z, 0.0);
+    saturation = 1.0;
+    gamma = 1.0;
+    highlight = 1.0;
+    shadows = 1.0;
+    contrast = 1.0;
     [loop]
     for (int i = 0; i < (int)postProcessParams.x; ++i)
     {
@@ -215,14 +229,71 @@ float ResolveExposure(float3 worldPosition)
         if (unbound || all(abs(worldPosition - center) <= extent))
         {
             exposure = volumeExposure;
+            saturation = postProcessVolumes[i].gradingPrimary.x;
+            gamma = postProcessVolumes[i].gradingPrimary.y;
+            highlight = postProcessVolumes[i].gradingPrimary.z;
+            shadows = postProcessVolumes[i].gradingPrimary.w;
+            contrast = postProcessVolumes[i].gradingSecondary.x;
         }
     }
-    return exposure;
 }
 
 float3 ApplyExposure(float3 color, float exposure)
 {
     return max(color * max(exposure, 0.0), 0.0);
+}
+
+float3 ApplyReinhardTonemap(float3 color)
+{
+    return color / (1.0 + color);
+}
+
+float3 ApplySaturation(float3 color, float saturation)
+{
+    float luminance = dot(color, float3(0.2126, 0.7152, 0.0722));
+    return lerp(luminance.xxx, color, saturation);
+}
+
+float3 ApplyContrast(float3 color, float contrast)
+{
+    return (color - 0.5.xxx) * contrast + 0.5.xxx;
+}
+
+float3 ApplyShadowsAndHighlights(float3 color, float shadows, float highlight)
+{
+    float luminance = dot(color, float3(0.2126, 0.7152, 0.0722));
+    float shadowWeight = 1.0 - smoothstep(0.15, 0.65, luminance);
+    float highlightWeight = smoothstep(0.35, 0.9, luminance);
+    color *= lerp(1.0.xxx, shadows.xxx, shadowWeight);
+    color *= lerp(1.0.xxx, highlight.xxx, highlightWeight);
+    return color;
+}
+
+float3 ApplyGamma(float3 color, float gamma)
+{
+    return pow(max(color, 0.0.xxx), 1.0 / max(gamma, 0.001));
+}
+
+float3 ApplyPostProcess(
+    float3 color,
+    float exposure,
+    float saturation,
+    float gamma,
+    float highlight,
+    float shadows,
+    float contrast)
+{
+    color = ApplyExposure(color, exposure);
+    if (postProcessParams.y > 0.5)
+    {
+        color = ApplyReinhardTonemap(color);
+    }
+
+    color = ApplySaturation(color, saturation);
+    color = ApplyContrast(color, contrast);
+    color = ApplyShadowsAndHighlights(color, shadows, highlight);
+    color = ApplyGamma(color, gamma);
+    return max(color, 0.0.xxx);
 }
 
 float4 main(PSInput input) : SV_Target
@@ -238,9 +309,14 @@ float4 main(PSInput input) : SV_Target
         float3 skyDirection = normalize(skyWorld - cameraPosition.xyz);
         float3 skyBase = EvaluateSkyBase(skyDirection);
         float3 sky = skyBase + EvaluateSunDisk(skyDirection, skyBase);
-        // Use the camera position for exposure selection so the sky stays stable
-        // when the scene later moves to a tonemapped presentation path.
-        return float4(ApplyExposure(sky * skyZenith.w, ResolveExposure(cameraPosition.xyz)), 1.0);
+        float exposure;
+        float saturation;
+        float gamma;
+        float highlight;
+        float shadows;
+        float contrast;
+        ResolvePostProcessVolume(cameraPosition.xyz, exposure, saturation, gamma, highlight, shadows, contrast);
+        return float4(ApplyPostProcess(sky * skyZenith.w, exposure, saturation, gamma, highlight, shadows, contrast), 1.0);
     }
 
     float4 albedoData = gbufferAlbedo.Sample(sceneSampler, input.uv);
@@ -306,5 +382,12 @@ float4 main(PSInput input) : SV_Target
     float3 skyAmbient = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
     float3 ambient = skyAmbient * skyLight.w * skyLightGround.w * albedo * lerp(0.35, 0.08, metallic);
     float3 color = ambient + lighting;
-    return float4(ApplyExposure(color, ResolveExposure(worldPos)), 1.0);
+    float exposure;
+    float saturation;
+    float gamma;
+    float highlight;
+    float shadows;
+    float contrast;
+    ResolvePostProcessVolume(worldPos, exposure, saturation, gamma, highlight, shadows, contrast);
+    return float4(ApplyPostProcess(color, exposure, saturation, gamma, highlight, shadows, contrast), 1.0);
 }

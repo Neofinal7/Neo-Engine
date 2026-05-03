@@ -1887,7 +1887,7 @@
                     ImGui::TextDisabled("Project-wide settings are saved with the project.");
                 });
 
-            drawCategory("Presentation", "presentation vsync frame limit fps refresh rate frame pacing timing tearing", [&]
+            drawCategory("Presentation", "presentation vsync frame limit fps refresh rate frame pacing timing tearing tonemapping reinhard", [&]
                 {
                     ImGui::TextDisabled("Controls how the editor presents frames to the screen.");
 
@@ -1928,6 +1928,19 @@
                     {
                         projectSettings_.frameLimit = static_cast<FrameLimitMode>(std::clamp(frameLimitIndex, 0, static_cast<int>(FrameLimitMode::Count) - 1));
                         ResetFramePacing();
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextUnformatted("Tonemapping");
+                    if (ImGui::SmallButton("Reset##ProjectTonemapping"))
+                    {
+                        projectSettings_.tonemappingMode = defaultSettings.tonemappingMode;
+                        MarkProjectDirty();
+                    }
+                    int tonemappingModeIndex = static_cast<int>(projectSettings_.tonemappingMode);
+                    if (ImGui::Combo("##ProjectTonemapping", &tonemappingModeIndex, "None\0Reinhard\0"))
+                    {
+                        projectSettings_.tonemappingMode = static_cast<TonemappingMode>(std::clamp(tonemappingModeIndex, 0, static_cast<int>(TonemappingMode::Count) - 1));
                         MarkProjectDirty();
                     }
 
@@ -2576,7 +2589,7 @@
                             node.transform.scale = defaultTransform.scale;
                             node.postProcessVolume = defaultVolume;
                         });
-                    ImGui::TextWrapped("Controls exposure for pixels inside this box. Enable Unbound to make the exposure apply everywhere. SMAA can also be tuned here.");
+                    ImGui::TextWrapped("Controls exposure and grading for pixels inside this box. Enable Unbound to make the settings apply everywhere. SMAA can also be tuned here.");
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
                     ImGui::TextDisabled("Transform");
                     ImGui::TextUnformatted("Position");
@@ -2613,7 +2626,52 @@
                     if (ImGui::DragFloat("##PostProcessVolumeExposure", &node.postProcessVolume.exposure, 0.01f, 0.05f, 16.0f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
-                        node.postProcessVolume.exposure = std::max(0.05f, node.postProcessVolume.exposure);
+                        ClampPostProcessVolumeState(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Saturation");
+                    resetNodeProperty("PostProcessVolumeSaturation", InspectorFloatIsDefault(node.postProcessVolume.saturation, defaultVolume.saturation), [&] { node.postProcessVolume.saturation = defaultVolume.saturation; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##PostProcessVolumeSaturation", &node.postProcessVolume.saturation, 0.01f, 0.0f, 2.0f, "%.3f"))
+                    {
+                        BeginSceneEditTransaction();
+                        ClampPostProcessVolumeState(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Gamma");
+                    resetNodeProperty("PostProcessVolumeGamma", InspectorFloatIsDefault(node.postProcessVolume.gamma, defaultVolume.gamma), [&] { node.postProcessVolume.gamma = defaultVolume.gamma; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##PostProcessVolumeGamma", &node.postProcessVolume.gamma, 0.01f, 0.2f, 4.0f, "%.3f"))
+                    {
+                        BeginSceneEditTransaction();
+                        ClampPostProcessVolumeState(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Highlight");
+                    resetNodeProperty("PostProcessVolumeHighlight", InspectorFloatIsDefault(node.postProcessVolume.highlight, defaultVolume.highlight), [&] { node.postProcessVolume.highlight = defaultVolume.highlight; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##PostProcessVolumeHighlight", &node.postProcessVolume.highlight, 0.01f, 0.0f, 2.0f, "%.3f"))
+                    {
+                        BeginSceneEditTransaction();
+                        ClampPostProcessVolumeState(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Shadows");
+                    resetNodeProperty("PostProcessVolumeShadows", InspectorFloatIsDefault(node.postProcessVolume.shadows, defaultVolume.shadows), [&] { node.postProcessVolume.shadows = defaultVolume.shadows; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##PostProcessVolumeShadows", &node.postProcessVolume.shadows, 0.01f, 0.0f, 2.0f, "%.3f"))
+                    {
+                        BeginSceneEditTransaction();
+                        ClampPostProcessVolumeState(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Contrast");
+                    resetNodeProperty("PostProcessVolumeContrast", InspectorFloatIsDefault(node.postProcessVolume.contrast, defaultVolume.contrast), [&] { node.postProcessVolume.contrast = defaultVolume.contrast; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##PostProcessVolumeContrast", &node.postProcessVolume.contrast, 0.01f, 0.0f, 2.0f, "%.3f"))
+                    {
+                        BeginSceneEditTransaction();
+                        ClampPostProcessVolumeState(node.postProcessVolume);
                         MarkProjectDirty();
                     }
                     ImGui::EndDisabled();
@@ -3199,9 +3257,14 @@
                     }
                     else if (node->kind == SceneNodeKind::PostProcessVolume)
                     {
-                        ImGui::Text("Exposure volume.");
+                        ImGui::Text("Post process volume.");
                         ImGui::Text("Mode: %s", node->postProcessVolume.unbound ? "Unbound" : "Bounded");
                         ImGui::Text("Exposure: %.2f", node->postProcessVolume.exposure);
+                        ImGui::Text("Saturation: %.2f", node->postProcessVolume.saturation);
+                        ImGui::Text("Gamma: %.2f", node->postProcessVolume.gamma);
+                        ImGui::Text("Highlight: %.2f", node->postProcessVolume.highlight);
+                        ImGui::Text("Shadows: %.2f", node->postProcessVolume.shadows);
+                        ImGui::Text("Contrast: %.2f", node->postProcessVolume.contrast);
                     }
                 }
             }
