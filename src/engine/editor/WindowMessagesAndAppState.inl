@@ -990,12 +990,22 @@
 
         std::string staticMeshEditorAssetPath_{};
         std::string materialEditorAssetPath_{};
+        struct MaterialPreviewTextureCache
+        {
+            std::filesystem::path resolvedPath{};
+            std::filesystem::file_time_type lastWriteTime{};
+            bool hasTimestamp = false;
+            std::vector<std::uint8_t> pixels{};
+            UINT width = 0;
+            UINT height = 0;
+        };
         HWND materialGraphEditorWindow_ = nullptr;
         std::unique_ptr<MaterialXGraphEditorSession> materialGraphEditorSession_{};
         Neo::MaterialXAsset::MaterialParameters materialEditorParameters_{};
         std::string materialEditorStatus_{};
         std::filesystem::file_time_type materialEditorPreviewTimestamp_{};
         bool materialEditorPreviewTimestampValid_ = false;
+        std::unordered_map<std::string, MaterialPreviewTextureCache> materialEditorPreviewTextures_{};
         CameraState materialEditorPreviewCamera_{ { 0.0f, 0.12f, 6.75f }, 180.0f, -4.0f, 7.5f, 0.12f };
         bool materialEditorPreviewCameraActive_ = false;
         POINT materialEditorPreviewCameraAnchorScreen_{};

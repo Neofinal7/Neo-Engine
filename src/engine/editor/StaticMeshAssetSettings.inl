@@ -335,6 +335,7 @@
             materialEditorAssetPath_ = relativePath;
             materialEditorOpen_ = true;
             materialEditorStatus_.clear();
+            materialEditorPreviewTextures_.clear();
             const std::filesystem::path materialPath = ResolveAssetPath(currentProject_.ContentPath(), relativePath);
             std::string errorMessage;
             if (!Neo::MaterialXAsset::LoadDocument(materialPath, materialEditorParameters_, &errorMessage))
@@ -363,6 +364,7 @@
             materialEditorOpen_ = true;
             materialEditorStatus_.clear();
             materialEditorPreviewTimestampValid_ = false;
+            materialEditorPreviewTextures_.clear();
 
             if (!materialGraphEditorSession_)
             {

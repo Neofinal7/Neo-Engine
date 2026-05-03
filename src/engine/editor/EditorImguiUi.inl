@@ -3930,27 +3930,243 @@
                         return left.depth > right.depth;
                     });
 
+                auto resolveTexturePathForInput = [&](std::string_view shaderInputName) -> std::filesystem::path
+                    {
+                        if (const std::optional<std::string> texturePath = Neo::MaterialXAsset::ResolveTexturePath(materialPath, shaderInputName))
+                        {
+                            std::filesystem::path candidatePath(*texturePath);
+                            if (!candidatePath.is_absolute())
+                            {
+                                candidatePath = (materialPath.parent_path() / candidatePath).lexically_normal();
+                            }
+
+                            std::error_code ec;
+                            if (!std::filesystem::exists(candidatePath, ec) || ec)
+                            {
+                                ec.clear();
+                                std::filesystem::path contentCandidate = (currentProject_.ContentPath() / std::filesystem::path(*texturePath)).lexically_normal();
+                                if (std::filesystem::exists(contentCandidate, ec) && !ec)
+                                {
+                                    candidatePath = contentCandidate;
+                                }
+                            }
+
+                            ec.clear();
+                            if (std::filesystem::exists(candidatePath, ec) && !ec)
+                            {
+                                return candidatePath;
+                            }
+                        }
+
+                        return {};
+                    };
+
+                auto ensurePreviewTextureCache = [&](std::string_view shaderInputName) -> MaterialPreviewTextureCache*
+                    {
+                        const std::filesystem::path resolvedPath = resolveTexturePathForInput(shaderInputName);
+                        const std::string cacheKey(shaderInputName);
+                        if (resolvedPath.empty())
+                        {
+                            materialEditorPreviewTextures_.erase(cacheKey);
+                            return nullptr;
+                        }
+
+                        MaterialPreviewTextureCache& cache = materialEditorPreviewTextures_[cacheKey];
+                        if (cache.resolvedPath != resolvedPath)
+                        {
+                            cache = MaterialPreviewTextureCache{};
+                            cache.resolvedPath = resolvedPath;
+                        }
+
+                        std::error_code ec;
+                        const std::filesystem::file_time_type currentWriteTime = std::filesystem::last_write_time(resolvedPath, ec);
+                        const bool needsReload = ec
+                            || !cache.hasTimestamp
+                            || cache.lastWriteTime != currentWriteTime
+                            || cache.pixels.empty();
+                        if (needsReload)
+                        {
+                            std::vector<std::uint8_t> pixels;
+                            UINT width = 0;
+                            UINT height = 0;
+                            std::string loadError;
+                            if (!LoadImageRgba8ForProcessing(resolvedPath, pixels, width, height, loadError))
+                            {
+                                cache.pixels.clear();
+                                cache.width = 0;
+                                cache.height = 0;
+                                cache.hasTimestamp = false;
+                                return nullptr;
+                            }
+
+                            cache.pixels = std::move(pixels);
+                            cache.width = width;
+                            cache.height = height;
+                            cache.lastWriteTime = currentWriteTime;
+                            cache.hasTimestamp = true;
+                        }
+
+                        return (cache.width > 0 && cache.height > 0 && !cache.pixels.empty()) ? &cache : nullptr;
+                    };
+
+                MaterialPreviewTextureCache* baseColorCache = ensurePreviewTextureCache("base_color");
+                MaterialPreviewTextureCache* normalCache = ensurePreviewTextureCache("normal");
+                MaterialPreviewTextureCache* metallicCache = ensurePreviewTextureCache("metalness");
+                MaterialPreviewTextureCache* roughnessCache = ensurePreviewTextureCache("specular_roughness");
+                MaterialPreviewTextureCache* specularCache = ensurePreviewTextureCache("specular");
+
+                const bool hasAnyTexturePreview = baseColorCache != nullptr
+                    || normalCache != nullptr
+                    || metallicCache != nullptr
+                    || roughnessCache != nullptr
+                    || specularCache != nullptr;
+
+                auto sampleTextureColor = [&](const MaterialPreviewTextureCache* cache, float u, float v, const std::array<float, 3>& fallback) -> std::array<float, 3>
+                    {
+                        if (cache == nullptr || cache->width == 0 || cache->height == 0 || cache->pixels.empty())
+                        {
+                            return fallback;
+                        }
+
+                        const float wrappedU = u - std::floor(u);
+                        const float wrappedV = v - std::floor(v);
+                        const UINT x = std::min(cache->width - 1u, static_cast<UINT>(wrappedU * static_cast<float>(cache->width - 1u)));
+                        const UINT y = std::min(cache->height - 1u, static_cast<UINT>((1.0f - wrappedV) * static_cast<float>(cache->height - 1u)));
+                        const std::size_t texelOffset = (static_cast<std::size_t>(y) * static_cast<std::size_t>(cache->width) + static_cast<std::size_t>(x)) * 4u;
+                        return std::array<float, 3>{
+                            cache->pixels[texelOffset + 0] / 255.0f,
+                            cache->pixels[texelOffset + 1] / 255.0f,
+                            cache->pixels[texelOffset + 2] / 255.0f
+                        };
+                    };
+
+                auto sampleTextureScalar = [&](const MaterialPreviewTextureCache* cache, float u, float v, float fallback) -> float
+                    {
+                        if (cache == nullptr || cache->width == 0 || cache->height == 0 || cache->pixels.empty())
+                        {
+                            return fallback;
+                        }
+
+                        const float wrappedU = u - std::floor(u);
+                        const float wrappedV = v - std::floor(v);
+                        const UINT x = std::min(cache->width - 1u, static_cast<UINT>(wrappedU * static_cast<float>(cache->width - 1u)));
+                        const UINT y = std::min(cache->height - 1u, static_cast<UINT>((1.0f - wrappedV) * static_cast<float>(cache->height - 1u)));
+                        const std::size_t texelOffset = (static_cast<std::size_t>(y) * static_cast<std::size_t>(cache->width) + static_cast<std::size_t>(x)) * 4u;
+                        return cache->pixels[texelOffset + 0] / 255.0f;
+                    };
+
+                auto colorFromLinear = [&](const std::array<float, 3>& color, float alpha) -> ImU32
+                    {
+                        const int r = static_cast<int>(std::clamp(color[0] * 255.0f, 0.0f, 255.0f));
+                        const int g = static_cast<int>(std::clamp(color[1] * 255.0f, 0.0f, 255.0f));
+                        const int b = static_cast<int>(std::clamp(color[2] * 255.0f, 0.0f, 255.0f));
+                        return IM_COL32(r, g, b, static_cast<int>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f));
+                    };
+
                 auto colorToU32 = [&](const Vec3f& normal)
                     {
                         const float shade = 0.28f + std::max(0.0f, Dot(normal, lightDir)) * 0.72f;
                         const float alpha = std::clamp(previewParameters.opacity, 0.0f, 1.0f);
-                        const int r = static_cast<int>(std::clamp(previewParameters.baseColor[0] * shade * 255.0f, 0.0f, 255.0f));
-                        const int g = static_cast<int>(std::clamp(previewParameters.baseColor[1] * shade * 255.0f, 0.0f, 255.0f));
-                        const int b = static_cast<int>(std::clamp(previewParameters.baseColor[2] * shade * 255.0f, 0.0f, 255.0f));
-                        return IM_COL32(r, g, b, static_cast<int>(alpha * 255.0f));
+                        return colorFromLinear(std::array<float, 3>{
+                            previewParameters.baseColor[0] * shade,
+                            previewParameters.baseColor[1] * shade,
+                            previewParameters.baseColor[2] * shade
+                            }, alpha);
                     };
 
                 const ImVec2 whitePixelUv = ImGui::GetFontTexUvWhitePixel();
                 for (const PreviewFace& face : faces)
                 {
-                    const ImU32 faceColor = colorToU32(face.normal);
-                    drawList->PrimReserve(6, 6);
-                    drawList->PrimVtx(face.p0, whitePixelUv, faceColor);
-                    drawList->PrimVtx(face.p1, whitePixelUv, faceColor);
-                    drawList->PrimVtx(face.p2, whitePixelUv, faceColor);
-                    drawList->PrimVtx(face.p0, whitePixelUv, faceColor);
-                    drawList->PrimVtx(face.p2, whitePixelUv, faceColor);
-                    drawList->PrimVtx(face.p3, whitePixelUv, faceColor);
+                    if (!hasAnyTexturePreview)
+                    {
+                        const ImU32 faceColor = colorToU32(face.normal);
+                        drawList->PrimReserve(6, 6);
+                        drawList->PrimVtx(face.p0, whitePixelUv, faceColor);
+                        drawList->PrimVtx(face.p1, whitePixelUv, faceColor);
+                        drawList->PrimVtx(face.p2, whitePixelUv, faceColor);
+                        drawList->PrimVtx(face.p0, whitePixelUv, faceColor);
+                        drawList->PrimVtx(face.p2, whitePixelUv, faceColor);
+                        drawList->PrimVtx(face.p3, whitePixelUv, faceColor);
+                        continue;
+                    }
+
+                    const float alpha = std::clamp(previewParameters.opacity, 0.0f, 1.0f);
+                    auto lerpPoint = [](const ImVec2& a, const ImVec2& b, float t) -> ImVec2
+                        {
+                            return ImVec2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+                        };
+                    auto bilerpPoint = [&](float u, float v) -> ImVec2
+                        {
+                            const ImVec2 left = lerpPoint(face.p0, face.p3, v);
+                            const ImVec2 right = lerpPoint(face.p1, face.p2, v);
+                            return lerpPoint(left, right, u);
+                        };
+
+                    constexpr int kPreviewGrid = 20;
+                    for (int y = 0; y < kPreviewGrid; ++y)
+                    {
+                        const float v0 = static_cast<float>(y) / static_cast<float>(kPreviewGrid);
+                        const float v1 = static_cast<float>(y + 1) / static_cast<float>(kPreviewGrid);
+                        for (int x = 0; x < kPreviewGrid; ++x)
+                        {
+                            const float u0 = static_cast<float>(x) / static_cast<float>(kPreviewGrid);
+                            const float u1 = static_cast<float>(x + 1) / static_cast<float>(kPreviewGrid);
+
+                            const ImVec2 p00 = bilerpPoint(u0, v0);
+                            const ImVec2 p10 = bilerpPoint(u1, v0);
+                            const ImVec2 p11 = bilerpPoint(u1, v1);
+                            const ImVec2 p01 = bilerpPoint(u0, v1);
+
+                            auto shadeSample = [&](float u, float v) -> std::array<float, 3>
+                                {
+                                    std::array<float, 3> baseColor = sampleTextureColor(baseColorCache, u, v, previewParameters.baseColor);
+                                    const float metallic = std::clamp(sampleTextureScalar(metallicCache, u, v, previewParameters.metallic), 0.0f, 1.0f);
+                                    const float roughness = std::clamp(sampleTextureScalar(roughnessCache, u, v, previewParameters.roughness), 0.04f, 1.0f);
+                                    const float specular = std::clamp(sampleTextureScalar(specularCache, u, v, previewParameters.specular), 0.0f, 1.0f);
+
+                                    float normalFactor = 1.0f;
+                                    if (normalCache != nullptr)
+                                    {
+                                        const std::array<float, 3> normalSample = sampleTextureColor(normalCache, u, v, { 0.5f, 0.5f, 1.0f });
+                                        const Vec3f tangentNormal = Normalize(Vec3f{
+                                            normalSample[0] * 2.0f - 1.0f,
+                                            normalSample[1] * 2.0f - 1.0f,
+                                            normalSample[2] * 2.0f - 1.0f });
+                                        normalFactor = std::clamp(0.35f + tangentNormal.z * 0.65f, 0.15f, 1.35f);
+                                    }
+
+                                    const float diffuse = (0.24f + std::max(0.0f, Dot(face.normal, lightDir)) * 0.68f) * (1.0f - metallic * 0.7f) * normalFactor;
+                                    const float specPower = std::clamp((1.0f - roughness) * 96.0f + 2.0f, 2.0f, 128.0f);
+                                    const Vec3f viewDir = Normalize(cameraPosition - Vec3f{ 0.0f, 0.0f, 0.0f });
+                                    const Vec3f halfDir = Normalize(lightDir + viewDir);
+                                    const float specularTerm = std::pow(std::max(0.0f, Dot(face.normal, halfDir)), specPower) * (0.10f + specular * 0.9f);
+
+                                    return std::array<float, 3>{
+                                        std::clamp(baseColor[0] * diffuse + specularTerm * (0.35f + metallic * 0.65f), 0.0f, 1.0f),
+                                        std::clamp(baseColor[1] * diffuse + specularTerm * (0.35f + metallic * 0.65f), 0.0f, 1.0f),
+                                        std::clamp(baseColor[2] * diffuse + specularTerm * (0.35f + metallic * 0.65f), 0.0f, 1.0f)
+                                    };
+                                };
+
+                            const std::array<float, 3> c00 = shadeSample(u0, v0);
+                            const std::array<float, 3> c10 = shadeSample(u1, v0);
+                            const std::array<float, 3> c11 = shadeSample(u1, v1);
+                            const std::array<float, 3> c01 = shadeSample(u0, v1);
+
+                            const ImU32 col00 = colorFromLinear(c00, alpha);
+                            const ImU32 col10 = colorFromLinear(c10, alpha);
+                            const ImU32 col11 = colorFromLinear(c11, alpha);
+                            const ImU32 col01 = colorFromLinear(c01, alpha);
+
+                            drawList->PrimReserve(6, 6);
+                            drawList->PrimVtx(p00, whitePixelUv, col00);
+                            drawList->PrimVtx(p10, whitePixelUv, col10);
+                            drawList->PrimVtx(p11, whitePixelUv, col11);
+                            drawList->PrimVtx(p00, whitePixelUv, col00);
+                            drawList->PrimVtx(p11, whitePixelUv, col11);
+                            drawList->PrimVtx(p01, whitePixelUv, col01);
+                        }
+                    }
                 }
 
                 drawList->AddText(ImVec2(previewPos.x + 12.0f, previewMax.y - 22.0f), IM_COL32(210, 220, 230, 255), materialPath.filename().generic_string().c_str());
