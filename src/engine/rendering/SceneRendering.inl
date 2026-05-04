@@ -787,19 +787,23 @@
             commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
             commandList_->SetGraphicsRootDescriptorTable(2, sceneSrvHeap_->GetGPUDescriptorHandleForHeapStart());
 
-            for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
             {
-                const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
-                if (drawItem.pipelineState == nullptr || drawItem.submesh == nullptr)
-                {
-                    continue;
-                }
+                GpuTimingScope geometryPassScope(*this, "Geometry");
 
-                commandList_->SetPipelineState(drawItem.pipelineState);
-                commandList_->SetGraphicsRootConstantBufferView(1, objectBufferBaseAddress + static_cast<UINT64>(drawIndex) * objectStride);
-                commandList_->IASetVertexBuffers(0, 1, &drawItem.submesh->vertexBufferView);
-                commandList_->IASetIndexBuffer(&drawItem.submesh->indexBufferView);
-                commandList_->DrawIndexedInstanced(drawItem.submesh->indexCount, 1, 0, 0, 0);
+                for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
+                {
+                    const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
+                    if (drawItem.pipelineState == nullptr || drawItem.submesh == nullptr)
+                    {
+                        continue;
+                    }
+
+                    commandList_->SetPipelineState(drawItem.pipelineState);
+                    commandList_->SetGraphicsRootConstantBufferView(1, objectBufferBaseAddress + static_cast<UINT64>(drawIndex) * objectStride);
+                    commandList_->IASetVertexBuffers(0, 1, &drawItem.submesh->vertexBufferView);
+                    commandList_->IASetIndexBuffer(&drawItem.submesh->indexBufferView);
+                    commandList_->DrawIndexedInstanced(drawItem.submesh->indexCount, 1, 0, 0, 0);
+                }
             }
             const D3D12_RESOURCE_BARRIER lightingBarriers[] =
             {
@@ -811,21 +815,25 @@
             };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(lightingBarriers)), lightingBarriers);
 
-            commandList_->RSSetViewports(1, &fullScreenViewport);
-            commandList_->OMSetRenderTargets(1, &sceneColorRtv_, FALSE, nullptr);
-            commandList_->SetGraphicsRootSignature(sceneLightingRootSignature_.Get());
-            commandList_->SetPipelineState(sceneLightingPso_.Get());
-            commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBuffer_->GetGPUVirtualAddress());
-            commandList_->SetGraphicsRootDescriptorTable(1, sceneGBufferAlbedoSrvGpu_);
-            commandList_->SetGraphicsRootDescriptorTable(2, sceneGBufferNormalSrvGpu_);
-            commandList_->SetGraphicsRootDescriptorTable(3, sceneGBufferMaterialSrvGpu_);
-            commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
-            commandList_->SetGraphicsRootDescriptorTable(5, scenePostProcessVolumeSrvGpu_);
-            commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            commandList_->DrawInstanced(3, 1, 0, 0);
-            const D3D12_RESOURCE_BARRIER restoreDepthBarrier =
-                TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-            commandList_->ResourceBarrier(1, &restoreDepthBarrier);
+            {
+                GpuTimingScope lightingScope(*this, "Lighting");
+
+                commandList_->RSSetViewports(1, &fullScreenViewport);
+                commandList_->OMSetRenderTargets(1, &sceneColorRtv_, FALSE, nullptr);
+                commandList_->SetGraphicsRootSignature(sceneLightingRootSignature_.Get());
+                commandList_->SetPipelineState(sceneLightingPso_.Get());
+                commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBuffer_->GetGPUVirtualAddress());
+                commandList_->SetGraphicsRootDescriptorTable(1, sceneGBufferAlbedoSrvGpu_);
+                commandList_->SetGraphicsRootDescriptorTable(2, sceneGBufferNormalSrvGpu_);
+                commandList_->SetGraphicsRootDescriptorTable(3, sceneGBufferMaterialSrvGpu_);
+                commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
+                commandList_->SetGraphicsRootDescriptorTable(5, scenePostProcessVolumeSrvGpu_);
+                commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                commandList_->DrawInstanced(3, 1, 0, 0);
+                const D3D12_RESOURCE_BARRIER restoreDepthBarrier =
+                    TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                commandList_->ResourceBarrier(1, &restoreDepthBarrier);
+            }
 
             const D3D12_CPU_DESCRIPTOR_HANDLE finalSceneRtv = sceneColorRtv_;
             commandList_->OMSetRenderTargets(1, &finalSceneRtv, FALSE, &sceneDsvHandle_);
@@ -833,6 +841,7 @@
             commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
             if (lineVertexCount > 0)
             {
+                GpuTimingScope lineScope(*this, "Scene Lines");
                 commandList_->SetPipelineState(sceneLinePso_.Get());
                 commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
                 commandList_->IASetVertexBuffers(0, 1, &sceneLineVbv_);
@@ -841,6 +850,7 @@
 
             if (overlayLineVertexCount > 0)
             {
+                GpuTimingScope overlayLineScope(*this, "Overlay Lines");
                 commandList_->SetPipelineState(sceneOverlayLinePso_.Get());
                 commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
                 commandList_->IASetVertexBuffers(0, 1, &sceneOverlayLineVbv_);

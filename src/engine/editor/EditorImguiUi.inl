@@ -3038,6 +3038,48 @@
                     SaveAll();
                 }
                 ImGui::SameLine();
+                const auto& gpuTimings = renderer_.GpuTimings();
+                auto findGpuTiming = [&](std::string_view passName) -> const Dx12Renderer::GpuPassTiming*
+                    {
+                        for (const Dx12Renderer::GpuPassTiming& timing : gpuTimings.passes)
+                        {
+                            if (timing.name == passName)
+                            {
+                                return &timing;
+                            }
+                        }
+                        return nullptr;
+                    };
+                auto sumGpuTimings = [&](const std::array<std::string_view, 4>& passNames, std::size_t passCount) -> std::pair<bool, double>
+                    {
+                        double totalMilliseconds = 0.0;
+                        bool foundAny = false;
+                        for (std::size_t index = 0; index < passCount; ++index)
+                        {
+                            const Dx12Renderer::GpuPassTiming* timing = findGpuTiming(passNames[index]);
+                            if (timing == nullptr)
+                            {
+                                continue;
+                            }
+
+                            totalMilliseconds += timing->milliseconds;
+                            foundAny = true;
+                        }
+
+                        return { foundAny, totalMilliseconds };
+                    };
+                auto drawGpuTimingLine = [&](const char* label, const std::array<std::string_view, 4>& passNames, std::size_t passCount)
+                    {
+                        const auto [foundAny, totalMilliseconds] = sumGpuTimings(passNames, passCount);
+                        if (foundAny)
+                        {
+                            ImGui::BulletText("%s: %.2f ms", label, totalMilliseconds);
+                        }
+                        else
+                        {
+                            ImGui::BulletText("%s: n/a", label);
+                        }
+                    };
                 if (ImGui::Button("Stats", ImVec2(64.0f, 0.0f)))
                 {
                     ImGui::OpenPopup("##ViewportStatsPopup");
@@ -3069,6 +3111,37 @@
                             statsDisplayMode_ = StatsDisplayMode::FpsAndMs;
                             MarkProjectDirty();
                         }
+                    }
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("GPU Frame");
+                    if (gpuTimings.valid)
+                    {
+                        ImGui::BulletText("Frame: %.2f ms", gpuTimings.frameMilliseconds);
+                        if (gpuTimings.overflowed)
+                        {
+                            ImGui::TextDisabled("Query buffer overflowed; some passes were skipped.");
+                        }
+                        ImGui::Spacing();
+                        drawGpuTimingLine("Geometry", std::array<std::string_view, 4>{ "Geometry", "Scene Lines", "Overlay Lines", {} }, 3);
+                        drawGpuTimingLine("Lighting", std::array<std::string_view, 4>{ "Lighting", {}, {}, {} }, 1);
+                        drawGpuTimingLine("SMAA", std::array<std::string_view, 4>{ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend", {} }, 3);
+                        drawGpuTimingLine("Post Processing", std::array<std::string_view, 4>{ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend", "Tonemap" }, 4);
+
+                        if (ImGui::TreeNode("Details"))
+                        {
+                            drawGpuTimingLine("Geometry pass", std::array<std::string_view, 4>{ "Geometry", {}, {}, {} }, 1);
+                            drawGpuTimingLine("Scene lines", std::array<std::string_view, 4>{ "Scene Lines", {}, {}, {} }, 1);
+                            drawGpuTimingLine("Overlay lines", std::array<std::string_view, 4>{ "Overlay Lines", {}, {}, {} }, 1);
+                            drawGpuTimingLine("SMAA edge detection", std::array<std::string_view, 4>{ "SMAA Edge Detection", {}, {}, {} }, 1);
+                            drawGpuTimingLine("SMAA blend weights", std::array<std::string_view, 4>{ "SMAA Blend Weights", {}, {}, {} }, 1);
+                            drawGpuTimingLine("SMAA neighborhood blend", std::array<std::string_view, 4>{ "SMAA Neighborhood Blend", {}, {}, {} }, 1);
+                            drawGpuTimingLine("Tonemap", std::array<std::string_view, 4>{ "Tonemap", {}, {}, {} }, 1);
+                            ImGui::TreePop();
+                        }
+                    }
+                    else
+                    {
+                        ImGui::TextDisabled("GPU timings will appear after the first completed frame.");
                     }
                     ImGui::EndPopup();
                 }

@@ -209,4 +209,13 @@
         std::uint64_t cachedLineScratchEpoch_ = std::numeric_limits<std::uint64_t>::max();
         ViewportMode cachedLineScratchViewportMode_ = ViewportMode::Edit;
         bool cachedLineScratchShowEditorOverlays_ = true;
+
+        static constexpr UINT kGpuTimingQueriesPerFrame = 64;
+        std::array<GpuFrameTimingState, kFrameCount> gpuTimingFrames_{};
+        ComPtr<ID3D12QueryHeap> gpuTimingQueryHeap_;
+        ComPtr<ID3D12Resource> gpuTimingReadbackBuffer_;
+        std::uint8_t* gpuTimingReadbackMapped_ = nullptr;
+        UINT64 gpuTimestampFrequency_ = 0;
+        bool gpuTimingEnabled_ = false;
+        GpuFrameTimings gpuTimings_{};
     };

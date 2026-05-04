@@ -511,33 +511,42 @@
             commandList_->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(smaaConstants.size()), smaaConstants.data(), 0);
 
             static constexpr float kClearSmaaBuffer[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-            commandList_->OMSetRenderTargets(1, &sceneSmaaEdgesRtv_, FALSE, nullptr);
-            commandList_->ClearRenderTargetView(sceneSmaaEdgesRtv_, kClearSmaaBuffer, 0, nullptr);
-            commandList_->SetPipelineState(smaaVariant.edgeDetectionPso.Get());
-            commandList_->SetGraphicsRootDescriptorTable(1, sceneColorSceneSrvGpu_);
-            commandList_->DrawInstanced(3, 1, 0, 0);
+            {
+                GpuTimingScope edgeScope(*this, "SMAA Edge Detection");
+                commandList_->OMSetRenderTargets(1, &sceneSmaaEdgesRtv_, FALSE, nullptr);
+                commandList_->ClearRenderTargetView(sceneSmaaEdgesRtv_, kClearSmaaBuffer, 0, nullptr);
+                commandList_->SetPipelineState(smaaVariant.edgeDetectionPso.Get());
+                commandList_->SetGraphicsRootDescriptorTable(1, sceneColorSceneSrvGpu_);
+                commandList_->DrawInstanced(3, 1, 0, 0);
+            }
 
             const D3D12_RESOURCE_BARRIER edgeToShader =
                 TransitionBarrier(sceneSmaaEdgesTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             commandList_->ResourceBarrier(1, &edgeToShader);
 
-            commandList_->OMSetRenderTargets(1, &sceneSmaaBlendRtv_, FALSE, nullptr);
-            commandList_->ClearRenderTargetView(sceneSmaaBlendRtv_, kClearSmaaBuffer, 0, nullptr);
-            commandList_->SetPipelineState(smaaVariant.blendWeightsPso.Get());
-            commandList_->SetGraphicsRootDescriptorTable(1, sceneSmaaEdgesSrvGpu_);
-            commandList_->SetGraphicsRootDescriptorTable(2, sceneSmaaAreaSrvGpu_);
-            commandList_->SetGraphicsRootDescriptorTable(3, sceneSmaaSearchSrvGpu_);
-            commandList_->DrawInstanced(3, 1, 0, 0);
+            {
+                GpuTimingScope blendScope(*this, "SMAA Blend Weights");
+                commandList_->OMSetRenderTargets(1, &sceneSmaaBlendRtv_, FALSE, nullptr);
+                commandList_->ClearRenderTargetView(sceneSmaaBlendRtv_, kClearSmaaBuffer, 0, nullptr);
+                commandList_->SetPipelineState(smaaVariant.blendWeightsPso.Get());
+                commandList_->SetGraphicsRootDescriptorTable(1, sceneSmaaEdgesSrvGpu_);
+                commandList_->SetGraphicsRootDescriptorTable(2, sceneSmaaAreaSrvGpu_);
+                commandList_->SetGraphicsRootDescriptorTable(3, sceneSmaaSearchSrvGpu_);
+                commandList_->DrawInstanced(3, 1, 0, 0);
+            }
 
             const D3D12_RESOURCE_BARRIER blendToShader =
                 TransitionBarrier(sceneSmaaBlendTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             commandList_->ResourceBarrier(1, &blendToShader);
 
-            commandList_->OMSetRenderTargets(1, &sceneSmaaOutputRtv_, FALSE, nullptr);
-            commandList_->SetPipelineState(smaaVariant.neighborhoodBlendPso.Get());
-            commandList_->SetGraphicsRootDescriptorTable(1, sceneColorSceneSrvGpu_);
-            commandList_->SetGraphicsRootDescriptorTable(2, sceneSmaaBlendSrvGpu_);
-            commandList_->DrawInstanced(3, 1, 0, 0);
+            {
+                GpuTimingScope neighborhoodScope(*this, "SMAA Neighborhood Blend");
+                commandList_->OMSetRenderTargets(1, &sceneSmaaOutputRtv_, FALSE, nullptr);
+                commandList_->SetPipelineState(smaaVariant.neighborhoodBlendPso.Get());
+                commandList_->SetGraphicsRootDescriptorTable(1, sceneColorSceneSrvGpu_);
+                commandList_->SetGraphicsRootDescriptorTable(2, sceneSmaaBlendSrvGpu_);
+                commandList_->DrawInstanced(3, 1, 0, 0);
+            }
 
             const D3D12_RESOURCE_BARRIER outputToShader =
                 TransitionBarrier(sceneSmaaOutputTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -547,6 +556,7 @@
 
         void ExecuteTonemapPass(const ProjectSettingsState& projectSettings)
         {
+            const bool tonemapEnabled = projectSettings.tonemapOperator != ProjectSettingsState::TonemapOperator::None;
             const bool tonemapReady = sceneWidth_ > 0
                 && sceneHeight_ > 0
                 && sceneDepthTexture_ != nullptr
@@ -566,6 +576,24 @@
             const bool useSmaaSource = sceneSmaaResolvedThisFrame_
                 && sceneSmaaOutputTexture_ != nullptr
                 && sceneSmaaOutputSrvGpu_.ptr != 0;
+
+            if (!tonemapEnabled)
+            {
+                if (useSmaaSource)
+                {
+                    scenePresentationTextureId_ = static_cast<ImTextureID>(sceneSmaaOutputSrvGpu_.ptr);
+                    return;
+                }
+
+                const D3D12_RESOURCE_BARRIER sourceToShader =
+                    TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                commandList_->ResourceBarrier(1, &sourceToShader);
+                scenePresentationTextureId_ = static_cast<ImTextureID>(sceneColorSceneSrvGpu_.ptr);
+                return;
+            }
+
+            GpuTimingScope tonemapScope(*this, "Tonemap");
+
             const D3D12_GPU_DESCRIPTOR_HANDLE sourceSrv = useSmaaSource ? sceneSmaaOutputSrvGpu_ : sceneColorSceneSrvGpu_;
             const D3D12_RESOURCE_BARRIER tonemapBarriers[] =
             {

@@ -368,6 +368,320 @@
             ObjectConstants constants{};
         };
 
+        struct GpuPassTiming
+        {
+            std::string name{};
+            double milliseconds = 0.0;
+        };
+
+        struct GpuFrameTimings
+        {
+            std::uint64_t frameIndex = 0;
+            double frameMilliseconds = 0.0;
+            std::vector<GpuPassTiming> passes{};
+            bool valid = false;
+            bool overflowed = false;
+        };
+
+        struct GpuTimingSection
+        {
+            std::string name{};
+            UINT beginQueryIndex = std::numeric_limits<UINT>::max();
+            UINT endQueryIndex = std::numeric_limits<UINT>::max();
+        };
+
+        struct GpuFrameTimingState
+        {
+            std::vector<GpuTimingSection> sections{};
+            UINT queryCount = 0;
+            bool overflowed = false;
+        };
+
+        class GpuTimingScope
+        {
+        public:
+            GpuTimingScope() = default;
+
+            GpuTimingScope(Dx12Renderer& renderer, std::string_view name)
+                : renderer_(&renderer)
+                , sectionIndex_(renderer.BeginGpuTimingSection(name))
+            {
+            }
+
+            ~GpuTimingScope()
+            {
+                if (renderer_ != nullptr && sectionIndex_ != invalidSectionIndex_)
+                {
+                    renderer_->EndGpuTimingSection(sectionIndex_);
+                }
+            }
+
+            GpuTimingScope(const GpuTimingScope&) = delete;
+            GpuTimingScope& operator=(const GpuTimingScope&) = delete;
+
+            GpuTimingScope(GpuTimingScope&& other) noexcept
+                : renderer_(other.renderer_)
+                , sectionIndex_(other.sectionIndex_)
+            {
+                other.renderer_ = nullptr;
+                other.sectionIndex_ = invalidSectionIndex_;
+            }
+
+            GpuTimingScope& operator=(GpuTimingScope&& other) noexcept
+            {
+                if (this != &other)
+                {
+                    if (renderer_ != nullptr && sectionIndex_ != invalidSectionIndex_)
+                    {
+                        renderer_->EndGpuTimingSection(sectionIndex_);
+                    }
+                    renderer_ = other.renderer_;
+                    sectionIndex_ = other.sectionIndex_;
+                    other.renderer_ = nullptr;
+                    other.sectionIndex_ = invalidSectionIndex_;
+                }
+                return *this;
+            }
+
+        private:
+            static constexpr std::size_t invalidSectionIndex_ = std::numeric_limits<std::size_t>::max();
+            Dx12Renderer* renderer_ = nullptr;
+            std::size_t sectionIndex_ = invalidSectionIndex_;
+        };
+
+        static constexpr std::size_t invalidGpuTimingSection_ = std::numeric_limits<std::size_t>::max();
+        static constexpr UINT invalidGpuTimingQuery_ = std::numeric_limits<UINT>::max();
+
+        const GpuFrameTimings& GpuTimings() const noexcept
+        {
+            return gpuTimings_;
+        }
+
+        UINT RecordGpuTimestamp(GpuFrameTimingState& frameTiming)
+        {
+            if (!gpuTimingEnabled_ || gpuTimingQueryHeap_ == nullptr)
+            {
+                return invalidGpuTimingQuery_;
+            }
+
+            if (frameTiming.queryCount >= kGpuTimingQueriesPerFrame)
+            {
+                frameTiming.overflowed = true;
+                return invalidGpuTimingQuery_;
+            }
+
+            const UINT queryIndex = frameIndex_ * kGpuTimingQueriesPerFrame + frameTiming.queryCount;
+            commandList_->EndQuery(gpuTimingQueryHeap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, queryIndex);
+            return frameTiming.queryCount++;
+        }
+
+        void BeginGpuFrameTiming()
+        {
+            if (!gpuTimingEnabled_)
+            {
+                return;
+            }
+
+            GpuFrameTimingState& frameTiming = gpuTimingFrames_[frameIndex_];
+            frameTiming.sections.clear();
+            frameTiming.queryCount = 0;
+            frameTiming.overflowed = false;
+
+            (void)RecordGpuTimestamp(frameTiming);
+        }
+
+        void EndGpuFrameTiming()
+        {
+            if (!gpuTimingEnabled_)
+            {
+                return;
+            }
+
+            GpuFrameTimingState& frameTiming = gpuTimingFrames_[frameIndex_];
+            (void)RecordGpuTimestamp(frameTiming);
+
+            if (frameTiming.queryCount < 2 || gpuTimingReadbackMapped_ == nullptr)
+            {
+                return;
+            }
+
+            const UINT frameQueryOffset = frameIndex_ * kGpuTimingQueriesPerFrame;
+            const UINT64 readbackOffset = static_cast<UINT64>(frameQueryOffset) * static_cast<UINT64>(sizeof(UINT64));
+            commandList_->ResolveQueryData(
+                gpuTimingQueryHeap_.Get(),
+                D3D12_QUERY_TYPE_TIMESTAMP,
+                frameQueryOffset,
+                frameTiming.queryCount,
+                gpuTimingReadbackBuffer_.Get(),
+                readbackOffset);
+        }
+
+        std::size_t BeginGpuTimingSection(std::string_view name)
+        {
+            if (!gpuTimingEnabled_)
+            {
+                return invalidGpuTimingSection_;
+            }
+
+            GpuFrameTimingState& frameTiming = gpuTimingFrames_[frameIndex_];
+            if (frameTiming.queryCount + 2 > kGpuTimingQueriesPerFrame)
+            {
+                frameTiming.overflowed = true;
+                return invalidGpuTimingSection_;
+            }
+
+            const UINT beginQuery = RecordGpuTimestamp(frameTiming);
+            frameTiming.sections.push_back(GpuTimingSection{ std::string(name), beginQuery, invalidGpuTimingQuery_ });
+            return frameTiming.sections.size() - 1;
+        }
+
+        void EndGpuTimingSection(std::size_t sectionIndex)
+        {
+            if (!gpuTimingEnabled_ || sectionIndex == invalidGpuTimingSection_)
+            {
+                return;
+            }
+
+            GpuFrameTimingState& frameTiming = gpuTimingFrames_[frameIndex_];
+            if (sectionIndex >= frameTiming.sections.size())
+            {
+                return;
+            }
+
+            const UINT endQuery = RecordGpuTimestamp(frameTiming);
+            frameTiming.sections[sectionIndex].endQueryIndex = endQuery;
+        }
+
+        void InitializeGpuTiming()
+        {
+            if (gpuTimingEnabled_)
+            {
+                return;
+            }
+
+            D3D12_QUERY_HEAP_DESC queryHeapDesc{};
+            queryHeapDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+            queryHeapDesc.Count = kGpuTimingQueriesPerFrame * kFrameCount;
+            queryHeapDesc.NodeMask = 0;
+            ThrowIfFailed(
+                device_->CreateQueryHeap(&queryHeapDesc, IID_PPV_ARGS(&gpuTimingQueryHeap_)),
+                "Failed to create GPU timing query heap.");
+
+            D3D12_HEAP_PROPERTIES heapProps{};
+            heapProps.Type = D3D12_HEAP_TYPE_READBACK;
+
+            D3D12_RESOURCE_DESC bufferDesc{};
+            bufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            bufferDesc.Width = static_cast<UINT64>(queryHeapDesc.Count) * static_cast<UINT64>(sizeof(UINT64));
+            bufferDesc.Height = 1;
+            bufferDesc.DepthOrArraySize = 1;
+            bufferDesc.MipLevels = 1;
+            bufferDesc.Format = DXGI_FORMAT_UNKNOWN;
+            bufferDesc.SampleDesc.Count = 1;
+            bufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &bufferDesc,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                    nullptr,
+                    IID_PPV_ARGS(&gpuTimingReadbackBuffer_)),
+                "Failed to create GPU timing readback buffer.");
+
+            ThrowIfFailed(
+                gpuTimingReadbackBuffer_->Map(0, nullptr, reinterpret_cast<void**>(&gpuTimingReadbackMapped_)),
+                "Failed to map GPU timing readback buffer.");
+
+            gpuTimestampFrequency_ = 0;
+            ThrowIfFailed(
+                commandQueue_->GetTimestampFrequency(&gpuTimestampFrequency_),
+                "Failed to query GPU timestamp frequency.");
+
+            gpuTimingEnabled_ = gpuTimestampFrequency_ > 0;
+            if (!gpuTimingEnabled_)
+            {
+                gpuTimingReadbackBuffer_->Unmap(0, nullptr);
+                gpuTimingReadbackMapped_ = nullptr;
+                gpuTimingReadbackBuffer_.Reset();
+                gpuTimingQueryHeap_.Reset();
+            }
+        }
+
+        void ReadGpuTimingResults()
+        {
+            if (!gpuTimingEnabled_ || gpuTimingReadbackMapped_ == nullptr)
+            {
+                gpuTimings_ = {};
+                return;
+            }
+
+            const GpuFrameTimingState& frameTiming = gpuTimingFrames_[frameIndex_];
+            if (frameTiming.queryCount < 2)
+            {
+                gpuTimings_ = {};
+                return;
+            }
+
+            const UINT frameQueryOffset = frameIndex_ * kGpuTimingQueriesPerFrame;
+            const auto* timestamps = reinterpret_cast<const UINT64*>(gpuTimingReadbackMapped_) + frameQueryOffset;
+
+            const UINT64 frameStart = timestamps[0];
+            const UINT64 frameEnd = timestamps[frameTiming.queryCount - 1];
+            if (frameEnd <= frameStart)
+            {
+                gpuTimings_ = {};
+                return;
+            }
+
+            GpuFrameTimings timings{};
+            timings.frameIndex = frameIndex_;
+            timings.frameMilliseconds = static_cast<double>(frameEnd - frameStart) * 1000.0 / static_cast<double>(gpuTimestampFrequency_);
+            timings.overflowed = frameTiming.overflowed;
+            timings.valid = true;
+            timings.passes.reserve(frameTiming.sections.size());
+
+            for (const GpuTimingSection& section : frameTiming.sections)
+            {
+                if (section.beginQueryIndex == invalidGpuTimingQuery_
+                    || section.endQueryIndex == invalidGpuTimingQuery_
+                    || section.endQueryIndex <= section.beginQueryIndex
+                    || section.endQueryIndex >= frameTiming.queryCount)
+                {
+                    continue;
+                }
+
+                const UINT64 sectionStart = timestamps[section.beginQueryIndex];
+                const UINT64 sectionEnd = timestamps[section.endQueryIndex];
+                if (sectionEnd <= sectionStart)
+                {
+                    continue;
+                }
+
+                timings.passes.push_back(GpuPassTiming{
+                    section.name,
+                    static_cast<double>(sectionEnd - sectionStart) * 1000.0 / static_cast<double>(gpuTimestampFrequency_) });
+            }
+
+            gpuTimings_ = std::move(timings);
+        }
+
+        void ShutdownGpuTiming()
+        {
+            if (gpuTimingReadbackBuffer_ != nullptr && gpuTimingReadbackMapped_ != nullptr)
+            {
+                gpuTimingReadbackBuffer_->Unmap(0, nullptr);
+                gpuTimingReadbackMapped_ = nullptr;
+            }
+            gpuTimingReadbackBuffer_.Reset();
+            gpuTimingQueryHeap_.Reset();
+            gpuTimingEnabled_ = false;
+            gpuTimingFrames_.fill(GpuFrameTimingState{});
+            gpuTimings_ = {};
+            gpuTimestampFrequency_ = 0;
+        }
+
         void Initialize(HWND hwnd, UINT width, UINT height)
         {
             if (initialized_)
@@ -402,6 +716,7 @@
             CreateRenderTargets();
             CreateImGui();
             CreateScenePipelines();
+            InitializeGpuTiming();
 
             initialized_ = true;
         }
@@ -481,6 +796,7 @@
             scenePostProcessVolumeBuffer_.Reset();
             scenePostProcessVolumeBufferMapped_ = nullptr;
             scenePostProcessVolumeBufferCapacity_ = 0;
+            ShutdownGpuTiming();
             if (scenePostProcessVolumeDisplaySrvAllocated_)
             {
                 descriptorAllocator_.Free(scenePostProcessVolumeSrvCpu_);
@@ -563,11 +879,18 @@
         void BeginFrame()
         {
             WaitForCurrentFrame();
+            ReadGpuTimingResults();
             frameUploadGarbage_[frameIndex_].clear();
             textureArrayUploadRings_[frameIndex_].offset = 0;
 
             ThrowIfFailed(commandAllocators_[frameIndex_]->Reset(), "Failed to reset command allocator.");
             ThrowIfFailed(commandList_->Reset(commandAllocators_[frameIndex_].Get(), nullptr), "Failed to reset command list.");
+
+            gpuTimingFrames_[frameIndex_] = {};
+            if (gpuTimingEnabled_)
+            {
+                BeginGpuFrameTiming();
+            }
 
             const D3D12_RESOURCE_BARRIER barrierToRenderTarget = TransitionBarrier(
                 renderTargets_[frameIndex_].Get(),
@@ -600,6 +923,11 @@
                 D3D12_RESOURCE_STATE_RENDER_TARGET,
                 D3D12_RESOURCE_STATE_PRESENT);
             commandList_->ResourceBarrier(1, &barrierToPresent);
+
+            if (gpuTimingEnabled_)
+            {
+                EndGpuFrameTiming();
+            }
 
             ThrowIfFailed(commandList_->Close(), "Failed to close command list.");
 
