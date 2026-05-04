@@ -955,6 +955,90 @@
             return materialPreviewTextureId_;
         }
 
+        ImTextureID StaticMeshPreviewBackdropTextureId() const noexcept
+        {
+            return staticMeshPreviewBackdropTextureId_;
+        }
+
+        ImTextureID MaterialEditorBackdropTextureId() const noexcept
+        {
+            return materialEditorBackdropTextureId_;
+        }
+
+        bool UpdateStaticMeshPreviewBackdropTexture(const std::uint8_t* pixels, UINT width, UINT height, std::string* outError = nullptr)
+        {
+            if (pixels == nullptr || width == 0 || height == 0)
+            {
+                if (outError != nullptr)
+                {
+                    *outError = "Invalid static mesh backdrop image payload.";
+                }
+                return false;
+            }
+
+            if (!staticMeshPreviewBackdropSrvAllocated_)
+            {
+                sceneDescriptorAllocator_.Allocate(&staticMeshPreviewBackdropSrvCpu_, &staticMeshPreviewBackdropSrvGpu_);
+                staticMeshPreviewBackdropSrvAllocated_ = true;
+                staticMeshPreviewBackdropTextureId_ = static_cast<ImTextureID>(staticMeshPreviewBackdropSrvGpu_.ptr);
+            }
+
+            if (staticMeshPreviewBackdropTexture_)
+            {
+                frameUploadGarbage_[frameIndex_].push_back(staticMeshPreviewBackdropTexture_);
+                staticMeshPreviewBackdropTexture_.Reset();
+            }
+
+            std::string createError;
+            if (!CreateTextureFromPixels(pixels, width, height, true, staticMeshPreviewBackdropTexture_, staticMeshPreviewBackdropSrvCpu_, createError))
+            {
+                if (outError != nullptr)
+                {
+                    *outError = createError;
+                }
+                return false;
+            }
+
+            return true;
+        }
+
+        bool UpdateMaterialEditorBackdropTexture(const std::uint8_t* pixels, UINT width, UINT height, std::string* outError = nullptr)
+        {
+            if (pixels == nullptr || width == 0 || height == 0)
+            {
+                if (outError != nullptr)
+                {
+                    *outError = "Invalid material editor backdrop image payload.";
+                }
+                return false;
+            }
+
+            if (!materialEditorBackdropSrvAllocated_)
+            {
+                sceneDescriptorAllocator_.Allocate(&materialEditorBackdropSrvCpu_, &materialEditorBackdropSrvGpu_);
+                materialEditorBackdropSrvAllocated_ = true;
+                materialEditorBackdropTextureId_ = static_cast<ImTextureID>(materialEditorBackdropSrvGpu_.ptr);
+            }
+
+            if (materialEditorBackdropTexture_)
+            {
+                frameUploadGarbage_[frameIndex_].push_back(materialEditorBackdropTexture_);
+                materialEditorBackdropTexture_.Reset();
+            }
+
+            std::string createError;
+            if (!CreateTextureFromPixels(pixels, width, height, true, materialEditorBackdropTexture_, materialEditorBackdropSrvCpu_, createError))
+            {
+                if (outError != nullptr)
+                {
+                    *outError = createError;
+                }
+                return false;
+            }
+
+            return true;
+        }
+
         bool UpdateMaterialPreviewTexture(const std::uint8_t* pixels, UINT width, UINT height, std::string* outError = nullptr)
         {
             if (pixels == nullptr || width == 0 || height == 0)

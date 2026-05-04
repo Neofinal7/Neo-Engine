@@ -3932,17 +3932,15 @@
                 const bool materialPreviewVisible = ImGui::IsItemVisible();
                 ImDrawList* drawList = ImGui::GetWindowDrawList();
                 const ImVec2 previewMax(previewPos.x + previewSize.x, previewPos.y + previewSize.y);
-                drawList->AddRectFilled(previewPos, previewMax, IM_COL32(12, 16, 22, 255), 8.0f);
-                drawList->AddRect(previewPos, previewMax, IM_COL32(80, 98, 116, 255), 8.0f, 0, 1.0f);
 
                 UpdateMaterialPreviewCamera(deltaSeconds, ImGui::IsMouseHoveringRect(previewPos, previewMax, true));
 
                 constexpr int kMaterialPreviewMinDim = 128;
-                constexpr int kMaterialPreviewMaxDim = 320;
+                constexpr int kMaterialPreviewMaxDim = 384;
                 auto materialPreviewRenderDimensions = [&]() -> std::pair<int, int>
                     {
-                        const int w = std::clamp(static_cast<int>(std::ceil(previewSize.x * 1.0f)), kMaterialPreviewMinDim, kMaterialPreviewMaxDim);
-                        const int h = std::clamp(static_cast<int>(std::ceil(previewSize.y * 1.0f)), kMaterialPreviewMinDim, kMaterialPreviewMaxDim);
+                        const int w = std::clamp(static_cast<int>(std::ceil(previewSize.x * 1.25f)), kMaterialPreviewMinDim, kMaterialPreviewMaxDim);
+                        const int h = std::clamp(static_cast<int>(std::ceil(previewSize.y * 1.25f)), kMaterialPreviewMinDim, kMaterialPreviewMaxDim);
                         return { w, h };
                     };
 
@@ -3956,6 +3954,34 @@
                 const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraPosition + cameraForward, Vec3f{ 0.0f, 1.0f, 0.0f });
                 const Mat4f projectionMatrix = PerspectiveFovLH(55.0f, std::max(0.001f, previewSize.x) / std::max(0.001f, previewSize.y), 0.02f, 100.0f);
                 const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
+
+                bool materialEditorBackdropReady = false;
+                if (materialPreviewVisible && environmentMap != nullptr)
+                {
+                    const UINT matBackdropW = static_cast<UINT>(std::clamp(static_cast<int>(previewSize.x), 64, 640));
+                    const UINT matBackdropH = static_cast<UINT>(std::clamp(static_cast<int>(previewSize.y), 48, 480));
+                    constexpr float kMaterialEditorBackdropExposure = 3.25f;
+                    std::vector<std::uint8_t> materialBackdropPixels;
+                    FillPerspectiveEnvironmentBackdropRgba8(
+                        environmentMap,
+                        materialEditorPreviewCamera_.yawDegrees,
+                        materialEditorPreviewCamera_.pitchDegrees,
+                        55.0f,
+                        matBackdropW,
+                        matBackdropH,
+                        kMaterialEditorBackdropExposure,
+                        materialBackdropPixels);
+                    std::string backdropUploadError;
+                    materialEditorBackdropReady = renderer_.UpdateMaterialEditorBackdropTexture(
+                        materialBackdropPixels.data(), matBackdropW, matBackdropH, &backdropUploadError);
+                }
+
+                const bool showMaterialEnvBackdrop = materialEditorBackdropReady && renderer_.MaterialEditorBackdropTextureId() != 0;
+                if (!showMaterialEnvBackdrop)
+                {
+                    drawList->AddRectFilled(previewPos, previewMax, IM_COL32(12, 16, 22, 255), 8.0f);
+                }
+                drawList->AddRect(previewPos, previewMax, IM_COL32(80, 98, 116, 255), 8.0f, 0, 1.0f);
 
                 struct PreviewFace
                 {
@@ -4173,23 +4199,6 @@
                         return std::lerp(std::lerp(c00, c10, tx), std::lerp(c01, c11, tx), ty);
                     };
 
-                auto backgroundColorForOffset = [&](float verticalOffset) -> std::array<float, 3>
-                    {
-                        if (environmentMap == nullptr)
-                        {
-                            return { 0.03f, 0.04f, 0.06f };
-                        }
-
-                        const Vec3f sampleDirection = Normalize(cameraForward + Vec3f{ 0.0f, verticalOffset, 0.0f });
-                        return ToneMapPreviewColor(SamplePreviewEnvironmentDirection(environmentMap, sampleDirection));
-                    };
-
-                const std::array<float, 3> backgroundTop = backgroundColorForOffset(1.10f);
-                const std::array<float, 3> backgroundUpper = backgroundColorForOffset(0.55f);
-                const std::array<float, 3> backgroundCenter = backgroundColorForOffset(0.0f);
-                const std::array<float, 3> backgroundLower = backgroundColorForOffset(-0.18f);
-                const std::array<float, 3> backgroundBottom = backgroundColorForOffset(-1.15f);
-
                 auto srgbChannelToLinear = [](float channel) -> float
                     {
                         return channel <= 0.04045f
@@ -4345,40 +4354,6 @@
                 if (materialPreviewVisible && previewNeedsRebuild())
                 {
                     std::vector<std::uint8_t> previewPixels(static_cast<std::size_t>(renderWidth) * static_cast<std::size_t>(renderHeight) * 4u, 0u);
-                    auto lerp3 = [](const std::array<float, 3>& a, const std::array<float, 3>& b, float t) -> std::array<float, 3>
-                        {
-                            return {
-                                std::lerp(a[0], b[0], t),
-                                std::lerp(a[1], b[1], t),
-                                std::lerp(a[2], b[2], t)
-                            };
-                        };
-
-                    auto writeBackgroundPixel = [&](int x, int y, const std::array<float, 3>& color)
-                        {
-                            const std::size_t offset = (static_cast<std::size_t>(y) * static_cast<std::size_t>(renderWidth) + static_cast<std::size_t>(x)) * 4u;
-                            previewPixels[offset + 0] = static_cast<std::uint8_t>(std::clamp(color[0], 0.0f, 1.0f) * 255.0f);
-                            previewPixels[offset + 1] = static_cast<std::uint8_t>(std::clamp(color[1], 0.0f, 1.0f) * 255.0f);
-                            previewPixels[offset + 2] = static_cast<std::uint8_t>(std::clamp(color[2], 0.0f, 1.0f) * 255.0f);
-                            previewPixels[offset + 3] = 255u;
-                        };
-
-                    for (int y = 0; y < renderHeight; ++y)
-                    {
-                        const float t = renderHeight > 1 ? static_cast<float>(y) / static_cast<float>(renderHeight - 1) : 0.0f;
-                        const std::array<float, 3> rowColor = t < 0.25f
-                            ? lerp3(backgroundTop, backgroundUpper, t / 0.25f)
-                            : t < 0.50f
-                                ? lerp3(backgroundUpper, backgroundCenter, (t - 0.25f) / 0.25f)
-                                : t < 0.80f
-                                    ? lerp3(backgroundCenter, backgroundLower, (t - 0.50f) / 0.30f)
-                                    : lerp3(backgroundLower, backgroundBottom, (t - 0.80f) / 0.20f);
-
-                        for (int x = 0; x < renderWidth; ++x)
-                        {
-                            writeBackgroundPixel(x, y, rowColor);
-                        }
-                    }
                     auto lerpPoint = [](const ImVec2& a, const ImVec2& b, float t) -> ImVec2
                         {
                             return ImVec2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
@@ -4535,12 +4510,17 @@
                     }
                 }
 
+                const ImTextureID materialBackdropTextureId = renderer_.MaterialEditorBackdropTextureId();
                 const ImTextureID materialPreviewTextureId = renderer_.MaterialPreviewTextureId();
+                if (showMaterialEnvBackdrop && materialBackdropTextureId != 0)
+                {
+                    drawList->AddImage(materialBackdropTextureId, previewPos, previewMax);
+                }
                 if (materialPreviewTextureId != 0)
                 {
                     drawList->AddImage(materialPreviewTextureId, previewPos, previewMax);
                 }
-                else
+                else if (!showMaterialEnvBackdrop)
                 {
                     drawList->AddText(ImVec2(previewPos.x + 16.0f, previewPos.y + 16.0f), IM_COL32(180, 192, 202, 255), "Material preview unavailable.");
                 }

@@ -165,6 +165,16 @@
         bool materialPreviewTextureSrvAllocated_ = false;
         UINT materialPreviewTextureWidth_ = 0;
         UINT materialPreviewTextureHeight_ = 0;
+        ComPtr<ID3D12Resource> staticMeshPreviewBackdropTexture_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE staticMeshPreviewBackdropSrvCpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE staticMeshPreviewBackdropSrvGpu_{};
+        ImTextureID staticMeshPreviewBackdropTextureId_ = 0;
+        bool staticMeshPreviewBackdropSrvAllocated_ = false;
+        ComPtr<ID3D12Resource> materialEditorBackdropTexture_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE materialEditorBackdropSrvCpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE materialEditorBackdropSrvGpu_{};
+        ImTextureID materialEditorBackdropTextureId_ = 0;
+        bool materialEditorBackdropSrvAllocated_ = false;
         UINT sceneWidth_ = 0;
         UINT sceneHeight_ = 0;
         std::vector<SceneVertex> sceneLineScratch_{};

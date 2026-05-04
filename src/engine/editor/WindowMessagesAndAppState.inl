@@ -473,43 +473,121 @@
             previewEnvironmentMap_ = PreviewEnvironmentMapCache{};
         }
 
-        std::array<float, 3> ResolveStaticMeshPreviewMaterialTint(
+        const Neo::MaterialXAsset::MaterialParameters& ResolveStaticMeshPreviewMaterialParameters(
             const std::string& meshRelativePath,
             const std::string& defaultMaterialRelativePath)
         {
-            constexpr std::array<float, 3> kNeutralTint{ 0.78f, 0.80f, 0.82f };
-            if (defaultMaterialRelativePath.empty())
+            std::filesystem::file_time_type writeTime{};
+            bool writeTimeOk = false;
+            std::error_code writeEc;
+            if (!defaultMaterialRelativePath.empty())
             {
-                return kNeutralTint;
+                const std::filesystem::path materialPath = ResolveAssetPath(currentProject_.ContentPath(), defaultMaterialRelativePath);
+                writeTime = std::filesystem::last_write_time(materialPath, writeEc);
+                writeTimeOk = !writeEc;
             }
 
-            const std::filesystem::path materialPath = ResolveAssetPath(currentProject_.ContentPath(), defaultMaterialRelativePath);
-            std::error_code ec;
-            const std::filesystem::file_time_type writeTime = std::filesystem::last_write_time(materialPath, ec);
-            const bool writeTimeOk = !ec;
-
-            if (staticMeshPreviewTintCache_.meshAssetPath == meshRelativePath
-                && staticMeshPreviewTintCache_.materialRelativePath == defaultMaterialRelativePath
-                && staticMeshPreviewTintCache_.materialWriteTimeValid == writeTimeOk
-                && (!writeTimeOk || staticMeshPreviewTintCache_.materialWriteTime == writeTime))
+            if (staticMeshPreviewMaterialCache_.meshAssetPath == meshRelativePath
+                && staticMeshPreviewMaterialCache_.materialRelativePath == defaultMaterialRelativePath
+                && staticMeshPreviewMaterialCache_.materialWriteTimeValid == writeTimeOk
+                && (!writeTimeOk || staticMeshPreviewMaterialCache_.materialWriteTime == writeTime))
             {
-                return staticMeshPreviewTintCache_.tintRgb;
+                return staticMeshPreviewMaterialCache_.parameters;
             }
 
-            Neo::MaterialXAsset::MaterialParameters parameters{};
-            std::string loadError;
-            std::array<float, 3> tint = kNeutralTint;
-            if (Neo::MaterialXAsset::LoadDocument(materialPath, parameters, &loadError))
+            Neo::MaterialXAsset::MaterialParameters parameters = Neo::MaterialXAsset::DefaultParameters("Preview");
+            parameters.baseColor = { 0.78f, 0.80f, 0.82f };
+
+            if (!defaultMaterialRelativePath.empty())
             {
-                tint = parameters.baseColor;
+                const std::filesystem::path materialPath = ResolveAssetPath(currentProject_.ContentPath(), defaultMaterialRelativePath);
+                std::string loadError;
+                if (Neo::MaterialXAsset::LoadDocument(materialPath, parameters, &loadError))
+                {
+                    parameters.name = materialPath.stem().generic_string();
+                }
             }
 
-            staticMeshPreviewTintCache_.meshAssetPath = meshRelativePath;
-            staticMeshPreviewTintCache_.materialRelativePath = defaultMaterialRelativePath;
-            staticMeshPreviewTintCache_.materialWriteTime = writeTime;
-            staticMeshPreviewTintCache_.materialWriteTimeValid = writeTimeOk;
-            staticMeshPreviewTintCache_.tintRgb = tint;
-            return tint;
+            staticMeshPreviewMaterialCache_.meshAssetPath = meshRelativePath;
+            staticMeshPreviewMaterialCache_.materialRelativePath = defaultMaterialRelativePath;
+            staticMeshPreviewMaterialCache_.materialWriteTime = writeTime;
+            staticMeshPreviewMaterialCache_.materialWriteTimeValid = writeTimeOk;
+            staticMeshPreviewMaterialCache_.parameters = parameters;
+            return staticMeshPreviewMaterialCache_.parameters;
+        }
+
+        void FillPerspectiveEnvironmentBackdropRgba8(
+            const PreviewEnvironmentMapCache* env,
+            float yawDegrees,
+            float pitchDegrees,
+            float verticalFovDegrees,
+            UINT width,
+            UINT height,
+            float exposure,
+            std::vector<std::uint8_t>& outRgba) const
+        {
+            outRgba.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u);
+            if (env == nullptr || env->width == 0 || env->height == 0 || env->pixels.empty())
+            {
+                for (std::size_t i = 0; i < outRgba.size(); i += 4)
+                {
+                    outRgba[i + 0] = 22;
+                    outRgba[i + 1] = 26;
+                    outRgba[i + 2] = 32;
+                    outRgba[i + 3] = 255;
+                }
+                return;
+            }
+
+            constexpr float kPi = 3.14159265358979323846f;
+            const Vec3f forward = GetCameraForward(yawDegrees, pitchDegrees);
+            const Vec3f worldUp{ 0.0f, 1.0f, 0.0f };
+            Vec3f right = Cross(worldUp, forward);
+            if (LengthSquared(right) <= 1e-12f)
+            {
+                right = Vec3f{ 1.0f, 0.0f, 0.0f };
+            }
+            else
+            {
+                right = Normalize(right);
+            }
+            const Vec3f up = Normalize(Cross(forward, right));
+
+            const float tanHalfFovY = std::tan(verticalFovDegrees * kPi / 180.0f * 0.5f);
+            const float aspect = static_cast<float>(width) / static_cast<float>(std::max(1u, height));
+
+            auto linearDisplayToSrgb8 = [](float displayLinear) -> std::uint8_t
+                {
+                    const float x = std::clamp(displayLinear, 0.0f, 1.0f);
+                    const float srgb = x <= 0.0031308f
+                        ? x * 12.92f
+                        : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f;
+                    return static_cast<std::uint8_t>(std::round(std::clamp(srgb, 0.0f, 1.0f) * 255.0f));
+                };
+
+            for (UINT y = 0; y < height; ++y)
+            {
+                for (UINT x = 0; x < width; ++x)
+                {
+                    const float ndcX = (static_cast<float>(x) + 0.5f) / static_cast<float>(width) * 2.0f - 1.0f;
+                    const float ndcY = 1.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(height) * 2.0f;
+                    const float cx = ndcX * aspect * tanHalfFovY;
+                    const float cy = ndcY * tanHalfFovY;
+                    Vec3f dir = Normalize(forward + right * cx + up * cy);
+                    const std::array<float, 3> rad = SamplePreviewEnvironmentDirection(env, dir);
+                    const float er = rad[0] * exposure;
+                    const float eg = rad[1] * exposure;
+                    const float eb = rad[2] * exposure;
+                    const float nr = er / (1.0f + std::max(er, 0.0f));
+                    const float ng = eg / (1.0f + std::max(eg, 0.0f));
+                    const float nb = eb / (1.0f + std::max(eb, 0.0f));
+                    const std::size_t o = (static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)) * 4u;
+                    outRgba[o + 0] = linearDisplayToSrgb8(nr);
+                    outRgba[o + 1] = linearDisplayToSrgb8(ng);
+                    outRgba[o + 2] = linearDisplayToSrgb8(nb);
+                    outRgba[o + 3] = 255;
+                }
+            }
         }
 
         const PreviewEnvironmentMapCache* EnsurePreviewEnvironmentMap()
@@ -804,12 +882,43 @@
 
             const PreviewEnvironmentMapCache* environmentMap = meshPreviewContentVisible ? EnsurePreviewEnvironmentMap() : nullptr;
             MeshCollisionSettings& collisionSettings = MeshCollisionSettingsForAsset(relativePath);
-            const std::array<float, 3> materialTint = ResolveStaticMeshPreviewMaterialTint(relativePath, collisionSettings.defaultShaderPath);
+            const Neo::MaterialXAsset::MaterialParameters& meshMatParams = ResolveStaticMeshPreviewMaterialParameters(relativePath, collisionSettings.defaultShaderPath);
             const Vec3f cameraPosition{ staticMeshEditorCamera_.position[0], staticMeshEditorCamera_.position[1], staticMeshEditorCamera_.position[2] };
             const Vec3f cameraForward = GetCameraForward(staticMeshEditorCamera_.yawDegrees, staticMeshEditorCamera_.pitchDegrees);
             const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraPosition + cameraForward, Vec3f{ 0.0f, 1.0f, 0.0f });
             const Mat4f projectionMatrix = PerspectiveFovLH(65.0f, std::max(0.001f, previewSize.x) / std::max(0.001f, previewSize.y), 0.02f, 1000.0f);
             const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
+
+            const UINT backdropWidth = static_cast<UINT>(std::clamp(static_cast<int>(previewSize.x), 64, 640));
+            const UINT backdropHeight = static_cast<UINT>(std::clamp(static_cast<int>(previewSize.y), 48, 480));
+            constexpr float kStaticMeshBackdropExposure = 3.25f;
+
+            if (environmentMap != nullptr)
+            {
+                std::vector<std::uint8_t> backdropPixels;
+                FillPerspectiveEnvironmentBackdropRgba8(
+                    environmentMap,
+                    staticMeshEditorCamera_.yawDegrees,
+                    staticMeshEditorCamera_.pitchDegrees,
+                    65.0f,
+                    backdropWidth,
+                    backdropHeight,
+                    kStaticMeshBackdropExposure,
+                    backdropPixels);
+                std::string backdropError;
+                if (renderer_.UpdateStaticMeshPreviewBackdropTexture(backdropPixels.data(), backdropWidth, backdropHeight, &backdropError))
+                {
+                    const ImTextureID backdropTex = renderer_.StaticMeshPreviewBackdropTextureId();
+                    if (backdropTex != 0)
+                    {
+                        drawList->AddImage(backdropTex, previewPos, previewMax);
+                    }
+                }
+            }
+            else
+            {
+                drawList->AddRectFilled(previewPos, previewMax, IM_COL32(28, 36, 46, 255));
+            }
 
             if (showEditorOverlays_)
             {
@@ -822,47 +931,22 @@
                 }
             }
 
-            auto linearColorToImU32 = [&](const std::array<float, 3>& linearColor) -> ImU32
+            auto linearChannelToSrgb8 = [](float linear) -> int
                 {
-                    const std::array<float, 3> displayColor = ToneMapPreviewColor(linearColor);
-                    const int r = static_cast<int>(std::round(std::clamp(displayColor[0], 0.0f, 1.0f) * 255.0f));
-                    const int g = static_cast<int>(std::round(std::clamp(displayColor[1], 0.0f, 1.0f) * 255.0f));
-                    const int b = static_cast<int>(std::round(std::clamp(displayColor[2], 0.0f, 1.0f) * 255.0f));
-                    return IM_COL32(r, g, b, 255);
+                    const float x = std::clamp(linear, 0.0f, 1.0f);
+                    const float srgb = x <= 0.0031308f
+                        ? x * 12.92f
+                        : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f;
+                    return static_cast<int>(std::round(std::clamp(srgb, 0.0f, 1.0f) * 255.0f));
                 };
-
-            if (environmentMap != nullptr)
-            {
-                const Vec3f upDirection{ 0.0f, 1.0f, 0.0f };
-                const std::array<float, 3> topColor = SamplePreviewEnvironmentDirection(environmentMap, Normalize(cameraForward + upDirection * 1.10f));
-                const std::array<float, 3> upperColor = SamplePreviewEnvironmentDirection(environmentMap, Normalize(cameraForward + upDirection * 0.55f));
-                const std::array<float, 3> centerColor = SamplePreviewEnvironmentDirection(environmentMap, cameraForward);
-                const std::array<float, 3> lowerColor = SamplePreviewEnvironmentDirection(environmentMap, Normalize(cameraForward - upDirection * 0.18f));
-                const std::array<float, 3> bottomColor = SamplePreviewEnvironmentDirection(environmentMap, Normalize(cameraForward - upDirection * 1.15f));
-
-                const float bandHeight = previewSize.y / 4.0f;
-                const ImVec2 band0Min(previewPos.x, previewPos.y);
-                const ImVec2 band0Max(previewMax.x, previewPos.y + bandHeight);
-                const ImVec2 band1Min(previewPos.x, band0Max.y);
-                const ImVec2 band1Max(previewMax.x, band1Min.y + bandHeight);
-                const ImVec2 band2Min(previewPos.x, band1Max.y);
-                const ImVec2 band2Max(previewMax.x, band2Min.y + bandHeight);
-                const ImVec2 band3Min(previewPos.x, band2Max.y);
-                const ImVec2 band3Max(previewMax.x, previewMax.y);
-
-                drawList->AddRectFilledMultiColor(band0Min, band0Max,
-                    linearColorToImU32(topColor), linearColorToImU32(topColor), linearColorToImU32(upperColor), linearColorToImU32(upperColor));
-                drawList->AddRectFilledMultiColor(band1Min, band1Max,
-                    linearColorToImU32(upperColor), linearColorToImU32(upperColor), linearColorToImU32(centerColor), linearColorToImU32(centerColor));
-                drawList->AddRectFilledMultiColor(band2Min, band2Max,
-                    linearColorToImU32(centerColor), linearColorToImU32(centerColor), linearColorToImU32(lowerColor), linearColorToImU32(lowerColor));
-                drawList->AddRectFilledMultiColor(band3Min, band3Max,
-                    linearColorToImU32(lowerColor), linearColorToImU32(lowerColor), linearColorToImU32(bottomColor), linearColorToImU32(bottomColor));
-            }
-            else
-            {
-                drawList->AddRectFilled(previewPos, previewMax, IM_COL32(28, 36, 46, 255));
-            }
+            auto previewAlbedoLinearToImU32 = [&](const std::array<float, 3>& linearRgb) -> ImU32
+                {
+                    return IM_COL32(
+                        linearChannelToSrgb8(linearRgb[0]),
+                        linearChannelToSrgb8(linearRgb[1]),
+                        linearChannelToSrgb8(linearRgb[2]),
+                        255);
+                };
 
             auto project = [&](const Vec3f& point, ImVec2& out) -> bool
                 {
@@ -886,25 +970,54 @@
                 projectedTriangles.reserve(preview.triangles.size());
                 auto shadeNormal = [&](const Vec3f& normal, const Vec3f& worldPosition) -> ImU32
                     {
-                        const Vec3f normalizedNormal = Normalize(normal);
-                        const Vec3f viewDir = Normalize(cameraPosition - worldPosition);
-                        const Vec3f reflectionDir = Normalize(normalizedNormal * (2.0f * Dot(normalizedNormal, viewDir)) - viewDir);
-                        const std::array<float, 3> diffuseEnv = environmentMap != nullptr
-                            ? SamplePreviewEnvironmentIrradiance(environmentMap, normalizedNormal)
-                            : std::array<float, 3>{ 0.22f, 0.24f, 0.28f };
-                        const std::array<float, 3> specularEnv = environmentMap != nullptr
-                            ? SamplePreviewEnvironmentSpecular(environmentMap, reflectionDir, 0.48f)
-                            : std::array<float, 3>{ 0.12f, 0.12f, 0.12f };
-                        std::array<float, 3> shaded{
-                            materialTint[0] * diffuseEnv[0] * 1.55f + specularEnv[0] * 0.45f,
-                            materialTint[1] * diffuseEnv[1] * 1.55f + specularEnv[1] * 0.45f,
-                            materialTint[2] * diffuseEnv[2] * 1.55f + specularEnv[2] * 0.45f
+                        const Vec3f N = Normalize(normal);
+                        const Vec3f V = Normalize(cameraPosition - worldPosition);
+                        const Vec3f R = Normalize(N * (2.0f * Dot(N, V)) - V);
+
+                        Vec3f baseColor{ meshMatParams.baseColor[0], meshMatParams.baseColor[1], meshMatParams.baseColor[2] };
+                        const float metallic = std::clamp(meshMatParams.metallic, 0.0f, 1.0f);
+                        const float roughness = std::clamp(meshMatParams.roughness, 0.04f, 1.0f);
+                        const float specW = std::clamp(meshMatParams.specular, 0.0f, 1.0f);
+
+                        const std::array<float, 3> irradianceRgb = environmentMap != nullptr
+                            ? SamplePreviewEnvironmentIrradiance(environmentMap, N)
+                            : std::array<float, 3>{ 0.34f, 0.36f, 0.38f };
+                        const std::array<float, 3> specEnvRgb = environmentMap != nullptr
+                            ? SamplePreviewEnvironmentSpecular(environmentMap, R, roughness)
+                            : std::array<float, 3>{ 0.08f, 0.08f, 0.09f };
+
+                        const Vec3f irradiance{ irradianceRgb[0], irradianceRgb[1], irradianceRgb[2] };
+                        const Vec3f specEnvVec{ specEnvRgb[0], specEnvRgb[1], specEnvRgb[2] };
+
+                        const float NdotV = std::max(Dot(N, V), 0.001f);
+                        Vec3f F0{
+                            std::lerp(0.04f * specW, baseColor.x, metallic),
+                            std::lerp(0.04f * specW, baseColor.y, metallic),
+                            std::lerp(0.04f * specW, baseColor.z, metallic)
                         };
-                        shaded = ToneMapPreviewColor(shaded);
-                        const int r = static_cast<int>(std::round(shaded[0] * 255.0f));
-                        const int g = static_cast<int>(std::round(shaded[1] * 255.0f));
-                        const int b = static_cast<int>(std::round(shaded[2] * 255.0f));
-                        return IM_COL32(r, g, b, 255);
+                        const float oneMinusNdotV5 = std::pow(1.0f - std::min(NdotV, 1.0f), 5.0f);
+                        Vec3f F{
+                            F0.x + (1.0f - F0.x) * oneMinusNdotV5,
+                            F0.y + (1.0f - F0.y) * oneMinusNdotV5,
+                            F0.z + (1.0f - F0.z) * oneMinusNdotV5
+                        };
+
+                        Vec3f kd = ComponentWiseMultiply(baseColor, Vec3f{ 1.0f - metallic, 1.0f - metallic, 1.0f - metallic });
+                        Vec3f oneMinusF{ 1.0f - F.x, 1.0f - F.y, 1.0f - F.z };
+                        Vec3f diffuseRadiance = ComponentWiseMultiply(ComponentWiseMultiply(ComponentWiseMultiply(kd, irradiance), oneMinusF), Vec3f{ 0.32f, 0.32f, 0.32f });
+
+                        const float specTerm = (0.18f + specW * 0.82f) * (1.0f - roughness * 0.52f);
+                        Vec3f specRadiance = ComponentWiseMultiply(F, specEnvVec);
+                        specRadiance = Vec3f{ specRadiance.x * specTerm, specRadiance.y * specTerm, specRadiance.z * specTerm };
+
+                        Vec3f linear{
+                            diffuseRadiance.x + specRadiance.x,
+                            diffuseRadiance.y + specRadiance.y,
+                            diffuseRadiance.z + specRadiance.z
+                        };
+
+                        const std::array<float, 3> mapped = ToneMapPreviewColor({ linear.x, linear.y, linear.z });
+                        return previewAlbedoLinearToImU32(mapped);
                     };
                 for (const StaticMeshPreviewData::Triangle& triangle : preview.triangles)
                 {
@@ -934,13 +1047,13 @@
                         return left.depth > right.depth;
                     });
 
-                const ImDrawListFlags previousFlags = drawList->Flags;
-                drawList->Flags &= ~ImDrawListFlags_AntiAliasedFill;
                 const ImVec2 whitePixelUv = ImGui::GetFontTexUvWhitePixel();
                 auto previewColor = [](ImU32 color) -> ImU32
                     {
                         return color;
                     };
+                const ImDrawListFlags meshPreviewDrawFlagsBackup = drawList->Flags;
+                drawList->Flags |= ImDrawListFlags_AntiAliasedFill;
                 for (const ProjectedTriangle& triangle : projectedTriangles)
                 {
                     drawList->PrimReserve(3, 3);
@@ -948,19 +1061,22 @@
                     drawList->PrimVtx(triangle.p1, whitePixelUv, previewColor(triangle.c1));
                     drawList->PrimVtx(triangle.p2, whitePixelUv, previewColor(triangle.c2));
                 }
-                drawList->Flags = previousFlags;
+                drawList->Flags = meshPreviewDrawFlagsBackup;
             }
             else if (staticMeshPreviewMode_ == StaticMeshPreviewMode::Wireframe)
             {
+                const ImDrawListFlags wireDrawFlagsBackup = drawList->Flags;
+                drawList->Flags |= ImDrawListFlags_AntiAliasedLines;
                 for (const auto& edge : preview.edges)
                 {
                     ImVec2 p0{};
                     ImVec2 p1{};
                     if (project(edge.first, p0) && project(edge.second, p1))
                     {
-                        drawList->AddLine(p0, p1, IM_COL32(97, 205, 236, 190), 1.0f);
+                        drawList->AddLine(p0, p1, IM_COL32(97, 205, 236, 210), 1.35f);
                     }
                 }
+                drawList->Flags = wireDrawFlagsBackup;
             }
 
             auto drawLine3D = [&](const Vec3f& start, const Vec3f& end, ImU32 color, float thickness)
@@ -1392,15 +1508,15 @@
         std::unordered_map<std::string, MaterialPreviewTextureCache> materialEditorPreviewTextures_{};
         MaterialPreviewFrameCache materialEditorPreviewFrameCache_{};
         PreviewEnvironmentMapCache previewEnvironmentMap_{};
-        struct StaticMeshPreviewTintCache
+        struct StaticMeshPreviewMaterialCache
         {
             std::string meshAssetPath{};
             std::string materialRelativePath{};
             std::filesystem::file_time_type materialWriteTime{};
             bool materialWriteTimeValid = false;
-            std::array<float, 3> tintRgb{ 0.78f, 0.80f, 0.82f };
+            Neo::MaterialXAsset::MaterialParameters parameters{};
         };
-        StaticMeshPreviewTintCache staticMeshPreviewTintCache_{};
+        StaticMeshPreviewMaterialCache staticMeshPreviewMaterialCache_{};
         CameraState materialEditorPreviewCamera_{ { 0.0f, 0.12f, 6.75f }, 180.0f, -4.0f, 7.5f, 0.12f };
         bool materialEditorPreviewCameraActive_ = false;
         POINT materialEditorPreviewCameraAnchorScreen_{};
