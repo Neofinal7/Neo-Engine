@@ -468,6 +468,50 @@
             return (std::filesystem::current_path() / "third_party" / "MaterialX" / "resources" / "Lights" / "san_giuseppe_bridge_split.hdr").lexically_normal();
         }
 
+        void ReleasePreviewEnvironmentMapResources()
+        {
+            previewEnvironmentMap_ = PreviewEnvironmentMapCache{};
+        }
+
+        std::array<float, 3> ResolveStaticMeshPreviewMaterialTint(
+            const std::string& meshRelativePath,
+            const std::string& defaultMaterialRelativePath)
+        {
+            constexpr std::array<float, 3> kNeutralTint{ 0.78f, 0.80f, 0.82f };
+            if (defaultMaterialRelativePath.empty())
+            {
+                return kNeutralTint;
+            }
+
+            const std::filesystem::path materialPath = ResolveAssetPath(currentProject_.ContentPath(), defaultMaterialRelativePath);
+            std::error_code ec;
+            const std::filesystem::file_time_type writeTime = std::filesystem::last_write_time(materialPath, ec);
+            const bool writeTimeOk = !ec;
+
+            if (staticMeshPreviewTintCache_.meshAssetPath == meshRelativePath
+                && staticMeshPreviewTintCache_.materialRelativePath == defaultMaterialRelativePath
+                && staticMeshPreviewTintCache_.materialWriteTimeValid == writeTimeOk
+                && (!writeTimeOk || staticMeshPreviewTintCache_.materialWriteTime == writeTime))
+            {
+                return staticMeshPreviewTintCache_.tintRgb;
+            }
+
+            Neo::MaterialXAsset::MaterialParameters parameters{};
+            std::string loadError;
+            std::array<float, 3> tint = kNeutralTint;
+            if (Neo::MaterialXAsset::LoadDocument(materialPath, parameters, &loadError))
+            {
+                tint = parameters.baseColor;
+            }
+
+            staticMeshPreviewTintCache_.meshAssetPath = meshRelativePath;
+            staticMeshPreviewTintCache_.materialRelativePath = defaultMaterialRelativePath;
+            staticMeshPreviewTintCache_.materialWriteTime = writeTime;
+            staticMeshPreviewTintCache_.materialWriteTimeValid = writeTimeOk;
+            staticMeshPreviewTintCache_.tintRgb = tint;
+            return tint;
+        }
+
         const PreviewEnvironmentMapCache* EnsurePreviewEnvironmentMap()
         {
             const std::filesystem::path environmentPath = PreviewEnvironmentMapPath();
@@ -740,6 +784,7 @@
             previewSize.y = std::max(260.0f, previewSize.y - 4.0f);
             const ImVec2 previewPos = ImGui::GetCursorScreenPos();
             ImGui::Dummy(previewSize);
+            const bool meshPreviewContentVisible = ImGui::IsItemVisible();
             const ImVec2 previewMax(previewPos.x + previewSize.x, previewPos.y + previewSize.y);
             const bool previewHovered = ImGui::IsMouseHoveringRect(previewPos, previewMax, true);
             UpdateStaticMeshEditorGizmoHotkeys(previewHovered);
@@ -757,8 +802,9 @@
                 return;
             }
 
-            const PreviewEnvironmentMapCache* environmentMap = EnsurePreviewEnvironmentMap();
+            const PreviewEnvironmentMapCache* environmentMap = meshPreviewContentVisible ? EnsurePreviewEnvironmentMap() : nullptr;
             MeshCollisionSettings& collisionSettings = MeshCollisionSettingsForAsset(relativePath);
+            const std::array<float, 3> materialTint = ResolveStaticMeshPreviewMaterialTint(relativePath, collisionSettings.defaultShaderPath);
             const Vec3f cameraPosition{ staticMeshEditorCamera_.position[0], staticMeshEditorCamera_.position[1], staticMeshEditorCamera_.position[2] };
             const Vec3f cameraForward = GetCameraForward(staticMeshEditorCamera_.yawDegrees, staticMeshEditorCamera_.pitchDegrees);
             const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraPosition + cameraForward, Vec3f{ 0.0f, 1.0f, 0.0f });
@@ -823,7 +869,7 @@
                     return ProjectToViewport(point, viewProj, previewPos, previewSize, out);
                 };
 
-            if (staticMeshPreviewMode_ == StaticMeshPreviewMode::Solid && !preview.triangles.empty())
+            if (staticMeshPreviewMode_ == StaticMeshPreviewMode::Solid && !preview.triangles.empty() && meshPreviewContentVisible)
             {
                 struct ProjectedTriangle
                 {
@@ -831,15 +877,17 @@
                     ImVec2 p1{};
                     ImVec2 p2{};
                     float depth = 0.0f;
-                    ImU32 color = IM_COL32(170, 176, 182, 255);
+                    ImU32 c0 = IM_COL32(170, 176, 182, 255);
+                    ImU32 c1 = IM_COL32(170, 176, 182, 255);
+                    ImU32 c2 = IM_COL32(170, 176, 182, 255);
                 };
 
                 std::vector<ProjectedTriangle> projectedTriangles;
                 projectedTriangles.reserve(preview.triangles.size());
-                auto shadeNormal = [&](const Vec3f& normal, const Vec3f& faceCenter) -> ImU32
+                auto shadeNormal = [&](const Vec3f& normal, const Vec3f& worldPosition) -> ImU32
                     {
                         const Vec3f normalizedNormal = Normalize(normal);
-                        const Vec3f viewDir = Normalize(cameraPosition - faceCenter);
+                        const Vec3f viewDir = Normalize(cameraPosition - worldPosition);
                         const Vec3f reflectionDir = Normalize(normalizedNormal * (2.0f * Dot(normalizedNormal, viewDir)) - viewDir);
                         const std::array<float, 3> diffuseEnv = environmentMap != nullptr
                             ? SamplePreviewEnvironmentIrradiance(environmentMap, normalizedNormal)
@@ -847,11 +895,10 @@
                         const std::array<float, 3> specularEnv = environmentMap != nullptr
                             ? SamplePreviewEnvironmentSpecular(environmentMap, reflectionDir, 0.48f)
                             : std::array<float, 3>{ 0.12f, 0.12f, 0.12f };
-                        const std::array<float, 3> baseTint{ 0.68f, 0.70f, 0.73f };
                         std::array<float, 3> shaded{
-                            baseTint[0] * diffuseEnv[0] * 1.55f + specularEnv[0] * 0.45f,
-                            baseTint[1] * diffuseEnv[1] * 1.55f + specularEnv[1] * 0.45f,
-                            baseTint[2] * diffuseEnv[2] * 1.55f + specularEnv[2] * 0.45f
+                            materialTint[0] * diffuseEnv[0] * 1.55f + specularEnv[0] * 0.45f,
+                            materialTint[1] * diffuseEnv[1] * 1.55f + specularEnv[1] * 0.45f,
+                            materialTint[2] * diffuseEnv[2] * 1.55f + specularEnv[2] * 0.45f
                         };
                         shaded = ToneMapPreviewColor(shaded);
                         const int r = static_cast<int>(std::round(shaded[0] * 255.0f));
@@ -872,17 +919,14 @@
                     const Vec4f viewP0 = TransformPoint(triangle.p0, viewMatrix);
                     const Vec4f viewP1 = TransformPoint(triangle.p1, viewMatrix);
                     const Vec4f viewP2 = TransformPoint(triangle.p2, viewMatrix);
-                    const Vec3f faceCenter = Vec3f{
-                        (triangle.p0.x + triangle.p1.x + triangle.p2.x) / 3.0f,
-                        (triangle.p0.y + triangle.p1.y + triangle.p2.y) / 3.0f,
-                        (triangle.p0.z + triangle.p1.z + triangle.p2.z) / 3.0f
-                    };
                     projectedTriangles.push_back(ProjectedTriangle{
                         p0,
                         p1,
                         p2,
                         (viewP0.z + viewP1.z + viewP2.z) / 3.0f,
-                        shadeNormal(triangle.n0, faceCenter) });
+                        shadeNormal(triangle.n0, triangle.p0),
+                        shadeNormal(triangle.n1, triangle.p1),
+                        shadeNormal(triangle.n2, triangle.p2) });
                 }
 
                 std::sort(projectedTriangles.begin(), projectedTriangles.end(), [](const ProjectedTriangle& left, const ProjectedTriangle& right)
@@ -900,13 +944,13 @@
                 for (const ProjectedTriangle& triangle : projectedTriangles)
                 {
                     drawList->PrimReserve(3, 3);
-                    drawList->PrimVtx(triangle.p0, whitePixelUv, previewColor(triangle.color));
-                    drawList->PrimVtx(triangle.p1, whitePixelUv, previewColor(triangle.color));
-                    drawList->PrimVtx(triangle.p2, whitePixelUv, previewColor(triangle.color));
+                    drawList->PrimVtx(triangle.p0, whitePixelUv, previewColor(triangle.c0));
+                    drawList->PrimVtx(triangle.p1, whitePixelUv, previewColor(triangle.c1));
+                    drawList->PrimVtx(triangle.p2, whitePixelUv, previewColor(triangle.c2));
                 }
                 drawList->Flags = previousFlags;
             }
-            else
+            else if (staticMeshPreviewMode_ == StaticMeshPreviewMode::Wireframe)
             {
                 for (const auto& edge : preview.edges)
                 {
@@ -1348,6 +1392,15 @@
         std::unordered_map<std::string, MaterialPreviewTextureCache> materialEditorPreviewTextures_{};
         MaterialPreviewFrameCache materialEditorPreviewFrameCache_{};
         PreviewEnvironmentMapCache previewEnvironmentMap_{};
+        struct StaticMeshPreviewTintCache
+        {
+            std::string meshAssetPath{};
+            std::string materialRelativePath{};
+            std::filesystem::file_time_type materialWriteTime{};
+            bool materialWriteTimeValid = false;
+            std::array<float, 3> tintRgb{ 0.78f, 0.80f, 0.82f };
+        };
+        StaticMeshPreviewTintCache staticMeshPreviewTintCache_{};
         CameraState materialEditorPreviewCamera_{ { 0.0f, 0.12f, 6.75f }, 180.0f, -4.0f, 7.5f, 0.12f };
         bool materialEditorPreviewCameraActive_ = false;
         POINT materialEditorPreviewCameraAnchorScreen_{};

@@ -1335,6 +1335,10 @@
                 DrawProjectSettingsWindow();
                 DrawStaticMeshEditorWindow(deltaSeconds);
                 DrawMaterialEditorWindow(deltaSeconds);
+                if (!staticMeshEditorOpen_ && !materialEditorOpen_)
+                {
+                    ReleasePreviewEnvironmentMapResources();
+                }
                 if (mode_ == AppMode::Launcher)
                 {
                     return;
@@ -3925,6 +3929,7 @@
                 const ImVec2 available = ImGui::GetContentRegionAvail();
                 const ImVec2 previewSize(std::max(available.x - 8.0f, 240.0f), std::max(available.y - 28.0f, 220.0f));
                 ImGui::Dummy(previewSize);
+                const bool materialPreviewVisible = ImGui::IsItemVisible();
                 ImDrawList* drawList = ImGui::GetWindowDrawList();
                 const ImVec2 previewMax(previewPos.x + previewSize.x, previewPos.y + previewSize.y);
                 drawList->AddRectFilled(previewPos, previewMax, IM_COL32(12, 16, 22, 255), 8.0f);
@@ -3932,12 +3937,25 @@
 
                 UpdateMaterialPreviewCamera(deltaSeconds, ImGui::IsMouseHoveringRect(previewPos, previewMax, true));
 
+                constexpr int kMaterialPreviewMinDim = 128;
+                constexpr int kMaterialPreviewMaxDim = 320;
+                auto materialPreviewRenderDimensions = [&]() -> std::pair<int, int>
+                    {
+                        const int w = std::clamp(static_cast<int>(std::ceil(previewSize.x * 1.0f)), kMaterialPreviewMinDim, kMaterialPreviewMaxDim);
+                        const int h = std::clamp(static_cast<int>(std::ceil(previewSize.y * 1.0f)), kMaterialPreviewMinDim, kMaterialPreviewMaxDim);
+                        return { w, h };
+                    };
+
+                const PreviewEnvironmentMapCache* environmentMap =
+                    (materialPreviewVisible || materialEditorPreviewFrameCache_.valid)
+                        ? EnsurePreviewEnvironmentMap()
+                        : nullptr;
+
                 const Vec3f cameraPosition{ materialEditorPreviewCamera_.position[0], materialEditorPreviewCamera_.position[1], materialEditorPreviewCamera_.position[2] };
                 const Vec3f cameraForward = GetCameraForward(materialEditorPreviewCamera_.yawDegrees, materialEditorPreviewCamera_.pitchDegrees);
                 const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraPosition + cameraForward, Vec3f{ 0.0f, 1.0f, 0.0f });
                 const Mat4f projectionMatrix = PerspectiveFovLH(55.0f, std::max(0.001f, previewSize.x) / std::max(0.001f, previewSize.y), 0.02f, 100.0f);
                 const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
-                const PreviewEnvironmentMapCache* environmentMap = EnsurePreviewEnvironmentMap();
 
                 struct PreviewFace
                 {
@@ -4077,6 +4095,7 @@
                             cache.height = height;
                             cache.lastWriteTime = currentWriteTime;
                             cache.hasTimestamp = true;
+                            cache.revision += 1;
                         }
 
                         return (cache.width > 0 && cache.height > 0 && !cache.pixels.empty()) ? &cache : nullptr;
@@ -4273,8 +4292,7 @@
                 auto previewNeedsRebuild = [&]() -> bool
                     {
                         const MaterialPreviewFrameCache& cache = materialEditorPreviewFrameCache_;
-                        const int desiredWidth = std::max(256, static_cast<int>(std::ceil(previewSize.x * 2.0f)));
-                        const int desiredHeight = std::max(256, static_cast<int>(std::ceil(previewSize.y * 2.0f)));
+                        const auto [desiredWidth, desiredHeight] = materialPreviewRenderDimensions();
                         if (!cache.valid || cache.renderWidth != desiredWidth || cache.renderHeight != desiredHeight)
                         {
                             return true;
@@ -4323,9 +4341,8 @@
                             || cache.specularRevision != specularRev;
                     };
 
-                const int renderWidth = std::max(256, static_cast<int>(std::ceil(previewSize.x * 2.0f)));
-                const int renderHeight = std::max(256, static_cast<int>(std::ceil(previewSize.y * 2.0f)));
-                if (previewNeedsRebuild())
+                const auto [renderWidth, renderHeight] = materialPreviewRenderDimensions();
+                if (materialPreviewVisible && previewNeedsRebuild())
                 {
                     std::vector<std::uint8_t> previewPixels(static_cast<std::size_t>(renderWidth) * static_cast<std::size_t>(renderHeight) * 4u, 0u);
                     auto lerp3 = [](const std::array<float, 3>& a, const std::array<float, 3>& b, float t) -> std::array<float, 3>
