@@ -62,7 +62,7 @@
         TonemapOperator tonemapOperator = TonemapOperator::Aces;
         float tonemapReinhardWhitePoint = 4.0f;
         float tonemapAcesStrength = 1.0f;
-        float tonemapAcesShoulder = 1.0f;
+        float tonemapAcesShoulder = 0.5f;
     };
 
     ProjectSettingsState DefaultProjectSettingsState()
