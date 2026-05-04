@@ -157,6 +157,16 @@
         return true;
     }
 
+    bool LoadHdrRgba32fForProcessing(
+        const std::filesystem::path& texturePath,
+        std::vector<float>& outPixels,
+        UINT& outWidth,
+        UINT& outHeight,
+        std::string& outError)
+    {
+        return LoadHdrRgba32fViaMaterialX(texturePath, outPixels, outWidth, outHeight, outError);
+    }
+
     void DownsampleToMaxDimension(std::vector<std::uint8_t>& pixels, UINT& width, UINT& height, UINT maxDimension)
     {
         if (width <= maxDimension && height <= maxDimension)

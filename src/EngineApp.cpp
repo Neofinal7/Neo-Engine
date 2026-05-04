@@ -37,6 +37,8 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 
+#include <MaterialXRender/StbImageLoader.h>
+
 #include "engine/rendering/MaterialX implementation/MaterialXGraphEditor/MaterialXGraphEditorSession.h"
 
 #include <imgui.h>
@@ -80,6 +82,54 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 
 namespace
 {
+    bool LoadHdrRgba32fViaMaterialX(
+        const std::filesystem::path& texturePath,
+        std::vector<float>& outPixels,
+        UINT& outWidth,
+        UINT& outHeight,
+        std::string& outError)
+    {
+        const MaterialX::StbImageLoaderPtr loader = MaterialX::StbImageLoader::create();
+        const MaterialX::ImagePtr image = loader != nullptr ? loader->loadImage(MaterialX::FilePath(texturePath.generic_string())) : nullptr;
+        if (image == nullptr || image->getBaseType() != MaterialX::Image::BaseType::FLOAT)
+        {
+            outError = "Failed to open HDR texture: " + texturePath.generic_string();
+            return false;
+        }
+
+        const unsigned int width = image->getWidth();
+        const unsigned int height = image->getHeight();
+        const unsigned int channelCount = image->getChannelCount();
+        const float* loadedPixels = static_cast<const float*>(image->getResourceBuffer());
+        if (width == 0 || height == 0 || channelCount == 0 || loadedPixels == nullptr)
+        {
+            outError = "Invalid HDR texture dimensions: " + texturePath.generic_string();
+            return false;
+        }
+
+        outWidth = static_cast<UINT>(width);
+        outHeight = static_cast<UINT>(height);
+        outPixels.resize(static_cast<std::size_t>(outWidth) * static_cast<std::size_t>(outHeight) * 4u);
+        for (UINT y = 0; y < outHeight; ++y)
+        {
+            for (UINT x = 0; x < outWidth; ++x)
+            {
+                const std::size_t sourceOffset = (static_cast<std::size_t>(y) * static_cast<std::size_t>(outWidth) + static_cast<std::size_t>(x)) * static_cast<std::size_t>(channelCount);
+                const std::size_t destinationOffset = (static_cast<std::size_t>(y) * static_cast<std::size_t>(outWidth) + static_cast<std::size_t>(x)) * 4u;
+                const float r = loadedPixels[sourceOffset + 0];
+                const float g = channelCount > 1u ? loadedPixels[sourceOffset + 1] : r;
+                const float b = channelCount > 2u ? loadedPixels[sourceOffset + 2] : r;
+                const float a = channelCount > 3u ? loadedPixels[sourceOffset + 3] : 1.0f;
+                outPixels[destinationOffset + 0] = r;
+                outPixels[destinationOffset + 1] = g;
+                outPixels[destinationOffset + 2] = b;
+                outPixels[destinationOffset + 3] = a;
+            }
+        }
+
+        return true;
+    }
+
 #include "engine/common/EngineAppCommon.inl"
 #include "engine/common/EngineAppAssets.inl"
 #include "engine/math/EngineAppGeometry.inl"

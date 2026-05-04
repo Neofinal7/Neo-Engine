@@ -3,6 +3,8 @@
 // Source: EngineAppImplPart1.inl.bak1, EngineAppImplPart2.inl.bak1
 // This file is included from EngineAppImplPart1.inl. Do not compile it separately.
 
+        struct PreviewEnvironmentMapCache;
+
         std::string NextSceneNodeName(SceneNodeKind kind) const
         {
             const char* baseName = "Object";
@@ -461,6 +463,259 @@
             return staticMeshPreviewCache_.emplace(key, std::move(preview)).first->second;
         }
 
+        std::filesystem::path PreviewEnvironmentMapPath() const
+        {
+            return (std::filesystem::current_path() / "third_party" / "MaterialX" / "resources" / "Lights" / "san_giuseppe_bridge_split.hdr").lexically_normal();
+        }
+
+        const PreviewEnvironmentMapCache* EnsurePreviewEnvironmentMap()
+        {
+            const std::filesystem::path environmentPath = PreviewEnvironmentMapPath();
+            std::error_code ec;
+            const std::filesystem::file_time_type currentWriteTime = std::filesystem::last_write_time(environmentPath, ec);
+            const bool needsReload =
+                previewEnvironmentMap_.resolvedPath != environmentPath
+                || !previewEnvironmentMap_.hasTimestamp
+                || ec
+                || previewEnvironmentMap_.lastWriteTime != currentWriteTime
+                || previewEnvironmentMap_.pixels.empty();
+
+            if (!needsReload)
+            {
+                return &previewEnvironmentMap_;
+            }
+
+            std::vector<float> pixels;
+            UINT width = 0;
+            UINT height = 0;
+            std::string loadError;
+            if (!LoadHdrRgba32fForProcessing(environmentPath, pixels, width, height, loadError))
+            {
+                previewEnvironmentMap_ = {};
+                return nullptr;
+            }
+
+            previewEnvironmentMap_.resolvedPath = environmentPath;
+            previewEnvironmentMap_.lastWriteTime = currentWriteTime;
+            previewEnvironmentMap_.hasTimestamp = !ec;
+            previewEnvironmentMap_.pixels = std::move(pixels);
+            previewEnvironmentMap_.width = width;
+            previewEnvironmentMap_.height = height;
+            previewEnvironmentMap_.revision += 1;
+            return &previewEnvironmentMap_;
+        }
+
+        std::array<float, 3> SamplePreviewEnvironmentDirection(const PreviewEnvironmentMapCache* cache, const Vec3f& direction) const
+        {
+            if (cache == nullptr || cache->width == 0 || cache->height == 0 || cache->pixels.empty())
+            {
+                return { 0.0f, 0.0f, 0.0f };
+            }
+
+            const Vec3f normalizedDirection = Normalize(direction);
+            if (LengthSquared(normalizedDirection) <= 0.000001f)
+            {
+                return { 0.0f, 0.0f, 0.0f };
+            }
+
+            constexpr float kPi = 3.14159265358979323846f;
+            const float wrappedU = 0.5f + std::atan2(normalizedDirection.x, normalizedDirection.z) / (2.0f * kPi);
+            const float clampedV = 0.5f - std::asin(std::clamp(normalizedDirection.y, -1.0f, 1.0f)) / kPi;
+            const float u = wrappedU - std::floor(wrappedU);
+            const float v = std::clamp(clampedV, 0.0f, 1.0f);
+            const float x = u * static_cast<float>(cache->width - 1u);
+            const float y = v * static_cast<float>(cache->height - 1u);
+            const UINT x0 = static_cast<UINT>(std::floor(x));
+            const UINT y0 = static_cast<UINT>(std::floor(y));
+            const UINT x1 = std::min(cache->width - 1u, x0 + 1u);
+            const UINT y1 = std::min(cache->height - 1u, y0 + 1u);
+            const float tx = x - static_cast<float>(x0);
+            const float ty = y - static_cast<float>(y0);
+
+            auto sample = [&](UINT sx, UINT sy) -> std::array<float, 3>
+                {
+                    const std::size_t offset = (static_cast<std::size_t>(sy) * static_cast<std::size_t>(cache->width) + static_cast<std::size_t>(sx)) * 4u;
+                    return {
+                        cache->pixels[offset + 0],
+                        cache->pixels[offset + 1],
+                        cache->pixels[offset + 2]
+                    };
+                };
+
+            const std::array<float, 3> c00 = sample(x0, y0);
+            const std::array<float, 3> c10 = sample(x1, y0);
+            const std::array<float, 3> c01 = sample(x0, y1);
+            const std::array<float, 3> c11 = sample(x1, y1);
+            return {
+                std::lerp(std::lerp(c00[0], c10[0], tx), std::lerp(c01[0], c11[0], tx), ty),
+                std::lerp(std::lerp(c00[1], c10[1], tx), std::lerp(c01[1], c11[1], tx), ty),
+                std::lerp(std::lerp(c00[2], c10[2], tx), std::lerp(c01[2], c11[2], tx), ty)
+            };
+        }
+
+        std::array<float, 3> SamplePreviewEnvironmentIrradiance(const PreviewEnvironmentMapCache* cache, const Vec3f& normal) const
+        {
+            const Vec3f n = Normalize(normal);
+            if (LengthSquared(n) <= 0.000001f)
+            {
+                return { 0.0f, 0.0f, 0.0f };
+            }
+
+            const Vec3f worldUp{ 0.0f, 1.0f, 0.0f };
+            const Vec3f helperAxis = std::fabs(n.y) < 0.92f ? worldUp : Vec3f{ 1.0f, 0.0f, 0.0f };
+            const Vec3f tangent = Normalize(Cross(helperAxis, n));
+            const Vec3f bitangent = Cross(n, tangent);
+            const Vec3f directions[] =
+            {
+                n,
+                Normalize(n + worldUp * 0.55f),
+                Normalize(n + tangent * 0.22f - worldUp * 0.20f),
+                Normalize(n - tangent * 0.22f - worldUp * 0.20f),
+                Normalize(n + bitangent * 0.22f - worldUp * 0.20f),
+                Normalize(n - bitangent * 0.22f - worldUp * 0.20f)
+            };
+            const float weights[] = { 0.34f, 0.20f, 0.115f, 0.115f, 0.115f, 0.115f };
+            std::array<float, 3> result{ 0.0f, 0.0f, 0.0f };
+            constexpr std::size_t directionCount = sizeof(directions) / sizeof(directions[0]);
+            for (std::size_t index = 0; index < directionCount; ++index)
+            {
+                const std::array<float, 3> sample = SamplePreviewEnvironmentDirection(cache, directions[index]);
+                result[0] += sample[0] * weights[index];
+                result[1] += sample[1] * weights[index];
+                result[2] += sample[2] * weights[index];
+            }
+            return result;
+        }
+
+        std::array<float, 3> SamplePreviewEnvironmentSpecular(const PreviewEnvironmentMapCache* cache, const Vec3f& reflectionDirection, float roughness) const
+        {
+            const Vec3f r = Normalize(reflectionDirection);
+            if (LengthSquared(r) <= 0.000001f)
+            {
+                return { 0.0f, 0.0f, 0.0f };
+            }
+
+            const float blur = std::clamp(roughness, 0.0f, 1.0f);
+            const float spread = 0.05f + blur * blur * 0.45f;
+            const Vec3f worldUp{ 0.0f, 1.0f, 0.0f };
+            const Vec3f helperAxis = std::fabs(r.y) < 0.92f ? worldUp : Vec3f{ 1.0f, 0.0f, 0.0f };
+            const Vec3f tangent = Normalize(Cross(helperAxis, r));
+            const Vec3f bitangent = Cross(r, tangent);
+            const Vec3f directions[] =
+            {
+                r,
+                Normalize(r + tangent * spread),
+                Normalize(r - tangent * spread),
+                Normalize(r + bitangent * spread),
+                Normalize(r - bitangent * spread)
+            };
+            const float weights[] = { 0.42f, 0.145f, 0.145f, 0.145f, 0.145f };
+            std::array<float, 3> result{ 0.0f, 0.0f, 0.0f };
+            constexpr std::size_t directionCount = sizeof(directions) / sizeof(directions[0]);
+            for (std::size_t index = 0; index < directionCount; ++index)
+            {
+                const std::array<float, 3> sample = SamplePreviewEnvironmentDirection(cache, directions[index]);
+                result[0] += sample[0] * weights[index];
+                result[1] += sample[1] * weights[index];
+                result[2] += sample[2] * weights[index];
+            }
+            return result;
+        }
+
+        std::array<float, 3> ToneMapPreviewColor(const std::array<float, 3>& color) const
+        {
+            auto tonemapReinhard = [&](const std::array<float, 3>& value) -> std::array<float, 3>
+                {
+                    const float whitePoint = std::max(projectSettings_.tonemapReinhardWhitePoint, 0.001f);
+                    const float whitePointSq = whitePoint * whitePoint;
+                    return {
+                        std::clamp((value[0] * (1.0f + value[0] / whitePointSq)) / (1.0f + value[0]), 0.0f, 1.0f),
+                        std::clamp((value[1] * (1.0f + value[1] / whitePointSq)) / (1.0f + value[1]), 0.0f, 1.0f),
+                        std::clamp((value[2] * (1.0f + value[2] / whitePointSq)) / (1.0f + value[2]), 0.0f, 1.0f)
+                    };
+                };
+
+            auto tonemapAces = [&](const std::array<float, 3>& value) -> std::array<float, 3>
+                {
+                    const float shoulder = std::max(projectSettings_.tonemapAcesShoulder, 0.05f);
+                    const float shoulderCompression = 1.0f + shoulder * 0.35f;
+                    const std::array<float, 3> shoulderAdjusted{
+                        value[0] / (1.0f + value[0] * (shoulderCompression - 1.0f)),
+                        value[1] / (1.0f + value[1] * (shoulderCompression - 1.0f)),
+                        value[2] / (1.0f + value[2] * (shoulderCompression - 1.0f))
+                    };
+
+                    auto mul3 = [](const float m[3][3], const std::array<float, 3>& v) -> std::array<float, 3>
+                        {
+                            return {
+                                m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+                                m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+                                m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2]
+                            };
+                        };
+                    auto rrtAndOdtFit = [](const std::array<float, 3>& v) -> std::array<float, 3>
+                        {
+                            const std::array<float, 3> a{
+                                v[0] * (v[0] + 0.0245786f) - 0.000090537f,
+                                v[1] * (v[1] + 0.0245786f) - 0.000090537f,
+                                v[2] * (v[2] + 0.0245786f) - 0.000090537f
+                            };
+                            const std::array<float, 3> b{
+                                v[0] * (0.983729f * v[0] + 0.4329510f) + 0.238081f,
+                                v[1] * (0.983729f * v[1] + 0.4329510f) + 0.238081f,
+                                v[2] * (0.983729f * v[2] + 0.4329510f) + 0.238081f
+                            };
+                            return {
+                                a[0] / b[0],
+                                a[1] / b[1],
+                                a[2] / b[2]
+                            };
+                        };
+
+                    constexpr float ACESInputMat[3][3] =
+                    {
+                        { 0.59719f, 0.35458f, 0.04823f },
+                        { 0.07600f, 0.90834f, 0.01566f },
+                        { 0.02840f, 0.13383f, 0.83777f }
+                    };
+                    constexpr float ACESOutputMat[3][3] =
+                    {
+                        { 1.60475f, -0.53108f, -0.07367f },
+                        { -0.10208f, 1.10813f, -0.00605f },
+                        { -0.00327f, -0.07276f, 1.07602f }
+                    };
+
+                    const std::array<float, 3> fitted = mul3(ACESInputMat, shoulderAdjusted);
+                    const std::array<float, 3> mapped = rrtAndOdtFit(fitted);
+                    const std::array<float, 3> displayLinear = mul3(ACESOutputMat, mapped);
+                    return {
+                        std::clamp(displayLinear[0], 0.0f, 1.0f),
+                        std::clamp(displayLinear[1], 0.0f, 1.0f),
+                        std::clamp(displayLinear[2], 0.0f, 1.0f)
+                    };
+                };
+
+            switch (projectSettings_.tonemapOperator)
+            {
+            case ProjectSettingsState::TonemapOperator::None:
+                return {
+                    std::clamp(color[0], 0.0f, 1.0f),
+                    std::clamp(color[1], 0.0f, 1.0f),
+                    std::clamp(color[2], 0.0f, 1.0f)
+                };
+            case ProjectSettingsState::TonemapOperator::Reinhard:
+                return tonemapReinhard(color);
+            case ProjectSettingsState::TonemapOperator::Aces:
+                return tonemapAces(color);
+            default:
+                return {
+                    std::clamp(color[0], 0.0f, 1.0f),
+                    std::clamp(color[1], 0.0f, 1.0f),
+                    std::clamp(color[2], 0.0f, 1.0f)
+                };
+            }
+        }
+
 
         void DrawStaticMeshPreviewPane(const std::string& relativePath, const StaticMeshAssetStats& stats, bool statsReady, float deltaSeconds)
         {
@@ -502,6 +757,7 @@
                 return;
             }
 
+            const PreviewEnvironmentMapCache* environmentMap = EnsurePreviewEnvironmentMap();
             MeshCollisionSettings& collisionSettings = MeshCollisionSettingsForAsset(relativePath);
             const Vec3f cameraPosition{ staticMeshEditorCamera_.position[0], staticMeshEditorCamera_.position[1], staticMeshEditorCamera_.position[2] };
             const Vec3f cameraForward = GetCameraForward(staticMeshEditorCamera_.yawDegrees, staticMeshEditorCamera_.pitchDegrees);
@@ -520,6 +776,48 @@
                 }
             }
 
+            auto linearColorToImU32 = [&](const std::array<float, 3>& linearColor) -> ImU32
+                {
+                    const std::array<float, 3> displayColor = ToneMapPreviewColor(linearColor);
+                    const int r = static_cast<int>(std::round(std::clamp(displayColor[0], 0.0f, 1.0f) * 255.0f));
+                    const int g = static_cast<int>(std::round(std::clamp(displayColor[1], 0.0f, 1.0f) * 255.0f));
+                    const int b = static_cast<int>(std::round(std::clamp(displayColor[2], 0.0f, 1.0f) * 255.0f));
+                    return IM_COL32(r, g, b, 255);
+                };
+
+            if (environmentMap != nullptr)
+            {
+                const Vec3f upDirection{ 0.0f, 1.0f, 0.0f };
+                const std::array<float, 3> topColor = SamplePreviewEnvironmentDirection(environmentMap, Normalize(cameraForward + upDirection * 1.10f));
+                const std::array<float, 3> upperColor = SamplePreviewEnvironmentDirection(environmentMap, Normalize(cameraForward + upDirection * 0.55f));
+                const std::array<float, 3> centerColor = SamplePreviewEnvironmentDirection(environmentMap, cameraForward);
+                const std::array<float, 3> lowerColor = SamplePreviewEnvironmentDirection(environmentMap, Normalize(cameraForward - upDirection * 0.18f));
+                const std::array<float, 3> bottomColor = SamplePreviewEnvironmentDirection(environmentMap, Normalize(cameraForward - upDirection * 1.15f));
+
+                const float bandHeight = previewSize.y / 4.0f;
+                const ImVec2 band0Min(previewPos.x, previewPos.y);
+                const ImVec2 band0Max(previewMax.x, previewPos.y + bandHeight);
+                const ImVec2 band1Min(previewPos.x, band0Max.y);
+                const ImVec2 band1Max(previewMax.x, band1Min.y + bandHeight);
+                const ImVec2 band2Min(previewPos.x, band1Max.y);
+                const ImVec2 band2Max(previewMax.x, band2Min.y + bandHeight);
+                const ImVec2 band3Min(previewPos.x, band2Max.y);
+                const ImVec2 band3Max(previewMax.x, previewMax.y);
+
+                drawList->AddRectFilledMultiColor(band0Min, band0Max,
+                    linearColorToImU32(topColor), linearColorToImU32(topColor), linearColorToImU32(upperColor), linearColorToImU32(upperColor));
+                drawList->AddRectFilledMultiColor(band1Min, band1Max,
+                    linearColorToImU32(upperColor), linearColorToImU32(upperColor), linearColorToImU32(centerColor), linearColorToImU32(centerColor));
+                drawList->AddRectFilledMultiColor(band2Min, band2Max,
+                    linearColorToImU32(centerColor), linearColorToImU32(centerColor), linearColorToImU32(lowerColor), linearColorToImU32(lowerColor));
+                drawList->AddRectFilledMultiColor(band3Min, band3Max,
+                    linearColorToImU32(lowerColor), linearColorToImU32(lowerColor), linearColorToImU32(bottomColor), linearColorToImU32(bottomColor));
+            }
+            else
+            {
+                drawList->AddRectFilled(previewPos, previewMax, IM_COL32(28, 36, 46, 255));
+            }
+
             auto project = [&](const Vec3f& point, ImVec2& out) -> bool
                 {
                     return ProjectToViewport(point, viewProj, previewPos, previewSize, out);
@@ -533,18 +831,33 @@
                     ImVec2 p1{};
                     ImVec2 p2{};
                     float depth = 0.0f;
-                    float shade0 = 1.0f;
-                    float shade1 = 1.0f;
-                    float shade2 = 1.0f;
+                    ImU32 color = IM_COL32(170, 176, 182, 255);
                 };
 
                 std::vector<ProjectedTriangle> projectedTriangles;
                 projectedTriangles.reserve(preview.triangles.size());
-                const Vec3f lightDir = Normalize(Vec3f{ -0.35f, 0.75f, -0.50f });
-                auto shadeNormal = [&](const Vec3f& normal) -> float
+                auto shadeNormal = [&](const Vec3f& normal, const Vec3f& faceCenter) -> ImU32
                     {
                         const Vec3f normalizedNormal = Normalize(normal);
-                        return 0.30f + std::max(0.0f, Dot(normalizedNormal, lightDir)) * 0.70f;
+                        const Vec3f viewDir = Normalize(cameraPosition - faceCenter);
+                        const Vec3f reflectionDir = Normalize(normalizedNormal * (2.0f * Dot(normalizedNormal, viewDir)) - viewDir);
+                        const std::array<float, 3> diffuseEnv = environmentMap != nullptr
+                            ? SamplePreviewEnvironmentIrradiance(environmentMap, normalizedNormal)
+                            : std::array<float, 3>{ 0.22f, 0.24f, 0.28f };
+                        const std::array<float, 3> specularEnv = environmentMap != nullptr
+                            ? SamplePreviewEnvironmentSpecular(environmentMap, reflectionDir, 0.48f)
+                            : std::array<float, 3>{ 0.12f, 0.12f, 0.12f };
+                        const std::array<float, 3> baseTint{ 0.68f, 0.70f, 0.73f };
+                        std::array<float, 3> shaded{
+                            baseTint[0] * diffuseEnv[0] * 1.55f + specularEnv[0] * 0.45f,
+                            baseTint[1] * diffuseEnv[1] * 1.55f + specularEnv[1] * 0.45f,
+                            baseTint[2] * diffuseEnv[2] * 1.55f + specularEnv[2] * 0.45f
+                        };
+                        shaded = ToneMapPreviewColor(shaded);
+                        const int r = static_cast<int>(std::round(shaded[0] * 255.0f));
+                        const int g = static_cast<int>(std::round(shaded[1] * 255.0f));
+                        const int b = static_cast<int>(std::round(shaded[2] * 255.0f));
+                        return IM_COL32(r, g, b, 255);
                     };
                 for (const StaticMeshPreviewData::Triangle& triangle : preview.triangles)
                 {
@@ -559,14 +872,17 @@
                     const Vec4f viewP0 = TransformPoint(triangle.p0, viewMatrix);
                     const Vec4f viewP1 = TransformPoint(triangle.p1, viewMatrix);
                     const Vec4f viewP2 = TransformPoint(triangle.p2, viewMatrix);
+                    const Vec3f faceCenter = Vec3f{
+                        (triangle.p0.x + triangle.p1.x + triangle.p2.x) / 3.0f,
+                        (triangle.p0.y + triangle.p1.y + triangle.p2.y) / 3.0f,
+                        (triangle.p0.z + triangle.p1.z + triangle.p2.z) / 3.0f
+                    };
                     projectedTriangles.push_back(ProjectedTriangle{
                         p0,
                         p1,
                         p2,
                         (viewP0.z + viewP1.z + viewP2.z) / 3.0f,
-                        shadeNormal(triangle.n0),
-                        shadeNormal(triangle.n1),
-                        shadeNormal(triangle.n2) });
+                        shadeNormal(triangle.n0, faceCenter) });
                 }
 
                 std::sort(projectedTriangles.begin(), projectedTriangles.end(), [](const ProjectedTriangle& left, const ProjectedTriangle& right)
@@ -577,19 +893,16 @@
                 const ImDrawListFlags previousFlags = drawList->Flags;
                 drawList->Flags &= ~ImDrawListFlags_AntiAliasedFill;
                 const ImVec2 whitePixelUv = ImGui::GetFontTexUvWhitePixel();
-                auto previewColor = [](float shade) -> ImU32
+                auto previewColor = [](ImU32 color) -> ImU32
                     {
-                        const int r = static_cast<int>(std::clamp(146.0f * shade + 22.0f, 0.0f, 255.0f));
-                        const int g = static_cast<int>(std::clamp(151.0f * shade + 24.0f, 0.0f, 255.0f));
-                        const int b = static_cast<int>(std::clamp(156.0f * shade + 28.0f, 0.0f, 255.0f));
-                        return IM_COL32(r, g, b, 255);
+                        return color;
                     };
                 for (const ProjectedTriangle& triangle : projectedTriangles)
                 {
                     drawList->PrimReserve(3, 3);
-                    drawList->PrimVtx(triangle.p0, whitePixelUv, previewColor(triangle.shade0));
-                    drawList->PrimVtx(triangle.p1, whitePixelUv, previewColor(triangle.shade1));
-                    drawList->PrimVtx(triangle.p2, whitePixelUv, previewColor(triangle.shade2));
+                    drawList->PrimVtx(triangle.p0, whitePixelUv, previewColor(triangle.color));
+                    drawList->PrimVtx(triangle.p1, whitePixelUv, previewColor(triangle.color));
+                    drawList->PrimVtx(triangle.p2, whitePixelUv, previewColor(triangle.color));
                 }
                 drawList->Flags = previousFlags;
             }
@@ -998,6 +1311,33 @@
             std::vector<std::uint8_t> pixels{};
             UINT width = 0;
             UINT height = 0;
+            std::uint64_t revision = 0;
+        };
+        struct MaterialPreviewFrameCache
+        {
+            bool valid = false;
+            int renderWidth = 0;
+            int renderHeight = 0;
+            CameraState camera{};
+            Neo::MaterialXAsset::MaterialParameters parameters{};
+            std::filesystem::file_time_type materialWriteTime{};
+            bool materialWriteTimeValid = false;
+            std::uint64_t baseColorRevision = 0;
+            std::uint64_t normalRevision = 0;
+            std::uint64_t metallicRevision = 0;
+            std::uint64_t roughnessRevision = 0;
+            std::uint64_t specularRevision = 0;
+            std::uint64_t environmentRevision = 0;
+        };
+        struct PreviewEnvironmentMapCache
+        {
+            std::filesystem::path resolvedPath{};
+            std::filesystem::file_time_type lastWriteTime{};
+            bool hasTimestamp = false;
+            std::vector<float> pixels{};
+            UINT width = 0;
+            UINT height = 0;
+            std::uint64_t revision = 0;
         };
         HWND materialGraphEditorWindow_ = nullptr;
         std::unique_ptr<MaterialXGraphEditorSession> materialGraphEditorSession_{};
@@ -1006,6 +1346,8 @@
         std::filesystem::file_time_type materialEditorPreviewTimestamp_{};
         bool materialEditorPreviewTimestampValid_ = false;
         std::unordered_map<std::string, MaterialPreviewTextureCache> materialEditorPreviewTextures_{};
+        MaterialPreviewFrameCache materialEditorPreviewFrameCache_{};
+        PreviewEnvironmentMapCache previewEnvironmentMap_{};
         CameraState materialEditorPreviewCamera_{ { 0.0f, 0.12f, 6.75f }, 180.0f, -4.0f, 7.5f, 0.12f };
         bool materialEditorPreviewCameraActive_ = false;
         POINT materialEditorPreviewCameraAnchorScreen_{};

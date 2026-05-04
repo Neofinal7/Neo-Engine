@@ -950,6 +950,50 @@
             return scenePresentationTextureId_;
         }
 
+        ImTextureID MaterialPreviewTextureId() const noexcept
+        {
+            return materialPreviewTextureId_;
+        }
+
+        bool UpdateMaterialPreviewTexture(const std::uint8_t* pixels, UINT width, UINT height, std::string* outError = nullptr)
+        {
+            if (pixels == nullptr || width == 0 || height == 0)
+            {
+                if (outError != nullptr)
+                {
+                    *outError = "Invalid material preview image payload.";
+                }
+                return false;
+            }
+
+            if (!materialPreviewTextureSrvAllocated_)
+            {
+                sceneDescriptorAllocator_.Allocate(&materialPreviewTextureSrvCpu_, &materialPreviewTextureSrvGpu_);
+                materialPreviewTextureSrvAllocated_ = true;
+                materialPreviewTextureId_ = static_cast<ImTextureID>(materialPreviewTextureSrvGpu_.ptr);
+            }
+
+            if (materialPreviewTexture_)
+            {
+                frameUploadGarbage_[frameIndex_].push_back(materialPreviewTexture_);
+                materialPreviewTexture_.Reset();
+            }
+
+            std::string createError;
+            if (!CreateTextureFromPixels(pixels, width, height, true, materialPreviewTexture_, materialPreviewTextureSrvCpu_, createError))
+            {
+                if (outError != nullptr)
+                {
+                    *outError = createError;
+                }
+                return false;
+            }
+
+            materialPreviewTextureWidth_ = width;
+            materialPreviewTextureHeight_ = height;
+            return true;
+        }
+
         bool TryGetMeshLocalBounds(const std::filesystem::path& contentRoot, const std::string& assetPath, Bounds3f& outBounds) const
         {
             const std::filesystem::path resolvedPath = ResolveRuntimeMeshPath(contentRoot, assetPath);

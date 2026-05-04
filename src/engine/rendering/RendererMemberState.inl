@@ -158,6 +158,13 @@
         bool scenePostProcessVolumeDisplaySrvAllocated_ = false;
         bool sceneSmaaResolvedThisFrame_ = false;
         ImTextureID scenePresentationTextureId_ = 0;
+        ComPtr<ID3D12Resource> materialPreviewTexture_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE materialPreviewTextureSrvCpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE materialPreviewTextureSrvGpu_{};
+        ImTextureID materialPreviewTextureId_ = 0;
+        bool materialPreviewTextureSrvAllocated_ = false;
+        UINT materialPreviewTextureWidth_ = 0;
+        UINT materialPreviewTextureHeight_ = 0;
         UINT sceneWidth_ = 0;
         UINT sceneHeight_ = 0;
         std::vector<SceneVertex> sceneLineScratch_{};
