@@ -945,9 +945,111 @@
             frameIndex_ = swapChain_->GetCurrentBackBufferIndex();
         }
 
+        bool CaptureScenePresentationTexture(
+            ComPtr<ID3D12Resource>& targetTexture,
+            bool& targetSrvAllocated,
+            D3D12_CPU_DESCRIPTOR_HANDLE& targetSrvCpu,
+            D3D12_GPU_DESCRIPTOR_HANDLE& targetSrvGpu,
+            ImTextureID& targetTextureId,
+            UINT& targetWidth,
+            UINT& targetHeight,
+            std::string* outError = nullptr)
+        {
+            if (scenePresentationTexture_ == nullptr || sceneWidth_ == 0 || sceneHeight_ == 0)
+            {
+                if (outError != nullptr)
+                {
+                    *outError = "Scene presentation texture is not ready.";
+                }
+                return false;
+            }
+
+            if (!targetSrvAllocated)
+            {
+                sceneDescriptorAllocator_.Allocate(&targetSrvCpu, &targetSrvGpu);
+                targetSrvAllocated = true;
+                targetTextureId = static_cast<ImTextureID>(targetSrvGpu.ptr);
+            }
+
+            const bool needsRecreate = targetTexture == nullptr
+                || targetWidth != sceneWidth_
+                || targetHeight != sceneHeight_;
+            if (needsRecreate)
+            {
+                if (targetTexture != nullptr)
+                {
+                    frameUploadGarbage_[frameIndex_].push_back(targetTexture);
+                    targetTexture.Reset();
+                }
+
+                D3D12_HEAP_PROPERTIES heapProps{};
+                heapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
+
+                D3D12_RESOURCE_DESC textureDesc{};
+                textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+                textureDesc.Width = sceneWidth_;
+                textureDesc.Height = sceneHeight_;
+                textureDesc.DepthOrArraySize = 1;
+                textureDesc.MipLevels = 1;
+                textureDesc.Format = kScenePresentationFormat;
+                textureDesc.SampleDesc.Count = 1;
+                textureDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+
+                ThrowIfFailed(
+                    device_->CreateCommittedResource(
+                        &heapProps,
+                        D3D12_HEAP_FLAG_NONE,
+                        &textureDesc,
+                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                        nullptr,
+                        IID_PPV_ARGS(&targetTexture)),
+                    "Failed to create captured preview texture.");
+
+                D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+                srvDesc.Format = kScenePresentationFormat;
+                srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+                srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                srvDesc.Texture2D.MipLevels = 1;
+                device_->CreateShaderResourceView(targetTexture.Get(), &srvDesc, targetSrvCpu);
+
+                targetWidth = sceneWidth_;
+                targetHeight = sceneHeight_;
+            }
+
+            const D3D12_RESOURCE_BARRIER copyBarriers[] =
+            {
+                TransitionBarrier(scenePresentationTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                TransitionBarrier(targetTexture.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)
+            };
+            commandList_->ResourceBarrier(static_cast<UINT>(std::size(copyBarriers)), copyBarriers);
+            commandList_->CopyResource(targetTexture.Get(), scenePresentationTexture_.Get());
+            const D3D12_RESOURCE_BARRIER restoreBarriers[] =
+            {
+                TransitionBarrier(targetTexture.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                TransitionBarrier(scenePresentationTexture_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+            };
+            commandList_->ResourceBarrier(static_cast<UINT>(std::size(restoreBarriers)), restoreBarriers);
+            return true;
+        }
+
         ImTextureID SceneTextureId() const noexcept
         {
             return scenePresentationTextureId_;
+        }
+
+        ImTextureID ViewportTextureId() const noexcept
+        {
+            return materialEditorBackdropTextureId_;
+        }
+
+        UINT ViewportTextureWidth() const noexcept
+        {
+            return materialEditorBackdropTextureWidth_;
+        }
+
+        UINT ViewportTextureHeight() const noexcept
+        {
+            return materialEditorBackdropTextureHeight_;
         }
 
         ImTextureID MaterialPreviewTextureId() const noexcept
@@ -955,14 +1057,73 @@
             return materialPreviewTextureId_;
         }
 
+        UINT MaterialPreviewTextureWidth() const noexcept
+        {
+            return materialPreviewTextureWidth_;
+        }
+
+        UINT MaterialPreviewTextureHeight() const noexcept
+        {
+            return materialPreviewTextureHeight_;
+        }
+
         ImTextureID StaticMeshPreviewBackdropTextureId() const noexcept
         {
             return staticMeshPreviewBackdropTextureId_;
         }
 
+        UINT StaticMeshPreviewBackdropTextureWidth() const noexcept
+        {
+            return staticMeshPreviewBackdropTextureWidth_;
+        }
+
+        UINT StaticMeshPreviewBackdropTextureHeight() const noexcept
+        {
+            return staticMeshPreviewBackdropTextureHeight_;
+        }
+
         ImTextureID MaterialEditorBackdropTextureId() const noexcept
         {
             return materialEditorBackdropTextureId_;
+        }
+
+        bool CaptureSceneToViewportTexture(std::string* outError = nullptr)
+        {
+            return CaptureScenePresentationTexture(
+                materialEditorBackdropTexture_,
+                materialEditorBackdropSrvAllocated_,
+                materialEditorBackdropSrvCpu_,
+                materialEditorBackdropSrvGpu_,
+                materialEditorBackdropTextureId_,
+                materialEditorBackdropTextureWidth_,
+                materialEditorBackdropTextureHeight_,
+                outError);
+        }
+
+        bool CaptureSceneToMaterialPreviewTexture(std::string* outError = nullptr)
+        {
+            return CaptureScenePresentationTexture(
+                materialPreviewTexture_,
+                materialPreviewTextureSrvAllocated_,
+                materialPreviewTextureSrvCpu_,
+                materialPreviewTextureSrvGpu_,
+                materialPreviewTextureId_,
+                materialPreviewTextureWidth_,
+                materialPreviewTextureHeight_,
+                outError);
+        }
+
+        bool CaptureSceneToStaticMeshPreviewTexture(std::string* outError = nullptr)
+        {
+            return CaptureScenePresentationTexture(
+                staticMeshPreviewBackdropTexture_,
+                staticMeshPreviewBackdropSrvAllocated_,
+                staticMeshPreviewBackdropSrvCpu_,
+                staticMeshPreviewBackdropSrvGpu_,
+                staticMeshPreviewBackdropTextureId_,
+                staticMeshPreviewBackdropTextureWidth_,
+                staticMeshPreviewBackdropTextureHeight_,
+                outError);
         }
 
         bool UpdateStaticMeshPreviewBackdropTexture(const std::uint8_t* pixels, UINT width, UINT height, std::string* outError = nullptr)
@@ -999,6 +1160,8 @@
                 return false;
             }
 
+            staticMeshPreviewBackdropTextureWidth_ = width;
+            staticMeshPreviewBackdropTextureHeight_ = height;
             return true;
         }
 
@@ -1036,6 +1199,8 @@
                 return false;
             }
 
+            materialEditorBackdropTextureWidth_ = width;
+            materialEditorBackdropTextureHeight_ = height;
             return true;
         }
 

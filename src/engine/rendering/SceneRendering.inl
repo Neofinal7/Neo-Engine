@@ -16,7 +16,8 @@
             int selectedSceneNode,
             GizmoAxis gizmoAxisHighlight,
             const ImVec2& viewportPos,
-            const ImVec2& viewportSize)
+            const ImVec2& viewportSize,
+            bool allowResourceShrink = false)
         {
             (void)viewportPos;
             (void)gizmoMode;
@@ -24,7 +25,10 @@
             (void)gizmoAxisHighlight;
 
             BeginTextureStreamingFrame();
-            EnsureSceneResources(std::max(1u, static_cast<UINT>(viewportSize.x)), std::max(1u, static_cast<UINT>(viewportSize.y)));
+            EnsureSceneResources(
+                std::max(1u, static_cast<UINT>(viewportSize.x)),
+                std::max(1u, static_cast<UINT>(viewportSize.y)),
+                allowResourceShrink);
             EnsureDefaultTextures();
             EnsureBuiltInMeshes();
             constexpr std::uint64_t kIdleSceneAssetRefreshIntervalMs = 1000u;

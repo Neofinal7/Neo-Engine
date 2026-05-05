@@ -3163,6 +3163,7 @@
             ImVec2 canvasSize = ImGui::GetContentRegionAvail();
             canvasSize.x = std::max(std::floor(canvasSize.x), 16.0f);
             canvasSize.y = std::max(std::floor(canvasSize.y), 16.0f);
+            const bool editorPreviewOpen = staticMeshEditorOpen_ || materialEditorOpen_;
 
             renderer_.RenderScene(
                 sceneNodes_,
@@ -3177,7 +3178,12 @@
                 PrimarySelectedSceneNodeIndex(),
                 GizmoAxis::None,
                 canvasPos,
-                canvasSize);
+                canvasSize,
+                !editorPreviewOpen);
+            if (editorPreviewOpen)
+            {
+                (void)renderer_.CaptureSceneToViewportTexture();
+            }
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
             const ImVec2 canvasMax(canvasPos.x + canvasSize.x, canvasPos.y + canvasSize.y);
@@ -3185,7 +3191,11 @@
             const ImU32 subtle = IM_COL32(144, 159, 170, 255);
             const ImU32 panelBg = IM_COL32(8, 11, 16, 255);
 
-            if (renderer_.SceneTextureId() != 0)
+            if (editorPreviewOpen && renderer_.ViewportTextureId() != 0)
+            {
+                ImGui::Image(renderer_.ViewportTextureId(), canvasSize);
+            }
+            else if (renderer_.SceneTextureId() != 0)
             {
                 ImGui::Image(renderer_.SceneTextureId(), canvasSize);
             }
@@ -3924,7 +3934,6 @@
                 ImGui::TextDisabled("RMB drag to orbit | WASD to fly | Wheel to zoom");
                 ImGui::Spacing();
 
-                const Neo::MaterialXAsset::MaterialParameters previewParameters = materialEditorParameters_;
                 const ImVec2 previewPos = ImGui::GetCursorScreenPos();
                 const ImVec2 available = ImGui::GetContentRegionAvail();
                 const ImVec2 previewSize(std::max(available.x - 8.0f, 240.0f), std::max(available.y - 28.0f, 220.0f));
@@ -3934,596 +3943,103 @@
                 const ImVec2 previewMax(previewPos.x + previewSize.x, previewPos.y + previewSize.y);
 
                 UpdateMaterialPreviewCamera(deltaSeconds, ImGui::IsMouseHoveringRect(previewPos, previewMax, true));
-
-                constexpr int kMaterialPreviewMinDim = 128;
-                constexpr int kMaterialPreviewMaxDim = 384;
-                auto materialPreviewRenderDimensions = [&]() -> std::pair<int, int>
-                    {
-                        const int w = std::clamp(static_cast<int>(std::ceil(previewSize.x * 1.25f)), kMaterialPreviewMinDim, kMaterialPreviewMaxDim);
-                        const int h = std::clamp(static_cast<int>(std::ceil(previewSize.y * 1.25f)), kMaterialPreviewMinDim, kMaterialPreviewMaxDim);
-                        return { w, h };
-                    };
-
-                const PreviewEnvironmentMapCache* environmentMap =
-                    (materialPreviewVisible || materialEditorPreviewFrameCache_.valid)
-                        ? EnsurePreviewEnvironmentMap()
-                        : nullptr;
-
-                const Vec3f cameraPosition{ materialEditorPreviewCamera_.position[0], materialEditorPreviewCamera_.position[1], materialEditorPreviewCamera_.position[2] };
-                const Vec3f cameraForward = GetCameraForward(materialEditorPreviewCamera_.yawDegrees, materialEditorPreviewCamera_.pitchDegrees);
-                const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraPosition + cameraForward, Vec3f{ 0.0f, 1.0f, 0.0f });
-                const Mat4f projectionMatrix = PerspectiveFovLH(55.0f, std::max(0.001f, previewSize.x) / std::max(0.001f, previewSize.y), 0.02f, 100.0f);
-                const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
-
-                bool materialEditorBackdropReady = false;
-                if (materialPreviewVisible && environmentMap != nullptr)
+                drawList->AddRectFilled(previewPos, previewMax, IM_COL32(12, 16, 22, 255), 8.0f);
+                const bool materialPreviewHovered = ImGui::IsMouseHoveringRect(previewPos, previewMax, true);
+                materialEditorPreviewRenderTimer_ = std::max(0.0f, materialEditorPreviewRenderTimer_ - deltaSeconds);
+                const bool materialPreviewInteractive =
+                    materialPreviewHovered
+                    || materialEditorPreviewCameraActive_
+                    || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
+                const bool shouldRenderMaterialPreview =
+                    materialPreviewVisible
+                    && (materialPreviewInteractive || materialEditorPreviewRenderTimer_ <= 0.0f);
+                if (shouldRenderMaterialPreview)
                 {
-                    const UINT matBackdropW = static_cast<UINT>(std::clamp(static_cast<int>(previewSize.x), 64, 640));
-                    const UINT matBackdropH = static_cast<UINT>(std::clamp(static_cast<int>(previewSize.y), 48, 480));
-                    constexpr float kMaterialEditorBackdropExposure = 3.25f;
-                    std::vector<std::uint8_t> materialBackdropPixels;
-                    FillPerspectiveEnvironmentBackdropRgba8(
-                        environmentMap,
-                        materialEditorPreviewCamera_.yawDegrees,
-                        materialEditorPreviewCamera_.pitchDegrees,
-                        55.0f,
-                        matBackdropW,
-                        matBackdropH,
-                        kMaterialEditorBackdropExposure,
-                        materialBackdropPixels);
-                    std::string backdropUploadError;
-                    materialEditorBackdropReady = renderer_.UpdateMaterialEditorBackdropTexture(
-                        materialBackdropPixels.data(), matBackdropW, matBackdropH, &backdropUploadError);
+                    std::vector<SceneNodeState> previewNodes;
+                    previewNodes.reserve(4);
+
+                    SceneNodeState previewMesh{};
+                    previewMesh.kind = SceneNodeKind::StaticBox;
+                    previewMesh.name = "Material Preview";
+                    previewMesh.transform.rotation = { 16.0f, 34.0f, 0.0f };
+                    previewMesh.transform.scale = { 1.25f, 1.25f, 1.25f };
+                    previewMesh.material.shaderPath = materialEditorAssetPath_;
+                    previewNodes.push_back(std::move(previewMesh));
+
+                    SceneNodeState directionalLight{};
+                    directionalLight.kind = SceneNodeKind::DirectionalLight;
+                    directionalLight.name = "Preview Light";
+                    directionalLight.transform.rotation = { -35.0f, 45.0f, 0.0f };
+                    directionalLight.light.intensity = 4.5f;
+                    previewNodes.push_back(std::move(directionalLight));
+
+                    SceneNodeState skyLight{};
+                    skyLight.kind = SceneNodeKind::SkyLight;
+                    skyLight.name = "Preview Sky Light";
+                    skyLight.light.color = { 0.62f, 0.72f, 0.86f };
+                    skyLight.light.intensity = 1.0f;
+                    skyLight.light.diffuseStrength = 0.65f;
+                    skyLight.sky.groundColor = { 0.020f, 0.022f, 0.026f };
+                    previewNodes.push_back(std::move(skyLight));
+
+                    SceneNodeState skyAtmosphere{};
+                    skyAtmosphere.kind = SceneNodeKind::SkyAtmosphere;
+                    skyAtmosphere.name = "Preview Sky";
+                    skyAtmosphere.light.color = { 0.18f, 0.39f, 0.92f };
+                    skyAtmosphere.light.intensity = 1.0f;
+                    previewNodes.push_back(std::move(skyAtmosphere));
+
+                    std::vector<bool> previewSelection(previewNodes.size(), false);
+                    renderer_.RenderScene(
+                        previewNodes,
+                        previewSelection,
+                        materialEditorPreviewCamera_,
+                        physics_,
+                        currentProject_.ContentPath(),
+                        projectSettings_,
+                        ViewportMode::Edit,
+                        false,
+                        gizmoMode_,
+                        -1,
+                        GizmoAxis::None,
+                        previewPos,
+                        previewSize,
+                        false);
+                    (void)renderer_.CaptureSceneToMaterialPreviewTexture();
+                    materialEditorPreviewRenderTimer_ = materialPreviewInteractive ? 0.0f : (1.0f / 12.0f);
                 }
 
-                const bool showMaterialEnvBackdrop = materialEditorBackdropReady && renderer_.MaterialEditorBackdropTextureId() != 0;
-                if (!showMaterialEnvBackdrop)
+                if (renderer_.MaterialPreviewTextureId() != 0)
                 {
-                    drawList->AddRectFilled(previewPos, previewMax, IM_COL32(12, 16, 22, 255), 8.0f);
-                }
-                drawList->AddRect(previewPos, previewMax, IM_COL32(80, 98, 116, 255), 8.0f, 0, 1.0f);
-
-                struct PreviewFace
-                {
-                    float depth = 0.0f;
-                    ImVec2 p0{};
-                    ImVec2 p1{};
-                    ImVec2 p2{};
-                    ImVec2 p3{};
-                    Vec3f normal{};
-                };
-
-                constexpr float RADIUS = 0.78f;
-                std::vector<PreviewFace> faces;
-                faces.reserve(kCubeFaces.size());
-
-                TransformState previewTransform{};
-                previewTransform.rotation = { 16.0f, 34.0f, 0.0f };
-                previewTransform.scale = { RADIUS * 1.6f, RADIUS * 1.6f, RADIUS * 1.6f };
-                const Mat4f model = ComposeTransform(previewTransform);
-
-                std::array<Vec3f, kUnitCubeCorners.size()> corners{};
-                for (std::size_t index = 0; index < kUnitCubeCorners.size(); ++index)
-                {
-                    corners[index] = ExtractPoint3(TransformPoint(kUnitCubeCorners[index], model));
-                }
-
-                std::array<Vec3f, kCubeFaceNormals.size()> faceNormals{};
-                for (std::size_t faceIndex = 0; faceIndex < kCubeFaceNormals.size(); ++faceIndex)
-                {
-                    faceNormals[faceIndex] = Normalize(TransformVector(kCubeFaceNormals[faceIndex], model));
-                }
-
-                auto projectFace = [&](std::size_t faceIndex)
+                    const float srcW = static_cast<float>(std::max<UINT>(renderer_.MaterialPreviewTextureWidth(), 1u));
+                    const float srcH = static_cast<float>(std::max<UINT>(renderer_.MaterialPreviewTextureHeight(), 1u));
+                    const float srcAspect = srcW / srcH;
+                    const float dstAspect = std::max(0.001f, previewSize.x) / std::max(0.001f, previewSize.y);
+                    ImVec2 uv0(0.0f, 0.0f);
+                    ImVec2 uv1(1.0f, 1.0f);
+                    if (srcAspect > dstAspect)
                     {
-                        const auto& face = kCubeFaces[faceIndex];
-                        ImVec2 p0{};
-                        ImVec2 p1{};
-                        ImVec2 p2{};
-                        ImVec2 p3{};
-                        if (!ProjectToViewport(corners[static_cast<std::size_t>(face[0])], viewProj, previewPos, previewSize, p0)
-                            || !ProjectToViewport(corners[static_cast<std::size_t>(face[1])], viewProj, previewPos, previewSize, p1)
-                            || !ProjectToViewport(corners[static_cast<std::size_t>(face[2])], viewProj, previewPos, previewSize, p2)
-                            || !ProjectToViewport(corners[static_cast<std::size_t>(face[3])], viewProj, previewPos, previewSize, p3))
-                        {
-                            return;
-                        }
-
-                        const Vec3f view0 = ExtractPoint3(TransformPoint(corners[static_cast<std::size_t>(face[0])], viewMatrix));
-                        const Vec3f view1 = ExtractPoint3(TransformPoint(corners[static_cast<std::size_t>(face[1])], viewMatrix));
-                        const Vec3f view2 = ExtractPoint3(TransformPoint(corners[static_cast<std::size_t>(face[2])], viewMatrix));
-                        const Vec3f view3 = ExtractPoint3(TransformPoint(corners[static_cast<std::size_t>(face[3])], viewMatrix));
-                        const float depth = (view0.z + view1.z + view2.z + view3.z) * 0.25f;
-                        faces.push_back(PreviewFace{ depth, p0, p1, p2, p3, faceNormals[faceIndex] });
-                    };
-
-                for (std::size_t faceIndex = 0; faceIndex < kCubeFaces.size(); ++faceIndex)
-                {
-                    projectFace(faceIndex);
-                }
-
-                std::sort(faces.begin(), faces.end(), [](const PreviewFace& left, const PreviewFace& right)
-                    {
-                        return left.depth > right.depth;
-                    });
-
-                auto resolveTexturePathForInput = [&](std::string_view shaderInputName) -> std::filesystem::path
-                    {
-                        if (const std::optional<std::string> texturePath = Neo::MaterialXAsset::ResolveTexturePath(materialPath, shaderInputName))
-                        {
-                            std::filesystem::path candidatePath(*texturePath);
-                            if (!candidatePath.is_absolute())
-                            {
-                                candidatePath = (materialPath.parent_path() / candidatePath).lexically_normal();
-                            }
-
-                            std::error_code ec;
-                            if (!std::filesystem::exists(candidatePath, ec) || ec)
-                            {
-                                ec.clear();
-                                std::filesystem::path contentCandidate = (currentProject_.ContentPath() / std::filesystem::path(*texturePath)).lexically_normal();
-                                if (std::filesystem::exists(contentCandidate, ec) && !ec)
-                                {
-                                    candidatePath = contentCandidate;
-                                }
-                            }
-
-                            ec.clear();
-                            if (std::filesystem::exists(candidatePath, ec) && !ec)
-                            {
-                                return candidatePath;
-                            }
-                        }
-
-                        return {};
-                    };
-
-                auto ensurePreviewTextureCache = [&](std::string_view shaderInputName) -> MaterialPreviewTextureCache*
-                    {
-                        const std::filesystem::path resolvedPath = resolveTexturePathForInput(shaderInputName);
-                        const std::string cacheKey(shaderInputName);
-                        if (resolvedPath.empty())
-                        {
-                            materialEditorPreviewTextures_.erase(cacheKey);
-                            return nullptr;
-                        }
-
-                        MaterialPreviewTextureCache& cache = materialEditorPreviewTextures_[cacheKey];
-                        if (cache.resolvedPath != resolvedPath)
-                        {
-                            cache = MaterialPreviewTextureCache{};
-                            cache.resolvedPath = resolvedPath;
-                        }
-
-                        std::error_code ec;
-                        const std::filesystem::file_time_type currentWriteTime = std::filesystem::last_write_time(resolvedPath, ec);
-                        const bool needsReload = ec
-                            || !cache.hasTimestamp
-                            || cache.lastWriteTime != currentWriteTime
-                            || cache.pixels.empty();
-                        if (needsReload)
-                        {
-                            std::vector<std::uint8_t> pixels;
-                            UINT width = 0;
-                            UINT height = 0;
-                            std::string loadError;
-                            if (!LoadImageRgba8ForProcessing(resolvedPath, pixels, width, height, loadError))
-                            {
-                                cache.pixels.clear();
-                                cache.width = 0;
-                                cache.height = 0;
-                                cache.hasTimestamp = false;
-                                return nullptr;
-                            }
-
-                            cache.pixels = std::move(pixels);
-                            cache.width = width;
-                            cache.height = height;
-                            cache.lastWriteTime = currentWriteTime;
-                            cache.hasTimestamp = true;
-                            cache.revision += 1;
-                        }
-
-                        return (cache.width > 0 && cache.height > 0 && !cache.pixels.empty()) ? &cache : nullptr;
-                    };
-
-                MaterialPreviewTextureCache* baseColorCache = ensurePreviewTextureCache("base_color");
-                MaterialPreviewTextureCache* normalCache = ensurePreviewTextureCache("normal");
-                MaterialPreviewTextureCache* metallicCache = ensurePreviewTextureCache("metalness");
-                MaterialPreviewTextureCache* roughnessCache = ensurePreviewTextureCache("specular_roughness");
-                MaterialPreviewTextureCache* specularCache = ensurePreviewTextureCache("specular");
-
-                auto sampleTextureTexel = [&](const MaterialPreviewTextureCache* cache, UINT x, UINT y) -> std::array<float, 3>
-                    {
-                        const std::size_t texelOffset = (static_cast<std::size_t>(y) * static_cast<std::size_t>(cache->width) + static_cast<std::size_t>(x)) * 4u;
-                        return std::array<float, 3>{
-                            cache->pixels[texelOffset + 0] / 255.0f,
-                            cache->pixels[texelOffset + 1] / 255.0f,
-                            cache->pixels[texelOffset + 2] / 255.0f
-                        };
-                    };
-
-                auto sampleTextureColor = [&](const MaterialPreviewTextureCache* cache, float u, float v, const std::array<float, 3>& fallback) -> std::array<float, 3>
-                    {
-                        if (cache == nullptr || cache->width == 0 || cache->height == 0 || cache->pixels.empty())
-                        {
-                            return fallback;
-                        }
-
-                        const float wrappedU = u - std::floor(u);
-                        const float wrappedV = v - std::floor(v);
-                        const float x = wrappedU * static_cast<float>(cache->width - 1u);
-                        const float y = (1.0f - wrappedV) * static_cast<float>(cache->height - 1u);
-                        const UINT x0 = static_cast<UINT>(std::floor(x));
-                        const UINT y0 = static_cast<UINT>(std::floor(y));
-                        const UINT x1 = std::min(cache->width - 1u, x0 + 1u);
-                        const UINT y1 = std::min(cache->height - 1u, y0 + 1u);
-                        const float tx = x - static_cast<float>(x0);
-                        const float ty = y - static_cast<float>(y0);
-
-                        const std::array<float, 3> c00 = sampleTextureTexel(cache, x0, y0);
-                        const std::array<float, 3> c10 = sampleTextureTexel(cache, x1, y0);
-                        const std::array<float, 3> c01 = sampleTextureTexel(cache, x0, y1);
-                        const std::array<float, 3> c11 = sampleTextureTexel(cache, x1, y1);
-
-                        return std::array<float, 3>{
-                            std::lerp(std::lerp(c00[0], c10[0], tx), std::lerp(c01[0], c11[0], tx), ty),
-                            std::lerp(std::lerp(c00[1], c10[1], tx), std::lerp(c01[1], c11[1], tx), ty),
-                            std::lerp(std::lerp(c00[2], c10[2], tx), std::lerp(c01[2], c11[2], tx), ty)
-                        };
-                    };
-
-                auto sampleTextureScalar = [&](const MaterialPreviewTextureCache* cache, float u, float v, float fallback) -> float
-                    {
-                        if (cache == nullptr || cache->width == 0 || cache->height == 0 || cache->pixels.empty())
-                        {
-                            return fallback;
-                        }
-
-                        const float wrappedU = u - std::floor(u);
-                        const float wrappedV = v - std::floor(v);
-                        const float x = wrappedU * static_cast<float>(cache->width - 1u);
-                        const float y = (1.0f - wrappedV) * static_cast<float>(cache->height - 1u);
-                        const UINT x0 = static_cast<UINT>(std::floor(x));
-                        const UINT y0 = static_cast<UINT>(std::floor(y));
-                        const UINT x1 = std::min(cache->width - 1u, x0 + 1u);
-                        const UINT y1 = std::min(cache->height - 1u, y0 + 1u);
-                        const float tx = x - static_cast<float>(x0);
-                        const float ty = y - static_cast<float>(y0);
-
-                        const float c00 = cache->pixels[(static_cast<std::size_t>(y0) * static_cast<std::size_t>(cache->width) + static_cast<std::size_t>(x0)) * 4u] / 255.0f;
-                        const float c10 = cache->pixels[(static_cast<std::size_t>(y0) * static_cast<std::size_t>(cache->width) + static_cast<std::size_t>(x1)) * 4u] / 255.0f;
-                        const float c01 = cache->pixels[(static_cast<std::size_t>(y1) * static_cast<std::size_t>(cache->width) + static_cast<std::size_t>(x0)) * 4u] / 255.0f;
-                        const float c11 = cache->pixels[(static_cast<std::size_t>(y1) * static_cast<std::size_t>(cache->width) + static_cast<std::size_t>(x1)) * 4u] / 255.0f;
-
-                        return std::lerp(std::lerp(c00, c10, tx), std::lerp(c01, c11, tx), ty);
-                    };
-
-                auto srgbChannelToLinear = [](float channel) -> float
-                    {
-                        return channel <= 0.04045f
-                            ? channel / 12.92f
-                            : std::pow((channel + 0.055f) / 1.055f, 2.4f);
-                    };
-
-                auto toLinearColor = [&](const std::array<float, 3>& srgbColor) -> std::array<float, 3>
-                    {
-                        return {
-                            srgbChannelToLinear(std::clamp(srgbColor[0], 0.0f, 1.0f)),
-                            srgbChannelToLinear(std::clamp(srgbColor[1], 0.0f, 1.0f)),
-                            srgbChannelToLinear(std::clamp(srgbColor[2], 0.0f, 1.0f))
-                        };
-                    };
-
-                auto tonemapReinhard = [](const std::array<float, 3>& color, float whitePoint) -> std::array<float, 3>
-                    {
-                        const float wp = std::max(whitePoint, 0.001f);
-                        const float wp2 = wp * wp;
-                        return {
-                            std::clamp((color[0] * (1.0f + color[0] / wp2)) / (1.0f + color[0]), 0.0f, 1.0f),
-                            std::clamp((color[1] * (1.0f + color[1] / wp2)) / (1.0f + color[1]), 0.0f, 1.0f),
-                            std::clamp((color[2] * (1.0f + color[2] / wp2)) / (1.0f + color[2]), 0.0f, 1.0f)
-                        };
-                    };
-
-                auto tonemapAces = [&](const std::array<float, 3>& color) -> std::array<float, 3>
-                    {
-                        const float shoulder = std::max(projectSettings_.tonemapAcesShoulder, 0.05f);
-                        const float shoulderCompression = 1.0f + shoulder * 0.35f;
-                        const std::array<float, 3> shoulderAdjusted{
-                            color[0] / (1.0f + color[0] * (shoulderCompression - 1.0f)),
-                            color[1] / (1.0f + color[1] * (shoulderCompression - 1.0f)),
-                            color[2] / (1.0f + color[2] * (shoulderCompression - 1.0f))
-                        };
-
-                        auto mul3 = [](const float m[3][3], const std::array<float, 3>& v) -> std::array<float, 3>
-                            {
-                                return {
-                                    m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
-                                    m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
-                                    m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2]
-                                };
-                            };
-                        auto rrtAndOdtFit = [](const std::array<float, 3>& v) -> std::array<float, 3>
-                            {
-                                const std::array<float, 3> a{
-                                    v[0] * (v[0] + 0.0245786f) - 0.000090537f,
-                                    v[1] * (v[1] + 0.0245786f) - 0.000090537f,
-                                    v[2] * (v[2] + 0.0245786f) - 0.000090537f
-                                };
-                                const std::array<float, 3> b{
-                                    v[0] * (0.983729f * v[0] + 0.4329510f) + 0.238081f,
-                                    v[1] * (0.983729f * v[1] + 0.4329510f) + 0.238081f,
-                                    v[2] * (0.983729f * v[2] + 0.4329510f) + 0.238081f
-                                };
-                                return {
-                                    a[0] / b[0],
-                                    a[1] / b[1],
-                                    a[2] / b[2]
-                                };
-                            };
-
-                        const float inputMat[3][3] = {
-                            { 0.59719f, 0.35458f, 0.04823f },
-                            { 0.07600f, 0.90834f, 0.01566f },
-                            { 0.02840f, 0.13383f, 0.83777f }
-                        };
-                        const float outputMat[3][3] = {
-                            {  1.60475f, -0.53108f, -0.07367f },
-                            { -0.10208f,  1.10813f, -0.00605f },
-                            { -0.00327f, -0.07276f,  1.07602f }
-                        };
-
-                        const std::array<float, 3> aces = mul3(outputMat, rrtAndOdtFit(mul3(inputMat, shoulderAdjusted)));
-                        const std::array<float, 3> reinhardBase = tonemapReinhard(color, projectSettings_.tonemapReinhardWhitePoint);
-                        const float strength = std::max(projectSettings_.tonemapAcesStrength, 0.0f);
-                        return {
-                            std::clamp(reinhardBase[0] + (aces[0] - reinhardBase[0]) * strength, 0.0f, 1.0f),
-                            std::clamp(reinhardBase[1] + (aces[1] - reinhardBase[1]) * strength, 0.0f, 1.0f),
-                            std::clamp(reinhardBase[2] + (aces[2] - reinhardBase[2]) * strength, 0.0f, 1.0f)
-                        };
-                    };
-
-                auto applyTonemap = [&](std::array<float, 3> color) -> std::array<float, 3>
-                    {
-                        switch (projectSettings_.tonemapOperator)
-                        {
-                        case ProjectSettingsState::TonemapOperator::Reinhard:
-                            return tonemapReinhard(color, projectSettings_.tonemapReinhardWhitePoint);
-                        case ProjectSettingsState::TonemapOperator::Aces:
-                            return tonemapAces(color);
-                        case ProjectSettingsState::TonemapOperator::None:
-                        default:
-                            return color;
-                        }
-                    };
-
-                auto previewNeedsRebuild = [&]() -> bool
-                    {
-                        const MaterialPreviewFrameCache& cache = materialEditorPreviewFrameCache_;
-                        const auto [desiredWidth, desiredHeight] = materialPreviewRenderDimensions();
-                        if (!cache.valid || cache.renderWidth != desiredWidth || cache.renderHeight != desiredHeight)
-                        {
-                            return true;
-                        }
-
-                        if (cache.camera.position != materialEditorPreviewCamera_.position
-                            || cache.camera.yawDegrees != materialEditorPreviewCamera_.yawDegrees
-                            || cache.camera.pitchDegrees != materialEditorPreviewCamera_.pitchDegrees)
-                        {
-                            return true;
-                        }
-
-                        if (cache.parameters.base != previewParameters.base
-                            || cache.parameters.baseColor != previewParameters.baseColor
-                            || cache.parameters.metallic != previewParameters.metallic
-                            || cache.parameters.specular != previewParameters.specular
-                            || cache.parameters.specularIor != previewParameters.specularIor
-                            || cache.parameters.roughness != previewParameters.roughness
-                            || cache.parameters.opacity != previewParameters.opacity
-                            || cache.parameters.thinWalled != previewParameters.thinWalled)
-                        {
-                            return true;
-                        }
-
-                        if (cache.materialWriteTimeValid != materialEditorPreviewTimestampValid_
-                            || cache.materialWriteTime != materialEditorPreviewTimestamp_)
-                        {
-                            return true;
-                        }
-
-                        const std::uint64_t environmentRevision = environmentMap != nullptr ? environmentMap->revision : 0;
-                        if (cache.environmentRevision != environmentRevision)
-                        {
-                            return true;
-                        }
-
-                        const std::uint64_t baseRev = baseColorCache != nullptr ? baseColorCache->revision : 0;
-                        const std::uint64_t normalRev = normalCache != nullptr ? normalCache->revision : 0;
-                        const std::uint64_t metallicRev = metallicCache != nullptr ? metallicCache->revision : 0;
-                        const std::uint64_t roughnessRev = roughnessCache != nullptr ? roughnessCache->revision : 0;
-                        const std::uint64_t specularRev = specularCache != nullptr ? specularCache->revision : 0;
-                        return cache.baseColorRevision != baseRev
-                            || cache.normalRevision != normalRev
-                            || cache.metallicRevision != metallicRev
-                            || cache.roughnessRevision != roughnessRev
-                            || cache.specularRevision != specularRev;
-                    };
-
-                const auto [renderWidth, renderHeight] = materialPreviewRenderDimensions();
-                if (materialPreviewVisible && previewNeedsRebuild())
-                {
-                    std::vector<std::uint8_t> previewPixels(static_cast<std::size_t>(renderWidth) * static_cast<std::size_t>(renderHeight) * 4u, 0u);
-                    auto lerpPoint = [](const ImVec2& a, const ImVec2& b, float t) -> ImVec2
-                        {
-                            return ImVec2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
-                        };
-                    auto bilerpPoint = [&](const PreviewFace& face, float u, float v) -> ImVec2
-                        {
-                            const ImVec2 left = lerpPoint(face.p0, face.p3, v);
-                            const ImVec2 right = lerpPoint(face.p1, face.p2, v);
-                            return lerpPoint(left, right, u);
-                        };
-
-                    auto writePixel = [&](int x, int y, const std::array<float, 4>& color)
-                        {
-                            const std::size_t offset = (static_cast<std::size_t>(y) * static_cast<std::size_t>(renderWidth) + static_cast<std::size_t>(x)) * 4u;
-                            const float srcAlpha = std::clamp(color[3], 0.0f, 1.0f);
-                            const float dstAlpha = previewPixels[offset + 3] / 255.0f;
-                            const float outAlpha = srcAlpha + dstAlpha * (1.0f - srcAlpha);
-                            const float invOutAlpha = outAlpha > 0.0001f ? 1.0f / outAlpha : 0.0f;
-                            auto blend = [&](float src, std::size_t channel) -> std::uint8_t
-                                {
-                                    const float dst = previewPixels[offset + channel] / 255.0f;
-                                    const float out = (src * srcAlpha + dst * dstAlpha * (1.0f - srcAlpha)) * invOutAlpha;
-                                    return static_cast<std::uint8_t>(std::clamp(out, 0.0f, 1.0f) * 255.0f);
-                                };
-
-                            previewPixels[offset + 0] = blend(color[0], 0);
-                            previewPixels[offset + 1] = blend(color[1], 1);
-                            previewPixels[offset + 2] = blend(color[2], 2);
-                            previewPixels[offset + 3] = static_cast<std::uint8_t>(std::clamp(outAlpha, 0.0f, 1.0f) * 255.0f);
-                        };
-
-                    auto edgeFunction = [](const ImVec2& a, const ImVec2& b, const ImVec2& c) -> float
-                        {
-                            return (c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x);
-                        };
-
-                    auto rasterizeTriangle = [&](const PreviewFace& face, const ImVec2& a, const ImVec2& b, const ImVec2& c, float ua, float va, float ub, float vb, float uc, float vc)
-                        {
-                            const float minXf = std::floor(std::min({ a.x, b.x, c.x }));
-                            const float maxXf = std::ceil(std::max({ a.x, b.x, c.x }));
-                            const float minYf = std::floor(std::min({ a.y, b.y, c.y }));
-                            const float maxYf = std::ceil(std::max({ a.y, b.y, c.y }));
-                            const int minX = std::clamp(static_cast<int>(minXf), 0, renderWidth - 1);
-                            const int maxX = std::clamp(static_cast<int>(maxXf), 0, renderWidth - 1);
-                            const int minY = std::clamp(static_cast<int>(minYf), 0, renderHeight - 1);
-                            const int maxY = std::clamp(static_cast<int>(maxYf), 0, renderHeight - 1);
-                            const float area = edgeFunction(a, b, c);
-                            if (std::fabs(area) < 0.0001f)
-                            {
-                                return;
-                            }
-
-                            for (int y = minY; y <= maxY; ++y)
-                            {
-                                for (int x = minX; x <= maxX; ++x)
-                                {
-                                    const ImVec2 p{ x + 0.5f, y + 0.5f };
-                                    const float w0 = edgeFunction(b, c, p);
-                                    const float w1 = edgeFunction(c, a, p);
-                                    const float w2 = edgeFunction(a, b, p);
-                                    if ((w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) || (w0 <= 0.0f && w1 <= 0.0f && w2 <= 0.0f))
-                                    {
-                                        const float invArea = 1.0f / area;
-                                        const float b0 = w0 * invArea;
-                                        const float b1 = w1 * invArea;
-                                        const float b2 = w2 * invArea;
-                                        const float u = ua * b0 + ub * b1 + uc * b2;
-                                        const float v = va * b0 + vb * b1 + vc * b2;
-                                        const std::array<float, 4> shaded = [&](float sampleU, float sampleV) -> std::array<float, 4>
-                                            {
-                                                std::array<float, 3> baseColor = previewParameters.baseColor;
-                                                if (baseColorCache != nullptr)
-                                                {
-                                                    baseColor = toLinearColor(sampleTextureColor(baseColorCache, sampleU, sampleV, previewParameters.baseColor));
-                                                }
-
-                                                const float metallic = std::clamp(sampleTextureScalar(metallicCache, sampleU, sampleV, previewParameters.metallic), 0.0f, 1.0f);
-                                                const float roughness = std::clamp(sampleTextureScalar(roughnessCache, sampleU, sampleV, previewParameters.roughness), 0.04f, 1.0f);
-                                                const float specular = std::clamp(sampleTextureScalar(specularCache, sampleU, sampleV, previewParameters.specular), 0.0f, 1.0f);
-
-                                                float normalFactor = 1.0f;
-                                                if (normalCache != nullptr)
-                                                {
-                                                    const std::array<float, 3> normalSample = sampleTextureColor(normalCache, sampleU, sampleV, { 0.5f, 0.5f, 1.0f });
-                                                    const Vec3f tangentNormal = Normalize(Vec3f{
-                                                        normalSample[0] * 2.0f - 1.0f,
-                                                        normalSample[1] * 2.0f - 1.0f,
-                                                        normalSample[2] * 2.0f - 1.0f });
-                                                    normalFactor = std::clamp(0.35f + tangentNormal.z * 0.65f, 0.15f, 1.35f);
-                                                }
-
-                                                const Vec3f viewDir = Normalize(cameraPosition - Vec3f{ 0.0f, 0.0f, 0.0f });
-                                                const Vec3f reflectionDir = Normalize(face.normal * (2.0f * Dot(face.normal, viewDir)) - viewDir);
-                                                const std::array<float, 3> diffuseEnv = environmentMap != nullptr
-                                                    ? SamplePreviewEnvironmentIrradiance(environmentMap, face.normal)
-                                                    : std::array<float, 3>{ 0.24f, 0.28f, 0.35f };
-                                                const std::array<float, 3> specularEnv = environmentMap != nullptr
-                                                    ? SamplePreviewEnvironmentSpecular(environmentMap, reflectionDir, roughness)
-                                                    : std::array<float, 3>{ 0.14f, 0.14f, 0.14f };
-                                                const float diffuseStrength = (0.18f + (diffuseEnv[0] * 0.2126f + diffuseEnv[1] * 0.7152f + diffuseEnv[2] * 0.0722f) * 0.72f)
-                                                    * (1.0f - metallic * 0.7f) * normalFactor;
-                                                const float specularStrength = (0.10f + specular * 0.9f) * (1.0f - roughness * 0.55f);
-                                                std::array<float, 3> linearColor{
-                                                    std::max(baseColor[0] * diffuseEnv[0] * diffuseStrength + specularEnv[0] * specularStrength * (0.35f + metallic * 0.65f), 0.0f),
-                                                    std::max(baseColor[1] * diffuseEnv[1] * diffuseStrength + specularEnv[1] * specularStrength * (0.35f + metallic * 0.65f), 0.0f),
-                                                    std::max(baseColor[2] * diffuseEnv[2] * diffuseStrength + specularEnv[2] * specularStrength * (0.35f + metallic * 0.65f), 0.0f)
-                                                };
-                                                linearColor = applyTonemap(linearColor);
-                                                return { linearColor[0], linearColor[1], linearColor[2], std::clamp(previewParameters.opacity, 0.0f, 1.0f) };
-                                            }(u, v);
-                                        writePixel(x, y, shaded);
-                                    }
-                                }
-                            }
-                        };
-
-                    const float scaleX = static_cast<float>(renderWidth) / std::max(0.001f, previewSize.x);
-                    const float scaleY = static_cast<float>(renderHeight) / std::max(0.001f, previewSize.y);
-                    auto scalePoint = [&](const ImVec2& point) -> ImVec2
-                        {
-                            return ImVec2((point.x - previewPos.x) * scaleX, (point.y - previewPos.y) * scaleY);
-                        };
-
-                    for (const PreviewFace& face : faces)
-                    {
-                        const ImVec2 p0 = scalePoint(face.p0);
-                        const ImVec2 p1 = scalePoint(face.p1);
-                        const ImVec2 p2 = scalePoint(face.p2);
-                        const ImVec2 p3 = scalePoint(face.p3);
-                        rasterizeTriangle(face, p0, p1, p2, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f);
-                        rasterizeTriangle(face, p0, p2, p3, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f);
+                        // Source is wider than destination: crop horizontally.
+                        const float visibleU = dstAspect / srcAspect;
+                        const float padU = (1.0f - visibleU) * 0.5f;
+                        uv0.x = padU;
+                        uv1.x = 1.0f - padU;
                     }
-
-                    std::string textureError;
-                    if (renderer_.UpdateMaterialPreviewTexture(previewPixels.data(), static_cast<UINT>(renderWidth), static_cast<UINT>(renderHeight), &textureError))
+                    else if (srcAspect < dstAspect)
                     {
-                        materialEditorPreviewFrameCache_.valid = true;
-                        materialEditorPreviewFrameCache_.renderWidth = renderWidth;
-                        materialEditorPreviewFrameCache_.renderHeight = renderHeight;
-                        materialEditorPreviewFrameCache_.camera = materialEditorPreviewCamera_;
-                        materialEditorPreviewFrameCache_.parameters = previewParameters;
-                        materialEditorPreviewFrameCache_.materialWriteTime = materialEditorPreviewTimestamp_;
-                        materialEditorPreviewFrameCache_.materialWriteTimeValid = materialEditorPreviewTimestampValid_;
-                        materialEditorPreviewFrameCache_.baseColorRevision = baseColorCache != nullptr ? baseColorCache->revision : 0;
-                        materialEditorPreviewFrameCache_.normalRevision = normalCache != nullptr ? normalCache->revision : 0;
-                        materialEditorPreviewFrameCache_.metallicRevision = metallicCache != nullptr ? metallicCache->revision : 0;
-                        materialEditorPreviewFrameCache_.roughnessRevision = roughnessCache != nullptr ? roughnessCache->revision : 0;
-                        materialEditorPreviewFrameCache_.specularRevision = specularCache != nullptr ? specularCache->revision : 0;
-                        materialEditorPreviewFrameCache_.environmentRevision = environmentMap != nullptr ? environmentMap->revision : 0;
+                        // Source is taller than destination: crop vertically.
+                        const float visibleV = srcAspect / dstAspect;
+                        const float padV = (1.0f - visibleV) * 0.5f;
+                        uv0.y = padV;
+                        uv1.y = 1.0f - padV;
                     }
-                    else if (!textureError.empty())
-                    {
-                        materialEditorStatus_ = textureError;
-                    }
+                    drawList->AddImage(renderer_.MaterialPreviewTextureId(), previewPos, previewMax, uv0, uv1);
                 }
-
-                const ImTextureID materialBackdropTextureId = renderer_.MaterialEditorBackdropTextureId();
-                const ImTextureID materialPreviewTextureId = renderer_.MaterialPreviewTextureId();
-                if (showMaterialEnvBackdrop && materialBackdropTextureId != 0)
-                {
-                    drawList->AddImage(materialBackdropTextureId, previewPos, previewMax);
-                }
-                if (materialPreviewTextureId != 0)
-                {
-                    drawList->AddImage(materialPreviewTextureId, previewPos, previewMax);
-                }
-                else if (!showMaterialEnvBackdrop)
+                else
                 {
                     drawList->AddText(ImVec2(previewPos.x + 16.0f, previewPos.y + 16.0f), IM_COL32(180, 192, 202, 255), "Material preview unavailable.");
                 }
+                drawList->AddRect(previewPos, previewMax, IM_COL32(80, 98, 116, 255), 8.0f, 0, 1.0f);
 
                 drawList->AddText(ImVec2(previewPos.x + 12.0f, previewMax.y - 22.0f), IM_COL32(210, 220, 230, 255), materialPath.filename().generic_string().c_str());
             }

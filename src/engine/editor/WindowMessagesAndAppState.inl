@@ -880,190 +880,113 @@
                 return;
             }
 
-            const PreviewEnvironmentMapCache* environmentMap = meshPreviewContentVisible ? EnsurePreviewEnvironmentMap() : nullptr;
             MeshCollisionSettings& collisionSettings = MeshCollisionSettingsForAsset(relativePath);
-            const Neo::MaterialXAsset::MaterialParameters& meshMatParams = ResolveStaticMeshPreviewMaterialParameters(relativePath, collisionSettings.defaultShaderPath);
             const Vec3f cameraPosition{ staticMeshEditorCamera_.position[0], staticMeshEditorCamera_.position[1], staticMeshEditorCamera_.position[2] };
             const Vec3f cameraForward = GetCameraForward(staticMeshEditorCamera_.yawDegrees, staticMeshEditorCamera_.pitchDegrees);
             const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraPosition + cameraForward, Vec3f{ 0.0f, 1.0f, 0.0f });
             const Mat4f projectionMatrix = PerspectiveFovLH(65.0f, std::max(0.001f, previewSize.x) / std::max(0.001f, previewSize.y), 0.02f, 1000.0f);
             const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
 
-            const UINT backdropWidth = static_cast<UINT>(std::clamp(static_cast<int>(previewSize.x), 64, 640));
-            const UINT backdropHeight = static_cast<UINT>(std::clamp(static_cast<int>(previewSize.y), 48, 480));
-            constexpr float kStaticMeshBackdropExposure = 3.25f;
-
-            if (environmentMap != nullptr)
+            staticMeshPreviewRenderTimer_ = std::max(0.0f, staticMeshPreviewRenderTimer_ - deltaSeconds);
+            const bool staticPreviewInteractive =
+                previewHovered
+                || staticMeshPreviewCameraActive_
+                || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
+            const bool shouldRenderStaticMeshPreview =
+                meshPreviewContentVisible
+                && (staticPreviewInteractive || staticMeshPreviewRenderTimer_ <= 0.0f);
+            if (shouldRenderStaticMeshPreview)
             {
-                std::vector<std::uint8_t> backdropPixels;
-                FillPerspectiveEnvironmentBackdropRgba8(
-                    environmentMap,
-                    staticMeshEditorCamera_.yawDegrees,
-                    staticMeshEditorCamera_.pitchDegrees,
-                    65.0f,
-                    backdropWidth,
-                    backdropHeight,
-                    kStaticMeshBackdropExposure,
-                    backdropPixels);
-                std::string backdropError;
-                if (renderer_.UpdateStaticMeshPreviewBackdropTexture(backdropPixels.data(), backdropWidth, backdropHeight, &backdropError))
+                std::vector<SceneNodeState> previewNodes;
+                previewNodes.reserve(4);
+
+                SceneNodeState meshNode{};
+                meshNode.kind = SceneNodeKind::StaticMesh;
+                meshNode.name = "Static Mesh Preview";
+                meshNode.assetPath = relativePath;
+                meshNode.material.shaderPath = collisionSettings.defaultShaderPath;
+                previewNodes.push_back(std::move(meshNode));
+
+                SceneNodeState directionalLight{};
+                directionalLight.kind = SceneNodeKind::DirectionalLight;
+                directionalLight.name = "Preview Light";
+                directionalLight.transform.rotation = { -35.0f, 45.0f, 0.0f };
+                directionalLight.light.intensity = 4.5f;
+                previewNodes.push_back(std::move(directionalLight));
+
+                SceneNodeState skyLight{};
+                skyLight.kind = SceneNodeKind::SkyLight;
+                skyLight.name = "Preview Sky Light";
+                skyLight.light.color = { 0.62f, 0.72f, 0.86f };
+                skyLight.light.intensity = 1.0f;
+                skyLight.light.diffuseStrength = 0.65f;
+                skyLight.sky.groundColor = { 0.020f, 0.022f, 0.026f };
+                previewNodes.push_back(std::move(skyLight));
+
+                SceneNodeState skyAtmosphere{};
+                skyAtmosphere.kind = SceneNodeKind::SkyAtmosphere;
+                skyAtmosphere.name = "Preview Sky";
+                skyAtmosphere.light.color = { 0.18f, 0.39f, 0.92f };
+                skyAtmosphere.light.intensity = 1.0f;
+                previewNodes.push_back(std::move(skyAtmosphere));
+
+                std::vector<bool> previewSelection(previewNodes.size(), false);
+                renderer_.RenderScene(
+                    previewNodes,
+                    previewSelection,
+                    staticMeshEditorCamera_,
+                    physics_,
+                    currentProject_.ContentPath(),
+                    projectSettings_,
+                    ViewportMode::Edit,
+                    false,
+                    gizmoMode_,
+                    -1,
+                    GizmoAxis::None,
+                    previewPos,
+                    previewSize,
+                    false);
+                (void)renderer_.CaptureSceneToStaticMeshPreviewTexture();
+                staticMeshPreviewRenderTimer_ = staticPreviewInteractive ? 0.0f : (1.0f / 12.0f);
+            }
+
+            if (renderer_.StaticMeshPreviewBackdropTextureId() != 0)
+            {
+                const float srcW = static_cast<float>(std::max<UINT>(renderer_.StaticMeshPreviewBackdropTextureWidth(), 1u));
+                const float srcH = static_cast<float>(std::max<UINT>(renderer_.StaticMeshPreviewBackdropTextureHeight(), 1u));
+                const float srcAspect = srcW / srcH;
+                const float dstAspect = std::max(0.001f, previewSize.x) / std::max(0.001f, previewSize.y);
+                ImVec2 uv0(0.0f, 0.0f);
+                ImVec2 uv1(1.0f, 1.0f);
+                if (srcAspect > dstAspect)
                 {
-                    const ImTextureID backdropTex = renderer_.StaticMeshPreviewBackdropTextureId();
-                    if (backdropTex != 0)
-                    {
-                        drawList->AddImage(backdropTex, previewPos, previewMax);
-                    }
+                    // Source is wider than destination: crop horizontally.
+                    const float visibleU = dstAspect / srcAspect;
+                    const float padU = (1.0f - visibleU) * 0.5f;
+                    uv0.x = padU;
+                    uv1.x = 1.0f - padU;
                 }
+                else if (srcAspect < dstAspect)
+                {
+                    // Source is taller than destination: crop vertically.
+                    const float visibleV = srcAspect / dstAspect;
+                    const float padV = (1.0f - visibleV) * 0.5f;
+                    uv0.y = padV;
+                    uv1.y = 1.0f - padV;
+                }
+                drawList->AddImage(renderer_.StaticMeshPreviewBackdropTextureId(), previewPos, previewMax, uv0, uv1);
             }
             else
             {
                 drawList->AddRectFilled(previewPos, previewMax, IM_COL32(28, 36, 46, 255));
             }
 
-            if (showEditorOverlays_)
-            {
-                for (float t = 0.2f; t < 1.0f; t += 0.2f)
-                {
-                    const float x = previewPos.x + previewSize.x * t;
-                    const float y = previewPos.y + previewSize.y * t;
-                    drawList->AddLine(ImVec2(x, previewPos.y), ImVec2(x, previewMax.y), IM_COL32(22, 30, 38, 255));
-                    drawList->AddLine(ImVec2(previewPos.x, y), ImVec2(previewMax.x, y), IM_COL32(22, 30, 38, 255));
-                }
-            }
-
-            auto linearChannelToSrgb8 = [](float linear) -> int
-                {
-                    const float x = std::clamp(linear, 0.0f, 1.0f);
-                    const float srgb = x <= 0.0031308f
-                        ? x * 12.92f
-                        : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f;
-                    return static_cast<int>(std::round(std::clamp(srgb, 0.0f, 1.0f) * 255.0f));
-                };
-            auto previewAlbedoLinearToImU32 = [&](const std::array<float, 3>& linearRgb) -> ImU32
-                {
-                    return IM_COL32(
-                        linearChannelToSrgb8(linearRgb[0]),
-                        linearChannelToSrgb8(linearRgb[1]),
-                        linearChannelToSrgb8(linearRgb[2]),
-                        255);
-                };
-
             auto project = [&](const Vec3f& point, ImVec2& out) -> bool
                 {
                     return ProjectToViewport(point, viewProj, previewPos, previewSize, out);
                 };
 
-            if (staticMeshPreviewMode_ == StaticMeshPreviewMode::Solid && !preview.triangles.empty() && meshPreviewContentVisible)
-            {
-                struct ProjectedTriangle
-                {
-                    ImVec2 p0{};
-                    ImVec2 p1{};
-                    ImVec2 p2{};
-                    float depth = 0.0f;
-                    ImU32 c0 = IM_COL32(170, 176, 182, 255);
-                    ImU32 c1 = IM_COL32(170, 176, 182, 255);
-                    ImU32 c2 = IM_COL32(170, 176, 182, 255);
-                };
-
-                std::vector<ProjectedTriangle> projectedTriangles;
-                projectedTriangles.reserve(preview.triangles.size());
-                auto shadeNormal = [&](const Vec3f& normal, const Vec3f& worldPosition) -> ImU32
-                    {
-                        const Vec3f N = Normalize(normal);
-                        const Vec3f V = Normalize(cameraPosition - worldPosition);
-                        const Vec3f R = Normalize(N * (2.0f * Dot(N, V)) - V);
-
-                        Vec3f baseColor{ meshMatParams.baseColor[0], meshMatParams.baseColor[1], meshMatParams.baseColor[2] };
-                        const float metallic = std::clamp(meshMatParams.metallic, 0.0f, 1.0f);
-                        const float roughness = std::clamp(meshMatParams.roughness, 0.04f, 1.0f);
-                        const float specW = std::clamp(meshMatParams.specular, 0.0f, 1.0f);
-
-                        const std::array<float, 3> irradianceRgb = environmentMap != nullptr
-                            ? SamplePreviewEnvironmentIrradiance(environmentMap, N)
-                            : std::array<float, 3>{ 0.34f, 0.36f, 0.38f };
-                        const std::array<float, 3> specEnvRgb = environmentMap != nullptr
-                            ? SamplePreviewEnvironmentSpecular(environmentMap, R, roughness)
-                            : std::array<float, 3>{ 0.08f, 0.08f, 0.09f };
-
-                        const Vec3f irradiance{ irradianceRgb[0], irradianceRgb[1], irradianceRgb[2] };
-                        const Vec3f specEnvVec{ specEnvRgb[0], specEnvRgb[1], specEnvRgb[2] };
-
-                        const float NdotV = std::max(Dot(N, V), 0.001f);
-                        Vec3f F0{
-                            std::lerp(0.04f * specW, baseColor.x, metallic),
-                            std::lerp(0.04f * specW, baseColor.y, metallic),
-                            std::lerp(0.04f * specW, baseColor.z, metallic)
-                        };
-                        const float oneMinusNdotV5 = std::pow(1.0f - std::min(NdotV, 1.0f), 5.0f);
-                        Vec3f F{
-                            F0.x + (1.0f - F0.x) * oneMinusNdotV5,
-                            F0.y + (1.0f - F0.y) * oneMinusNdotV5,
-                            F0.z + (1.0f - F0.z) * oneMinusNdotV5
-                        };
-
-                        Vec3f kd = ComponentWiseMultiply(baseColor, Vec3f{ 1.0f - metallic, 1.0f - metallic, 1.0f - metallic });
-                        Vec3f oneMinusF{ 1.0f - F.x, 1.0f - F.y, 1.0f - F.z };
-                        Vec3f diffuseRadiance = ComponentWiseMultiply(ComponentWiseMultiply(ComponentWiseMultiply(kd, irradiance), oneMinusF), Vec3f{ 0.32f, 0.32f, 0.32f });
-
-                        const float specTerm = (0.18f + specW * 0.82f) * (1.0f - roughness * 0.52f);
-                        Vec3f specRadiance = ComponentWiseMultiply(F, specEnvVec);
-                        specRadiance = Vec3f{ specRadiance.x * specTerm, specRadiance.y * specTerm, specRadiance.z * specTerm };
-
-                        Vec3f linear{
-                            diffuseRadiance.x + specRadiance.x,
-                            diffuseRadiance.y + specRadiance.y,
-                            diffuseRadiance.z + specRadiance.z
-                        };
-
-                        const std::array<float, 3> mapped = ToneMapPreviewColor({ linear.x, linear.y, linear.z });
-                        return previewAlbedoLinearToImU32(mapped);
-                    };
-                for (const StaticMeshPreviewData::Triangle& triangle : preview.triangles)
-                {
-                    ImVec2 p0{};
-                    ImVec2 p1{};
-                    ImVec2 p2{};
-                    if (!project(triangle.p0, p0) || !project(triangle.p1, p1) || !project(triangle.p2, p2))
-                    {
-                        continue;
-                    }
-
-                    const Vec4f viewP0 = TransformPoint(triangle.p0, viewMatrix);
-                    const Vec4f viewP1 = TransformPoint(triangle.p1, viewMatrix);
-                    const Vec4f viewP2 = TransformPoint(triangle.p2, viewMatrix);
-                    projectedTriangles.push_back(ProjectedTriangle{
-                        p0,
-                        p1,
-                        p2,
-                        (viewP0.z + viewP1.z + viewP2.z) / 3.0f,
-                        shadeNormal(triangle.n0, triangle.p0),
-                        shadeNormal(triangle.n1, triangle.p1),
-                        shadeNormal(triangle.n2, triangle.p2) });
-                }
-
-                std::sort(projectedTriangles.begin(), projectedTriangles.end(), [](const ProjectedTriangle& left, const ProjectedTriangle& right)
-                    {
-                        return left.depth > right.depth;
-                    });
-
-                const ImVec2 whitePixelUv = ImGui::GetFontTexUvWhitePixel();
-                auto previewColor = [](ImU32 color) -> ImU32
-                    {
-                        return color;
-                    };
-                const ImDrawListFlags meshPreviewDrawFlagsBackup = drawList->Flags;
-                drawList->Flags |= ImDrawListFlags_AntiAliasedFill;
-                for (const ProjectedTriangle& triangle : projectedTriangles)
-                {
-                    drawList->PrimReserve(3, 3);
-                    drawList->PrimVtx(triangle.p0, whitePixelUv, previewColor(triangle.c0));
-                    drawList->PrimVtx(triangle.p1, whitePixelUv, previewColor(triangle.c1));
-                    drawList->PrimVtx(triangle.p2, whitePixelUv, previewColor(triangle.c2));
-                }
-                drawList->Flags = meshPreviewDrawFlagsBackup;
-            }
-            else if (staticMeshPreviewMode_ == StaticMeshPreviewMode::Wireframe)
+            if (staticMeshPreviewMode_ == StaticMeshPreviewMode::Wireframe)
             {
                 const ImDrawListFlags wireDrawFlagsBackup = drawList->Flags;
                 drawList->Flags |= ImDrawListFlags_AntiAliasedLines;
@@ -1519,12 +1442,14 @@
         StaticMeshPreviewMaterialCache staticMeshPreviewMaterialCache_{};
         CameraState materialEditorPreviewCamera_{ { 0.0f, 0.12f, 6.75f }, 180.0f, -4.0f, 7.5f, 0.12f };
         bool materialEditorPreviewCameraActive_ = false;
+        float materialEditorPreviewRenderTimer_ = 0.0f;
         POINT materialEditorPreviewCameraAnchorScreen_{};
 
         StaticMeshPreviewMode staticMeshPreviewMode_ = StaticMeshPreviewMode::Solid;
         CameraState staticMeshEditorCamera_{ { 0.0f, 1.5f, -6.0f }, 0.0f, 0.0f, 7.5f, 0.12f };
 
         bool staticMeshPreviewCameraActive_ = false;
+        float staticMeshPreviewRenderTimer_ = 0.0f;
 
         bool staticMeshEditorGizmoActive_ = false;
 

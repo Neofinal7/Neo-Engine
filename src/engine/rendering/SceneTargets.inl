@@ -4,7 +4,7 @@
 // This file is included by EngineAppRendererPart2.inl. Do not compile it as a separate translation unit.
 
 
-        void EnsureSceneResources(UINT width, UINT height)
+        void EnsureSceneResources(UINT width, UINT height, bool allowShrink = false)
         {
             width = std::max<UINT>(width, 1u);
             height = std::max<UINT>(height, 1u);
@@ -20,10 +20,19 @@
                 && sceneSmaaOutputTexture_ != nullptr
                 && sceneSmaaAreaTexture_ != nullptr
                 && sceneSmaaSearchTexture_ != nullptr
-                && sceneWidth_ == width
-                && sceneHeight_ == height)
+                && ((allowShrink && sceneWidth_ == width && sceneHeight_ == height)
+                    || (!allowShrink && sceneWidth_ >= width && sceneHeight_ >= height)))
             {
                 return;
+            }
+
+            // Avoid shrinking scene targets while multiple editor panels render in
+            // one frame. Reallocating to smaller sizes mid-frame can invalidate
+            // resources still referenced by commands already recorded this frame.
+            if (!allowShrink && sceneWidth_ > 0 && sceneHeight_ > 0)
+            {
+                width = std::max(width, sceneWidth_);
+                height = std::max(height, sceneHeight_);
             }
 
             WaitForGpu();
