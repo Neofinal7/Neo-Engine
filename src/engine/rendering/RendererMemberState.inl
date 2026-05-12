@@ -198,6 +198,18 @@
         std::unordered_map<std::string, std::vector<std::size_t>> textureArrayBatchLookup_{};
         std::unordered_map<std::string, ShaderTextureOverrideCacheEntry> shaderTextureOverrideCache_{};
         std::unordered_map<std::string, ShaderCacheEntry> shaderCache_{};
+
+        // Reserve capacity for caches to reduce hash map reallocations and improve cache locality
+        // Note: For future optimization, consider path-based integer IDs with dense hash maps (e.g., Abseil flat_hash_map)
+        void InitializeCacheReserves()
+        {
+            meshCache_.reserve(128);
+            textureCache_.reserve(512);
+            textureArrayBatchLookup_.reserve(64);
+            shaderTextureOverrideCache_.reserve(64);
+            shaderCache_.reserve(32);
+            textureArrayBatches_.reserve(64);  // Reserve to prevent reallocations that invalidate indices in textureArrayBatchLookup_
+        }
         std::uint64_t textureStreamingFrame_ = 0;
         std::uint64_t textureStreamingTickMs_ = 0;
         std::uint64_t nextSceneAssetRefreshTickMs_ = 0;

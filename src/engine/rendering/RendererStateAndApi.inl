@@ -12,7 +12,7 @@
             {
                 heap_ = heap;
                 descriptorSize_ = descriptorSize;
-                allocated_.assign(capacity, false);
+                allocated_.assign(capacity, 0);
                 freeList_.clear();
                 freeList_.reserve(capacity);
                 for (UINT index = capacity; index > 0; --index)
@@ -30,7 +30,7 @@
 
                 const UINT index = freeList_.back();
                 freeList_.pop_back();
-                allocated_[index] = true;
+                allocated_[index] = 1;
                 *outCpu = heap_->GetCPUDescriptorHandleForHeapStart();
                 *outGpu = heap_->GetGPUDescriptorHandleForHeapStart();
                 outCpu->ptr += static_cast<SIZE_T>(index) * static_cast<SIZE_T>(descriptorSize_);
@@ -51,7 +51,7 @@
                     bool available = true;
                     for (UINT offset = 0; offset < count; ++offset)
                     {
-                        if (allocated_[candidate + offset])
+                        if (allocated_[candidate + offset] != 0)
                         {
                             available = false;
                             // Skip to after this allocated block for efficiency
@@ -74,7 +74,7 @@
 
                 for (UINT offset = 0; offset < count; ++offset)
                 {
-                    allocated_[first + offset] = true;
+                    allocated_[first + offset] = 1;
                 }
 
                 // Optimized erase: build new freeList without removed indices
@@ -110,9 +110,9 @@
 
                 const SIZE_T offset = cpuHandle.ptr - heapStart.ptr;
                 const UINT index = static_cast<UINT>(offset / descriptorSize_);
-                if (index < allocated_.size() && allocated_[index])
+                if (index < allocated_.size() && allocated_[index] != 0)
                 {
-                    allocated_[index] = false;
+                    allocated_[index] = 0;
                     freeList_.push_back(index);
                 }
             }
@@ -134,9 +134,9 @@
                 const UINT first = static_cast<UINT>(offset / descriptorSize_);
                 for (UINT index = first; index < first + count && index < allocated_.size(); ++index)
                 {
-                    if (allocated_[index])
+                    if (allocated_[index] != 0)
                     {
-                        allocated_[index] = false;
+                        allocated_[index] = 0;
                         freeList_.push_back(index);
                     }
                 }
@@ -150,7 +150,7 @@
         private:
             ID3D12DescriptorHeap* heap_ = nullptr;
             UINT descriptorSize_ = 0;
-            std::vector<bool> allocated_{};
+            std::vector<std::uint8_t> allocated_{};
             std::vector<UINT> freeList_{};
         };
 
@@ -702,6 +702,8 @@
             hwnd_ = hwnd;
             width_ = width;
             height_ = height;
+
+            InitializeCacheReserves();
 
 #if defined(_DEBUG)
             {

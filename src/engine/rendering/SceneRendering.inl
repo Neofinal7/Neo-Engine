@@ -90,6 +90,26 @@
             const std::array<float, 4> pointLightColor = MakeColor(1.0f, 0.78f, 0.42f, 1.0f);
             const std::array<float, 4> postProcessVolumeColor = MakeColor(0.52f, 0.88f, 0.82f, 1.0f);
 
+            // Cache physics transforms at start of frame to avoid repeated lookups during rendering
+            std::vector<TransformState> physicsTransformsCache(sceneNodes.size());
+            std::vector<bool> physicsTransformsValid(sceneNodes.size(), false);
+            if (viewportMode == ViewportMode::Play)
+            {
+                for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+                {
+                    const SceneNodeState& node = sceneNodes[index];
+                    if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate)
+                    {
+                        TransformState physicsTransform = node.transform;
+                        if (physics.TryGetSceneBodyTransform(static_cast<int>(index), physicsTransform))
+                        {
+                            physicsTransformsCache[index] = physicsTransform;
+                            physicsTransformsValid[index] = true;
+                        }
+                    }
+                }
+            }
+
             std::vector<TransformState> currentNodeDisplayTransforms(sceneNodes.size());
             std::vector<bool> currentNodeDisplayTransformsValid(sceneNodes.size(), false);
             auto nodeDisplayTransform = [&](std::size_t index, const SceneNodeState& node) -> TransformState
@@ -102,11 +122,11 @@
                     TransformState transform = node.transform;
                     if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate && viewportMode == ViewportMode::Play)
                     {
-                        TransformState physicsTransform = transform;
-                        if (physics.TryGetSceneBodyTransform(static_cast<int>(index), physicsTransform))
+                        // Use cached physics transform instead of querying physics world
+                        if (index < physicsTransformsValid.size() && physicsTransformsValid[index])
                         {
-                            transform.position = physicsTransform.position;
-                            transform.rotation = physicsTransform.rotation;
+                            transform.position = physicsTransformsCache[index].position;
+                            transform.rotation = physicsTransformsCache[index].rotation;
                         }
                     }
                     if (index < currentNodeDisplayTransforms.size())
