@@ -16,12 +16,27 @@
         UINT64 AllocateTextureArrayUploadRange(UINT64 sizeBytes, UINT64 alignment)
         {
             TextureUploadRing& ring = textureArrayUploadRings_[frameIndex_];
+            
+            // Try to allocate at current offset
             const UINT64 alignedOffset = AlignUploadOffset(ring.offset, alignment);
             const UINT64 requiredCapacity = alignedOffset + sizeBytes;
-            if (requiredCapacity > ring.capacity || ring.resource == nullptr || ring.mapped == nullptr)
+            
+            // If allocation doesn't fit at current offset, try wrapping to beginning
+            if (requiredCapacity > ring.capacity && ring.capacity > 0)
             {
-                constexpr UINT64 kInitialTextureArrayUploadBytes = 8ull * 1024ull * 1024ull;
-                UINT64 newCapacity = std::max(requiredCapacity, kInitialTextureArrayUploadBytes);
+                // Wrap to beginning of ring buffer
+                ring.offset = 0;
+            }
+            
+            // Recalculate with potentially wrapped offset
+            const UINT64 finalAlignedOffset = AlignUploadOffset(ring.offset, alignment);
+            const UINT64 finalRequiredCapacity = finalAlignedOffset + sizeBytes;
+            
+            // Only reallocate if truly necessary (doesn't fit even after wrapping)
+            if (finalRequiredCapacity > ring.capacity || ring.resource == nullptr || ring.mapped == nullptr)
+            {
+                constexpr UINT64 kInitialTextureArrayUploadBytes = 64ull * 1024ull * 1024ull; // Increased from 8MB to 64MB
+                UINT64 newCapacity = std::max(finalRequiredCapacity, kInitialTextureArrayUploadBytes);
                 if (ring.capacity > 0)
                 {
                     newCapacity = std::max(newCapacity, ring.capacity * 2u);
