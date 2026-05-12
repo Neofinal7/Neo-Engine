@@ -100,8 +100,8 @@
                     return false;
                 }
 
-                outSlice = batch.freeSlices.back();
-                batch.freeSlices.pop_back();
+                outSlice = batch.freeSlices[batch.freeSliceHead];
+                batch.freeSliceHead = (batch.freeSliceHead + 1) % batch.freeSlices.size();
                 if (batch.freeSliceMask.size() == batch.capacity)
                 {
                     batch.freeSliceMask[outSlice] = false;
@@ -118,11 +118,13 @@
             batch.format = format;
             batch.capacity = EstimateTextureArrayBatchCapacity(estimatedBytesPerTexture);
             batch.key = key;
-            batch.freeSlices.reserve(batch.capacity);
+            batch.freeSlices.resize(batch.capacity);
             batch.freeSliceMask.assign(batch.capacity, true);
-            for (UINT slice = batch.capacity; slice > 0; --slice)
+            batch.freeSliceHead = 0;
+            batch.freeSliceTail = 0;
+            for (UINT slice = 0; slice < batch.capacity; ++slice)
             {
-                batch.freeSlices.push_back(slice - 1);
+                batch.freeSlices[slice] = slice;
             }
 
             if (!EnsureTextureArrayBatchResource(batch, outError))
@@ -135,8 +137,8 @@
             candidateBatches.push_back(createdBatchIndex);
 
             TextureArrayBatch& createdBatch = textureArrayBatches_[createdBatchIndex];
-            outSlice = createdBatch.freeSlices.back();
-            createdBatch.freeSlices.pop_back();
+            outSlice = createdBatch.freeSlices[createdBatch.freeSliceHead];
+            createdBatch.freeSliceHead = (createdBatch.freeSliceHead + 1) % createdBatch.freeSlices.size();
             if (createdBatch.freeSliceMask.size() == createdBatch.capacity)
             {
                 createdBatch.freeSliceMask[outSlice] = false;
@@ -173,7 +175,8 @@
 
             if (!batch.freeSliceMask[slice])
             {
-                batch.freeSlices.push_back(slice);
+                batch.freeSlices[batch.freeSliceTail] = slice;
+                batch.freeSliceTail = (batch.freeSliceTail + 1) % batch.freeSlices.size();
                 batch.freeSliceMask[slice] = true;
                 if (batch.liveSliceCount > 0)
                 {

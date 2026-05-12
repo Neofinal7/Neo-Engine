@@ -263,6 +263,8 @@
             std::vector<UINT> freeSlices{};
             std::vector<bool> freeSliceMask{};
             UINT liveSliceCount = 0;
+            UINT freeSliceHead = 0;
+            UINT freeSliceTail = 0;
         };
 
         struct TextureUploadRing

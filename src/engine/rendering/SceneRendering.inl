@@ -818,6 +818,9 @@
             {
                 GpuTimingScope geometryPassScope(*this, "Geometry");
 
+                ID3D12PipelineState* currentPipelineState = nullptr;
+                const GpuSubmesh* currentSubmesh = nullptr;
+
                 for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
                 {
                     const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
@@ -826,10 +829,20 @@
                         continue;
                     }
 
-                    commandList_->SetPipelineState(drawItem.pipelineState);
+                    if (drawItem.pipelineState != currentPipelineState)
+                    {
+                        commandList_->SetPipelineState(drawItem.pipelineState);
+                        currentPipelineState = drawItem.pipelineState;
+                    }
+
+                    if (drawItem.submesh != currentSubmesh)
+                    {
+                        commandList_->IASetVertexBuffers(0, 1, &drawItem.submesh->vertexBufferView);
+                        commandList_->IASetIndexBuffer(&drawItem.submesh->indexBufferView);
+                        currentSubmesh = drawItem.submesh;
+                    }
+
                     commandList_->SetGraphicsRootConstantBufferView(1, objectBufferBaseAddress + static_cast<UINT64>(drawIndex) * objectStride);
-                    commandList_->IASetVertexBuffers(0, 1, &drawItem.submesh->vertexBufferView);
-                    commandList_->IASetIndexBuffer(&drawItem.submesh->indexBufferView);
                     commandList_->DrawIndexedInstanced(drawItem.submesh->indexCount, 1, 0, 0, 0);
                 }
             }
