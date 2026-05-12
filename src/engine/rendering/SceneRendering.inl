@@ -93,7 +93,7 @@
             // Cache physics transforms at start of frame to avoid repeated lookups during rendering
             // Reuse member buffers to avoid per-frame heap allocations
             physicsTransformsCache_.resize(sceneNodes.size());
-            physicsTransformsValid_.resize(sceneNodes.size(), false);
+            physicsTransformsValid_.assign(sceneNodes.size(), false);
             if (viewportMode == ViewportMode::Play)
             {
                 for (std::size_t index = 0; index < sceneNodes.size(); ++index)
@@ -112,7 +112,7 @@
             }
 
             currentNodeDisplayTransforms_.resize(sceneNodes.size());
-            currentNodeDisplayTransformsValid_.resize(sceneNodes.size(), false);
+            currentNodeDisplayTransformsValid_.assign(sceneNodes.size(), false);
             auto nodeDisplayTransform = [&](std::size_t index, const SceneNodeState& node) -> TransformState
                 {
                     if (index < currentNodeDisplayTransformsValid_.size() && currentNodeDisplayTransformsValid_[index])
