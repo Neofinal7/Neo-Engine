@@ -85,6 +85,7 @@ namespace Neo::Core
         std::atomic<std::uint64_t> totalCompletedJobs_ = 0;
         std::atomic<std::uint64_t> totalStolenJobs_ = 0;
         std::atomic<std::uint64_t> externalJobs_ = 0;
+        std::atomic<std::uint32_t> externalJobRoundRobin_ = 0;
     };
 
     template <typename Fn>

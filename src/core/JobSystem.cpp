@@ -202,13 +202,15 @@ namespace Neo::Core
                 }
 
                 WorkerQueue& victim = *workerQueues_[victimIndex];
-                std::lock_guard<std::mutex> lock(victim.mutex);
-                if (!victim.jobs.empty())
+                if (std::unique_lock<std::mutex> lock(victim.mutex, std::try_to_lock); lock.owns_lock())
                 {
-                    job = std::move(victim.jobs.front());
-                    victim.jobs.pop_front();
-                    stoleJob = true;
-                    break;
+                    if (!victim.jobs.empty())
+                    {
+                        job = std::move(victim.jobs.front());
+                        victim.jobs.pop_front();
+                        stoleJob = true;
+                        break;
+                    }
                 }
             }
         }
@@ -246,7 +248,7 @@ namespace Neo::Core
         if (remaining == 0)
         {
             std::lock_guard<std::mutex> lock(idleMutex_);
-            idleCv_.notify_all();
+            idleCv_.notify_one();
         }
 
         return true;
@@ -268,8 +270,10 @@ namespace Neo::Core
         }
         else
         {
-            std::lock_guard<std::mutex> lock(globalMutex_);
-            globalJobs_.push_back(std::move(job));
+            const std::uint32_t queueIndex = externalJobRoundRobin_.fetch_add(1, std::memory_order_relaxed) % workerQueues_.size();
+            WorkerQueue& workerQueue = *workerQueues_[queueIndex];
+            std::lock_guard<std::mutex> lock(workerQueue.mutex);
+            workerQueue.jobs.push_back(std::move(job));
         }
 
         totalEnqueuedJobs_.fetch_add(1, std::memory_order_acq_rel);

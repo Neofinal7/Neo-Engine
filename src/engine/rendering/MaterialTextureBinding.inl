@@ -353,13 +353,15 @@
                         return cacheIt->second.srvGpu;
                     }
 
-                    if (!EnsureTextureLoaded(cachedPath, srgb))
+                    if (EnsureTextureLoaded(cachedPath, srgb))
                     {
-                        return {};
+                        const auto reloadedIt = textureCache_.find(key);
+                        if (reloadedIt != textureCache_.end())
+                        {
+                            return reloadedIt->second.srvGpu;
+                        }
                     }
-
-                    const auto reloadedIt = textureCache_.find(key);
-                    return reloadedIt != textureCache_.end() ? reloadedIt->second.srvGpu : D3D12_GPU_DESCRIPTOR_HANDLE{};
+                    return {};
                 };
 
             const std::filesystem::path resolvedShaderPath = ResolveProjectAssetPath(contentRoot, shaderPath);
