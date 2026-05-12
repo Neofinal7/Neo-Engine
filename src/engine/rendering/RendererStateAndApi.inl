@@ -687,6 +687,11 @@
             gpuTimestampFrequency_ = 0;
         }
 
+        void SetJobSystem(Neo::Core::JobSystem* jobSystem)
+        {
+            jobSystem_ = jobSystem;
+        }
+
         void Initialize(HWND hwnd, UINT width, UINT height)
         {
             if (initialized_)

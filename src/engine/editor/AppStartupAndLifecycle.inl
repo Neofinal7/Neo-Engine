@@ -25,6 +25,7 @@
 
                 Neo::Core::Platform::DebugPrint("Neo Engine startup\n");
                 renderer_.Initialize(hwnd_, clientWidth_, clientHeight_);
+                renderer_.SetJobSystem(&engineJobSystem_);
                 physics_.Initialize();
                 InitializeLauncherState();
 

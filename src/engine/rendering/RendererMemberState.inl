@@ -3,6 +3,8 @@
 // Source: EngineAppRendererPart3.inl
 // This file is included by EngineAppRendererPart3.inl. Do not compile it as a separate translation unit.
 
+#include "neo/core/JobSystem.h"
+
         struct CachedLineSceneNodeState
         {
             SceneNodeKind kind = SceneNodeKind::EditorCamera;
@@ -205,8 +207,11 @@
         bool textureAssetValidationDirty_ = true;
         ComPtr<IWICImagingFactory> wicFactory_;
         bool rendererComInitialized_ = false;
+        Neo::Core::JobSystem* jobSystem_ = nullptr;
         std::uint64_t sceneDependencyEpoch_ = 1;
         std::uint64_t cachedSceneDependencyEpoch_ = 0;
+        std::atomic<bool> sceneAssetRefreshInProgress_{false};
+        std::atomic<std::uint64_t> pendingSceneDependencyEpoch_{0};
         Mat4f cachedInverseViewProj_{};
         std::array<float, 3> cachedInverseViewProjCameraPosition_{};
         float cachedInverseViewProjYaw_ = 0.0f;

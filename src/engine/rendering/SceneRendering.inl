@@ -40,11 +40,19 @@
             // on every frame while the camera was moving or any scene field differed.
             const bool shouldRefreshSceneAssets = (cachedSceneDependencyEpoch_ != sceneDependencyEpoch_)
                 || textureStreamingTickMs_ >= nextSceneAssetRefreshTickMs_;
-            if (shouldRefreshSceneAssets)
+            if (shouldRefreshSceneAssets && jobSystem_ != nullptr && !sceneAssetRefreshInProgress_.load(std::memory_order_acquire))
             {
-                EnsureSceneAssets(sceneNodes, contentRoot);
-                cachedSceneDependencyEpoch_ = sceneDependencyEpoch_;
+                // Defer asset refresh to async job to avoid blocking render path
+                sceneAssetRefreshInProgress_.store(true, std::memory_order_release);
+                pendingSceneDependencyEpoch_.store(sceneDependencyEpoch_, std::memory_order_release);
                 nextSceneAssetRefreshTickMs_ = textureStreamingTickMs_ + kIdleSceneAssetRefreshIntervalMs;
+
+                jobSystem_->Enqueue([this, sceneNodes, contentRoot]()
+                {
+                    EnsureSceneAssets(sceneNodes, contentRoot);
+                    cachedSceneDependencyEpoch_ = pendingSceneDependencyEpoch_.load(std::memory_order_acquire);
+                    sceneAssetRefreshInProgress_.store(false, std::memory_order_release);
+                });
             }
 
             if (sceneWidth_ == 0
