@@ -170,7 +170,7 @@ float DistributionGGX(float3 n, float3 h, float roughness)
     float ndoth = saturate(dot(n, h));
     float ndoth2 = ndoth * ndoth;
     float denom = ndoth2 * (a2 - 1.0) + 1.0;
-    return a2 / max(3.14159265 * denom * denom, 0.0001);
+    return a2 / max(3.14159265 * denom * denom, 1e-10);
 }
 
 float GeometrySchlickGGX(float ndotv, float roughness)
