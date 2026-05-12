@@ -1,4 +1,4 @@
-    constexpr UINT kFrameCount = 2;
+    constexpr UINT kFrameCount = 3;
     constexpr UINT kRtvDescriptorCount = kFrameCount;
     constexpr UINT kImGuiDescriptorCount = 32;
     constexpr UINT kSceneSrvDescriptorCount = 8192;

@@ -695,11 +695,6 @@
                 scenePostProcessVolumeBufferMapped_,
                 scenePostProcessVolumeBufferCapacity_,
                 postProcessVolumeCapacityBytes);
-            if (!scenePostProcessVolumeDisplaySrvAllocated_)
-            {
-                sceneDescriptorAllocator_.Allocate(&scenePostProcessVolumeSrvCpu_, &scenePostProcessVolumeSrvGpu_);
-                scenePostProcessVolumeDisplaySrvAllocated_ = true;
-            }
             if (postProcessVolumeBufferRecreated || scenePostProcessVolumeSrvGpu_.ptr == 0)
             {
                 D3D12_SHADER_RESOURCE_VIEW_DESC postProcessVolumeSrvDesc{};

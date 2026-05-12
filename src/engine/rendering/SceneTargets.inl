@@ -347,6 +347,13 @@
             sceneDescriptorAllocator_.Allocate(&sceneSmaaOutputSrvCpu_, &sceneSmaaOutputSrvGpu_);
             device_->CreateShaderResourceView(sceneSmaaOutputTexture_.Get(), &sceneColorSrvDesc, sceneSmaaOutputSrvCpu_);
 
+            // Pre-allocate post-process volume buffer descriptor
+            if (!scenePostProcessVolumeDisplaySrvAllocated_)
+            {
+                sceneDescriptorAllocator_.Allocate(&scenePostProcessVolumeSrvCpu_, &scenePostProcessVolumeSrvGpu_);
+                scenePostProcessVolumeDisplaySrvAllocated_ = true;
+            }
+
             scenePresentationTextureId_ = static_cast<ImTextureID>(scenePresentationSrvGpu_.ptr);
             ++sceneDependencyEpoch_;
         }
