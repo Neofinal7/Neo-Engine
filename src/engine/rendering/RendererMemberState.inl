@@ -248,6 +248,12 @@
         ViewportMode cachedLineScratchViewportMode_ = ViewportMode::Edit;
         bool cachedLineScratchShowEditorOverlays_ = true;
 
+        // Reusable buffers for per-frame transform computations to avoid heap allocations
+        std::vector<TransformState> physicsTransformsCache_{};
+        std::vector<bool> physicsTransformsValid_{};
+        std::vector<TransformState> currentNodeDisplayTransforms_{};
+        std::vector<bool> currentNodeDisplayTransformsValid_{};
+
         static constexpr UINT kGpuTimingQueriesPerFrame = 64;
         std::array<GpuFrameTimingState, kFrameCount> gpuTimingFrames_{};
         ComPtr<ID3D12QueryHeap> gpuTimingQueryHeap_;

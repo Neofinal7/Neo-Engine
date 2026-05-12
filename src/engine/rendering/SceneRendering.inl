@@ -91,8 +91,9 @@
             const std::array<float, 4> postProcessVolumeColor = MakeColor(0.52f, 0.88f, 0.82f, 1.0f);
 
             // Cache physics transforms at start of frame to avoid repeated lookups during rendering
-            std::vector<TransformState> physicsTransformsCache(sceneNodes.size());
-            std::vector<bool> physicsTransformsValid(sceneNodes.size(), false);
+            // Reuse member buffers to avoid per-frame heap allocations
+            physicsTransformsCache_.resize(sceneNodes.size());
+            physicsTransformsValid_.resize(sceneNodes.size(), false);
             if (viewportMode == ViewportMode::Play)
             {
                 for (std::size_t index = 0; index < sceneNodes.size(); ++index)
@@ -103,36 +104,36 @@
                         TransformState physicsTransform = node.transform;
                         if (physics.TryGetSceneBodyTransform(static_cast<int>(index), physicsTransform))
                         {
-                            physicsTransformsCache[index] = physicsTransform;
-                            physicsTransformsValid[index] = true;
+                            physicsTransformsCache_[index] = physicsTransform;
+                            physicsTransformsValid_[index] = true;
                         }
                     }
                 }
             }
 
-            std::vector<TransformState> currentNodeDisplayTransforms(sceneNodes.size());
-            std::vector<bool> currentNodeDisplayTransformsValid(sceneNodes.size(), false);
+            currentNodeDisplayTransforms_.resize(sceneNodes.size());
+            currentNodeDisplayTransformsValid_.resize(sceneNodes.size(), false);
             auto nodeDisplayTransform = [&](std::size_t index, const SceneNodeState& node) -> TransformState
                 {
-                    if (index < currentNodeDisplayTransformsValid.size() && currentNodeDisplayTransformsValid[index])
+                    if (index < currentNodeDisplayTransformsValid_.size() && currentNodeDisplayTransformsValid_[index])
                     {
-                        return currentNodeDisplayTransforms[index];
+                        return currentNodeDisplayTransforms_[index];
                     }
 
                     TransformState transform = node.transform;
                     if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate && viewportMode == ViewportMode::Play)
                     {
                         // Use cached physics transform instead of querying physics world
-                        if (index < physicsTransformsValid.size() && physicsTransformsValid[index])
+                        if (index < physicsTransformsValid_.size() && physicsTransformsValid_[index])
                         {
-                            transform.position = physicsTransformsCache[index].position;
-                            transform.rotation = physicsTransformsCache[index].rotation;
+                            transform.position = physicsTransformsCache_[index].position;
+                            transform.rotation = physicsTransformsCache_[index].rotation;
                         }
                     }
-                    if (index < currentNodeDisplayTransforms.size())
+                    if (index < currentNodeDisplayTransforms_.size())
                     {
-                        currentNodeDisplayTransforms[index] = transform;
-                        currentNodeDisplayTransformsValid[index] = true;
+                        currentNodeDisplayTransforms_[index] = transform;
+                        currentNodeDisplayTransformsValid_[index] = true;
                     }
                     return transform;
                 };
@@ -142,7 +143,7 @@
                     {
                         (void)nodeDisplayTransform(index, sceneNodes[index]);
                     }
-                    return currentNodeDisplayTransforms;
+                    return currentNodeDisplayTransforms_;
                 };
 
             bool lineScratchValid = !cachedSceneLineScratch_.empty()

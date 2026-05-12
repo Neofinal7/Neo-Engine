@@ -83,13 +83,10 @@
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.42f, 0.78f, 1.0f, 1.0f));
             const bool clicked = ImGui::SmallButton("\xE2\x86\xB6");
             ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+            // Only create tooltip if actually hovered to reduce draw call overhead
+            if (clicked || ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
             {
-                ImGui::BeginTooltip();
-                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
-                ImGui::TextUnformatted(tooltip);
-                ImGui::PopTextWrapPos();
-                ImGui::EndTooltip();
+                ImGui::SetTooltip("%s", tooltip);
             }
             ImGui::PopID();
             return clicked;

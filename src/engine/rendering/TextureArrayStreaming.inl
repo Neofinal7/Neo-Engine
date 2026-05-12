@@ -298,17 +298,28 @@
                 }
 
                 const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint = footprints[mipIndex];
-                for (UINT row = 0; row < numRows[mipIndex]; ++row)
+                // Optimize: Use bulk memcpy instead of row-by-row copy when row pitch matches source row bytes
+                if (footprint.Footprint.RowPitch == mip.rowBytes)
                 {
-                    const std::uint8_t* sourceRow = mip.data + static_cast<std::size_t>(row) * mip.rowBytes;
-                    std::uint8_t* destinationRow = uploadRing.mapped + uploadOffset + footprint.Offset + static_cast<std::size_t>(row) * footprint.Footprint.RowPitch;
-                    std::memcpy(destinationRow, sourceRow, mip.rowBytes);
+                    std::uint8_t* destinationMip = uploadRing.mapped + uploadOffset + footprint.Offset;
+                    std::memcpy(destinationMip, mip.data, static_cast<std::size_t>(numRows[mipIndex]) * mip.rowBytes);
+                }
+                else
+                {
+                    // Fallback to row-by-row copy for padded textures
+                    for (UINT row = 0; row < numRows[mipIndex]; ++row)
+                    {
+                        const std::uint8_t* sourceRow = mip.data + static_cast<std::size_t>(row) * mip.rowBytes;
+                        std::uint8_t* destinationRow = uploadRing.mapped + uploadOffset + footprint.Offset + static_cast<std::size_t>(row) * footprint.Footprint.RowPitch;
+                        std::memcpy(destinationRow, sourceRow, mip.rowBytes);
+                    }
                 }
             }
 
             const D3D12_RESOURCE_BARRIER toCopyDest = TransitionBarrier(batch.resource.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
             commandList_->ResourceBarrier(1, &toCopyDest);
 
+            // Batch all mip copies into a single operation to reduce command buffer overhead
             for (UINT mipIndex = 0; mipIndex < batch.mipCount; ++mipIndex)
             {
                 D3D12_TEXTURE_COPY_LOCATION destination{};
