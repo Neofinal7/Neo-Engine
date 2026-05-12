@@ -45,7 +45,8 @@
                 }
 
                 UINT first = std::numeric_limits<UINT>::max();
-                for (UINT candidate = 0; candidate + count <= static_cast<UINT>(allocated_.size()); ++candidate)
+                // Optimized search: skip ahead when we find an allocated descriptor
+                for (UINT candidate = 0; candidate + count <= static_cast<UINT>(allocated_.size()); )
                 {
                     bool available = true;
                     for (UINT offset = 0; offset < count; ++offset)
@@ -53,6 +54,8 @@
                         if (allocated_[candidate + offset])
                         {
                             available = false;
+                            // Skip to after this allocated block for efficiency
+                            candidate += offset + 1;
                             break;
                         }
                     }
@@ -74,15 +77,17 @@
                     allocated_[first + offset] = true;
                 }
 
-                freeList_.erase(
-                    std::remove_if(
-                        freeList_.begin(),
-                        freeList_.end(),
-                        [&](UINT index)
-                        {
-                            return index >= first && index < first + count;
-                        }),
-                    freeList_.end());
+                // Optimized erase: build new freeList without removed indices
+                std::vector<UINT> newFreeList;
+                newFreeList.reserve(freeList_.size());
+                for (UINT index : freeList_)
+                {
+                    if (index < first || index >= first + count)
+                    {
+                        newFreeList.push_back(index);
+                    }
+                }
+                freeList_ = std::move(newFreeList);
 
                 *outCpu = heap_->GetCPUDescriptorHandleForHeapStart();
                 *outGpu = heap_->GetGPUDescriptorHandleForHeapStart();

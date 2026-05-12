@@ -93,12 +93,21 @@
             UINT& capacityBytes,
             UINT requiredBytes)
         {
+            // Only reallocate if truly necessary (capacity insufficient or not initialized)
             if (requiredBytes <= capacityBytes && resource != nullptr && mappedBytes != nullptr)
             {
                 return false;
             }
 
+            // Grow capacity with exponential strategy, but never shrink
+            // This prevents per-frame reallocation when object count fluctuates
             const UINT newCapacity = std::max(requiredBytes, capacityBytes == 0 ? 256u : capacityBytes * 2u);
+
+            // Only recreate if we actually need more capacity
+            if (newCapacity <= capacityBytes && resource != nullptr && mappedBytes != nullptr)
+            {
+                return false;
+            }
 
             resource.Reset();
             mappedBytes = nullptr;

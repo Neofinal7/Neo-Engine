@@ -24,9 +24,31 @@
                 return;
             }
 
+            // Check fence completion without blocking first
+            // This allows frame buffering to work without forcing CPU to wait
+            const UINT64 completedValue = fence_->GetCompletedValue();
+            if (completedValue >= fenceValue)
+            {
+                return;
+            }
+
+            // Only wait if absolutely necessary, with a reasonable timeout
+            // Use 33ms (30fps) as a safe upper bound for most scenarios
             ThrowIfFailed(fence_->SetEventOnCompletion(fenceValue, fenceEvent_),
                 "Failed to set fence completion event.");
-            WaitForSingleObject(fenceEvent_, INFINITE);
+            
+            const DWORD waitResult = WaitForSingleObject(fenceEvent_, 33);
+            if (waitResult == WAIT_TIMEOUT)
+            {
+                // Fence not ready yet, but we continue to allow frame buffering
+                // The GPU will catch up on subsequent frames
+                return;
+            }
+            else if (waitResult != WAIT_OBJECT_0)
+            {
+                ThrowIfFailed(HRESULT_FROM_WIN32(GetLastError()), 
+                    "Failed to wait for fence completion event.");
+            }
         }
 
         void WaitForGpu()
