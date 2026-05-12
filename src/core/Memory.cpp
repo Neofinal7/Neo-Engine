@@ -9,6 +9,7 @@ namespace Neo::Core
     namespace
     {
         constexpr std::size_t kPoolAlignment = alignof(std::max_align_t);
+        constexpr std::size_t kMinimumGrowthThreshold = 1024 * 1024; // 1MB minimum growth
     }
 
     LinearArena::LinearArena(std::size_t capacity)
@@ -51,7 +52,10 @@ namespace Neo::Core
                 return reinterpret_cast<void*>(aligned);
             }
 
-            const std::size_t newCapacity = std::max<std::size_t>(storage_.size() * 2, newOffset);
+            const std::size_t doubledCapacity = storage_.size() * 2;
+            const std::size_t growthAmount = doubledCapacity - storage_.size();
+            const std::size_t effectiveGrowth = std::max(growthAmount, kMinimumGrowthThreshold);
+            const std::size_t newCapacity = std::max(storage_.size() + effectiveGrowth, newOffset);
             storage_.resize(newCapacity);
         }
     }
@@ -64,6 +68,20 @@ namespace Neo::Core
     std::size_t LinearArena::Used() const noexcept
     {
         return offset_;
+    }
+
+    bool LinearArena::WouldAllocationFit(std::size_t size, std::size_t alignment) const noexcept
+    {
+        if (size == 0 || storage_.empty())
+        {
+            return false;
+        }
+
+        const std::size_t base = reinterpret_cast<std::size_t>(storage_.data());
+        const std::size_t current = base + offset_;
+        const std::size_t aligned = (current + alignment - 1) & ~(alignment - 1);
+        const std::size_t newOffset = aligned - base + size;
+        return newOffset <= storage_.size();
     }
 
     ConcurrentLinearArena::ConcurrentLinearArena(std::size_t capacity)
@@ -85,6 +103,33 @@ namespace Neo::Core
 
     void* ConcurrentLinearArena::Allocate(std::size_t size, std::size_t alignment)
     {
+        // First check if allocation fits without resizing (fast path)
+        {
+            std::lock_guard<SpinLock> lock(lock_);
+            if (arena_.WouldAllocationFit(size, alignment))
+            {
+                return arena_.Allocate(size, alignment);
+            }
+        }
+
+        // Allocation doesn't fit - need to resize (slow path, done outside lock)
+        // Estimate required capacity with alignment overhead
+        std::size_t currentUsed = 0;
+        std::size_t currentCapacity = 0;
+        {
+            std::lock_guard<SpinLock> lock(lock_);
+            currentUsed = arena_.Used();
+            currentCapacity = arena_.Capacity();
+        }
+
+        // Calculate required capacity with alignment padding
+        const std::size_t requiredCapacity = currentUsed + size + alignment;
+        const std::size_t newCapacity = std::max(currentCapacity * 2, requiredCapacity);
+
+        // Reserve with exponential growth (this may trigger resize, done outside lock)
+        Reserve(newCapacity);
+
+        // Now allocate with lock held
         std::lock_guard<SpinLock> lock(lock_);
         return arena_.Allocate(size, alignment);
     }

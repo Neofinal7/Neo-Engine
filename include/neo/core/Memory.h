@@ -18,6 +18,7 @@ namespace Neo::Core
         void Reserve(std::size_t capacity);
         void Reset() noexcept;
         void* Allocate(std::size_t size, std::size_t alignment = alignof(std::max_align_t));
+        bool WouldAllocationFit(std::size_t size, std::size_t alignment = alignof(std::max_align_t)) const noexcept;
 
         template <typename T>
         T* AllocateArray(std::size_t count = 1)
