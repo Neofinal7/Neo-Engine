@@ -68,10 +68,9 @@
             }
             else if (kind == SceneNodeKind::SkyLight)
             {
-                light.color = { 0.72f, 0.82f, 1.0f };
-                light.intensity = 0.25f;
+                // SkyLight now uses SkyLightState instead of LightState
+                light.intensity = 0.0f;
                 light.range = 0.0f;
-                light.diffuseStrength = 1.0f;
             }
             return light;
         }
@@ -135,6 +134,10 @@
             node.transform = DefaultAddedNodeTransform(kind);
             node.material = DefaultMaterialState();
             node.light = DefaultLightState(kind);
+            if (kind == SceneNodeKind::SkyLight)
+            {
+                node.skyLight = SkyLightState{};
+            }
             node.postProcessVolume = DefaultPostProcessVolumeState();
             node.mobility = DefaultMobility(kind);
             node.physics = DefaultPhysicsState(kind);

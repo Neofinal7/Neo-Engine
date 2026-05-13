@@ -914,14 +914,14 @@
                 directionalLight.light.intensity = 4.5f;
                 previewNodes.push_back(std::move(directionalLight));
 
-                SceneNodeState skyLight{};
-                skyLight.kind = SceneNodeKind::SkyLight;
-                skyLight.name = "Preview Sky Light";
-                skyLight.light.color = { 0.62f, 0.72f, 0.86f };
-                skyLight.light.intensity = 1.0f;
-                skyLight.light.diffuseStrength = 0.65f;
-                skyLight.sky.groundColor = { 0.020f, 0.022f, 0.026f };
-                previewNodes.push_back(std::move(skyLight));
+            SceneNodeState skyLight{};
+            skyLight.kind = SceneNodeKind::SkyLight;
+            skyLight.name = "Preview Sky Light";
+            skyLight.skyLight.color = { 0.62f, 0.72f, 0.86f };
+            skyLight.skyLight.intensity = 1.0f;
+            skyLight.skyLight.specularStrength = 0.65f;
+            skyLight.skyLight.groundColor = { 0.020f, 0.022f, 0.026f };
+            previewNodes.push_back(std::move(skyLight));
 
                 SceneNodeState skyAtmosphere{};
                 skyAtmosphere.kind = SceneNodeKind::SkyAtmosphere;

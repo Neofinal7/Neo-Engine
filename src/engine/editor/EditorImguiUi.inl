@@ -2603,43 +2603,41 @@
                 }
                 case SceneNodeKind::SkyLight:
                 {
+                    const SkyLightState defaultSkyLight{};
                     drawSectionHeader("Sky Light", "SkyLightResetAll", [&]
                         {
-                            node.light = DefaultLightState(node.kind);
-                            node.sky = SkyState{};
+                            node.skyLight = SkyLightState{};
                         });
-                    ImGui::TextWrapped("Adds low-cost ambient environment light for PBR materials. It does not draw a sky by itself.");
+                    ImGui::TextWrapped("Controls image-based lighting (IBL) from the captured environment. Sets ambient fill brightness, tint, reflection strength.");
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
-                    const LightState defaultLight = DefaultLightState(node.kind);
-                    const SkyState defaultSky{};
-                    ImGui::TextUnformatted("Color");
-                    resetNodeProperty("SkyLightColor", InspectorFloatArrayIsDefault(node.light.color, defaultLight.color), [&] { node.light.color = DefaultLightState(node.kind).color; });
+                    ImGui::TextUnformatted("Color (Ambient Tint)");
+                    resetNodeProperty("SkyLightColor", InspectorFloatArrayIsDefault(node.skyLight.color, defaultSkyLight.color), [&] { node.skyLight.color = SkyLightState{}.color; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::ColorEdit3("##SkyLightColor", node.light.color.data(), ImGuiColorEditFlags_HDR))
+                    if (ImGui::ColorEdit3("##SkyLightColor", node.skyLight.color.data(), ImGuiColorEditFlags_HDR))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
                     ImGui::TextUnformatted("Ground Color");
-                    resetNodeProperty("SkyLightGroundColor", InspectorFloatArrayIsDefault(node.sky.groundColor, defaultSky.groundColor), [&] { node.sky.groundColor = SkyState{}.groundColor; });
+                    resetNodeProperty("SkyLightGroundColor", InspectorFloatArrayIsDefault(node.skyLight.groundColor, defaultSkyLight.groundColor), [&] { node.skyLight.groundColor = SkyLightState{}.groundColor; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::ColorEdit3("##SkyLightGroundColor", node.sky.groundColor.data(), ImGuiColorEditFlags_HDR))
+                    if (ImGui::ColorEdit3("##SkyLightGroundColor", node.skyLight.groundColor.data(), ImGuiColorEditFlags_HDR))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    ImGui::TextUnformatted("Intensity");
-                    resetNodeProperty("SkyLightIntensity", InspectorFloatIsDefault(node.light.intensity, defaultLight.intensity), [&] { node.light.intensity = DefaultLightState(node.kind).intensity; });
+                    ImGui::TextUnformatted("Intensity (Ambient Brightness)");
+                    resetNodeProperty("SkyLightIntensity", InspectorFloatIsDefault(node.skyLight.intensity, defaultSkyLight.intensity), [&] { node.skyLight.intensity = SkyLightState{}.intensity; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::InputFloat("##SkyLightIntensity", &node.light.intensity, 0.01f, 0.1f, "%.3f"))
+                    if (ImGui::InputFloat("##SkyLightIntensity", &node.skyLight.intensity, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    ImGui::TextUnformatted("Diffuse Strength");
-                    resetNodeProperty("SkyLightDiffuseStrength", InspectorFloatIsDefault(node.light.diffuseStrength, defaultLight.diffuseStrength), [&] { node.light.diffuseStrength = DefaultLightState(node.kind).diffuseStrength; });
+                    ImGui::TextUnformatted("Specular Strength (Reflections)");
+                    resetNodeProperty("SkyLightSpecularStrength", InspectorFloatIsDefault(node.skyLight.specularStrength, defaultSkyLight.specularStrength), [&] { node.skyLight.specularStrength = SkyLightState{}.specularStrength; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::InputFloat("##SkyLightDiffuseStrength", &node.light.diffuseStrength, 0.01f, 0.1f, "%.3f"))
+                    if (ImGui::InputFloat("##SkyLightSpecularStrength", &node.skyLight.specularStrength, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -3973,10 +3971,10 @@
                     SceneNodeState skyLight{};
                     skyLight.kind = SceneNodeKind::SkyLight;
                     skyLight.name = "Preview Sky Light";
-                    skyLight.light.color = { 0.62f, 0.72f, 0.86f };
-                    skyLight.light.intensity = 1.0f;
-                    skyLight.light.diffuseStrength = 0.65f;
-                    skyLight.sky.groundColor = { 0.020f, 0.022f, 0.026f };
+                    skyLight.skyLight.color = { 0.62f, 0.72f, 0.86f };
+                    skyLight.skyLight.intensity = 1.0f;
+                    skyLight.skyLight.specularStrength = 0.65f;
+                    skyLight.skyLight.groundColor = { 0.020f, 0.022f, 0.026f };
                     previewNodes.push_back(std::move(skyLight));
 
                     SceneNodeState skyAtmosphere{};

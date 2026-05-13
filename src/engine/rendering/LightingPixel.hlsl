@@ -358,10 +358,12 @@ float4 main(PSInput input) : SV_Target
         float3 r = reflect(-v, n);
         float3 specularRadiance = ComputeEnvironmentSpecular(r, roughness);
         float3 irradiance = ComputeEnvironmentIrradiance(n);
-        float iblIntensity = max(skyLight.w, 0.0) * 0.12;
-        float diffuseFraction = max(skyLightGround.w, 0.0);
-        float3 diffuseIBL = kD * albedo * irradiance * skyLight.rgb * iblIntensity * diffuseFraction;
-        float3 specularIBL = kS * specularRadiance * max(0.4, 1.0 - roughness * 0.6);
+        float iblIntensity = max(skyLight.w, 0.0);
+        float specIntensity = max(skyLightGround.w, 0.0);
+        float hemisphere = saturate(n.y * 0.5 + 0.5);
+        float3 diffuseTint = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
+        float3 diffuseIBL = kD * albedo * irradiance * diffuseTint * iblIntensity;
+        float3 specularIBL = kS * specularRadiance * specIntensity * max(0.4, 1.0 - roughness * 0.6);
         ambient = (diffuseIBL + specularIBL) * SkyAmbientHdrScale();
     }
     else

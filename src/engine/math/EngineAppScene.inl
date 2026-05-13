@@ -432,6 +432,14 @@
         float sunTintStrength = 0.72f;
     };
 
+    struct SkyLightState
+    {
+        std::array<float, 3> color{ 0.85f, 0.90f, 1.0f };
+        float intensity = 0.50f;
+        std::array<float, 3> groundColor{ 0.15f, 0.15f, 0.18f };
+        float specularStrength = 1.0f;
+    };
+
 
     enum class SceneNodeKind
     {
@@ -512,6 +520,7 @@
         MaterialState material{};
         LightState light{};
         SkyState sky{};
+        SkyLightState skyLight{};
         PostProcessVolumeState postProcessVolume{};
         NodeMobility mobility = NodeMobility::Static;
         PhysicsState physics{};

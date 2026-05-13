@@ -673,14 +673,14 @@
                     break;
 
                 case SceneNodeKind::SkyLight:
-                    lightingConstants.skyLight[0] = node.light.color[0];
-                    lightingConstants.skyLight[1] = node.light.color[1];
-                    lightingConstants.skyLight[2] = node.light.color[2];
-                    lightingConstants.skyLight[3] = std::max(node.light.intensity, 0.0f);
-                    lightingConstants.skyLightGround[0] = node.sky.groundColor[0];
-                    lightingConstants.skyLightGround[1] = node.sky.groundColor[1];
-                    lightingConstants.skyLightGround[2] = node.sky.groundColor[2];
-                    lightingConstants.skyLightGround[3] = std::max(node.light.diffuseStrength, 0.0f);
+                    lightingConstants.skyLight[0] = node.skyLight.color[0];
+                    lightingConstants.skyLight[1] = node.skyLight.color[1];
+                    lightingConstants.skyLight[2] = node.skyLight.color[2];
+                    lightingConstants.skyLight[3] = std::max(node.skyLight.intensity, 0.0f);
+                    lightingConstants.skyLightGround[0] = node.skyLight.groundColor[0];
+                    lightingConstants.skyLightGround[1] = node.skyLight.groundColor[1];
+                    lightingConstants.skyLightGround[2] = node.skyLight.groundColor[2];
+                    lightingConstants.skyLightGround[3] = std::max(node.skyLight.specularStrength, 0.0f);
                     if (showEditorOverlays && !lineScratchValid)
                     {
                         AppendPointLightGlyph(sceneLineScratch_, getRenderTransform(), 8.0f, viewProj, selected ? selectionColor : MakeColor(0.55f, 0.78f, 1.0f));
