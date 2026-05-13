@@ -3,6 +3,98 @@
 // Source: EngineAppRendererPart1.inl
 // This file is included by EngineAppRendererPart1.inl. Do not compile it as a separate translation unit.
 
+        void EnsureEnvironmentMapResources()
+        {
+            if (sceneEnvCaptureTexture_ != nullptr)
+                return;
+
+            D3D12_HEAP_PROPERTIES heapProps{};
+            heapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
+
+            D3D12_RESOURCE_DESC texDesc{};
+            texDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            texDesc.Width = kEnvCaptureWidth;
+            texDesc.Height = kEnvCaptureHeight;
+            texDesc.DepthOrArraySize = 1;
+            texDesc.MipLevels = 1;
+            texDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            texDesc.SampleDesc.Count = 1;
+            texDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+            texDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+
+            D3D12_CLEAR_VALUE clearVal{};
+            clearVal.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            clearVal.Color[0] = 0.0f;
+            clearVal.Color[1] = 0.0f;
+            clearVal.Color[2] = 0.0f;
+            clearVal.Color[3] = 1.0f;
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(&heapProps, D3D12_HEAP_FLAG_NONE, &texDesc,
+                    D3D12_RESOURCE_STATE_RENDER_TARGET, &clearVal, IID_PPV_ARGS(&sceneEnvCaptureTexture_)),
+                "Failed to create env capture texture.");
+
+            D3D12_DESCRIPTOR_HEAP_DESC rtvHeapDesc{};
+            rtvHeapDesc.NumDescriptors = 1;
+            rtvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+            rtvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+            ThrowIfFailed(device_->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(&sceneEnvCaptureRtvHeap_)),
+                "Failed to create env capture RTV heap.");
+            sceneEnvCaptureRtv_ = sceneEnvCaptureRtvHeap_->GetCPUDescriptorHandleForHeapStart();
+            device_->CreateRenderTargetView(sceneEnvCaptureTexture_.Get(), nullptr, sceneEnvCaptureRtv_);
+
+            if (!sceneEnvCaptureSrvAllocated_)
+            {
+                sceneDescriptorAllocator_.Allocate(&sceneEnvCaptureSrvCpu_, &sceneEnvCaptureSrvGpu_);
+                sceneEnvCaptureSrvAllocated_ = true;
+            }
+            D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+            srvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            srvDesc.Texture2D.MostDetailedMip = 0;
+            srvDesc.Texture2D.MipLevels = 1;
+            device_->CreateShaderResourceView(sceneEnvCaptureTexture_.Get(), &srvDesc, sceneEnvCaptureSrvCpu_);
+
+            // Start in PIXEL_SHADER_RESOURCE state so it works with the lighting pass
+            const D3D12_RESOURCE_BARRIER toPs = TransitionBarrier(
+                sceneEnvCaptureTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            commandList_->ResourceBarrier(1, &toPs);
+        }
+
+        void CaptureEnvironmentMap()
+        {
+            const D3D12_RESOURCE_BARRIER toRt = TransitionBarrier(
+                sceneEnvCaptureTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            commandList_->ResourceBarrier(1, &toRt);
+
+            D3D12_VIEWPORT capVp{};
+            capVp.TopLeftX = 0.0f; capVp.TopLeftY = 0.0f;
+            capVp.Width = static_cast<float>(kEnvCaptureWidth);
+            capVp.Height = static_cast<float>(kEnvCaptureHeight);
+            capVp.MinDepth = 0.0f; capVp.MaxDepth = 1.0f;
+            commandList_->RSSetViewports(1, &capVp);
+
+            D3D12_RECT capSc{};
+            capSc.left = 0; capSc.top = 0;
+            capSc.right = kEnvCaptureWidth; capSc.bottom = kEnvCaptureHeight;
+            commandList_->RSSetScissorRects(1, &capSc);
+
+            commandList_->OMSetRenderTargets(1, &sceneEnvCaptureRtv_, FALSE, nullptr);
+            const float blackClear[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+            commandList_->ClearRenderTargetView(sceneEnvCaptureRtv_, blackClear, 0, nullptr);
+
+            commandList_->SetGraphicsRootSignature(sceneEnvCaptureRootSignature_.Get());
+            commandList_->SetPipelineState(sceneEnvCapturePso_.Get());
+            commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBuffer_->GetGPUVirtualAddress());
+            commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            commandList_->DrawInstanced(3, 1, 0, 0);
+
+            const D3D12_RESOURCE_BARRIER toPs = TransitionBarrier(
+                sceneEnvCaptureTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            commandList_->ResourceBarrier(1, &toPs);
+        }
+
         void RenderScene(
             const std::vector<SceneNodeState>& sceneNodes,
             const std::vector<bool>& selectedSceneNodes,
@@ -692,6 +784,11 @@
             lightingConstants.postProcessParams[2] = 1.0f;
             lightingConstants.postProcessParams[3] = 0.0f;
 
+            if (hasSkyAtmosphere && sceneEnvCaptureTexture_ != nullptr)
+            {
+                lightingConstants.atmosphereBlendParams[3] = 1.0f;
+            }
+
             SceneFrameConstants sceneFrameConstants{};
             ToColumnMajorMatrix(viewProj, sceneFrameConstants.viewProj);
             sceneFrameConstants.cameraPosition[0] = cameraPosition.x;
@@ -715,6 +812,11 @@
 
             std::memcpy(sceneFrameConstantBufferMapped_, &sceneFrameConstants, sizeof(sceneFrameConstants));
             std::memcpy(sceneLightingConstantBufferMapped_, &lightingConstants, sizeof(lightingConstants));
+
+            if (hasSkyAtmosphere && sceneEnvCaptureTexture_ != nullptr && envCaptureFrameCounter_++ % kEnvCaptureInterval == 0)
+            {
+                CaptureEnvironmentMap();
+            }
 
             const UINT postProcessVolumeCapacityBytes = std::max<UINT>(
                 static_cast<UINT>(sizeof(PostProcessVolumeGpu)),
@@ -744,6 +846,12 @@
             else if (scenePostProcessVolumeBufferMapped_ != nullptr)
             {
                 std::memset(scenePostProcessVolumeBufferMapped_, 0, sizeof(PostProcessVolumeGpu));
+            }
+
+            if (hasSkyAtmosphere && sceneEnvCaptureTexture_ == nullptr)
+            {
+                EnsureEnvironmentMapResources();
+                envCaptureFrameCounter_ = 0;
             }
 
             const D3D12_GPU_VIRTUAL_ADDRESS objectBufferBaseAddress = sceneObjectConstantBuffer_->GetGPUVirtualAddress();
@@ -869,6 +977,7 @@
                 commandList_->SetGraphicsRootDescriptorTable(3, sceneGBufferMaterialSrvGpu_);
                 commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
                 commandList_->SetGraphicsRootDescriptorTable(5, scenePostProcessVolumeSrvGpu_);
+                commandList_->SetGraphicsRootDescriptorTable(6, sceneEnvCaptureSrvAllocated_ ? sceneEnvCaptureSrvGpu_ : defaultBlackTextureSrv_);
                 commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                 commandList_->DrawInstanced(3, 1, 0, 0);
                 const D3D12_RESOURCE_BARRIER restoreDepthBarrier =

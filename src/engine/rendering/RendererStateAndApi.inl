@@ -810,6 +810,16 @@
             scenePostProcessVolumeBuffer_.Reset();
             scenePostProcessVolumeBufferMapped_ = nullptr;
             scenePostProcessVolumeBufferCapacity_ = 0;
+            if (sceneEnvCaptureSrvAllocated_)
+            {
+                sceneDescriptorAllocator_.Free(sceneEnvCaptureSrvCpu_);
+                sceneEnvCaptureSrvCpu_ = {};
+                sceneEnvCaptureSrvGpu_ = {};
+                sceneEnvCaptureSrvAllocated_ = false;
+            }
+            sceneEnvCaptureTexture_.Reset();
+            sceneEnvCaptureRtvHeap_.Reset();
+            sceneEnvCaptureRtv_ = {};
             ShutdownGpuTiming();
             if (scenePostProcessVolumeDisplaySrvAllocated_)
             {

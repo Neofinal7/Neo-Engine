@@ -90,6 +90,18 @@
         ComPtr<ID3D12Resource> sceneFrameConstantBuffer_;
         ComPtr<ID3D12Resource> sceneObjectConstantBuffer_;
         ComPtr<ID3D12Resource> sceneLightingConstantBuffer_;
+        ComPtr<ID3D12Resource> sceneEnvCaptureTexture_;
+        ComPtr<ID3D12DescriptorHeap> sceneEnvCaptureRtvHeap_;
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneEnvCaptureRtv_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneEnvCaptureSrvCpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneEnvCaptureSrvGpu_{};
+        bool sceneEnvCaptureSrvAllocated_ = false;
+        static constexpr UINT kEnvCaptureWidth = 512;
+        static constexpr UINT kEnvCaptureHeight = 256;
+        static constexpr UINT kEnvCaptureInterval = 4;
+        UINT envCaptureFrameCounter_ = 0;
+        ComPtr<ID3D12RootSignature> sceneEnvCaptureRootSignature_;
+        ComPtr<ID3D12PipelineState> sceneEnvCapturePso_;
         ComPtr<ID3D12Resource> scenePostProcessVolumeBuffer_;
         ComPtr<ID3D12Resource> defaultWhiteTexture_;
         ComPtr<ID3D12Resource> defaultBlackTexture_;

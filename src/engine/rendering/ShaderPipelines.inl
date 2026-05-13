@@ -125,8 +125,8 @@
                 device_->CreateRootSignature(0, geometryRootSignatureBlob->GetBufferPointer(), geometryRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneGeometryRootSignature_)),
                 "Failed to create geometry root signature.");
 
-            D3D12_DESCRIPTOR_RANGE lightingRanges[5]{};
-            for (UINT index = 0; index < 5; ++index)
+            D3D12_DESCRIPTOR_RANGE lightingRanges[6]{};
+            for (UINT index = 0; index < 6; ++index)
             {
                 lightingRanges[index].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
                 lightingRanges[index].NumDescriptors = 1;
@@ -134,11 +134,11 @@
                 lightingRanges[index].OffsetInDescriptorsFromTableStart = 0;
             }
 
-            D3D12_ROOT_PARAMETER lightingRootParameters[6]{};
+            D3D12_ROOT_PARAMETER lightingRootParameters[7]{};
             lightingRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
             lightingRootParameters[0].Descriptor.ShaderRegister = 0;
             lightingRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-            for (UINT index = 0; index < 5; ++index)
+            for (UINT index = 0; index < 6; ++index)
             {
                 lightingRootParameters[index + 1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
                 lightingRootParameters[index + 1].DescriptorTable.NumDescriptorRanges = 1;
@@ -158,11 +158,24 @@
             lightingSampler.MinLOD = 0.0f;
             lightingSampler.MaxLOD = D3D12_FLOAT32_MAX;
 
+            D3D12_STATIC_SAMPLER_DESC lightingEnvSampler{};
+            lightingEnvSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+            lightingEnvSampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+            lightingEnvSampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            lightingEnvSampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            lightingEnvSampler.ShaderRegister = 1;
+            lightingEnvSampler.RegisterSpace = 0;
+            lightingEnvSampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+            lightingEnvSampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+            lightingEnvSampler.MinLOD = 0.0f;
+            lightingEnvSampler.MaxLOD = D3D12_FLOAT32_MAX;
+
+            D3D12_STATIC_SAMPLER_DESC lightingSamplers[2] = { lightingSampler, lightingEnvSampler };
             D3D12_ROOT_SIGNATURE_DESC lightingRootSignatureDesc{};
             lightingRootSignatureDesc.NumParameters = static_cast<UINT>(std::size(lightingRootParameters));
             lightingRootSignatureDesc.pParameters = lightingRootParameters;
-            lightingRootSignatureDesc.NumStaticSamplers = 1;
-            lightingRootSignatureDesc.pStaticSamplers = &lightingSampler;
+            lightingRootSignatureDesc.NumStaticSamplers = 2;
+            lightingRootSignatureDesc.pStaticSamplers = lightingSamplers;
             lightingRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 
             ComPtr<ID3DBlob> lightingRootSignatureBlob;
@@ -343,6 +356,54 @@
             createLinePso(true, sceneLinePso_);
             createLinePso(false, sceneOverlayLinePso_);
             CreateSmaaPipelines();
+
+            {
+                const std::string kEquirectCaptureSource = loadRendererShaderSource("EquirectCapturePixel.hlsl");
+                const CompiledShader equirectCaptureShader = compileShader(kEquirectCaptureSource, "EmbeddedEquirectCapturePS", "main", "ps_6_6");
+
+                D3D12_ROOT_PARAMETER captureRootParams[1]{};
+                captureRootParams[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+                captureRootParams[0].Descriptor.ShaderRegister = 0;
+                captureRootParams[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+                D3D12_ROOT_SIGNATURE_DESC captureRootSigDesc{};
+                captureRootSigDesc.NumParameters = 1;
+                captureRootSigDesc.pParameters = captureRootParams;
+                captureRootSigDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+
+                ValidateShaderRootSignature(lightingVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, captureRootSigDesc, "equirect capture vertex root signature");
+                ValidateShaderRootSignature(equirectCaptureShader, D3D12_SHADER_VISIBILITY_PIXEL, captureRootSigDesc, "equirect capture pixel root signature");
+
+                ComPtr<ID3DBlob> captureRootSigBlob;
+                ComPtr<ID3DBlob> captureRootSigError;
+                ThrowIfFailed(
+                    D3D12SerializeRootSignature(&captureRootSigDesc, D3D_ROOT_SIGNATURE_VERSION_1, &captureRootSigBlob, &captureRootSigError),
+                    "Failed to serialize equirect capture root signature.");
+                ThrowIfFailed(
+                    device_->CreateRootSignature(0, captureRootSigBlob->GetBufferPointer(), captureRootSigBlob->GetBufferSize(), IID_PPV_ARGS(&sceneEnvCaptureRootSignature_)),
+                    "Failed to create equirect capture root signature.");
+
+                D3D12_GRAPHICS_PIPELINE_STATE_DESC capturePsoDesc{};
+                capturePsoDesc.pRootSignature = sceneEnvCaptureRootSignature_.Get();
+                capturePsoDesc.VS = { lightingVertexShader.bytecode->GetBufferPointer(), lightingVertexShader.bytecode->GetBufferSize() };
+                capturePsoDesc.PS = { equirectCaptureShader.bytecode->GetBufferPointer(), equirectCaptureShader.bytecode->GetBufferSize() };
+                capturePsoDesc.BlendState = {};
+                capturePsoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+                capturePsoDesc.SampleMask = UINT_MAX;
+                capturePsoDesc.RasterizerState = {};
+                capturePsoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+                capturePsoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+                capturePsoDesc.RasterizerState.DepthClipEnable = TRUE;
+                capturePsoDesc.DepthStencilState = {};
+                capturePsoDesc.DepthStencilState.DepthEnable = FALSE;
+                capturePsoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+                capturePsoDesc.NumRenderTargets = 1;
+                capturePsoDesc.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                capturePsoDesc.SampleDesc.Count = 1;
+                ThrowIfFailed(
+                    device_->CreateGraphicsPipelineState(&capturePsoDesc, IID_PPV_ARGS(&sceneEnvCapturePso_)),
+                    "Failed to create equirect capture pipeline state.");
+            }
 
             ResizeSceneVertexBuffer(sceneLineVertexBuffer_, sceneLineMapped_, sceneLineVertexCapacity_, kSceneVertexCapacity);
             ResizeSceneVertexBuffer(sceneOverlayLineVertexBuffer_, sceneOverlayLineMapped_, sceneOverlayLineVertexCapacity_, kSceneVertexCapacity);

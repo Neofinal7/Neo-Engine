@@ -35,7 +35,9 @@ Texture2D gbufferAlbedo : register(t0);
 Texture2D gbufferNormal : register(t1);
 Texture2D gbufferMaterial : register(t2);
 Texture2D depthTexture : register(t3);
+Texture2D environmentMap : register(t5);
 SamplerState sceneSampler : register(s0);
+SamplerState envSampler : register(s1);
 
 struct PSInput
 {
@@ -213,6 +215,56 @@ float3 EvaluatePbrLight(float3 albedo, float3 n, float3 v, float roughness, floa
     return (diffuse + specularTerm) * lightColor * intensity * ndotl;
 }
 
+float3 SampleEnvironmentMap(float3 dir)
+{
+    float3 d = normalize(dir);
+    float u = 0.5 + atan2(d.x, d.z) / (2.0 * 3.14159265);
+    float v = 0.5 - asin(clamp(d.y, -1.0, 1.0)) / 3.14159265;
+    return environmentMap.SampleLevel(envSampler, float2(u, v), 0).rgb;
+}
+
+float3 ComputeEnvironmentIrradiance(float3 normal)
+{
+    float3 n = normalize(normal);
+    float3 up = abs(n.y) < 0.92 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    float3 tangent = normalize(cross(up, n));
+    float3 bitangent = cross(n, tangent);
+    float3 samples[4];
+    samples[0] = n;
+    samples[1] = normalize(n + tangent * 0.35 + float3(0.0, 0.35, 0.0));
+    samples[2] = normalize(n - tangent * 0.35 + float3(0.0, 0.35, 0.0));
+    samples[3] = normalize(n - bitangent * 0.35 + float3(0.0, 0.35, 0.0));
+    float weights[4] = { 0.40, 0.20, 0.20, 0.20 };
+    float3 result = 0.0;
+    for (int i = 0; i < 4; ++i)
+        result += SampleEnvironmentMap(samples[i]) * weights[i];
+    return result;
+}
+
+float3 ComputeEnvironmentSpecular(float3 reflection, float roughness)
+{
+    float3 r = normalize(reflection);
+    float blur = clamp(roughness, 0.0, 1.0);
+    float spread = 0.05 + blur * blur * 0.50;
+    float3 up = abs(r.y) < 0.92 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    float3 tangent = normalize(cross(up, r));
+    float3 bitangent = cross(r, tangent);
+    float3 samples[3];
+    samples[0] = r;
+    samples[1] = normalize(r + tangent * spread);
+    samples[2] = normalize(r - bitangent * spread);
+    float weights[3] = { 0.60, 0.20, 0.20 };
+    float3 result = 0.0;
+    for (int i = 0; i < 3; ++i)
+        result += SampleEnvironmentMap(samples[i]) * weights[i];
+    return result;
+}
+
+float3 FresnelSchlickRoughness(float cosTheta, float3 f0, float roughness)
+{
+    return f0 + (max(1.0 - roughness, f0) - f0) * pow(1.0 - cosTheta, 5.0);
+}
+
 float3 ReconstructWorldPosition(float2 uv, float depth)
 {
     float2 ndc = float2(uv.x * 2.0 - 1.0, (1.0 - uv.y) * 2.0 - 1.0);
@@ -296,9 +348,28 @@ float4 main(PSInput input) : SV_Target
             saturate(sourceRadius / max(distance, sourceRadius)) * 0.08);
     }
 
-    float hemisphere = saturate(n.y * 0.5 + 0.5);
-    float3 skyAmbient = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
-    float3 ambient = skyAmbient * skyLight.w * skyLightGround.w * SkyAmbientHdrScale() * albedo * lerp(0.35, 0.08, metallic);
+    float3 f0 = lerp(0.04.xxx * max(specular, 0.01), albedo, metallic);
+    float3 ambient;
+    if (atmosphereBlendParams[3] > 0.0)
+    {
+        float ndotv = max(saturate(dot(n, v)), 0.001);
+        float3 kS = FresnelSchlickRoughness(ndotv, f0, roughness);
+        float3 kD = (1.0 - kS) * (1.0 - metallic);
+        float3 r = reflect(-v, n);
+        float3 specularRadiance = ComputeEnvironmentSpecular(r, roughness);
+        float3 irradiance = ComputeEnvironmentIrradiance(n);
+        float iblIntensity = max(skyLight.w, 0.0) * 0.12;
+        float diffuseFraction = max(skyLightGround.w, 0.0);
+        float3 diffuseIBL = kD * albedo * irradiance * skyLight.rgb * iblIntensity * diffuseFraction;
+        float3 specularIBL = kS * specularRadiance * max(0.4, 1.0 - roughness * 0.6);
+        ambient = (diffuseIBL + specularIBL) * SkyAmbientHdrScale();
+    }
+    else
+    {
+        float hemisphere = saturate(n.y * 0.5 + 0.5);
+        float3 skyAmbient = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
+        ambient = skyAmbient * skyLight.w * skyLightGround.w * SkyAmbientHdrScale() * albedo * lerp(0.35, 0.08, metallic);
+    }
     float3 color = ambient + lighting;
     return float4(max(color, 0.0.xxx), 1.0);
 }
