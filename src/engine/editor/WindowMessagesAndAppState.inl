@@ -907,12 +907,13 @@
                 meshNode.material.shaderPath = collisionSettings.defaultShaderPath;
                 previewNodes.push_back(std::move(meshNode));
 
-                SceneNodeState directionalLight{};
-                directionalLight.kind = SceneNodeKind::DirectionalLight;
-                directionalLight.name = "Preview Light";
-                directionalLight.transform.rotation = { -35.0f, 45.0f, 0.0f };
-                directionalLight.light.intensity = 4.5f;
-                previewNodes.push_back(std::move(directionalLight));
+            SceneNodeState directionalLight{};
+            directionalLight.kind = SceneNodeKind::DirectionalLight;
+            directionalLight.name = "Preview Light";
+            directionalLight.transform.rotation = { -35.0f, 45.0f, 0.0f };
+            directionalLight.directionalLight = DirectionalLightState{};
+            directionalLight.directionalLight.intensity = 4.5f;
+            previewNodes.push_back(std::move(directionalLight));
 
             SceneNodeState skyLight{};
             skyLight.kind = SceneNodeKind::SkyLight;

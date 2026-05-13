@@ -44,12 +44,9 @@
             LightState light{};
             if (kind == SceneNodeKind::DirectionalLight)
             {
-                light.intensity = 3.6f;
+                // DirectionalLight now uses DirectionalLightState
+                light.intensity = 0.0f;
                 light.range = 0.0f;
-                light.sourceRadius = 0.55f;
-                light.sunIntensity = 1.2f;
-                light.sunSize = 0.09f;
-                light.sunDiskSharpness = 0.460f;
             }
             else if (kind == SceneNodeKind::PointLight)
             {
@@ -137,6 +134,10 @@
             if (kind == SceneNodeKind::SkyLight)
             {
                 node.skyLight = SkyLightState{};
+            }
+            if (kind == SceneNodeKind::DirectionalLight)
+            {
+                node.directionalLight = DirectionalLightState{};
             }
             node.postProcessVolume = DefaultPostProcessVolumeState();
             node.mobility = DefaultMobility(kind);

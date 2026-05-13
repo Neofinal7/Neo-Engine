@@ -101,10 +101,12 @@
                 file << "scene." << i << ".lightColor=" << node.light.color[0] << ',' << node.light.color[1] << ',' << node.light.color[2] << '\n';
                 file << "scene." << i << ".lightParams=" << node.light.intensity << ',' << node.light.range << '\n';
                 file << "scene." << i << ".lightTuning=" << node.light.sourceRadius << ',' << node.light.falloff << ',' << node.light.diffuseStrength << ',' << node.light.specularStrength << '\n';
-                file << "scene." << i << ".lightSun="
-                    << node.light.sunIntensity << ','
-                    << node.light.sunSize << ','
-                    << node.light.sunDiskSharpness << '\n';
+                file << "scene." << i << ".dirLightColor=" << node.directionalLight.color[0] << ',' << node.directionalLight.color[1] << ',' << node.directionalLight.color[2] << '\n';
+                file << "scene." << i << ".dirLightParams=" << node.directionalLight.intensity << ',' << node.directionalLight.specularSoftness << ',' << node.directionalLight.diffuseStrength << ',' << node.directionalLight.specularStrength << '\n';
+                file << "scene." << i << ".dirLightSun="
+                    << node.directionalLight.sunIntensity << ','
+                    << node.directionalLight.sunSize << ','
+                    << node.directionalLight.sunDiskSharpness << '\n';
                 file << "scene." << i << ".skyHorizon=" << node.sky.horizonColor[0] << ',' << node.sky.horizonColor[1] << ',' << node.sky.horizonColor[2] << '\n';
                 file << "scene." << i << ".skyGround=" << node.sky.groundColor[0] << ',' << node.sky.groundColor[1] << ',' << node.sky.groundColor[2] << '\n';
                 file << "scene." << i << ".skyParams=" << node.sky.density << ',' << node.sky.haze << ',' << node.sky.sunsetStrength << ',' << node.sky.nightStrength << ',' << node.sky.twilightRange << ',' << node.sky.nightRange << ',' << node.sky.sunTintStrength << '\n';
@@ -451,6 +453,34 @@
                             {
                                 node.sky.sunTintStrength = sunTintStrength;
                             }
+                        }
+                        else if (field == "dirLightColor")
+                        {
+                            std::sscanf(value.c_str(), "%f,%f,%f",
+                                &node.directionalLight.color[0],
+                                &node.directionalLight.color[1],
+                                &node.directionalLight.color[2]);
+                        }
+                        else if (field == "dirLightParams")
+                        {
+                            float specularSoftness = node.directionalLight.specularSoftness;
+                            float specularStrength = node.directionalLight.specularStrength;
+                            const int parsed = std::sscanf(value.c_str(), "%f,%f,%f,%f",
+                                &node.directionalLight.intensity,
+                                &specularSoftness,
+                                &node.directionalLight.diffuseStrength,
+                                &specularStrength);
+                            if (parsed >= 2) node.directionalLight.specularSoftness = specularSoftness;
+                            if (parsed >= 4) node.directionalLight.specularStrength = specularStrength;
+                        }
+                        else if (field == "dirLightSun")
+                        {
+                            float diskSharpness = node.directionalLight.sunDiskSharpness;
+                            const int parsed = std::sscanf(value.c_str(), "%f,%f,%f",
+                                &node.directionalLight.sunIntensity,
+                                &node.directionalLight.sunSize,
+                                &diskSharpness);
+                            if (parsed >= 3) node.directionalLight.sunDiskSharpness = diskSharpness;
                         }
                         else if (field == "skyLightColor")
                         {

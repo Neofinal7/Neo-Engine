@@ -396,17 +396,17 @@
                     light.direction[1] = -direction.y;
                     light.direction[2] = -direction.z;
                     light.direction[3] = 0.0f;
-                    light.colorIntensity[0] = node.light.color[0];
-                    light.colorIntensity[1] = node.light.color[1];
-                    light.colorIntensity[2] = node.light.color[2];
-                    light.colorIntensity[3] = std::max(node.light.intensity, 0.0f);
-                    light.tuning[0] = std::max(node.light.sourceRadius, 0.0f);
-                    light.tuning[1] = std::max(node.light.falloff, 0.01f);
-                    light.tuning[2] = std::max(node.light.diffuseStrength, 0.0f);
-                    light.tuning[3] = std::max(node.light.specularStrength, 0.0f);
-                    light.sun[0] = std::max(node.light.sunIntensity, 0.0f);
-                    light.sun[1] = std::clamp(node.light.sunSize, 0.0001f, 2.0f);
-                    light.sun[2] = std::max(node.light.sunDiskSharpness, 0.0f);
+                    light.colorIntensity[0] = node.directionalLight.color[0];
+                    light.colorIntensity[1] = node.directionalLight.color[1];
+                    light.colorIntensity[2] = node.directionalLight.color[2];
+                    light.colorIntensity[3] = std::max(node.directionalLight.intensity, 0.0f);
+                    light.tuning[0] = std::max(node.directionalLight.specularSoftness, 0.0f);
+                    light.tuning[1] = 0.01f;
+                    light.tuning[2] = std::max(node.directionalLight.diffuseStrength, 0.0f);
+                    light.tuning[3] = std::max(node.directionalLight.specularStrength, 0.0f);
+                    light.sun[0] = std::max(node.directionalLight.sunIntensity, 0.0f);
+                    light.sun[1] = std::clamp(node.directionalLight.sunSize, 0.0001f, 2.0f);
+                    light.sun[2] = std::max(node.directionalLight.sunDiskSharpness, 0.0f);
                     light.sun[3] = 0.0f;
                 };
 

@@ -440,6 +440,18 @@
         float specularStrength = 1.0f;
     };
 
+    struct DirectionalLightState
+    {
+        std::array<float, 3> color{ 1.0f, 0.98f, 0.92f };
+        float intensity = 3.6f;
+        float specularSoftness = 0.55f;
+        float diffuseStrength = 1.0f;
+        float specularStrength = 1.0f;
+        float sunIntensity = 1.2f;
+        float sunSize = 0.09f;
+        float sunDiskSharpness = 0.46f;
+    };
+
 
     enum class SceneNodeKind
     {
@@ -521,6 +533,7 @@
         LightState light{};
         SkyState sky{};
         SkyLightState skyLight{};
+        DirectionalLightState directionalLight{};
         PostProcessVolumeState postProcessVolume{};
         NodeMobility mobility = NodeMobility::Static;
         PhysicsState physics{};

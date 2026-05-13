@@ -585,9 +585,8 @@
             {
                 if (!ctrlDown && !shiftDown)
                 {
-                    ClearSceneSelection(true);
+                    return;
                 }
-                return;
             }
 
             if (shiftDown)
@@ -2369,65 +2368,109 @@
                     break;
                 }
                 case SceneNodeKind::DirectionalLight:
+                {
+                    const DirectionalLightState defaultDirLight{};
+                    drawSectionHeader("Directional Light", "DirectionalLightResetAll", [&]
+                        {
+                            node.transform.position = defaultTransform.position;
+                            node.transform.rotation = defaultTransform.rotation;
+                            node.directionalLight = DirectionalLightState{};
+                        });
+                    ImGui::TextWrapped("Primary directional sunlight. Controls PBR shading, visible sun disk, and sky atmosphere elevation.");
+                    ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
+                    ImGui::TextUnformatted("Rotation");
+                    resetNodeProperty("DirectionalLightRotation", InspectorFloatArrayIsDefault(node.transform.rotation, defaultTransform.rotation), [&] { node.transform.rotation = defaultTransform.rotation; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::InputFloat3("##DirectionalLightRotation", node.transform.rotation.data(), "%.3f"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Color");
+                    resetNodeProperty("DirectionalLightColor", InspectorFloatArrayIsDefault(node.directionalLight.color, defaultDirLight.color), [&] { node.directionalLight.color = DirectionalLightState{}.color; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::ColorEdit3("##DirectionalLightColor", node.directionalLight.color.data(), ImGuiColorEditFlags_HDR))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Intensity");
+                    resetNodeProperty("DirectionalLightIntensity", InspectorFloatIsDefault(node.directionalLight.intensity, defaultDirLight.intensity), [&] { node.directionalLight.intensity = DirectionalLightState{}.intensity; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::InputFloat("##DirectionalLightIntensity", &node.directionalLight.intensity, 0.01f, 0.1f, "%.3f"))
+                    {
+                        node.directionalLight.intensity = std::max(node.directionalLight.intensity, 0.0f);
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Specular Softness");
+                    resetNodeProperty("DirectionalLightSpecularSoftness", InspectorFloatIsDefault(node.directionalLight.specularSoftness, defaultDirLight.specularSoftness), [&] { node.directionalLight.specularSoftness = DirectionalLightState{}.specularSoftness; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::InputFloat("##DirectionalLightSpecularSoftness", &node.directionalLight.specularSoftness, 0.01f, 0.1f, "%.3f"))
+                    {
+                        node.directionalLight.specularSoftness = std::max(node.directionalLight.specularSoftness, 0.0f);
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Diffuse Strength");
+                    resetNodeProperty("DirectionalLightDiffuseStrength", InspectorFloatIsDefault(node.directionalLight.diffuseStrength, defaultDirLight.diffuseStrength), [&] { node.directionalLight.diffuseStrength = DirectionalLightState{}.diffuseStrength; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::InputFloat("##DirectionalLightDiffuseStrength", &node.directionalLight.diffuseStrength, 0.01f, 0.1f, "%.3f"))
+                    {
+                        node.directionalLight.diffuseStrength = std::max(node.directionalLight.diffuseStrength, 0.0f);
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Specular Strength");
+                    resetNodeProperty("DirectionalLightSpecularStrength", InspectorFloatIsDefault(node.directionalLight.specularStrength, defaultDirLight.specularStrength), [&] { node.directionalLight.specularStrength = DirectionalLightState{}.specularStrength; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::InputFloat("##DirectionalLightSpecularStrength", &node.directionalLight.specularStrength, 0.01f, 0.1f, "%.3f"))
+                    {
+                        node.directionalLight.specularStrength = std::max(node.directionalLight.specularStrength, 0.0f);
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::Separator();
+                    ImGui::TextDisabled("Visible Sun");
+                    ImGui::TextUnformatted("Sun Intensity");
+                    resetNodeProperty("DirectionalLightSunIntensity", InspectorFloatIsDefault(node.directionalLight.sunIntensity, defaultDirLight.sunIntensity), [&] { node.directionalLight.sunIntensity = DirectionalLightState{}.sunIntensity; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::InputFloat("##DirectionalLightSunIntensity", &node.directionalLight.sunIntensity, 0.01f, 0.1f, "%.3f"))
+                    {
+                        node.directionalLight.sunIntensity = std::max(node.directionalLight.sunIntensity, 0.0f);
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Sun Size");
+                    resetNodeProperty("DirectionalLightSunSize", InspectorFloatIsDefault(node.directionalLight.sunSize, defaultDirLight.sunSize), [&] { node.directionalLight.sunSize = DirectionalLightState{}.sunSize; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::InputFloat("##DirectionalLightSunSize", &node.directionalLight.sunSize, 0.00025f, 0.01f, "%.5f"))
+                    {
+                        node.directionalLight.sunSize = std::clamp(node.directionalLight.sunSize, 0.0001f, 2.0f);
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Sun Disk Sharpness");
+                    resetNodeProperty("DirectionalLightSunDiskSharpness", InspectorFloatIsDefault(node.directionalLight.sunDiskSharpness, defaultDirLight.sunDiskSharpness), [&] { node.directionalLight.sunDiskSharpness = DirectionalLightState{}.sunDiskSharpness; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##DirectionalLightSunDiskSharpness", &node.directionalLight.sunDiskSharpness, 0.01f, 0.0f, 32.0f, "%.3f"))
+                    {
+                        node.directionalLight.sunDiskSharpness = std::max(node.directionalLight.sunDiskSharpness, 0.0f);
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::EndDisabled();
+                    break;
+                }
                 case SceneNodeKind::PointLight:
                 {
-                    drawSectionHeader(node.kind == SceneNodeKind::DirectionalLight ? "Directional Light" : "Point Light", "LightResetAll", [&]
+                    drawSectionHeader("Point Light", "PointLightResetAll", [&]
                         {
                             node.transform.position = defaultTransform.position;
                             node.transform.rotation = defaultTransform.rotation;
                             node.light = DefaultLightState(node.kind);
                         });
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
-                    if (node.kind == SceneNodeKind::DirectionalLight)
-                    {
-                        const LightState defaultLight = DefaultLightState(node.kind);
-                        ImGui::TextUnformatted("Rotation");
-                        resetNodeProperty("DirectionalLightRotation", InspectorFloatArrayIsDefault(node.transform.rotation, defaultTransform.rotation), [&] { node.transform.rotation = defaultTransform.rotation; });
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::InputFloat3("##DirectionalLightRotation", node.transform.rotation.data(), "%.3f"))
-                        {
-                            BeginSceneEditTransaction();
-                            MarkProjectDirty();
-                        }
-                        ImGui::TextUnformatted("Specular Softness");
-                        resetNodeProperty("DirectionalLightSpecularSoftness", InspectorFloatIsDefault(node.light.sourceRadius, defaultLight.sourceRadius), [&] { node.light.sourceRadius = DefaultLightState(node.kind).sourceRadius; });
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::InputFloat("##DirectionalLightSpecularSoftness", &node.light.sourceRadius, 0.01f, 0.1f, "%.3f"))
-                        {
-                            BeginSceneEditTransaction();
-                            MarkProjectDirty();
-                        }
-                        ImGui::Spacing();
-                        ImGui::TextDisabled("Visible Sun");
-                        ImGui::TextUnformatted("Sun Intensity");
-                        resetNodeProperty("DirectionalLightSunIntensity", InspectorFloatIsDefault(node.light.sunIntensity, defaultLight.sunIntensity), [&] { node.light.sunIntensity = DefaultLightState(node.kind).sunIntensity; });
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::InputFloat("##DirectionalLightSunIntensity", &node.light.sunIntensity, 0.01f, 0.1f, "%.3f"))
-                        {
-                            node.light.sunIntensity = std::max(node.light.sunIntensity, 0.0f);
-                            BeginSceneEditTransaction();
-                            MarkProjectDirty();
-                        }
-                        ImGui::TextUnformatted("Sun Size");
-                        resetNodeProperty("DirectionalLightSunSize", InspectorFloatIsDefault(node.light.sunSize, defaultLight.sunSize), [&] { node.light.sunSize = DefaultLightState(node.kind).sunSize; });
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::InputFloat("##DirectionalLightSunSize", &node.light.sunSize, 0.00025f, 0.01f, "%.5f"))
-                        {
-                            node.light.sunSize = std::clamp(node.light.sunSize, 0.0001f, 2.0f);
-                            BeginSceneEditTransaction();
-                            MarkProjectDirty();
-                        }
-                        ImGui::TextUnformatted("Sun Disk Sharpness");
-                        resetNodeProperty("DirectionalLightSunDiskSharpness", InspectorFloatIsDefault(node.light.sunDiskSharpness, defaultLight.sunDiskSharpness), [&] { node.light.sunDiskSharpness = DefaultLightState(node.kind).sunDiskSharpness; });
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::DragFloat("##DirectionalLightSunDiskSharpness", &node.light.sunDiskSharpness, 0.01f, 0.0f, 32.0f, "%.3f"))
-                        {
-                            node.light.sunDiskSharpness = std::max(node.light.sunDiskSharpness, 0.0f);
-                            BeginSceneEditTransaction();
-                            MarkProjectDirty();
-                        }
-                    }
-                    else
                     {
                         const LightState defaultLight = DefaultLightState(node.kind);
                         ImGui::TextUnformatted("Position");
@@ -3965,7 +4008,8 @@
                     directionalLight.kind = SceneNodeKind::DirectionalLight;
                     directionalLight.name = "Preview Light";
                     directionalLight.transform.rotation = { -35.0f, 45.0f, 0.0f };
-                    directionalLight.light.intensity = 4.5f;
+                    directionalLight.directionalLight = DirectionalLightState{};
+                    directionalLight.directionalLight.intensity = 4.5f;
                     previewNodes.push_back(std::move(directionalLight));
 
                     SceneNodeState skyLight{};
