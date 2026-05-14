@@ -32,7 +32,7 @@
             {
                 transform.position[1] = std::max(1.5f, transform.position[1]);
             }
-            else if (kind == SceneNodeKind::SkyAtmosphere || kind == SceneNodeKind::SkyLight)
+            else if (kind == SceneNodeKind::SkyAtmosphere || kind == SceneNodeKind::SkyLight || kind == SceneNodeKind::ReflectionCapture)
             {
                 transform.position = { 0.0f, 3.0f, 0.0f };
                 transform.scale = { 1.0f, 1.0f, 1.0f };
@@ -124,6 +124,7 @@
                 || node.kind == SceneNodeKind::StaticMesh
                 || node.kind == SceneNodeKind::DirectionalLight
                 || node.kind == SceneNodeKind::PointLight
+                || node.kind == SceneNodeKind::ReflectionCapture
                 || node.kind == SceneNodeKind::PostProcessVolume;
         }
 

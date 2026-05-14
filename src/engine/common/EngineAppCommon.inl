@@ -15,6 +15,7 @@
     constexpr UINT kTextureArrayBatchMaxSlices = 256;
     constexpr UINT kMaxDirectionalLights = 4;
     constexpr UINT kMaxPointLights = 64;
+    constexpr UINT kMaxReflectionCaptures = 16;
     constexpr float kSidebarSplitterWidth = 6.0f;
     constexpr float kPhysicsFixedDelta = 1.0f / 60.0f;
     constexpr float kPhysicsPi = 3.14159265358979323846f;
@@ -59,6 +60,13 @@
         barrier.Transition.StateBefore = before;
         barrier.Transition.StateAfter = after;
         barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        return barrier;
+    }
+
+    D3D12_RESOURCE_BARRIER TransitionBarrierSubresource(ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after, UINT subresource)
+    {
+        D3D12_RESOURCE_BARRIER barrier = TransitionBarrier(resource, before, after);
+        barrier.Transition.Subresource = subresource;
         return barrier;
     }
 

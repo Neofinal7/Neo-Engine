@@ -18,6 +18,7 @@
 
             if (resource != nullptr)
             {
+                frameUploadGarbage_[frameIndex_].push_back(resource);
                 resource.Reset();
                 mappedVertices = nullptr;
             }

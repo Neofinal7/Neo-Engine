@@ -11,6 +11,7 @@
             TransformState transform{};
             std::string assetPath{};
             float lightRange = 0.0f;
+            float reflectionCaptureRadius = 0.0f;
         };
 
         struct CachedGeometryNodeState
@@ -100,8 +101,46 @@
         static constexpr UINT kEnvCaptureHeight = 256;
         static constexpr UINT kEnvCaptureInterval = 4;
         UINT envCaptureFrameCounter_ = 0;
+        ComPtr<ID3D12Resource> reflectionCaptureArrayTexture_;
+        ComPtr<ID3D12Resource> reflectionCaptureSourceTexture_;
+        ComPtr<ID3D12Resource> reflectionCaptureGBufferAlbedoTexture_;
+        ComPtr<ID3D12Resource> reflectionCaptureGBufferNormalTexture_;
+        ComPtr<ID3D12Resource> reflectionCaptureGBufferMaterialTexture_;
+        ComPtr<ID3D12Resource> reflectionCaptureDepthTexture_;
+        ComPtr<ID3D12Resource> reflectionCaptureFrameConstantBuffer_;
+        ComPtr<ID3D12Resource> reflectionCaptureLightingConstantBuffer_;
+        ComPtr<ID3D12DescriptorHeap> reflectionCaptureRtvHeap_;
+        ComPtr<ID3D12DescriptorHeap> reflectionCaptureDsvHeap_;
+        D3D12_CPU_DESCRIPTOR_HANDLE reflectionCaptureArraySrvCpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE reflectionCaptureArraySrvGpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE reflectionCaptureSourceSrvCpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE reflectionCaptureSourceSrvGpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE reflectionCaptureGBufferAlbedoSrvCpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE reflectionCaptureGBufferAlbedoSrvGpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE reflectionCaptureGBufferNormalSrvCpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE reflectionCaptureGBufferNormalSrvGpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE reflectionCaptureGBufferMaterialSrvCpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE reflectionCaptureGBufferMaterialSrvGpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE reflectionCaptureDepthSrvCpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE reflectionCaptureDepthSrvGpu_{};
+        bool reflectionCaptureArraySrvAllocated_ = false;
+        bool reflectionCaptureSourceSrvAllocated_ = false;
+        bool reflectionCaptureGBufferAlbedoSrvAllocated_ = false;
+        bool reflectionCaptureGBufferNormalSrvAllocated_ = false;
+        bool reflectionCaptureGBufferMaterialSrvAllocated_ = false;
+        bool reflectionCaptureDepthSrvAllocated_ = false;
+        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 6> reflectionCaptureSourceRtvs_{};
+        std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> reflectionCaptureArrayRtvs_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE reflectionCaptureGBufferAlbedoRtv_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE reflectionCaptureGBufferNormalRtv_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE reflectionCaptureGBufferMaterialRtv_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE reflectionCaptureDsvHandle_{};
+        static constexpr UINT kReflectionCaptureResolution = 128;
+        static constexpr UINT kReflectionCaptureMipCount = 8;
         ComPtr<ID3D12RootSignature> sceneEnvCaptureRootSignature_;
         ComPtr<ID3D12PipelineState> sceneEnvCapturePso_;
+        ComPtr<ID3D12RootSignature> reflectionCapturePrefilterRootSignature_;
+        ComPtr<ID3D12PipelineState> reflectionCapturePrefilterPso_;
         ComPtr<ID3D12Resource> scenePostProcessVolumeBuffer_;
         ComPtr<ID3D12Resource> defaultWhiteTexture_;
         ComPtr<ID3D12Resource> defaultBlackTexture_;
@@ -111,6 +150,8 @@
         std::uint8_t* sceneFrameConstantBufferMapped_ = nullptr;
         std::uint8_t* sceneObjectConstantBufferMapped_ = nullptr;
         std::uint8_t* sceneLightingConstantBufferMapped_ = nullptr;
+        std::uint8_t* reflectionCaptureFrameConstantBufferMapped_ = nullptr;
+        std::uint8_t* reflectionCaptureLightingConstantBufferMapped_ = nullptr;
         std::uint8_t* scenePostProcessVolumeBufferMapped_ = nullptr;
         SceneVertex* sceneLineMapped_ = nullptr;
         SceneVertex* sceneOverlayLineMapped_ = nullptr;
@@ -118,6 +159,8 @@
         UINT sceneFrameConstantBufferCapacity_ = 0;
         UINT sceneObjectConstantBufferCapacity_ = 0;
         UINT sceneLightingConstantBufferCapacity_ = 0;
+        UINT reflectionCaptureFrameConstantBufferCapacity_ = 0;
+        UINT reflectionCaptureLightingConstantBufferCapacity_ = 0;
         UINT scenePostProcessVolumeBufferCapacity_ = 0;
         UINT sceneLineVertexCapacity_ = 0;
         UINT sceneOverlayLineVertexCapacity_ = 0;
@@ -210,6 +253,8 @@
         std::unordered_map<std::string, std::vector<std::size_t>> textureArrayBatchLookup_{};
         std::unordered_map<std::string, ShaderTextureOverrideCacheEntry> shaderTextureOverrideCache_{};
         std::unordered_map<std::string, ShaderCacheEntry> shaderCache_{};
+        std::vector<ReflectionCaptureCacheEntry> reflectionCaptureCache_{};
+        std::vector<std::uint64_t> pendingReflectionCaptureBuilds_{};
 
         // Reserve capacity for caches to reduce hash map reallocations and improve cache locality
         // Note: For future optimization, consider path-based integer IDs with dense hash maps (e.g., Abseil flat_hash_map)

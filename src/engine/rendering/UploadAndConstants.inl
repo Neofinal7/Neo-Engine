@@ -109,6 +109,10 @@
                 return false;
             }
 
+            if (resource != nullptr)
+            {
+                frameUploadGarbage_[frameIndex_].push_back(resource);
+            }
             resource.Reset();
             mappedBytes = nullptr;
 

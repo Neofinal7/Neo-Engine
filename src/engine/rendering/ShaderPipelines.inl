@@ -405,6 +405,86 @@
                     "Failed to create equirect capture pipeline state.");
             }
 
+            {
+                const std::string kReflectionCapturePrefilterSource = loadRendererShaderSource("ReflectionCapturePrefilterPixel.hlsl");
+                const CompiledShader reflectionCapturePrefilterShader = compileShader(
+                    kReflectionCapturePrefilterSource,
+                    "EmbeddedReflectionCapturePrefilterPS",
+                    "main",
+                    "ps_6_6");
+
+                D3D12_DESCRIPTOR_RANGE prefilterSrvRange{};
+                prefilterSrvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+                prefilterSrvRange.NumDescriptors = 1;
+                prefilterSrvRange.BaseShaderRegister = 0;
+                prefilterSrvRange.RegisterSpace = 0;
+                prefilterSrvRange.OffsetInDescriptorsFromTableStart = 0;
+
+                D3D12_ROOT_PARAMETER prefilterRootParams[2]{};
+                prefilterRootParams[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+                prefilterRootParams[0].Constants.ShaderRegister = 0;
+                prefilterRootParams[0].Constants.RegisterSpace = 0;
+                prefilterRootParams[0].Constants.Num32BitValues = 8;
+                prefilterRootParams[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+                prefilterRootParams[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+                prefilterRootParams[1].DescriptorTable.NumDescriptorRanges = 1;
+                prefilterRootParams[1].DescriptorTable.pDescriptorRanges = &prefilterSrvRange;
+                prefilterRootParams[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
+                D3D12_STATIC_SAMPLER_DESC prefilterSampler{};
+                prefilterSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+                prefilterSampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+                prefilterSampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+                prefilterSampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+                prefilterSampler.ShaderRegister = 0;
+                prefilterSampler.RegisterSpace = 0;
+                prefilterSampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
+                D3D12_ROOT_SIGNATURE_DESC prefilterRootSigDesc{};
+                prefilterRootSigDesc.NumParameters = static_cast<UINT>(std::size(prefilterRootParams));
+                prefilterRootSigDesc.pParameters = prefilterRootParams;
+                prefilterRootSigDesc.NumStaticSamplers = 1;
+                prefilterRootSigDesc.pStaticSamplers = &prefilterSampler;
+                prefilterRootSigDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+
+                ValidateShaderRootSignature(lightingVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, prefilterRootSigDesc, "reflection capture prefilter vertex root signature");
+                ValidateShaderRootSignature(reflectionCapturePrefilterShader, D3D12_SHADER_VISIBILITY_PIXEL, prefilterRootSigDesc, "reflection capture prefilter pixel root signature");
+
+                ComPtr<ID3DBlob> prefilterRootSigBlob;
+                ComPtr<ID3DBlob> prefilterRootSigError;
+                ThrowIfFailed(
+                    D3D12SerializeRootSignature(&prefilterRootSigDesc, D3D_ROOT_SIGNATURE_VERSION_1, &prefilterRootSigBlob, &prefilterRootSigError),
+                    "Failed to serialize reflection capture prefilter root signature.");
+                ThrowIfFailed(
+                    device_->CreateRootSignature(
+                        0,
+                        prefilterRootSigBlob->GetBufferPointer(),
+                        prefilterRootSigBlob->GetBufferSize(),
+                        IID_PPV_ARGS(&reflectionCapturePrefilterRootSignature_)),
+                    "Failed to create reflection capture prefilter root signature.");
+
+                D3D12_GRAPHICS_PIPELINE_STATE_DESC prefilterPsoDesc{};
+                prefilterPsoDesc.pRootSignature = reflectionCapturePrefilterRootSignature_.Get();
+                prefilterPsoDesc.VS = { lightingVertexShader.bytecode->GetBufferPointer(), lightingVertexShader.bytecode->GetBufferSize() };
+                prefilterPsoDesc.PS = { reflectionCapturePrefilterShader.bytecode->GetBufferPointer(), reflectionCapturePrefilterShader.bytecode->GetBufferSize() };
+                prefilterPsoDesc.BlendState = {};
+                prefilterPsoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+                prefilterPsoDesc.SampleMask = UINT_MAX;
+                prefilterPsoDesc.RasterizerState = {};
+                prefilterPsoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+                prefilterPsoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+                prefilterPsoDesc.RasterizerState.DepthClipEnable = TRUE;
+                prefilterPsoDesc.DepthStencilState = {};
+                prefilterPsoDesc.DepthStencilState.DepthEnable = FALSE;
+                prefilterPsoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+                prefilterPsoDesc.NumRenderTargets = 1;
+                prefilterPsoDesc.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                prefilterPsoDesc.SampleDesc.Count = 1;
+                ThrowIfFailed(
+                    device_->CreateGraphicsPipelineState(&prefilterPsoDesc, IID_PPV_ARGS(&reflectionCapturePrefilterPso_)),
+                    "Failed to create reflection capture prefilter pipeline state.");
+            }
+
             ResizeSceneVertexBuffer(sceneLineVertexBuffer_, sceneLineMapped_, sceneLineVertexCapacity_, kSceneVertexCapacity);
             ResizeSceneVertexBuffer(sceneOverlayLineVertexBuffer_, sceneOverlayLineMapped_, sceneOverlayLineVertexCapacity_, kSceneVertexCapacity);
             sceneLineScratch_.reserve(4096);

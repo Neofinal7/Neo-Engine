@@ -6,7 +6,9 @@
         void EnsureEnvironmentMapResources()
         {
             if (sceneEnvCaptureTexture_ != nullptr)
+            {
                 return;
+            }
 
             D3D12_HEAP_PROPERTIES heapProps{};
             heapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -30,15 +32,20 @@
             clearVal.Color[3] = 1.0f;
 
             ThrowIfFailed(
-                device_->CreateCommittedResource(&heapProps, D3D12_HEAP_FLAG_NONE, &texDesc,
-                    D3D12_RESOURCE_STATE_RENDER_TARGET, &clearVal, IID_PPV_ARGS(&sceneEnvCaptureTexture_)),
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &texDesc,
+                    D3D12_RESOURCE_STATE_RENDER_TARGET,
+                    &clearVal,
+                    IID_PPV_ARGS(&sceneEnvCaptureTexture_)),
                 "Failed to create env capture texture.");
 
             D3D12_DESCRIPTOR_HEAP_DESC rtvHeapDesc{};
             rtvHeapDesc.NumDescriptors = 1;
             rtvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-            rtvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-            ThrowIfFailed(device_->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(&sceneEnvCaptureRtvHeap_)),
+            ThrowIfFailed(
+                device_->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(&sceneEnvCaptureRtvHeap_)),
                 "Failed to create env capture RTV heap.");
             sceneEnvCaptureRtv_ = sceneEnvCaptureRtvHeap_->GetCPUDescriptorHandleForHeapStart();
             device_->CreateRenderTargetView(sceneEnvCaptureTexture_.Get(), nullptr, sceneEnvCaptureRtv_);
@@ -48,6 +55,7 @@
                 sceneDescriptorAllocator_.Allocate(&sceneEnvCaptureSrvCpu_, &sceneEnvCaptureSrvGpu_);
                 sceneEnvCaptureSrvAllocated_ = true;
             }
+
             D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
             srvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
             srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
@@ -56,28 +64,30 @@
             srvDesc.Texture2D.MipLevels = 1;
             device_->CreateShaderResourceView(sceneEnvCaptureTexture_.Get(), &srvDesc, sceneEnvCaptureSrvCpu_);
 
-            // Start in PIXEL_SHADER_RESOURCE state so it works with the lighting pass
             const D3D12_RESOURCE_BARRIER toPs = TransitionBarrier(
-                sceneEnvCaptureTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                sceneEnvCaptureTexture_.Get(),
+                D3D12_RESOURCE_STATE_RENDER_TARGET,
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             commandList_->ResourceBarrier(1, &toPs);
         }
 
         void CaptureEnvironmentMap()
         {
             const D3D12_RESOURCE_BARRIER toRt = TransitionBarrier(
-                sceneEnvCaptureTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                sceneEnvCaptureTexture_.Get(),
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_RENDER_TARGET);
             commandList_->ResourceBarrier(1, &toRt);
 
             D3D12_VIEWPORT capVp{};
-            capVp.TopLeftX = 0.0f; capVp.TopLeftY = 0.0f;
             capVp.Width = static_cast<float>(kEnvCaptureWidth);
             capVp.Height = static_cast<float>(kEnvCaptureHeight);
-            capVp.MinDepth = 0.0f; capVp.MaxDepth = 1.0f;
+            capVp.MaxDepth = 1.0f;
             commandList_->RSSetViewports(1, &capVp);
 
             D3D12_RECT capSc{};
-            capSc.left = 0; capSc.top = 0;
-            capSc.right = kEnvCaptureWidth; capSc.bottom = kEnvCaptureHeight;
+            capSc.right = static_cast<LONG>(kEnvCaptureWidth);
+            capSc.bottom = static_cast<LONG>(kEnvCaptureHeight);
             commandList_->RSSetScissorRects(1, &capSc);
 
             commandList_->OMSetRenderTargets(1, &sceneEnvCaptureRtv_, FALSE, nullptr);
@@ -91,8 +101,319 @@
             commandList_->DrawInstanced(3, 1, 0, 0);
 
             const D3D12_RESOURCE_BARRIER toPs = TransitionBarrier(
-                sceneEnvCaptureTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                sceneEnvCaptureTexture_.Get(),
+                D3D12_RESOURCE_STATE_RENDER_TARGET,
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             commandList_->ResourceBarrier(1, &toPs);
+        }
+
+        static UINT ReflectionCaptureArrayRtvIndex(UINT slot, UINT face, UINT mip)
+        {
+            return ((slot * kReflectionCaptureMipCount) + mip) * 6u + face;
+        }
+
+        static UINT ReflectionCaptureArraySubresource(UINT slot, UINT face, UINT mip)
+        {
+            return mip + (slot * 6u + face) * kReflectionCaptureMipCount;
+        }
+
+        static UINT ReflectionCaptureSourceSubresource(UINT face)
+        {
+            return face;
+        }
+
+        ReflectionCaptureCacheEntry* FindReflectionCaptureCacheEntry(std::uint64_t captureId)
+        {
+            for (ReflectionCaptureCacheEntry& entry : reflectionCaptureCache_)
+            {
+                if (entry.captureId == captureId)
+                {
+                    return &entry;
+                }
+            }
+            return nullptr;
+        }
+
+        const ReflectionCaptureCacheEntry* FindReflectionCaptureCacheEntry(std::uint64_t captureId) const
+        {
+            for (const ReflectionCaptureCacheEntry& entry : reflectionCaptureCache_)
+            {
+                if (entry.captureId == captureId)
+                {
+                    return &entry;
+                }
+            }
+            return nullptr;
+        }
+
+        UINT AcquireReflectionCaptureSlot(std::uint64_t captureId)
+        {
+            if (ReflectionCaptureCacheEntry* existing = FindReflectionCaptureCacheEntry(captureId))
+            {
+                return existing->slot;
+            }
+
+            for (ReflectionCaptureCacheEntry& entry : reflectionCaptureCache_)
+            {
+                if (!entry.valid)
+                {
+                    entry.captureId = captureId;
+                    entry.valid = false;
+                    return entry.slot;
+                }
+            }
+
+            if (reflectionCaptureCache_.size() < kMaxReflectionCaptures)
+            {
+                ReflectionCaptureCacheEntry entry{};
+                entry.captureId = captureId;
+                entry.slot = static_cast<UINT>(reflectionCaptureCache_.size());
+                reflectionCaptureCache_.push_back(entry);
+                return entry.slot;
+            }
+
+            ReflectionCaptureCacheEntry& recycled = reflectionCaptureCache_.front();
+            recycled.captureId = captureId;
+            recycled.valid = false;
+            return recycled.slot;
+        }
+
+        void EnsureReflectionCaptureResources()
+        {
+            if (reflectionCaptureArrayTexture_ != nullptr
+                && reflectionCaptureSourceTexture_ != nullptr
+                && reflectionCaptureGBufferAlbedoTexture_ != nullptr
+                && reflectionCaptureGBufferNormalTexture_ != nullptr
+                && reflectionCaptureGBufferMaterialTexture_ != nullptr
+                && reflectionCaptureDepthTexture_ != nullptr)
+            {
+                return;
+            }
+
+            D3D12_HEAP_PROPERTIES heapProps{};
+            heapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
+
+            D3D12_CLEAR_VALUE colorClear{};
+            colorClear.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            colorClear.Color[0] = 0.0f;
+            colorClear.Color[1] = 0.0f;
+            colorClear.Color[2] = 0.0f;
+            colorClear.Color[3] = 1.0f;
+
+            D3D12_CLEAR_VALUE gbufferClear{};
+            gbufferClear.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            gbufferClear.Color[0] = 0.0f;
+            gbufferClear.Color[1] = 0.0f;
+            gbufferClear.Color[2] = 0.0f;
+            gbufferClear.Color[3] = 1.0f;
+
+            D3D12_CLEAR_VALUE depthClear{};
+            depthClear.Format = DXGI_FORMAT_D32_FLOAT;
+            depthClear.DepthStencil.Depth = 0.0f;
+            depthClear.DepthStencil.Stencil = 0;
+
+            D3D12_RESOURCE_DESC sourceDesc{};
+            sourceDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            sourceDesc.Width = kReflectionCaptureResolution;
+            sourceDesc.Height = kReflectionCaptureResolution;
+            sourceDesc.DepthOrArraySize = 6;
+            sourceDesc.MipLevels = 1;
+            sourceDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            sourceDesc.SampleDesc.Count = 1;
+            sourceDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+            sourceDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &sourceDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &colorClear,
+                    IID_PPV_ARGS(&reflectionCaptureSourceTexture_)),
+                "Failed to create reflection capture source cubemap.");
+
+            D3D12_RESOURCE_DESC arrayDesc = sourceDesc;
+            arrayDesc.DepthOrArraySize = static_cast<UINT16>(kMaxReflectionCaptures * 6u);
+            arrayDesc.MipLevels = static_cast<UINT16>(kReflectionCaptureMipCount);
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &arrayDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &colorClear,
+                    IID_PPV_ARGS(&reflectionCaptureArrayTexture_)),
+                "Failed to create reflection capture array cubemap.");
+
+            D3D12_RESOURCE_DESC gbufferDesc{};
+            gbufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            gbufferDesc.Width = kReflectionCaptureResolution;
+            gbufferDesc.Height = kReflectionCaptureResolution;
+            gbufferDesc.DepthOrArraySize = 1;
+            gbufferDesc.MipLevels = 1;
+            gbufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            gbufferDesc.SampleDesc.Count = 1;
+            gbufferDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+            gbufferDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &gbufferDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &gbufferClear,
+                    IID_PPV_ARGS(&reflectionCaptureGBufferAlbedoTexture_)),
+                "Failed to create reflection capture albedo buffer.");
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &gbufferDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &gbufferClear,
+                    IID_PPV_ARGS(&reflectionCaptureGBufferNormalTexture_)),
+                "Failed to create reflection capture normal buffer.");
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &gbufferDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &gbufferClear,
+                    IID_PPV_ARGS(&reflectionCaptureGBufferMaterialTexture_)),
+                "Failed to create reflection capture material buffer.");
+
+            D3D12_RESOURCE_DESC depthDesc{};
+            depthDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            depthDesc.Width = kReflectionCaptureResolution;
+            depthDesc.Height = kReflectionCaptureResolution;
+            depthDesc.DepthOrArraySize = 1;
+            depthDesc.MipLevels = 1;
+            depthDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+            depthDesc.SampleDesc.Count = 1;
+            depthDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+            depthDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &depthDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &depthClear,
+                    IID_PPV_ARGS(&reflectionCaptureDepthTexture_)),
+                "Failed to create reflection capture depth buffer.");
+
+            D3D12_DESCRIPTOR_HEAP_DESC rtvHeapDesc{};
+            rtvHeapDesc.NumDescriptors = 6u + (kMaxReflectionCaptures * 6u * kReflectionCaptureMipCount) + 3u;
+            rtvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+            ThrowIfFailed(
+                device_->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(&reflectionCaptureRtvHeap_)),
+                "Failed to create reflection capture RTV heap.");
+
+            D3D12_DESCRIPTOR_HEAP_DESC dsvHeapDesc{};
+            dsvHeapDesc.NumDescriptors = 1;
+            dsvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
+            ThrowIfFailed(
+                device_->CreateDescriptorHeap(&dsvHeapDesc, IID_PPV_ARGS(&reflectionCaptureDsvHeap_)),
+                "Failed to create reflection capture DSV heap.");
+
+            D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle = reflectionCaptureRtvHeap_->GetCPUDescriptorHandleForHeapStart();
+            const UINT rtvDescriptorSize = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+            for (UINT face = 0; face < 6; ++face)
+            {
+                reflectionCaptureSourceRtvs_[face] = rtvHandle;
+                D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
+                rtvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+                rtvDesc.Texture2DArray.MipSlice = 0;
+                rtvDesc.Texture2DArray.FirstArraySlice = face;
+                rtvDesc.Texture2DArray.ArraySize = 1;
+                device_->CreateRenderTargetView(reflectionCaptureSourceTexture_.Get(), &rtvDesc, rtvHandle);
+                rtvHandle.ptr += rtvDescriptorSize;
+            }
+
+            reflectionCaptureArrayRtvs_.resize(kMaxReflectionCaptures * 6u * kReflectionCaptureMipCount);
+            for (UINT slot = 0; slot < kMaxReflectionCaptures; ++slot)
+            {
+                for (UINT mip = 0; mip < kReflectionCaptureMipCount; ++mip)
+                {
+                    for (UINT face = 0; face < 6; ++face)
+                    {
+                        const UINT index = ReflectionCaptureArrayRtvIndex(slot, face, mip);
+                        reflectionCaptureArrayRtvs_[index] = rtvHandle;
+                        D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
+                        rtvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                        rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+                        rtvDesc.Texture2DArray.MipSlice = mip;
+                        rtvDesc.Texture2DArray.FirstArraySlice = slot * 6u + face;
+                        rtvDesc.Texture2DArray.ArraySize = 1;
+                        device_->CreateRenderTargetView(reflectionCaptureArrayTexture_.Get(), &rtvDesc, rtvHandle);
+                        rtvHandle.ptr += rtvDescriptorSize;
+                    }
+                }
+            }
+
+            reflectionCaptureGBufferAlbedoRtv_ = rtvHandle;
+            device_->CreateRenderTargetView(reflectionCaptureGBufferAlbedoTexture_.Get(), nullptr, reflectionCaptureGBufferAlbedoRtv_);
+            rtvHandle.ptr += rtvDescriptorSize;
+            reflectionCaptureGBufferNormalRtv_ = rtvHandle;
+            device_->CreateRenderTargetView(reflectionCaptureGBufferNormalTexture_.Get(), nullptr, reflectionCaptureGBufferNormalRtv_);
+            rtvHandle.ptr += rtvDescriptorSize;
+            reflectionCaptureGBufferMaterialRtv_ = rtvHandle;
+            device_->CreateRenderTargetView(reflectionCaptureGBufferMaterialTexture_.Get(), nullptr, reflectionCaptureGBufferMaterialRtv_);
+
+            reflectionCaptureDsvHandle_ = reflectionCaptureDsvHeap_->GetCPUDescriptorHandleForHeapStart();
+            D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+            dsvDesc.Format = DXGI_FORMAT_D32_FLOAT;
+            dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+            device_->CreateDepthStencilView(reflectionCaptureDepthTexture_.Get(), &dsvDesc, reflectionCaptureDsvHandle_);
+
+            auto allocateSceneSrv = [&](D3D12_CPU_DESCRIPTOR_HANDLE& cpuHandle, D3D12_GPU_DESCRIPTOR_HANDLE& gpuHandle, bool& allocated)
+            {
+                if (!allocated)
+                {
+                    sceneDescriptorAllocator_.Allocate(&cpuHandle, &gpuHandle);
+                    allocated = true;
+                }
+            };
+
+            allocateSceneSrv(reflectionCaptureArraySrvCpu_, reflectionCaptureArraySrvGpu_, reflectionCaptureArraySrvAllocated_);
+            allocateSceneSrv(reflectionCaptureSourceSrvCpu_, reflectionCaptureSourceSrvGpu_, reflectionCaptureSourceSrvAllocated_);
+            allocateSceneSrv(reflectionCaptureGBufferAlbedoSrvCpu_, reflectionCaptureGBufferAlbedoSrvGpu_, reflectionCaptureGBufferAlbedoSrvAllocated_);
+            allocateSceneSrv(reflectionCaptureGBufferNormalSrvCpu_, reflectionCaptureGBufferNormalSrvGpu_, reflectionCaptureGBufferNormalSrvAllocated_);
+            allocateSceneSrv(reflectionCaptureGBufferMaterialSrvCpu_, reflectionCaptureGBufferMaterialSrvGpu_, reflectionCaptureGBufferMaterialSrvAllocated_);
+            allocateSceneSrv(reflectionCaptureDepthSrvCpu_, reflectionCaptureDepthSrvGpu_, reflectionCaptureDepthSrvAllocated_);
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC cubeArraySrvDesc{};
+            cubeArraySrvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            cubeArraySrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBEARRAY;
+            cubeArraySrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            cubeArraySrvDesc.TextureCubeArray.NumCubes = kMaxReflectionCaptures;
+            cubeArraySrvDesc.TextureCubeArray.MipLevels = kReflectionCaptureMipCount;
+            device_->CreateShaderResourceView(reflectionCaptureArrayTexture_.Get(), &cubeArraySrvDesc, reflectionCaptureArraySrvCpu_);
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC cubeSrvDesc{};
+            cubeSrvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            cubeSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+            cubeSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            cubeSrvDesc.TextureCube.MipLevels = 1;
+            device_->CreateShaderResourceView(reflectionCaptureSourceTexture_.Get(), &cubeSrvDesc, reflectionCaptureSourceSrvCpu_);
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC gbufferSrvDesc{};
+            gbufferSrvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            gbufferSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            gbufferSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            gbufferSrvDesc.Texture2D.MipLevels = 1;
+            device_->CreateShaderResourceView(reflectionCaptureGBufferAlbedoTexture_.Get(), &gbufferSrvDesc, reflectionCaptureGBufferAlbedoSrvCpu_);
+            device_->CreateShaderResourceView(reflectionCaptureGBufferNormalTexture_.Get(), &gbufferSrvDesc, reflectionCaptureGBufferNormalSrvCpu_);
+            device_->CreateShaderResourceView(reflectionCaptureGBufferMaterialTexture_.Get(), &gbufferSrvDesc, reflectionCaptureGBufferMaterialSrvCpu_);
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC depthSrvDesc{};
+            depthSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+            depthSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            depthSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            depthSrvDesc.Texture2D.MipLevels = 1;
+            device_->CreateShaderResourceView(reflectionCaptureDepthTexture_.Get(), &depthSrvDesc, reflectionCaptureDepthSrvCpu_);
         }
 
         void RenderScene(
@@ -126,25 +447,22 @@
             constexpr std::uint64_t kIdleSceneAssetRefreshIntervalMs = 1000u;
             // Only refresh assets when actual asset dependencies changed (new shader compiled,
             // texture invalidated, viewport resized) OR on the periodic hot-reload timer.
-            // Camera/transform changes do NOT require re-running EnsureSceneAssets â€” doing so
+            // Camera/transform changes do NOT require re-running EnsureSceneAssets — doing so
             // was causing EnsureTextureLoaded, ResolveGeometryPipeline, and
             // ResolveShaderTextureOverride (all of which involve filesystem syscalls) to fire
             // on every frame while the camera was moving or any scene field differed.
             const bool shouldRefreshSceneAssets = (cachedSceneDependencyEpoch_ != sceneDependencyEpoch_)
                 || textureStreamingTickMs_ >= nextSceneAssetRefreshTickMs_;
-            if (shouldRefreshSceneAssets && jobSystem_ != nullptr && !sceneAssetRefreshInProgress_.load(std::memory_order_acquire))
+            if (shouldRefreshSceneAssets)
             {
-                // Defer asset refresh to async job to avoid blocking render path
-                sceneAssetRefreshInProgress_.store(true, std::memory_order_release);
-                pendingSceneDependencyEpoch_.store(sceneDependencyEpoch_, std::memory_order_release);
+                // Keep scene asset refresh on the render thread. EnsureSceneAssets can
+                // compile PSOs, allocate descriptors, create resources, and record copy /
+                // barrier commands onto the frame command list. Running that work from a
+                // worker thread races the main thread's frame recording and can leave the
+                // command list in an invalid state that later fails at Close().
+                EnsureSceneAssets(sceneNodes, contentRoot);
+                cachedSceneDependencyEpoch_ = sceneDependencyEpoch_;
                 nextSceneAssetRefreshTickMs_ = textureStreamingTickMs_ + kIdleSceneAssetRefreshIntervalMs;
-
-                jobSystem_->Enqueue([this, sceneNodes, contentRoot]()
-                {
-                    EnsureSceneAssets(sceneNodes, contentRoot);
-                    cachedSceneDependencyEpoch_ = pendingSceneDependencyEpoch_.load(std::memory_order_acquire);
-                    sceneAssetRefreshInProgress_.store(false, std::memory_order_release);
-                });
             }
 
             if (sceneWidth_ == 0
@@ -180,6 +498,7 @@
             const std::array<float, 4> selectionColor = MakeColor(0.46f, 0.86f, 1.0f, 1.0f);
             const std::array<float, 4> directionalLightColor = MakeColor(1.0f, 0.95f, 0.72f, 1.0f);
             const std::array<float, 4> pointLightColor = MakeColor(1.0f, 0.78f, 0.42f, 1.0f);
+            const std::array<float, 4> reflectionCaptureColor = MakeColor(0.74f, 0.92f, 1.0f, 1.0f);
             const std::array<float, 4> postProcessVolumeColor = MakeColor(0.52f, 0.88f, 0.82f, 1.0f);
 
             // Cache physics transforms at start of frame to avoid repeated lookups during rendering
@@ -267,7 +586,8 @@
                         || c.transform.rotation != n.transform.rotation
                         || c.transform.scale != n.transform.scale
                         || c.assetPath != n.assetPath
-                        || c.lightRange != n.light.range)
+                        || c.lightRange != n.light.range
+                        || c.reflectionCaptureRadius != n.reflectionCapture.influenceRadius)
                     {
                         lineScratchValid = false;
                         break;
@@ -382,6 +702,15 @@
             bool hasSkyAtmosphere = false;
             std::vector<PostProcessVolumeGpu> postProcessVolumeData{};
             postProcessVolumeData.reserve(sceneNodes.size());
+            struct ReflectionCaptureSceneInfo
+            {
+                std::uint64_t id = 0;
+                Vec3f position{};
+                float radius = 0.0f;
+                float brightness = 1.0f;
+            };
+            std::vector<ReflectionCaptureSceneInfo> reflectionCaptureSceneInfos{};
+            reflectionCaptureSceneInfos.reserve(sceneNodes.size());
 
             auto addDirectionalLight = [&](const SceneNodeState& node, const TransformState& transform)
                 {
@@ -687,6 +1016,26 @@
                     }
                     break;
 
+                case SceneNodeKind::ReflectionCapture:
+                {
+                    const TransformState captureTransform = getRenderTransform();
+                    reflectionCaptureSceneInfos.push_back(ReflectionCaptureSceneInfo{
+                        node.reflectionCapture.id,
+                        Vec3f{ captureTransform.position[0], captureTransform.position[1], captureTransform.position[2] },
+                        std::max(node.reflectionCapture.influenceRadius, 0.25f),
+                        std::max(node.reflectionCapture.brightness, 0.0f) });
+                    if (showEditorOverlays && !lineScratchValid)
+                    {
+                        AppendPointLightGlyph(
+                            sceneLineScratch_,
+                            captureTransform,
+                            std::max(node.reflectionCapture.influenceRadius, 0.25f),
+                            viewProj,
+                            selected ? selectionColor : reflectionCaptureColor);
+                    }
+                    break;
+                }
+
                 case SceneNodeKind::PostProcessVolume:
                 {
                     addPostProcessVolume(node, getRenderTransform());
@@ -713,6 +1062,7 @@
                     cachedLineScratchNodes_[index].transform = sceneNodes[index].transform;
                     cachedLineScratchNodes_[index].assetPath = sceneNodes[index].assetPath;
                     cachedLineScratchNodes_[index].lightRange = sceneNodes[index].light.range;
+                    cachedLineScratchNodes_[index].reflectionCaptureRadius = sceneNodes[index].reflectionCapture.influenceRadius;
                 }
                 cachedLineScratchSelection_ = selectedSceneNodes;
                 cachedLineScratchEpoch_ = sceneDependencyEpoch_;
@@ -784,6 +1134,11 @@
             lightingConstants.postProcessParams[2] = 1.0f;
             lightingConstants.postProcessParams[3] = 0.0f;
 
+            if (hasSkyAtmosphere && sceneEnvCaptureTexture_ == nullptr)
+            {
+                EnsureEnvironmentMapResources();
+                envCaptureFrameCounter_ = 0;
+            }
             if (hasSkyAtmosphere && sceneEnvCaptureTexture_ != nullptr)
             {
                 lightingConstants.atmosphereBlendParams[3] = 1.0f;
@@ -800,23 +1155,13 @@
             sceneFrameConstants.viewportSize[2] = sceneWidth_ > 0 ? 1.0f / static_cast<float>(sceneWidth_) : 0.0f;
             sceneFrameConstants.viewportSize[3] = sceneHeight_ > 0 ? 1.0f / static_cast<float>(sceneHeight_) : 0.0f;
 
-
-
-
-
             EnsureConstantBufferCapacity(sceneFrameConstantBuffer_, sceneFrameConstantBufferMapped_, sceneFrameConstantBufferCapacity_, AlignConstantBufferSize(sizeof(SceneFrameConstants)));
             EnsureConstantBufferCapacity(sceneLightingConstantBuffer_, sceneLightingConstantBufferMapped_, sceneLightingConstantBufferCapacity_, AlignConstantBufferSize(sizeof(LightingConstants)));
+            EnsureConstantBufferCapacity(reflectionCaptureFrameConstantBuffer_, reflectionCaptureFrameConstantBufferMapped_, reflectionCaptureFrameConstantBufferCapacity_, AlignConstantBufferSize(sizeof(SceneFrameConstants)));
+            EnsureConstantBufferCapacity(reflectionCaptureLightingConstantBuffer_, reflectionCaptureLightingConstantBufferMapped_, reflectionCaptureLightingConstantBufferCapacity_, AlignConstantBufferSize(sizeof(LightingConstants)));
             const UINT objectStride = AlignConstantBufferSize(sizeof(ObjectConstants));
             const UINT objectCapacityBytes = std::max<UINT>(1u, static_cast<UINT>(geometryDrawItems.size())) * objectStride;
             const bool objectConstantBufferRecreated = EnsureConstantBufferCapacity(sceneObjectConstantBuffer_, sceneObjectConstantBufferMapped_, sceneObjectConstantBufferCapacity_, objectCapacityBytes);
-
-            std::memcpy(sceneFrameConstantBufferMapped_, &sceneFrameConstants, sizeof(sceneFrameConstants));
-            std::memcpy(sceneLightingConstantBufferMapped_, &lightingConstants, sizeof(lightingConstants));
-
-            if (hasSkyAtmosphere && sceneEnvCaptureTexture_ != nullptr && envCaptureFrameCounter_++ % kEnvCaptureInterval == 0)
-            {
-                CaptureEnvironmentMap();
-            }
 
             const UINT postProcessVolumeCapacityBytes = std::max<UINT>(
                 static_cast<UINT>(sizeof(PostProcessVolumeGpu)),
@@ -848,12 +1193,6 @@
                 std::memset(scenePostProcessVolumeBufferMapped_, 0, sizeof(PostProcessVolumeGpu));
             }
 
-            if (hasSkyAtmosphere && sceneEnvCaptureTexture_ == nullptr)
-            {
-                EnsureEnvironmentMapResources();
-                envCaptureFrameCounter_ = 0;
-            }
-
             const D3D12_GPU_VIRTUAL_ADDRESS objectBufferBaseAddress = sceneObjectConstantBuffer_->GetGPUVirtualAddress();
             const UINT defaultWhiteIndex = SceneSrvDescriptorIndex(defaultWhiteTextureSrv_);
             const UINT defaultBlackIndex = SceneSrvDescriptorIndex(defaultBlackTextureSrv_);
@@ -874,6 +1213,290 @@
                         &uploadConstants,
                         sizeof(ObjectConstants));
                 }
+            }
+
+            EnsureReflectionCaptureResources();
+
+            auto renderGeometryIntoReflectionCapture = [&](const SceneFrameConstants& frameConstants)
+                {
+                    std::memcpy(reflectionCaptureFrameConstantBufferMapped_, &frameConstants, sizeof(frameConstants));
+
+                    const D3D12_RESOURCE_BARRIER geometryBarriers[] =
+                    {
+                        TransitionBarrier(reflectionCaptureGBufferAlbedoTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                        TransitionBarrier(reflectionCaptureGBufferNormalTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                        TransitionBarrier(reflectionCaptureGBufferMaterialTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                        TransitionBarrier(reflectionCaptureDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE)
+                    };
+                    commandList_->ResourceBarrier(static_cast<UINT>(std::size(geometryBarriers)), geometryBarriers);
+
+                    const D3D12_CPU_DESCRIPTOR_HANDLE geometryRtvs[] =
+                    {
+                        reflectionCaptureGBufferAlbedoRtv_,
+                        reflectionCaptureGBufferNormalRtv_,
+                        reflectionCaptureGBufferMaterialRtv_
+                    };
+                    commandList_->OMSetRenderTargets(static_cast<UINT>(std::size(geometryRtvs)), geometryRtvs, FALSE, &reflectionCaptureDsvHandle_);
+                    commandList_->ClearRenderTargetView(reflectionCaptureGBufferAlbedoRtv_, clearColor_.data(), 0, nullptr);
+                    commandList_->ClearRenderTargetView(reflectionCaptureGBufferNormalRtv_, kClearNormal_.data(), 0, nullptr);
+                    commandList_->ClearRenderTargetView(reflectionCaptureGBufferMaterialRtv_, kClearMaterial_.data(), 0, nullptr);
+                    commandList_->ClearDepthStencilView(reflectionCaptureDsvHandle_, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, nullptr);
+
+                    ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
+                    commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+                    commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
+                    commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                    commandList_->SetGraphicsRootConstantBufferView(0, reflectionCaptureFrameConstantBuffer_->GetGPUVirtualAddress());
+                    commandList_->SetGraphicsRootDescriptorTable(2, sceneSrvHeap_->GetGPUDescriptorHandleForHeapStart());
+
+                    ID3D12PipelineState* currentPipelineState = nullptr;
+                    const GpuSubmesh* currentSubmesh = nullptr;
+                    for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
+                    {
+                        const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
+                        if (drawItem.pipelineState == nullptr || drawItem.submesh == nullptr)
+                        {
+                            continue;
+                        }
+
+                        if (drawItem.pipelineState != currentPipelineState)
+                        {
+                            commandList_->SetPipelineState(drawItem.pipelineState);
+                            currentPipelineState = drawItem.pipelineState;
+                        }
+
+                        if (drawItem.submesh != currentSubmesh)
+                        {
+                            commandList_->IASetVertexBuffers(0, 1, &drawItem.submesh->vertexBufferView);
+                            commandList_->IASetIndexBuffer(&drawItem.submesh->indexBufferView);
+                            currentSubmesh = drawItem.submesh;
+                        }
+
+                        commandList_->SetGraphicsRootConstantBufferView(1, objectBufferBaseAddress + static_cast<UINT64>(drawIndex) * objectStride);
+                        commandList_->DrawIndexedInstanced(drawItem.submesh->indexCount, 1, 0, 0, 0);
+                    }
+
+                    const D3D12_RESOURCE_BARRIER lightingBarriers[] =
+                    {
+                        TransitionBarrier(reflectionCaptureGBufferAlbedoTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                        TransitionBarrier(reflectionCaptureGBufferNormalTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                        TransitionBarrier(reflectionCaptureGBufferMaterialTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                        TransitionBarrier(reflectionCaptureDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+                    };
+                    commandList_->ResourceBarrier(static_cast<UINT>(std::size(lightingBarriers)), lightingBarriers);
+                };
+
+            auto renderLightingIntoReflectionCaptureFace = [&](const LightingConstants& captureLightingConstants, UINT face)
+                {
+                    std::memcpy(reflectionCaptureLightingConstantBufferMapped_, &captureLightingConstants, sizeof(captureLightingConstants));
+
+                    const D3D12_RESOURCE_BARRIER toRt = TransitionBarrierSubresource(
+                        reflectionCaptureSourceTexture_.Get(),
+                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                        D3D12_RESOURCE_STATE_RENDER_TARGET,
+                        ReflectionCaptureSourceSubresource(face));
+                    commandList_->ResourceBarrier(1, &toRt);
+
+                    commandList_->OMSetRenderTargets(1, &reflectionCaptureSourceRtvs_[face], FALSE, nullptr);
+                    const float blackClear[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+                    commandList_->ClearRenderTargetView(reflectionCaptureSourceRtvs_[face], blackClear, 0, nullptr);
+                    commandList_->SetGraphicsRootSignature(sceneLightingRootSignature_.Get());
+                    commandList_->SetPipelineState(sceneLightingPso_.Get());
+                    commandList_->SetGraphicsRootConstantBufferView(0, reflectionCaptureLightingConstantBuffer_->GetGPUVirtualAddress());
+                    commandList_->SetGraphicsRootDescriptorTable(1, reflectionCaptureGBufferAlbedoSrvGpu_);
+                    commandList_->SetGraphicsRootDescriptorTable(2, reflectionCaptureGBufferNormalSrvGpu_);
+                    commandList_->SetGraphicsRootDescriptorTable(3, reflectionCaptureGBufferMaterialSrvGpu_);
+                    commandList_->SetGraphicsRootDescriptorTable(4, reflectionCaptureDepthSrvGpu_);
+                    commandList_->SetGraphicsRootDescriptorTable(5, defaultBlackTextureSrv_);
+                    commandList_->SetGraphicsRootDescriptorTable(6, defaultBlackTextureSrv_);
+                    commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                    commandList_->DrawInstanced(3, 1, 0, 0);
+
+                    const D3D12_RESOURCE_BARRIER restoreDepthBarrier =
+                        TransitionBarrier(reflectionCaptureDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                    const D3D12_RESOURCE_BARRIER toPs = TransitionBarrierSubresource(
+                        reflectionCaptureSourceTexture_.Get(),
+                        D3D12_RESOURCE_STATE_RENDER_TARGET,
+                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                        ReflectionCaptureSourceSubresource(face));
+                    const D3D12_RESOURCE_BARRIER restoreDepthToPs =
+                        TransitionBarrier(reflectionCaptureDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                    const D3D12_RESOURCE_BARRIER restoreGbufferBarriers[] =
+                    {
+                        restoreDepthBarrier,
+                        toPs,
+                        restoreDepthToPs
+                    };
+                    commandList_->ResourceBarrier(static_cast<UINT>(std::size(restoreGbufferBarriers)), restoreGbufferBarriers);
+                };
+
+            auto prefilterReflectionCapture = [&](UINT slot)
+                {
+                    ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
+                    commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+                    commandList_->SetGraphicsRootSignature(reflectionCapturePrefilterRootSignature_.Get());
+                    commandList_->SetPipelineState(reflectionCapturePrefilterPso_.Get());
+                    commandList_->SetGraphicsRootDescriptorTable(1, reflectionCaptureSourceSrvGpu_);
+                    commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+                    for (UINT mip = 0; mip < kReflectionCaptureMipCount; ++mip)
+                    {
+                        const UINT mipResolution = std::max(1u, kReflectionCaptureResolution >> mip);
+                        D3D12_VIEWPORT captureViewport{};
+                        captureViewport.Width = static_cast<float>(mipResolution);
+                        captureViewport.Height = static_cast<float>(mipResolution);
+                        captureViewport.MaxDepth = 1.0f;
+                        D3D12_RECT captureScissor{ 0, 0, static_cast<LONG>(mipResolution), static_cast<LONG>(mipResolution) };
+                        commandList_->RSSetViewports(1, &captureViewport);
+                        commandList_->RSSetScissorRects(1, &captureScissor);
+
+                        for (UINT face = 0; face < 6; ++face)
+                        {
+                            const UINT subresource = ReflectionCaptureArraySubresource(slot, face, mip);
+                            const D3D12_RESOURCE_BARRIER toRt = TransitionBarrierSubresource(
+                                reflectionCaptureArrayTexture_.Get(),
+                                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                subresource);
+                            commandList_->ResourceBarrier(1, &toRt);
+
+                            const D3D12_CPU_DESCRIPTOR_HANDLE rtv = reflectionCaptureArrayRtvs_[ReflectionCaptureArrayRtvIndex(slot, face, mip)];
+                            commandList_->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+                            commandList_->ClearRenderTargetView(rtv, clearColor_.data(), 0, nullptr);
+
+                            const float prefilterConstants[8] =
+                            {
+                                static_cast<float>(face),
+                                static_cast<float>(mip),
+                                static_cast<float>(std::max(1u, kReflectionCaptureMipCount - 1u)),
+                                0.0f,
+                                0.0f,
+                                0.0f,
+                                0.0f,
+                                0.0f
+                            };
+                            commandList_->SetGraphicsRoot32BitConstants(0, 8, prefilterConstants, 0);
+                            commandList_->DrawInstanced(3, 1, 0, 0);
+
+                            const D3D12_RESOURCE_BARRIER toPs = TransitionBarrierSubresource(
+                                reflectionCaptureArrayTexture_.Get(),
+                                D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                subresource);
+                            commandList_->ResourceBarrier(1, &toPs);
+                        }
+                    }
+                };
+
+            if (!pendingReflectionCaptureBuilds_.empty())
+            {
+                const std::array<Vec3f, 6> faceForward =
+                {
+                    Vec3f{ 1.0f, 0.0f, 0.0f },
+                    Vec3f{ -1.0f, 0.0f, 0.0f },
+                    Vec3f{ 0.0f, 1.0f, 0.0f },
+                    Vec3f{ 0.0f, -1.0f, 0.0f },
+                    Vec3f{ 0.0f, 0.0f, 1.0f },
+                    Vec3f{ 0.0f, 0.0f, -1.0f }
+                };
+                const std::array<Vec3f, 6> faceUp =
+                {
+                    Vec3f{ 0.0f, 1.0f, 0.0f },
+                    Vec3f{ 0.0f, 1.0f, 0.0f },
+                    Vec3f{ 0.0f, 0.0f, -1.0f },
+                    Vec3f{ 0.0f, 0.0f, 1.0f },
+                    Vec3f{ 0.0f, 1.0f, 0.0f },
+                    Vec3f{ 0.0f, 1.0f, 0.0f }
+                };
+                const Mat4f captureProjection = PerspectiveFovLHReverseZ(90.0f, 1.0f, 0.1f, 500.0f);
+                D3D12_VIEWPORT captureViewport{};
+                captureViewport.Width = static_cast<float>(kReflectionCaptureResolution);
+                captureViewport.Height = static_cast<float>(kReflectionCaptureResolution);
+                captureViewport.MaxDepth = 1.0f;
+                D3D12_RECT captureScissor{ 0, 0, static_cast<LONG>(kReflectionCaptureResolution), static_cast<LONG>(kReflectionCaptureResolution) };
+
+                for (std::uint64_t captureId : pendingReflectionCaptureBuilds_)
+                {
+                    auto sceneCaptureIt = std::find_if(
+                        reflectionCaptureSceneInfos.begin(),
+                        reflectionCaptureSceneInfos.end(),
+                        [&](const ReflectionCaptureSceneInfo& info) { return info.id == captureId; });
+                    if (sceneCaptureIt == reflectionCaptureSceneInfos.end())
+                    {
+                        continue;
+                    }
+
+                    const UINT slot = AcquireReflectionCaptureSlot(captureId);
+                    commandList_->RSSetViewports(1, &captureViewport);
+                    commandList_->RSSetScissorRects(1, &captureScissor);
+
+                    for (UINT face = 0; face < 6; ++face)
+                    {
+                        const Vec3f eye = sceneCaptureIt->position;
+                        const Mat4f faceView = LookAtLH(eye, eye + faceForward[face], faceUp[face]);
+                        const Mat4f faceViewProj = Multiply(captureProjection, faceView);
+                        const Mat4f inverseFaceViewProj = InverseMatrix(faceViewProj);
+
+                        SceneFrameConstants captureFrameConstants{};
+                        ToColumnMajorMatrix(faceViewProj, captureFrameConstants.viewProj);
+                        captureFrameConstants.cameraPosition[0] = eye.x;
+                        captureFrameConstants.cameraPosition[1] = eye.y;
+                        captureFrameConstants.cameraPosition[2] = eye.z;
+                        captureFrameConstants.cameraPosition[3] = 1.0f;
+                        captureFrameConstants.viewportSize[0] = static_cast<float>(kReflectionCaptureResolution);
+                        captureFrameConstants.viewportSize[1] = static_cast<float>(kReflectionCaptureResolution);
+                        captureFrameConstants.viewportSize[2] = 1.0f / static_cast<float>(kReflectionCaptureResolution);
+                        captureFrameConstants.viewportSize[3] = 1.0f / static_cast<float>(kReflectionCaptureResolution);
+                        renderGeometryIntoReflectionCapture(captureFrameConstants);
+
+                        LightingConstants captureLightingConstants = lightingConstants;
+                        ToColumnMajorMatrix(inverseFaceViewProj, captureLightingConstants.inverseViewProj);
+                        captureLightingConstants.cameraPosition[0] = eye.x;
+                        captureLightingConstants.cameraPosition[1] = eye.y;
+                        captureLightingConstants.cameraPosition[2] = eye.z;
+                        captureLightingConstants.cameraPosition[3] = 1.0f;
+                        captureLightingConstants.reflectionCaptureParams[0] = 0.0f;
+                        captureLightingConstants.reflectionCaptureParams[1] = static_cast<float>(std::max(1u, kReflectionCaptureMipCount - 1u));
+                        captureLightingConstants.atmosphereBlendParams[3] = 0.0f;
+                        renderLightingIntoReflectionCaptureFace(captureLightingConstants, face);
+                    }
+
+                    prefilterReflectionCapture(slot);
+                    if (ReflectionCaptureCacheEntry* entry = FindReflectionCaptureCacheEntry(captureId))
+                    {
+                        entry->valid = true;
+                    }
+                }
+
+                pendingReflectionCaptureBuilds_.clear();
+            }
+
+            UINT activeReflectionCaptureCount = 0;
+            for (const ReflectionCaptureSceneInfo& sceneCapture : reflectionCaptureSceneInfos)
+            {
+                const ReflectionCaptureCacheEntry* entry = FindReflectionCaptureCacheEntry(sceneCapture.id);
+                if (entry == nullptr || !entry->valid || activeReflectionCaptureCount >= kMaxReflectionCaptures)
+                {
+                    continue;
+                }
+
+                ReflectionCaptureGpu& captureGpu = lightingConstants.reflectionCaptures[activeReflectionCaptureCount++];
+                captureGpu.positionRadius[0] = sceneCapture.position.x;
+                captureGpu.positionRadius[1] = sceneCapture.position.y;
+                captureGpu.positionRadius[2] = sceneCapture.position.z;
+                captureGpu.positionRadius[3] = sceneCapture.radius;
+                captureGpu.params[0] = static_cast<float>(entry->slot);
+                captureGpu.params[1] = sceneCapture.brightness;
+            }
+            lightingConstants.reflectionCaptureParams[0] = static_cast<float>(activeReflectionCaptureCount);
+            lightingConstants.reflectionCaptureParams[1] = static_cast<float>(std::max(1u, kReflectionCaptureMipCount - 1u));
+
+            std::memcpy(sceneFrameConstantBufferMapped_, &sceneFrameConstants, sizeof(sceneFrameConstants));
+            std::memcpy(sceneLightingConstantBufferMapped_, &lightingConstants, sizeof(lightingConstants));
+
+            if (hasSkyAtmosphere && sceneEnvCaptureTexture_ != nullptr && envCaptureFrameCounter_++ % kEnvCaptureInterval == 0)
+            {
+                CaptureEnvironmentMap();
             }
 
             D3D12_VIEWPORT viewport{};
@@ -976,8 +1599,8 @@
                 commandList_->SetGraphicsRootDescriptorTable(2, sceneGBufferNormalSrvGpu_);
                 commandList_->SetGraphicsRootDescriptorTable(3, sceneGBufferMaterialSrvGpu_);
                 commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
-                commandList_->SetGraphicsRootDescriptorTable(5, scenePostProcessVolumeSrvGpu_);
-                commandList_->SetGraphicsRootDescriptorTable(6, sceneEnvCaptureSrvAllocated_ ? sceneEnvCaptureSrvGpu_ : defaultBlackTextureSrv_);
+                commandList_->SetGraphicsRootDescriptorTable(5, sceneEnvCaptureSrvAllocated_ ? sceneEnvCaptureSrvGpu_ : defaultBlackTextureSrv_);
+                commandList_->SetGraphicsRootDescriptorTable(6, reflectionCaptureArraySrvAllocated_ ? reflectionCaptureArraySrvGpu_ : defaultBlackTextureSrv_);
                 commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                 commandList_->DrawInstanced(3, 1, 0, 0);
                 const D3D12_RESOURCE_BARRIER restoreDepthBarrier =

@@ -32,6 +32,7 @@
                 break;
             case SceneNodeKind::SkyAtmosphere:
             case SceneNodeKind::SkyLight:
+            case SceneNodeKind::ReflectionCapture:
                 transform.position = { 0.0f, 3.0f, 0.0f };
                 break;
             case SceneNodeKind::PostProcessVolume:
@@ -189,6 +190,7 @@
             }
             case SceneNodeKind::SkyAtmosphere:
             case SceneNodeKind::SkyLight:
+            case SceneNodeKind::ReflectionCapture:
                 projectPoint(Vec3f{ -0.8f, 0.0f, 0.0f });
                 projectPoint(Vec3f{ 0.8f, 0.0f, 0.0f });
                 projectPoint(Vec3f{ 0.0f, -0.8f, 0.0f });
@@ -226,6 +228,7 @@
             case SceneNodeKind::PointLight:
             case SceneNodeKind::SkyAtmosphere:
             case SceneNodeKind::SkyLight:
+            case SceneNodeKind::ReflectionCapture:
                 padding = 18.0f;
                 break;
             case SceneNodeKind::PostProcessVolume:
@@ -544,6 +547,10 @@
                     threshold = 34.0f;
                 }
                 else if (node.kind == SceneNodeKind::SkyAtmosphere || node.kind == SceneNodeKind::SkyLight)
+                {
+                    threshold = 34.0f;
+                }
+                else if (node.kind == SceneNodeKind::ReflectionCapture)
                 {
                     threshold = 34.0f;
                 }
@@ -2688,6 +2695,52 @@
                     ImGui::EndDisabled();
                     break;
                 }
+                case SceneNodeKind::ReflectionCapture:
+                {
+                    const ReflectionCaptureState defaultCapture{};
+                    drawSectionHeader("Reflection Capture", "ReflectionCaptureResetAll", [&]
+                        {
+                            node.transform.position = defaultTransform.position;
+                            node.reflectionCapture.influenceRadius = defaultCapture.influenceRadius;
+                            node.reflectionCapture.brightness = defaultCapture.brightness;
+                        });
+                    ImGui::TextWrapped("Builds a local cubemap fallback for glossy reflections. Place captures near important meshes and rebuild after major scene changes.");
+                    ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
+                    ImGui::TextUnformatted("Position");
+                    resetNodeProperty("ReflectionCapturePosition", InspectorFloatArrayIsDefault(node.transform.position, defaultTransform.position), [&] { node.transform.position = defaultTransform.position; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat3("##ReflectionCapturePosition", node.transform.position.data(), 0.05f, -10000.0f, 10000.0f, "%.2f"))
+                    {
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Influence Radius");
+                    resetNodeProperty("ReflectionCaptureRadius", InspectorFloatIsDefault(node.reflectionCapture.influenceRadius, defaultCapture.influenceRadius), [&] { node.reflectionCapture.influenceRadius = defaultCapture.influenceRadius; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##ReflectionCaptureRadius", &node.reflectionCapture.influenceRadius, 0.1f, 0.25f, 10000.0f, "%.2f"))
+                    {
+                        node.reflectionCapture.influenceRadius = std::max(node.reflectionCapture.influenceRadius, 0.25f);
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Brightness");
+                    resetNodeProperty("ReflectionCaptureBrightness", InspectorFloatIsDefault(node.reflectionCapture.brightness, defaultCapture.brightness), [&] { node.reflectionCapture.brightness = defaultCapture.brightness; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##ReflectionCaptureBrightness", &node.reflectionCapture.brightness, 0.01f, 0.0f, 32.0f, "%.3f"))
+                    {
+                        node.reflectionCapture.brightness = std::max(node.reflectionCapture.brightness, 0.0f);
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    if (ImGui::Button("Build Reflection Capture", ImVec2(-1.0f, 0.0f)))
+                    {
+                        renderer_.QueueReflectionCaptureBuild(node.reflectionCapture.id);
+                    }
+                    const std::string reflectionCaptureStatus = renderer_.ReflectionCaptureStatusLabel(node.reflectionCapture.id);
+                    ImGui::TextDisabled("%s", reflectionCaptureStatus.c_str());
+                    ImGui::EndDisabled();
+                    break;
+                }
                 case SceneNodeKind::PostProcessVolume:
                 {
                     const PostProcessVolumeState defaultVolume = DefaultPostProcessVolumeState();
@@ -3370,6 +3423,10 @@
                 {
                     AddSceneNode(SceneNodeKind::SkyLight);
                 }
+                if (ImGui::Selectable("Reflection Capture"))
+                {
+                    AddSceneNode(SceneNodeKind::ReflectionCapture);
+                }
                 if (ImGui::Selectable("Post Process Volume"))
                 {
                     AddSceneNode(SceneNodeKind::PostProcessVolume);
@@ -3454,6 +3511,12 @@
                     else if (node->kind == SceneNodeKind::SkyLight)
                     {
                         ImGui::Text("Ambient sky light.");
+                    }
+                    else if (node->kind == SceneNodeKind::ReflectionCapture)
+                    {
+                        ImGui::Text("Local reflection capture.");
+                        ImGui::Text("Radius: %.2f", node->reflectionCapture.influenceRadius);
+                        ImGui::Text("Brightness: %.2f", node->reflectionCapture.brightness);
                     }
                     else if (node->kind == SceneNodeKind::PostProcessVolume)
                     {

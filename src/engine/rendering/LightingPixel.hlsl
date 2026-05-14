@@ -1,4 +1,3 @@
-
 struct DirectionalLightData
 {
     float4 direction;
@@ -14,6 +13,12 @@ struct PointLightData
     float4 tuning;
 };
 
+struct ReflectionCaptureData
+{
+    float4 positionRadius;
+    float4 params;
+};
+
 cbuffer LightingConstants : register(b0)
 {
     float4x4 inverseViewProj;
@@ -27,7 +32,9 @@ cbuffer LightingConstants : register(b0)
     float4 atmosphereBlendParams;
     DirectionalLightData directionalLights[4];
     PointLightData pointLights[64];
+    ReflectionCaptureData reflectionCaptures[16];
     float4 lightCounts;
+    float4 reflectionCaptureParams;
     float4 postProcessParams;
 };
 
@@ -35,7 +42,8 @@ Texture2D gbufferAlbedo : register(t0);
 Texture2D gbufferNormal : register(t1);
 Texture2D gbufferMaterial : register(t2);
 Texture2D depthTexture : register(t3);
-Texture2D environmentMap : register(t5);
+Texture2D environmentMap : register(t4);
+TextureCubeArray reflectionCaptureArray : register(t5);
 SamplerState sceneSampler : register(s0);
 SamplerState envSampler : register(s1);
 
@@ -148,7 +156,6 @@ float3 EvaluateSunDisk(float3 viewDirection, float3 skyColor)
     float sunDot = saturate(dot(viewDirection, sunDirection));
     float sunIntensity = max(directionalLights[0].sun.x, 0.0) * SunDiskHdrScale();
     float sunSize = clamp(directionalLights[0].sun.y, 0.0001, 2.0);
-    // Remap unbounded artistic sharpness input into a stable [0..1) shaping factor.
     float sharpnessControl = max(directionalLights[0].sun.z, 0.0);
     float sharpness = sharpnessControl / (1.0 + sharpnessControl);
     float sunAngle = sqrt(max(2.0 * (1.0 - sunDot), 0.0));
@@ -192,6 +199,20 @@ float3 FresnelSchlick(float cosTheta, float3 f0)
     return f0 + (1.0 - f0) * pow(1.0 - cosTheta, 5.0);
 }
 
+float3 FresnelSchlickRoughness(float cosTheta, float3 f0, float roughness)
+{
+    return f0 + (max(1.0 - roughness, f0) - f0) * pow(1.0 - cosTheta, 5.0);
+}
+
+float2 EnvBrdfApprox(float roughness, float ndotv)
+{
+    float4 c0 = float4(-1.0, -0.0275, -0.572, 0.022);
+    float4 c1 = float4(1.0, 0.0425, 1.04, -0.04);
+    float4 r = roughness * c0 + c1;
+    float a004 = min(r.x * r.x, exp2(-9.28 * ndotv)) * r.x + r.y;
+    return float2(-1.04, 1.04) * a004 + r.zw;
+}
+
 float3 EvaluatePbrLight(float3 albedo, float3 n, float3 v, float roughness, float metallic, float specular, float3 lightDirection, float3 lightColor, float intensity, float diffuseStrength, float specularStrength, float roughnessBoost)
 {
     float3 l = normalize(lightDirection);
@@ -203,7 +224,7 @@ float3 EvaluatePbrLight(float3 albedo, float3 n, float3 v, float roughness, floa
     }
 
     float tunedRoughness = saturate(roughness + roughnessBoost);
-    float3 f0 = lerp(0.04.xxx * max(specular, 0.01), albedo, metallic);
+    float3 f0 = lerp((0.08 * max(specular, 0.01)).xxx, albedo, metallic);
     float3 f = FresnelSchlick(saturate(dot(h, v)), f0);
     float ndf = DistributionGGX(n, h, tunedRoughness);
     float g = GeometrySmith(n, v, l, tunedRoughness);
@@ -213,6 +234,11 @@ float3 EvaluatePbrLight(float3 albedo, float3 n, float3 v, float roughness, floa
     float3 kd = (1.0 - f) * (1.0 - metallic);
     float3 diffuse = kd * albedo * diffuseStrength / 3.14159265;
     return (diffuse + specularTerm) * lightColor * intensity * ndotl;
+}
+
+float3 SampleReflectionCapture(float cubeIndex, float3 direction, float mipLevel)
+{
+    return reflectionCaptureArray.SampleLevel(envSampler, float4(normalize(direction), cubeIndex), mipLevel).rgb;
 }
 
 float3 SampleEnvironmentMap(float3 dir)
@@ -237,7 +263,9 @@ float3 ComputeEnvironmentIrradiance(float3 normal)
     float weights[4] = { 0.40, 0.20, 0.20, 0.20 };
     float3 result = 0.0;
     for (int i = 0; i < 4; ++i)
+    {
         result += SampleEnvironmentMap(samples[i]) * weights[i];
+    }
     return result;
 }
 
@@ -256,13 +284,40 @@ float3 ComputeEnvironmentSpecular(float3 reflection, float roughness)
     float weights[3] = { 0.60, 0.20, 0.20 };
     float3 result = 0.0;
     for (int i = 0; i < 3; ++i)
+    {
         result += SampleEnvironmentMap(samples[i]) * weights[i];
+    }
     return result;
 }
 
-float3 FresnelSchlickRoughness(float cosTheta, float3 f0, float roughness)
+int SelectReflectionCapture(float3 worldPos, out float captureBlend)
 {
-    return f0 + (max(1.0 - roughness, f0) - f0) * pow(1.0 - cosTheta, 5.0);
+    int selectedIndex = -1;
+    float bestDistanceSq = 1e30;
+    captureBlend = 0.0;
+    const int captureCount = (int)reflectionCaptureParams.x;
+
+    [loop]
+    for (int i = 0; i < captureCount; ++i)
+    {
+        float3 captureOffset = worldPos - reflectionCaptures[i].positionRadius.xyz;
+        float radius = max(reflectionCaptures[i].positionRadius.w, 0.001);
+        float distanceSq = dot(captureOffset, captureOffset);
+        if (distanceSq > radius * radius)
+        {
+            continue;
+        }
+
+        if (distanceSq < bestDistanceSq)
+        {
+            bestDistanceSq = distanceSq;
+            selectedIndex = i;
+            float distance = sqrt(distanceSq);
+            captureBlend = saturate(1.0 - distance / radius);
+        }
+    }
+
+    return selectedIndex;
 }
 
 float3 ReconstructWorldPosition(float2 uv, float depth)
@@ -302,7 +357,7 @@ float4 main(PSInput input) : SV_Target
     float3 worldPos = ReconstructWorldPosition(input.uv, depth);
     float3 v = normalize(cameraPosition.xyz - worldPos);
 
-    float3 lighting = float3(0.0, 0.0, 0.0);
+    float3 lighting = 0.0.xxx;
     [loop]
     for (int i = 0; i < (int)lightCounts.x; ++i)
     {
@@ -348,30 +403,45 @@ float4 main(PSInput input) : SV_Target
             saturate(sourceRadius / max(distance, sourceRadius)) * 0.08);
     }
 
-    float3 f0 = lerp(0.04.xxx * max(specular, 0.01), albedo, metallic);
-    float3 ambient;
+    float hemisphere = saturate(n.y * 0.5 + 0.5);
+    float3 skyAmbient = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
+    float3 fallbackAmbient = skyAmbient * skyLight.w * skyLightGround.w * SkyAmbientHdrScale() * albedo * lerp(0.35, 0.08, metallic);
+
+    float3 f0 = lerp((0.08 * max(specular, 0.01)).xxx, albedo, metallic);
+    float ndotv = max(saturate(dot(n, v)), 0.001);
+    float3 kS = FresnelSchlickRoughness(ndotv, f0, roughness);
+    float3 kD = (1.0 - kS) * (1.0 - metallic);
+    float3 ambient = fallbackAmbient;
+    float3 reflection = reflect(-v, n);
+    float2 envBrdf = EnvBrdfApprox(roughness, ndotv);
+
     if (atmosphereBlendParams[3] > 0.0)
     {
-        float ndotv = max(saturate(dot(n, v)), 0.001);
-        float3 kS = FresnelSchlickRoughness(ndotv, f0, roughness);
-        float3 kD = (1.0 - kS) * (1.0 - metallic);
-        float3 r = reflect(-v, n);
-        float3 specularRadiance = ComputeEnvironmentSpecular(r, roughness);
-        float3 irradiance = ComputeEnvironmentIrradiance(n);
         float iblIntensity = max(skyLight.w, 0.0);
         float specIntensity = max(skyLightGround.w, 0.0);
-        float hemisphere = saturate(n.y * 0.5 + 0.5);
         float3 diffuseTint = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
+        float3 irradiance = ComputeEnvironmentIrradiance(n);
+        float3 specularRadiance = ComputeEnvironmentSpecular(reflection, roughness);
         float3 diffuseIBL = kD * albedo * irradiance * diffuseTint * iblIntensity;
-        float3 specularIBL = kS * specularRadiance * specIntensity * max(0.4, 1.0 - roughness * 0.6);
+        float3 specularIBL = specularRadiance * (kS * envBrdf.x + envBrdf.y) * specIntensity;
         ambient = (diffuseIBL + specularIBL) * SkyAmbientHdrScale();
     }
-    else
+
+    float captureBlend = 0.0;
+    int captureIndex = SelectReflectionCapture(worldPos, captureBlend);
+    if (captureIndex >= 0)
     {
-        float hemisphere = saturate(n.y * 0.5 + 0.5);
-        float3 skyAmbient = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
-        ambient = skyAmbient * skyLight.w * skyLightGround.w * SkyAmbientHdrScale() * albedo * lerp(0.35, 0.08, metallic);
+        float captureSlot = reflectionCaptures[captureIndex].params.x;
+        float brightness = reflectionCaptures[captureIndex].params.y;
+        float maxMip = max(reflectionCaptureParams.y, 1.0);
+        float3 irradiance = SampleReflectionCapture(captureSlot, n, maxMip);
+        float3 specularRadiance = SampleReflectionCapture(captureSlot, reflection, roughness * maxMip);
+        float3 diffuseIBL = kD * albedo * irradiance;
+        float3 specularIBL = specularRadiance * (kS * envBrdf.x + envBrdf.y);
+        float3 captureAmbient = (diffuseIBL + specularIBL) * max(brightness, 0.0);
+        ambient = lerp(ambient, captureAmbient, captureBlend);
     }
+
     float3 color = ambient + lighting;
     return float4(max(color, 0.0.xxx), 1.0);
 }

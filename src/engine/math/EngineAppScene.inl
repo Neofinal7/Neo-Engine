@@ -440,6 +440,13 @@
         float specularStrength = 1.0f;
     };
 
+    struct ReflectionCaptureState
+    {
+        std::uint64_t id = 0;
+        float influenceRadius = 8.0f;
+        float brightness = 1.0f;
+    };
+
     struct DirectionalLightState
     {
         std::array<float, 3> color{ 1.0f, 0.98f, 0.92f };
@@ -465,7 +472,8 @@
         PointLight = 7,
         SkyAtmosphere = 8,
         SkyLight = 9,
-        PostProcessVolume = 10
+        PostProcessVolume = 10,
+        ReflectionCapture = 11
     };
 
     enum class NodeMobility
@@ -534,6 +542,7 @@
         SkyState sky{};
         SkyLightState skyLight{};
         DirectionalLightState directionalLight{};
+        ReflectionCaptureState reflectionCapture{};
         PostProcessVolumeState postProcessVolume{};
         NodeMobility mobility = NodeMobility::Static;
         PhysicsState physics{};
@@ -658,6 +667,8 @@
             return "Sky Atmosphere";
         case SceneNodeKind::SkyLight:
             return "Sky Light";
+        case SceneNodeKind::ReflectionCapture:
+            return "Reflection Capture";
         case SceneNodeKind::PostProcessVolume:
             return "Post Process Volume";
         default:
