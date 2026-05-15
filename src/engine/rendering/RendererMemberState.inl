@@ -161,6 +161,7 @@
         UINT sceneLightingConstantBufferCapacity_ = 0;
         UINT reflectionCaptureFrameConstantBufferCapacity_ = 0;
         UINT reflectionCaptureLightingConstantBufferCapacity_ = 0;
+        UINT reflectionCaptureArrayCapacity_ = 0;
         UINT scenePostProcessVolumeBufferCapacity_ = 0;
         UINT sceneLineVertexCapacity_ = 0;
         UINT sceneOverlayLineVertexCapacity_ = 0;

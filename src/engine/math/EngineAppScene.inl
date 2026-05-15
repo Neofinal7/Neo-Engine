@@ -445,6 +445,7 @@
         std::uint64_t id = 0;
         float influenceRadius = 8.0f;
         float brightness = 1.0f;
+        std::array<float, 3> projectionExtents{ 0.0f, 0.0f, 0.0f };
     };
 
     struct DirectionalLightState

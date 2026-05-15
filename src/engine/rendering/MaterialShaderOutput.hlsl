@@ -11,6 +11,15 @@ struct PSOutput
 
 PSOutput main(VSOutput input)
 {
+    if (reflectionCaptureCull.w > 0.0)
+    {
+        const float3 captureOffset = input.worldPosition - reflectionCaptureCull.xyz;
+        if (dot(captureOffset, captureOffset) < reflectionCaptureCull.w * reflectionCaptureCull.w)
+        {
+            clip(-1.0);
+        }
+    }
+
     MaterialInput materialInput;
     materialInput.worldPosition = input.worldPosition;
     materialInput.worldNormal = normalize(input.worldNormal);

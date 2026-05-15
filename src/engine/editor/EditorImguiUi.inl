@@ -2658,7 +2658,7 @@
                         {
                             node.skyLight = SkyLightState{};
                         });
-                    ImGui::TextWrapped("Controls image-based lighting (IBL) from the captured environment. Sets ambient fill brightness, tint, reflection strength.");
+                    ImGui::TextWrapped("Controls image-based lighting (IBL) contribution from the sky and reflection probes. Sets ambient fill brightness, tint, and reflection strength.");
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
                     ImGui::TextUnformatted("Color (Ambient Tint)");
                     resetNodeProperty("SkyLightColor", InspectorFloatArrayIsDefault(node.skyLight.color, defaultSkyLight.color), [&] { node.skyLight.color = SkyLightState{}.color; });
@@ -2703,8 +2703,9 @@
                             node.transform.position = defaultTransform.position;
                             node.reflectionCapture.influenceRadius = defaultCapture.influenceRadius;
                             node.reflectionCapture.brightness = defaultCapture.brightness;
+                            node.reflectionCapture.projectionExtents = defaultCapture.projectionExtents;
                         });
-                    ImGui::TextWrapped("Builds a local cubemap fallback for glossy reflections. Place captures near important meshes and rebuild after major scene changes.");
+                    ImGui::TextWrapped("Builds a local cubemap fallback for glossy reflections. Projection Extents define the local box volume used for stable probe projection. Leave them at zero to auto-match the influence radius.");
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
                     ImGui::TextUnformatted("Position");
                     resetNodeProperty("ReflectionCapturePosition", InspectorFloatArrayIsDefault(node.transform.position, defaultTransform.position), [&] { node.transform.position = defaultTransform.position; });
@@ -2729,6 +2730,17 @@
                     if (ImGui::DragFloat("##ReflectionCaptureBrightness", &node.reflectionCapture.brightness, 0.01f, 0.0f, 32.0f, "%.3f"))
                     {
                         node.reflectionCapture.brightness = std::max(node.reflectionCapture.brightness, 0.0f);
+                        BeginSceneEditTransaction();
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Projection Extents");
+                    resetNodeProperty("ReflectionCaptureProjectionExtents", InspectorFloatArrayIsDefault(node.reflectionCapture.projectionExtents, defaultCapture.projectionExtents), [&] { node.reflectionCapture.projectionExtents = defaultCapture.projectionExtents; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat3("##ReflectionCaptureProjectionExtents", node.reflectionCapture.projectionExtents.data(), 0.1f, 0.0f, 10000.0f, "%.2f"))
+                    {
+                        node.reflectionCapture.projectionExtents[0] = std::max(node.reflectionCapture.projectionExtents[0], 0.0f);
+                        node.reflectionCapture.projectionExtents[1] = std::max(node.reflectionCapture.projectionExtents[1], 0.0f);
+                        node.reflectionCapture.projectionExtents[2] = std::max(node.reflectionCapture.projectionExtents[2], 0.0f);
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
@@ -3517,6 +3529,10 @@
                         ImGui::Text("Local reflection capture.");
                         ImGui::Text("Radius: %.2f", node->reflectionCapture.influenceRadius);
                         ImGui::Text("Brightness: %.2f", node->reflectionCapture.brightness);
+                        ImGui::Text("Projection Extents: %.2f %.2f %.2f",
+                            node->reflectionCapture.projectionExtents[0],
+                            node->reflectionCapture.projectionExtents[1],
+                            node->reflectionCapture.projectionExtents[2]);
                     }
                     else if (node->kind == SceneNodeKind::PostProcessVolume)
                     {

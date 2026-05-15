@@ -115,6 +115,10 @@
                 file << "scene." << i << ".skyLightGround=" << node.skyLight.groundColor[0] << ',' << node.skyLight.groundColor[1] << ',' << node.skyLight.groundColor[2] << '\n';
                 file << "scene." << i << ".reflectionCaptureId=" << node.reflectionCapture.id << '\n';
                 file << "scene." << i << ".reflectionCaptureParams=" << node.reflectionCapture.influenceRadius << ',' << node.reflectionCapture.brightness << '\n';
+                file << "scene." << i << ".reflectionCaptureProjectionExtents="
+                    << node.reflectionCapture.projectionExtents[0] << ','
+                    << node.reflectionCapture.projectionExtents[1] << ','
+                    << node.reflectionCapture.projectionExtents[2] << '\n';
                 file << "scene." << i << ".postProcessUnbound=" << (node.postProcessVolume.unbound ? 1 : 0) << '\n';
                 file << "scene." << i << ".postProcessExposureEV100=" << node.postProcessVolume.exposure << '\n';
                 file << "scene." << i << ".postProcessBrightness=" << node.postProcessVolume.brightness << '\n';
@@ -519,6 +523,13 @@
                                 node.reflectionCapture.brightness = brightness;
                             }
                         }
+                        else if (field == "reflectionCaptureProjectionExtents")
+                        {
+                            std::sscanf(value.c_str(), "%f,%f,%f",
+                                &node.reflectionCapture.projectionExtents[0],
+                                &node.reflectionCapture.projectionExtents[1],
+                                &node.reflectionCapture.projectionExtents[2]);
+                        }
                         else if (field == "postProcessUnbound")
                         {
                             node.postProcessVolume.unbound = std::stoi(value) != 0;
@@ -579,6 +590,9 @@
                     }
                     node.reflectionCapture.influenceRadius = std::max(node.reflectionCapture.influenceRadius, 0.25f);
                     node.reflectionCapture.brightness = std::max(node.reflectionCapture.brightness, 0.0f);
+                    node.reflectionCapture.projectionExtents[0] = std::max(node.reflectionCapture.projectionExtents[0], 0.0f);
+                    node.reflectionCapture.projectionExtents[1] = std::max(node.reflectionCapture.projectionExtents[1], 0.0f);
+                    node.reflectionCapture.projectionExtents[2] = std::max(node.reflectionCapture.projectionExtents[2], 0.0f);
                 }
                 if (node.kind == SceneNodeKind::PostProcessVolume)
                 {

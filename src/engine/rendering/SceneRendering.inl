@@ -178,16 +178,44 @@
             return recycled.slot;
         }
 
-        void EnsureReflectionCaptureResources()
+        void EnsureReflectionCaptureResources(UINT requiredCaptureCount)
         {
+            requiredCaptureCount = std::clamp(requiredCaptureCount, 1u, kMaxReflectionCaptures);
             if (reflectionCaptureArrayTexture_ != nullptr
                 && reflectionCaptureSourceTexture_ != nullptr
                 && reflectionCaptureGBufferAlbedoTexture_ != nullptr
                 && reflectionCaptureGBufferNormalTexture_ != nullptr
                 && reflectionCaptureGBufferMaterialTexture_ != nullptr
-                && reflectionCaptureDepthTexture_ != nullptr)
+                && reflectionCaptureDepthTexture_ != nullptr
+                && reflectionCaptureArrayCapacity_ >= requiredCaptureCount)
             {
                 return;
+            }
+
+            if (reflectionCaptureArrayTexture_ != nullptr
+                || reflectionCaptureSourceTexture_ != nullptr
+                || reflectionCaptureGBufferAlbedoTexture_ != nullptr
+                || reflectionCaptureGBufferNormalTexture_ != nullptr
+                || reflectionCaptureGBufferMaterialTexture_ != nullptr
+                || reflectionCaptureDepthTexture_ != nullptr
+                || reflectionCaptureRtvHeap_ != nullptr
+                || reflectionCaptureDsvHeap_ != nullptr)
+            {
+                reflectionCaptureArrayTexture_.Reset();
+                reflectionCaptureSourceTexture_.Reset();
+                reflectionCaptureGBufferAlbedoTexture_.Reset();
+                reflectionCaptureGBufferNormalTexture_.Reset();
+                reflectionCaptureGBufferMaterialTexture_.Reset();
+                reflectionCaptureDepthTexture_.Reset();
+                reflectionCaptureRtvHeap_.Reset();
+                reflectionCaptureDsvHeap_.Reset();
+                reflectionCaptureSourceRtvs_.fill({});
+                reflectionCaptureArrayRtvs_.clear();
+                reflectionCaptureGBufferAlbedoRtv_ = {};
+                reflectionCaptureGBufferNormalRtv_ = {};
+                reflectionCaptureGBufferMaterialRtv_ = {};
+                reflectionCaptureDsvHandle_ = {};
+                reflectionCaptureArrayCapacity_ = 0;
             }
 
             D3D12_HEAP_PROPERTIES heapProps{};
@@ -233,7 +261,7 @@
                 "Failed to create reflection capture source cubemap.");
 
             D3D12_RESOURCE_DESC arrayDesc = sourceDesc;
-            arrayDesc.DepthOrArraySize = static_cast<UINT16>(kMaxReflectionCaptures * 6u);
+            arrayDesc.DepthOrArraySize = static_cast<UINT16>(requiredCaptureCount * 6u);
             arrayDesc.MipLevels = static_cast<UINT16>(kReflectionCaptureMipCount);
             ThrowIfFailed(
                 device_->CreateCommittedResource(
@@ -304,7 +332,7 @@
                 "Failed to create reflection capture depth buffer.");
 
             D3D12_DESCRIPTOR_HEAP_DESC rtvHeapDesc{};
-            rtvHeapDesc.NumDescriptors = 6u + (kMaxReflectionCaptures * 6u * kReflectionCaptureMipCount) + 3u;
+            rtvHeapDesc.NumDescriptors = 6u + (requiredCaptureCount * 6u * kReflectionCaptureMipCount) + 3u;
             rtvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
             ThrowIfFailed(
                 device_->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(&reflectionCaptureRtvHeap_)),
@@ -332,8 +360,8 @@
                 rtvHandle.ptr += rtvDescriptorSize;
             }
 
-            reflectionCaptureArrayRtvs_.resize(kMaxReflectionCaptures * 6u * kReflectionCaptureMipCount);
-            for (UINT slot = 0; slot < kMaxReflectionCaptures; ++slot)
+            reflectionCaptureArrayRtvs_.resize(requiredCaptureCount * 6u * kReflectionCaptureMipCount);
+            for (UINT slot = 0; slot < requiredCaptureCount; ++slot)
             {
                 for (UINT mip = 0; mip < kReflectionCaptureMipCount; ++mip)
                 {
@@ -388,7 +416,7 @@
             cubeArraySrvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
             cubeArraySrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBEARRAY;
             cubeArraySrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            cubeArraySrvDesc.TextureCubeArray.NumCubes = kMaxReflectionCaptures;
+            cubeArraySrvDesc.TextureCubeArray.NumCubes = requiredCaptureCount;
             cubeArraySrvDesc.TextureCubeArray.MipLevels = kReflectionCaptureMipCount;
             device_->CreateShaderResourceView(reflectionCaptureArrayTexture_.Get(), &cubeArraySrvDesc, reflectionCaptureArraySrvCpu_);
 
@@ -414,6 +442,7 @@
             depthSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             depthSrvDesc.Texture2D.MipLevels = 1;
             device_->CreateShaderResourceView(reflectionCaptureDepthTexture_.Get(), &depthSrvDesc, reflectionCaptureDepthSrvCpu_);
+            reflectionCaptureArrayCapacity_ = requiredCaptureCount;
         }
 
         void RenderScene(
@@ -687,7 +716,7 @@
             lightingConstants.skyLightGround[0] = 0.025f;
             lightingConstants.skyLightGround[1] = 0.025f;
             lightingConstants.skyLightGround[2] = 0.03f;
-            lightingConstants.skyLightGround[3] = 1.0f;
+            lightingConstants.skyLightGround[3] = 0.0f;
             lightingConstants.atmosphereParams[0] = 1.25f;
             lightingConstants.atmosphereParams[1] = 0.35f;
             lightingConstants.atmosphereParams[2] = 1.85f;
@@ -708,6 +737,9 @@
                 Vec3f position{};
                 float radius = 0.0f;
                 float brightness = 1.0f;
+                float captureFarPlane = 8.0f;
+                float captureCullRadius = 0.0f;
+                Vec3f projectionExtents{};
             };
             std::vector<ReflectionCaptureSceneInfo> reflectionCaptureSceneInfos{};
             reflectionCaptureSceneInfos.reserve(sceneNodes.size());
@@ -1019,17 +1051,34 @@
                 case SceneNodeKind::ReflectionCapture:
                 {
                     const TransformState captureTransform = getRenderTransform();
+                    const float influenceRadius = std::max(node.reflectionCapture.influenceRadius, 0.25f);
+                    const Vec3f projectionExtents
+                    {
+                        node.reflectionCapture.projectionExtents[0] > 0.0f ? std::max(node.reflectionCapture.projectionExtents[0], 0.05f) : influenceRadius,
+                        node.reflectionCapture.projectionExtents[1] > 0.0f ? std::max(node.reflectionCapture.projectionExtents[1], 0.05f) : influenceRadius,
+                        node.reflectionCapture.projectionExtents[2] > 0.0f ? std::max(node.reflectionCapture.projectionExtents[2], 0.05f) : influenceRadius
+                    };
+                    const float proxyExtentDistance = std::sqrt(
+                        projectionExtents.x * projectionExtents.x
+                        + projectionExtents.y * projectionExtents.y
+                        + projectionExtents.z * projectionExtents.z);
+                    const float captureFarPlane = std::clamp(proxyExtentDistance + influenceRadius * 0.75f, 6.0f, 500.0f);
+                    const float minProjectionExtent = std::min(projectionExtents.x, std::min(projectionExtents.y, projectionExtents.z));
+                    const float captureCullRadius = std::clamp(minProjectionExtent * 0.125f, 0.6f, 2.5f);
                     reflectionCaptureSceneInfos.push_back(ReflectionCaptureSceneInfo{
                         node.reflectionCapture.id,
                         Vec3f{ captureTransform.position[0], captureTransform.position[1], captureTransform.position[2] },
-                        std::max(node.reflectionCapture.influenceRadius, 0.25f),
-                        std::max(node.reflectionCapture.brightness, 0.0f) });
+                        influenceRadius,
+                        std::max(node.reflectionCapture.brightness, 0.0f),
+                        captureFarPlane,
+                        captureCullRadius,
+                        projectionExtents });
                     if (showEditorOverlays && !lineScratchValid)
                     {
                         AppendPointLightGlyph(
                             sceneLineScratch_,
                             captureTransform,
-                            std::max(node.reflectionCapture.influenceRadius, 0.25f),
+                            influenceRadius,
                             viewProj,
                             selected ? selectionColor : reflectionCaptureColor);
                     }
@@ -1134,15 +1183,10 @@
             lightingConstants.postProcessParams[2] = 1.0f;
             lightingConstants.postProcessParams[3] = 0.0f;
 
-            if (hasSkyAtmosphere && sceneEnvCaptureTexture_ == nullptr)
-            {
-                EnsureEnvironmentMapResources();
-                envCaptureFrameCounter_ = 0;
-            }
-            if (hasSkyAtmosphere && sceneEnvCaptureTexture_ != nullptr)
-            {
-                lightingConstants.atmosphereBlendParams[3] = 1.0f;
-            }
+            const bool hasSkyIbl =
+                hasSkyAtmosphere
+                && (lightingConstants.skyLight[3] > 0.0001f || lightingConstants.skyLightGround[3] > 0.0001f);
+            lightingConstants.atmosphereBlendParams[3] = hasSkyIbl ? 1.0f : 0.0f;
 
             SceneFrameConstants sceneFrameConstants{};
             ToColumnMajorMatrix(viewProj, sceneFrameConstants.viewProj);
@@ -1154,11 +1198,13 @@
             sceneFrameConstants.viewportSize[1] = static_cast<float>(sceneHeight_);
             sceneFrameConstants.viewportSize[2] = sceneWidth_ > 0 ? 1.0f / static_cast<float>(sceneWidth_) : 0.0f;
             sceneFrameConstants.viewportSize[3] = sceneHeight_ > 0 ? 1.0f / static_cast<float>(sceneHeight_) : 0.0f;
+            sceneFrameConstants.reflectionCaptureCull[0] = 0.0f;
+            sceneFrameConstants.reflectionCaptureCull[1] = 0.0f;
+            sceneFrameConstants.reflectionCaptureCull[2] = 0.0f;
+            sceneFrameConstants.reflectionCaptureCull[3] = 0.0f;
 
             EnsureConstantBufferCapacity(sceneFrameConstantBuffer_, sceneFrameConstantBufferMapped_, sceneFrameConstantBufferCapacity_, AlignConstantBufferSize(sizeof(SceneFrameConstants)));
             EnsureConstantBufferCapacity(sceneLightingConstantBuffer_, sceneLightingConstantBufferMapped_, sceneLightingConstantBufferCapacity_, AlignConstantBufferSize(sizeof(LightingConstants)));
-            EnsureConstantBufferCapacity(reflectionCaptureFrameConstantBuffer_, reflectionCaptureFrameConstantBufferMapped_, reflectionCaptureFrameConstantBufferCapacity_, AlignConstantBufferSize(sizeof(SceneFrameConstants)));
-            EnsureConstantBufferCapacity(reflectionCaptureLightingConstantBuffer_, reflectionCaptureLightingConstantBufferMapped_, reflectionCaptureLightingConstantBufferCapacity_, AlignConstantBufferSize(sizeof(LightingConstants)));
             const UINT objectStride = AlignConstantBufferSize(sizeof(ObjectConstants));
             const UINT objectCapacityBytes = std::max<UINT>(1u, static_cast<UINT>(geometryDrawItems.size())) * objectStride;
             const bool objectConstantBufferRecreated = EnsureConstantBufferCapacity(sceneObjectConstantBuffer_, sceneObjectConstantBufferMapped_, sceneObjectConstantBufferCapacity_, objectCapacityBytes);
@@ -1215,11 +1261,70 @@
                 }
             }
 
-            EnsureReflectionCaptureResources();
+            const bool hasReflectionCaptureNodes = !reflectionCaptureSceneInfos.empty();
+            const bool hasPendingReflectionCaptureBuilds = hasReflectionCaptureNodes && !pendingReflectionCaptureBuilds_.empty();
+            const UINT capturesToBuildThisFrame = hasPendingReflectionCaptureBuilds
+                ? std::min<UINT>(1u, static_cast<UINT>(pendingReflectionCaptureBuilds_.size()))
+                : 0u;
+            const UINT reflectionCaptureFrameStride = AlignConstantBufferSize(sizeof(SceneFrameConstants));
+            const UINT reflectionCaptureLightingStride = AlignConstantBufferSize(sizeof(LightingConstants));
+            if (hasPendingReflectionCaptureBuilds)
+            {
+                const UINT capturePassCount = std::max<UINT>(1u, capturesToBuildThisFrame * 6u);
+                EnsureConstantBufferCapacity(
+                    reflectionCaptureFrameConstantBuffer_,
+                    reflectionCaptureFrameConstantBufferMapped_,
+                    reflectionCaptureFrameConstantBufferCapacity_,
+                    reflectionCaptureFrameStride * capturePassCount);
+                EnsureConstantBufferCapacity(
+                    reflectionCaptureLightingConstantBuffer_,
+                    reflectionCaptureLightingConstantBufferMapped_,
+                    reflectionCaptureLightingConstantBufferCapacity_,
+                    reflectionCaptureLightingStride * capturePassCount);
+            }
+            if (hasReflectionCaptureNodes)
+            {
+                EnsureReflectionCaptureResources(std::min<UINT>(static_cast<UINT>(reflectionCaptureSceneInfos.size()), kMaxReflectionCaptures));
+            }
+            else
+            {
+                reflectionCaptureArrayTexture_.Reset();
+                reflectionCaptureSourceTexture_.Reset();
+                reflectionCaptureGBufferAlbedoTexture_.Reset();
+                reflectionCaptureGBufferNormalTexture_.Reset();
+                reflectionCaptureGBufferMaterialTexture_.Reset();
+                reflectionCaptureDepthTexture_.Reset();
+                reflectionCaptureFrameConstantBuffer_.Reset();
+                reflectionCaptureLightingConstantBuffer_.Reset();
+                reflectionCaptureFrameConstantBufferMapped_ = nullptr;
+                reflectionCaptureLightingConstantBufferMapped_ = nullptr;
+                reflectionCaptureFrameConstantBufferCapacity_ = 0;
+                reflectionCaptureLightingConstantBufferCapacity_ = 0;
+                reflectionCaptureArrayCapacity_ = 0;
+                reflectionCaptureRtvHeap_.Reset();
+                reflectionCaptureDsvHeap_.Reset();
+                reflectionCaptureSourceRtvs_.fill({});
+                reflectionCaptureArrayRtvs_.clear();
+                reflectionCaptureGBufferAlbedoRtv_ = {};
+                reflectionCaptureGBufferNormalRtv_ = {};
+                reflectionCaptureGBufferMaterialRtv_ = {};
+                reflectionCaptureDsvHandle_ = {};
+                reflectionCaptureCache_.clear();
+                pendingReflectionCaptureBuilds_.clear();
+            }
 
-            auto renderGeometryIntoReflectionCapture = [&](const SceneFrameConstants& frameConstants)
+            const D3D12_GPU_VIRTUAL_ADDRESS reflectionCaptureFrameBaseAddress =
+                reflectionCaptureFrameConstantBuffer_ != nullptr ? reflectionCaptureFrameConstantBuffer_->GetGPUVirtualAddress() : 0;
+            const D3D12_GPU_VIRTUAL_ADDRESS reflectionCaptureLightingBaseAddress =
+                reflectionCaptureLightingConstantBuffer_ != nullptr ? reflectionCaptureLightingConstantBuffer_->GetGPUVirtualAddress() : 0;
+
+            auto renderGeometryIntoReflectionCapture = [&](const SceneFrameConstants& frameConstants, UINT capturePassIndex)
                 {
-                    std::memcpy(reflectionCaptureFrameConstantBufferMapped_, &frameConstants, sizeof(frameConstants));
+                    const UINT64 frameOffset = static_cast<UINT64>(capturePassIndex) * reflectionCaptureFrameStride;
+                    std::memcpy(
+                        reflectionCaptureFrameConstantBufferMapped_ + static_cast<std::size_t>(frameOffset),
+                        &frameConstants,
+                        sizeof(frameConstants));
 
                     const D3D12_RESOURCE_BARRIER geometryBarriers[] =
                     {
@@ -1246,7 +1351,7 @@
                     commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
                     commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
                     commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                    commandList_->SetGraphicsRootConstantBufferView(0, reflectionCaptureFrameConstantBuffer_->GetGPUVirtualAddress());
+                    commandList_->SetGraphicsRootConstantBufferView(0, reflectionCaptureFrameBaseAddress + frameOffset);
                     commandList_->SetGraphicsRootDescriptorTable(2, sceneSrvHeap_->GetGPUDescriptorHandleForHeapStart());
 
                     ID3D12PipelineState* currentPipelineState = nullptr;
@@ -1286,9 +1391,13 @@
                     commandList_->ResourceBarrier(static_cast<UINT>(std::size(lightingBarriers)), lightingBarriers);
                 };
 
-            auto renderLightingIntoReflectionCaptureFace = [&](const LightingConstants& captureLightingConstants, UINT face)
+            auto renderLightingIntoReflectionCaptureFace = [&](const LightingConstants& captureLightingConstants, UINT face, UINT capturePassIndex)
                 {
-                    std::memcpy(reflectionCaptureLightingConstantBufferMapped_, &captureLightingConstants, sizeof(captureLightingConstants));
+                    const UINT64 lightingOffset = static_cast<UINT64>(capturePassIndex) * reflectionCaptureLightingStride;
+                    std::memcpy(
+                        reflectionCaptureLightingConstantBufferMapped_ + static_cast<std::size_t>(lightingOffset),
+                        &captureLightingConstants,
+                        sizeof(captureLightingConstants));
 
                     const D3D12_RESOURCE_BARRIER toRt = TransitionBarrierSubresource(
                         reflectionCaptureSourceTexture_.Get(),
@@ -1302,12 +1411,12 @@
                     commandList_->ClearRenderTargetView(reflectionCaptureSourceRtvs_[face], blackClear, 0, nullptr);
                     commandList_->SetGraphicsRootSignature(sceneLightingRootSignature_.Get());
                     commandList_->SetPipelineState(sceneLightingPso_.Get());
-                    commandList_->SetGraphicsRootConstantBufferView(0, reflectionCaptureLightingConstantBuffer_->GetGPUVirtualAddress());
+                    commandList_->SetGraphicsRootConstantBufferView(0, reflectionCaptureLightingBaseAddress + lightingOffset);
                     commandList_->SetGraphicsRootDescriptorTable(1, reflectionCaptureGBufferAlbedoSrvGpu_);
                     commandList_->SetGraphicsRootDescriptorTable(2, reflectionCaptureGBufferNormalSrvGpu_);
                     commandList_->SetGraphicsRootDescriptorTable(3, reflectionCaptureGBufferMaterialSrvGpu_);
                     commandList_->SetGraphicsRootDescriptorTable(4, reflectionCaptureDepthSrvGpu_);
-                    commandList_->SetGraphicsRootDescriptorTable(5, defaultBlackTextureSrv_);
+                    commandList_->SetGraphicsRootDescriptorTable(5, sceneEnvCaptureSrvAllocated_ ? sceneEnvCaptureSrvGpu_ : defaultBlackTextureSrv_);
                     commandList_->SetGraphicsRootDescriptorTable(6, defaultBlackTextureSrv_);
                     commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                     commandList_->DrawInstanced(3, 1, 0, 0);
@@ -1370,7 +1479,7 @@
                                 static_cast<float>(mip),
                                 static_cast<float>(std::max(1u, kReflectionCaptureMipCount - 1u)),
                                 0.0f,
-                                0.0f,
+                                1.0f / static_cast<float>(kReflectionCaptureResolution),
                                 0.0f,
                                 0.0f,
                                 0.0f
@@ -1388,7 +1497,9 @@
                     }
                 };
 
-            if (!pendingReflectionCaptureBuilds_.empty())
+            std::memcpy(sceneLightingConstantBufferMapped_, &lightingConstants, sizeof(lightingConstants));
+
+            if (hasPendingReflectionCaptureBuilds)
             {
                 const std::array<Vec3f, 6> faceForward =
                 {
@@ -1408,15 +1519,16 @@
                     Vec3f{ 0.0f, 1.0f, 0.0f },
                     Vec3f{ 0.0f, 1.0f, 0.0f }
                 };
-                const Mat4f captureProjection = PerspectiveFovLHReverseZ(90.0f, 1.0f, 0.1f, 500.0f);
                 D3D12_VIEWPORT captureViewport{};
                 captureViewport.Width = static_cast<float>(kReflectionCaptureResolution);
                 captureViewport.Height = static_cast<float>(kReflectionCaptureResolution);
                 captureViewport.MaxDepth = 1.0f;
                 D3D12_RECT captureScissor{ 0, 0, static_cast<LONG>(kReflectionCaptureResolution), static_cast<LONG>(kReflectionCaptureResolution) };
 
-                for (std::uint64_t captureId : pendingReflectionCaptureBuilds_)
+                UINT capturePassIndex = 0;
+                for (UINT pendingBuildIndex = 0; pendingBuildIndex < capturesToBuildThisFrame; ++pendingBuildIndex)
                 {
+                    const std::uint64_t captureId = pendingReflectionCaptureBuilds_[pendingBuildIndex];
                     auto sceneCaptureIt = std::find_if(
                         reflectionCaptureSceneInfos.begin(),
                         reflectionCaptureSceneInfos.end(),
@@ -1427,6 +1539,11 @@
                     }
 
                     const UINT slot = AcquireReflectionCaptureSlot(captureId);
+                    const Mat4f captureProjection = PerspectiveFovLHReverseZ(
+                        90.0f,
+                        1.0f,
+                        0.1f,
+                        std::max(sceneCaptureIt->captureFarPlane, 2.0f));
                     commandList_->RSSetViewports(1, &captureViewport);
                     commandList_->RSSetScissorRects(1, &captureScissor);
 
@@ -1447,7 +1564,11 @@
                         captureFrameConstants.viewportSize[1] = static_cast<float>(kReflectionCaptureResolution);
                         captureFrameConstants.viewportSize[2] = 1.0f / static_cast<float>(kReflectionCaptureResolution);
                         captureFrameConstants.viewportSize[3] = 1.0f / static_cast<float>(kReflectionCaptureResolution);
-                        renderGeometryIntoReflectionCapture(captureFrameConstants);
+                        captureFrameConstants.reflectionCaptureCull[0] = eye.x;
+                        captureFrameConstants.reflectionCaptureCull[1] = eye.y;
+                        captureFrameConstants.reflectionCaptureCull[2] = eye.z;
+                        captureFrameConstants.reflectionCaptureCull[3] = sceneCaptureIt->captureCullRadius;
+                        renderGeometryIntoReflectionCapture(captureFrameConstants, capturePassIndex);
 
                         LightingConstants captureLightingConstants = lightingConstants;
                         ToColumnMajorMatrix(inverseFaceViewProj, captureLightingConstants.inverseViewProj);
@@ -1457,8 +1578,9 @@
                         captureLightingConstants.cameraPosition[3] = 1.0f;
                         captureLightingConstants.reflectionCaptureParams[0] = 0.0f;
                         captureLightingConstants.reflectionCaptureParams[1] = static_cast<float>(std::max(1u, kReflectionCaptureMipCount - 1u));
-                        captureLightingConstants.atmosphereBlendParams[3] = 0.0f;
-                        renderLightingIntoReflectionCaptureFace(captureLightingConstants, face);
+                        captureLightingConstants.reflectionCaptureParams[2] = 1.0f;
+                        renderLightingIntoReflectionCaptureFace(captureLightingConstants, face, capturePassIndex);
+                        ++capturePassIndex;
                     }
 
                     prefilterReflectionCapture(slot);
@@ -1468,7 +1590,9 @@
                     }
                 }
 
-                pendingReflectionCaptureBuilds_.clear();
+                pendingReflectionCaptureBuilds_.erase(
+                    pendingReflectionCaptureBuilds_.begin(),
+                    pendingReflectionCaptureBuilds_.begin() + static_cast<std::ptrdiff_t>(capturesToBuildThisFrame));
             }
 
             UINT activeReflectionCaptureCount = 0;
@@ -1485,6 +1609,10 @@
                 captureGpu.positionRadius[1] = sceneCapture.position.y;
                 captureGpu.positionRadius[2] = sceneCapture.position.z;
                 captureGpu.positionRadius[3] = sceneCapture.radius;
+                captureGpu.projectionExtents[0] = sceneCapture.projectionExtents.x;
+                captureGpu.projectionExtents[1] = sceneCapture.projectionExtents.y;
+                captureGpu.projectionExtents[2] = sceneCapture.projectionExtents.z;
+                captureGpu.projectionExtents[3] = 0.0f;
                 captureGpu.params[0] = static_cast<float>(entry->slot);
                 captureGpu.params[1] = sceneCapture.brightness;
             }
@@ -1493,11 +1621,6 @@
 
             std::memcpy(sceneFrameConstantBufferMapped_, &sceneFrameConstants, sizeof(sceneFrameConstants));
             std::memcpy(sceneLightingConstantBufferMapped_, &lightingConstants, sizeof(lightingConstants));
-
-            if (hasSkyAtmosphere && sceneEnvCaptureTexture_ != nullptr && envCaptureFrameCounter_++ % kEnvCaptureInterval == 0)
-            {
-                CaptureEnvironmentMap();
-            }
 
             D3D12_VIEWPORT viewport{};
             viewport.TopLeftX = 0.0f;
@@ -1600,7 +1723,11 @@
                 commandList_->SetGraphicsRootDescriptorTable(3, sceneGBufferMaterialSrvGpu_);
                 commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
                 commandList_->SetGraphicsRootDescriptorTable(5, sceneEnvCaptureSrvAllocated_ ? sceneEnvCaptureSrvGpu_ : defaultBlackTextureSrv_);
-                commandList_->SetGraphicsRootDescriptorTable(6, reflectionCaptureArraySrvAllocated_ ? reflectionCaptureArraySrvGpu_ : defaultBlackTextureSrv_);
+                commandList_->SetGraphicsRootDescriptorTable(
+                    6,
+                    (reflectionCaptureArraySrvAllocated_ && reflectionCaptureArrayTexture_ != nullptr)
+                        ? reflectionCaptureArraySrvGpu_
+                        : defaultBlackTextureSrv_);
                 commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                 commandList_->DrawInstanced(3, 1, 0, 0);
                 const D3D12_RESOURCE_BARRIER restoreDepthBarrier =

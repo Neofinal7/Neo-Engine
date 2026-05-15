@@ -16,6 +16,7 @@ struct PointLightData
 struct ReflectionCaptureData
 {
     float4 positionRadius;
+    float4 projectionExtents;
     float4 params;
 };
 

@@ -41,6 +41,16 @@ float3 ImportanceSampleGGX(float2 xi, float roughness, float3 normal)
     return normalize(tangent * halfVector.x + bitangent * halfVector.y + normal * halfVector.z);
 }
 
+float DistributionGGX(float3 n, float3 h, float roughness)
+{
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float ndoth = saturate(dot(n, h));
+    float ndoth2 = ndoth * ndoth;
+    float denom = ndoth2 * (a2 - 1.0) + 1.0;
+    return a2 / max(PI * denom * denom, 1e-6);
+}
+
 float3 CubeFaceDirection(float faceIndex, float2 uv)
 {
     float2 st = uv * 2.0 - 1.0;
@@ -57,6 +67,35 @@ float3 CubeFaceDirection(float faceIndex, float2 uv)
     return normalize(dir);
 }
 
+uint ResolvePrefilterSampleCount(float roughness)
+{
+    if (roughness < 0.18)
+    {
+        return 64u;
+    }
+    if (roughness < 0.45)
+    {
+        return 48u;
+    }
+    if (roughness < 0.75)
+    {
+        return 28u;
+    }
+    return 16u;
+}
+
+float4 SampleFaceNeighborhood(float faceIndex, float2 uv)
+{
+    float invResolution = max(prefilterParams1.x, 1e-4);
+    float2 texel = invResolution.xx;
+    float4 color = sourceEnvironment.SampleLevel(linearSampler, CubeFaceDirection(faceIndex, uv), 0) * 0.40;
+    color += sourceEnvironment.SampleLevel(linearSampler, CubeFaceDirection(faceIndex, saturate(uv + float2(-0.5, -0.5) * texel)), 0) * 0.15;
+    color += sourceEnvironment.SampleLevel(linearSampler, CubeFaceDirection(faceIndex, saturate(uv + float2(0.5, -0.5) * texel)), 0) * 0.15;
+    color += sourceEnvironment.SampleLevel(linearSampler, CubeFaceDirection(faceIndex, saturate(uv + float2(-0.5, 0.5) * texel)), 0) * 0.15;
+    color += sourceEnvironment.SampleLevel(linearSampler, CubeFaceDirection(faceIndex, saturate(uv + float2(0.5, 0.5) * texel)), 0) * 0.15;
+    return color;
+}
+
 float4 main(PSInput input) : SV_Target
 {
     float faceIndex = prefilterParams0.x;
@@ -65,11 +104,18 @@ float4 main(PSInput input) : SV_Target
     float roughness = saturate(mipIndex / maxMip);
 
     float3 normal = CubeFaceDirection(faceIndex, input.uv);
+    if (mipIndex < 0.5)
+    {
+        return SampleFaceNeighborhood(faceIndex, input.uv);
+    }
+
     float3 viewDir = normal;
     float3 color = 0.0.xxx;
     float totalWeight = 0.0;
+    float sourceResolution = 1.0 / max(prefilterParams1.x, 1e-4);
+    float sourceTexelSolidAngle = 4.0 * PI / max(6.0 * sourceResolution * sourceResolution, 1.0);
 
-    const uint sampleCount = 64u;
+    uint sampleCount = ResolvePrefilterSampleCount(roughness);
     [loop]
     for (uint sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex)
     {
@@ -79,11 +125,19 @@ float4 main(PSInput input) : SV_Target
         float ndotl = saturate(dot(normal, lightDir));
         if (ndotl > 0.0)
         {
-            color += sourceEnvironment.SampleLevel(linearSampler, lightDir, 0).rgb * ndotl;
+            float ndoth = saturate(dot(normal, halfVector));
+            float vdoth = saturate(dot(viewDir, halfVector));
+            float distribution = DistributionGGX(normal, halfVector, max(roughness, 0.001));
+            float pdf = max((distribution * ndoth) / max(4.0 * vdoth, 1e-4), 1e-4);
+            float sampleSolidAngle = 1.0 / max(float(sampleCount) * pdf, 1e-4);
+            float sourceMip = roughness <= 0.02
+                ? 0.0
+                : max(0.0, 0.5 * log2(sampleSolidAngle / max(sourceTexelSolidAngle, 1e-6)));
+            color += sourceEnvironment.SampleLevel(linearSampler, lightDir, sourceMip).rgb * ndotl;
             totalWeight += ndotl;
         }
     }
 
     color /= max(totalWeight, 1e-4);
-    return float4(max(color, 0.0.xxx), 1.0);
+    return float4(max(color, 0.0.xxx), SampleFaceNeighborhood(faceIndex, input.uv).a);
 }

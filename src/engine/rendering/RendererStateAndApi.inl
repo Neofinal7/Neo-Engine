@@ -316,6 +316,7 @@
             float viewProj[16]{};
             float cameraPosition[4]{};
             float viewportSize[4]{};
+            float reflectionCaptureCull[4]{};
         };
 
         struct MatrixConstants
@@ -348,6 +349,7 @@
         struct ReflectionCaptureGpu
         {
             float positionRadius[4]{};
+            float projectionExtents[4]{};
             float params[4]{};
         };
 
@@ -907,6 +909,7 @@
             reflectionCaptureLightingConstantBufferMapped_ = nullptr;
             reflectionCaptureFrameConstantBufferCapacity_ = 0;
             reflectionCaptureLightingConstantBufferCapacity_ = 0;
+            reflectionCaptureArrayCapacity_ = 0;
             reflectionCaptureRtvHeap_.Reset();
             reflectionCaptureDsvHeap_.Reset();
             reflectionCaptureSourceRtvs_.fill({});

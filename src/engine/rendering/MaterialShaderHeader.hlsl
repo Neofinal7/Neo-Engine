@@ -7,6 +7,7 @@ cbuffer SceneFrameConstants : register(b0)
     float4x4 viewProj;
     float4 cameraPosition;
     float4 viewportSize;
+    float4 reflectionCaptureCull;
 };
 
 cbuffer ObjectConstants : register(b1)
