@@ -194,26 +194,38 @@
 
             if (reflectionCaptureArrayTexture_ != nullptr
                 || reflectionCaptureSourceTexture_ != nullptr
+                || reflectionCaptureFaceColorTexture_ != nullptr
                 || reflectionCaptureGBufferAlbedoTexture_ != nullptr
                 || reflectionCaptureGBufferNormalTexture_ != nullptr
                 || reflectionCaptureGBufferMaterialTexture_ != nullptr
                 || reflectionCaptureDepthTexture_ != nullptr
+                || reflectionCaptureSmaaEdgesTexture_ != nullptr
+                || reflectionCaptureSmaaBlendTexture_ != nullptr
+                || reflectionCaptureSmaaOutputTexture_ != nullptr
                 || reflectionCaptureRtvHeap_ != nullptr
                 || reflectionCaptureDsvHeap_ != nullptr)
             {
                 reflectionCaptureArrayTexture_.Reset();
                 reflectionCaptureSourceTexture_.Reset();
+                reflectionCaptureFaceColorTexture_.Reset();
                 reflectionCaptureGBufferAlbedoTexture_.Reset();
                 reflectionCaptureGBufferNormalTexture_.Reset();
                 reflectionCaptureGBufferMaterialTexture_.Reset();
                 reflectionCaptureDepthTexture_.Reset();
+                reflectionCaptureSmaaEdgesTexture_.Reset();
+                reflectionCaptureSmaaBlendTexture_.Reset();
+                reflectionCaptureSmaaOutputTexture_.Reset();
                 reflectionCaptureRtvHeap_.Reset();
                 reflectionCaptureDsvHeap_.Reset();
                 reflectionCaptureSourceRtvs_.fill({});
                 reflectionCaptureArrayRtvs_.clear();
+                reflectionCaptureFaceColorRtv_ = {};
                 reflectionCaptureGBufferAlbedoRtv_ = {};
                 reflectionCaptureGBufferNormalRtv_ = {};
                 reflectionCaptureGBufferMaterialRtv_ = {};
+                reflectionCaptureSmaaEdgesRtv_ = {};
+                reflectionCaptureSmaaBlendRtv_ = {};
+                reflectionCaptureSmaaOutputRtv_ = {};
                 reflectionCaptureDsvHandle_ = {};
                 reflectionCaptureArrayCapacity_ = 0;
             }
@@ -273,6 +285,26 @@
                     IID_PPV_ARGS(&reflectionCaptureArrayTexture_)),
                 "Failed to create reflection capture array cubemap.");
 
+            D3D12_RESOURCE_DESC faceColorDesc{};
+            faceColorDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            faceColorDesc.Width = kReflectionCaptureResolution;
+            faceColorDesc.Height = kReflectionCaptureResolution;
+            faceColorDesc.DepthOrArraySize = 1;
+            faceColorDesc.MipLevels = 1;
+            faceColorDesc.Format = kSceneColorFormat;
+            faceColorDesc.SampleDesc.Count = 1;
+            faceColorDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+            faceColorDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &faceColorDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &colorClear,
+                    IID_PPV_ARGS(&reflectionCaptureFaceColorTexture_)),
+                "Failed to create reflection capture face color texture.");
+
             D3D12_RESOURCE_DESC gbufferDesc{};
             gbufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
             gbufferDesc.Width = kReflectionCaptureResolution;
@@ -331,8 +363,54 @@
                     IID_PPV_ARGS(&reflectionCaptureDepthTexture_)),
                 "Failed to create reflection capture depth buffer.");
 
+            D3D12_RESOURCE_DESC smaaEdgesDesc{};
+            smaaEdgesDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            smaaEdgesDesc.Width = kReflectionCaptureResolution;
+            smaaEdgesDesc.Height = kReflectionCaptureResolution;
+            smaaEdgesDesc.DepthOrArraySize = 1;
+            smaaEdgesDesc.MipLevels = 1;
+            smaaEdgesDesc.Format = DXGI_FORMAT_R8G8_UNORM;
+            smaaEdgesDesc.SampleDesc.Count = 1;
+            smaaEdgesDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+            smaaEdgesDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+            D3D12_CLEAR_VALUE smaaEdgesClear{};
+            smaaEdgesClear.Format = DXGI_FORMAT_R8G8_UNORM;
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &smaaEdgesDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &smaaEdgesClear,
+                    IID_PPV_ARGS(&reflectionCaptureSmaaEdgesTexture_)),
+                "Failed to create reflection capture SMAA edges texture.");
+
+            D3D12_RESOURCE_DESC smaaBlendDesc = smaaEdgesDesc;
+            smaaBlendDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            D3D12_CLEAR_VALUE smaaBlendClear{};
+            smaaBlendClear.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &smaaBlendDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &smaaBlendClear,
+                    IID_PPV_ARGS(&reflectionCaptureSmaaBlendTexture_)),
+                "Failed to create reflection capture SMAA blend texture.");
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &faceColorDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &colorClear,
+                    IID_PPV_ARGS(&reflectionCaptureSmaaOutputTexture_)),
+                "Failed to create reflection capture SMAA output texture.");
+
             D3D12_DESCRIPTOR_HEAP_DESC rtvHeapDesc{};
-            rtvHeapDesc.NumDescriptors = 6u + (requiredCaptureCount * 6u * kReflectionCaptureMipCount) + 3u;
+            rtvHeapDesc.NumDescriptors = 6u + (requiredCaptureCount * 6u * kReflectionCaptureMipCount) + 7u;
             rtvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
             ThrowIfFailed(
                 device_->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(&reflectionCaptureRtvHeap_)),
@@ -381,6 +459,9 @@
                 }
             }
 
+            reflectionCaptureFaceColorRtv_ = rtvHandle;
+            device_->CreateRenderTargetView(reflectionCaptureFaceColorTexture_.Get(), nullptr, reflectionCaptureFaceColorRtv_);
+            rtvHandle.ptr += rtvDescriptorSize;
             reflectionCaptureGBufferAlbedoRtv_ = rtvHandle;
             device_->CreateRenderTargetView(reflectionCaptureGBufferAlbedoTexture_.Get(), nullptr, reflectionCaptureGBufferAlbedoRtv_);
             rtvHandle.ptr += rtvDescriptorSize;
@@ -389,6 +470,15 @@
             rtvHandle.ptr += rtvDescriptorSize;
             reflectionCaptureGBufferMaterialRtv_ = rtvHandle;
             device_->CreateRenderTargetView(reflectionCaptureGBufferMaterialTexture_.Get(), nullptr, reflectionCaptureGBufferMaterialRtv_);
+            rtvHandle.ptr += rtvDescriptorSize;
+            reflectionCaptureSmaaEdgesRtv_ = rtvHandle;
+            device_->CreateRenderTargetView(reflectionCaptureSmaaEdgesTexture_.Get(), nullptr, reflectionCaptureSmaaEdgesRtv_);
+            rtvHandle.ptr += rtvDescriptorSize;
+            reflectionCaptureSmaaBlendRtv_ = rtvHandle;
+            device_->CreateRenderTargetView(reflectionCaptureSmaaBlendTexture_.Get(), nullptr, reflectionCaptureSmaaBlendRtv_);
+            rtvHandle.ptr += rtvDescriptorSize;
+            reflectionCaptureSmaaOutputRtv_ = rtvHandle;
+            device_->CreateRenderTargetView(reflectionCaptureSmaaOutputTexture_.Get(), nullptr, reflectionCaptureSmaaOutputRtv_);
 
             reflectionCaptureDsvHandle_ = reflectionCaptureDsvHeap_->GetCPUDescriptorHandleForHeapStart();
             D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
@@ -407,10 +497,14 @@
 
             allocateSceneSrv(reflectionCaptureArraySrvCpu_, reflectionCaptureArraySrvGpu_, reflectionCaptureArraySrvAllocated_);
             allocateSceneSrv(reflectionCaptureSourceSrvCpu_, reflectionCaptureSourceSrvGpu_, reflectionCaptureSourceSrvAllocated_);
+            allocateSceneSrv(reflectionCaptureFaceColorSrvCpu_, reflectionCaptureFaceColorSrvGpu_, reflectionCaptureFaceColorSrvAllocated_);
             allocateSceneSrv(reflectionCaptureGBufferAlbedoSrvCpu_, reflectionCaptureGBufferAlbedoSrvGpu_, reflectionCaptureGBufferAlbedoSrvAllocated_);
             allocateSceneSrv(reflectionCaptureGBufferNormalSrvCpu_, reflectionCaptureGBufferNormalSrvGpu_, reflectionCaptureGBufferNormalSrvAllocated_);
             allocateSceneSrv(reflectionCaptureGBufferMaterialSrvCpu_, reflectionCaptureGBufferMaterialSrvGpu_, reflectionCaptureGBufferMaterialSrvAllocated_);
             allocateSceneSrv(reflectionCaptureDepthSrvCpu_, reflectionCaptureDepthSrvGpu_, reflectionCaptureDepthSrvAllocated_);
+            allocateSceneSrv(reflectionCaptureSmaaEdgesSrvCpu_, reflectionCaptureSmaaEdgesSrvGpu_, reflectionCaptureSmaaEdgesSrvAllocated_);
+            allocateSceneSrv(reflectionCaptureSmaaBlendSrvCpu_, reflectionCaptureSmaaBlendSrvGpu_, reflectionCaptureSmaaBlendSrvAllocated_);
+            allocateSceneSrv(reflectionCaptureSmaaOutputSrvCpu_, reflectionCaptureSmaaOutputSrvGpu_, reflectionCaptureSmaaOutputSrvAllocated_);
 
             D3D12_SHADER_RESOURCE_VIEW_DESC cubeArraySrvDesc{};
             cubeArraySrvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -427,6 +521,13 @@
             cubeSrvDesc.TextureCube.MipLevels = 1;
             device_->CreateShaderResourceView(reflectionCaptureSourceTexture_.Get(), &cubeSrvDesc, reflectionCaptureSourceSrvCpu_);
 
+            D3D12_SHADER_RESOURCE_VIEW_DESC faceColorSrvDesc{};
+            faceColorSrvDesc.Format = kSceneColorFormat;
+            faceColorSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            faceColorSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            faceColorSrvDesc.Texture2D.MipLevels = 1;
+            device_->CreateShaderResourceView(reflectionCaptureFaceColorTexture_.Get(), &faceColorSrvDesc, reflectionCaptureFaceColorSrvCpu_);
+
             D3D12_SHADER_RESOURCE_VIEW_DESC gbufferSrvDesc{};
             gbufferSrvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
             gbufferSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
@@ -442,6 +543,22 @@
             depthSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             depthSrvDesc.Texture2D.MipLevels = 1;
             device_->CreateShaderResourceView(reflectionCaptureDepthTexture_.Get(), &depthSrvDesc, reflectionCaptureDepthSrvCpu_);
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC smaaEdgesSrvDesc{};
+            smaaEdgesSrvDesc.Format = DXGI_FORMAT_R8G8_UNORM;
+            smaaEdgesSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            smaaEdgesSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            smaaEdgesSrvDesc.Texture2D.MipLevels = 1;
+            device_->CreateShaderResourceView(reflectionCaptureSmaaEdgesTexture_.Get(), &smaaEdgesSrvDesc, reflectionCaptureSmaaEdgesSrvCpu_);
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC smaaBlendSrvDesc{};
+            smaaBlendSrvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            smaaBlendSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            smaaBlendSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            smaaBlendSrvDesc.Texture2D.MipLevels = 1;
+            device_->CreateShaderResourceView(reflectionCaptureSmaaBlendTexture_.Get(), &smaaBlendSrvDesc, reflectionCaptureSmaaBlendSrvCpu_);
+
+            device_->CreateShaderResourceView(reflectionCaptureSmaaOutputTexture_.Get(), &faceColorSrvDesc, reflectionCaptureSmaaOutputSrvCpu_);
             reflectionCaptureArrayCapacity_ = requiredCaptureCount;
         }
 
@@ -1399,16 +1516,15 @@
                         &captureLightingConstants,
                         sizeof(captureLightingConstants));
 
-                    const D3D12_RESOURCE_BARRIER toRt = TransitionBarrierSubresource(
-                        reflectionCaptureSourceTexture_.Get(),
+                    const D3D12_RESOURCE_BARRIER toRt = TransitionBarrier(
+                        reflectionCaptureFaceColorTexture_.Get(),
                         D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                        D3D12_RESOURCE_STATE_RENDER_TARGET,
-                        ReflectionCaptureSourceSubresource(face));
+                        D3D12_RESOURCE_STATE_RENDER_TARGET);
                     commandList_->ResourceBarrier(1, &toRt);
 
-                    commandList_->OMSetRenderTargets(1, &reflectionCaptureSourceRtvs_[face], FALSE, nullptr);
+                    commandList_->OMSetRenderTargets(1, &reflectionCaptureFaceColorRtv_, FALSE, nullptr);
                     const float blackClear[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-                    commandList_->ClearRenderTargetView(reflectionCaptureSourceRtvs_[face], blackClear, 0, nullptr);
+                    commandList_->ClearRenderTargetView(reflectionCaptureFaceColorRtv_, blackClear, 0, nullptr);
                     commandList_->SetGraphicsRootSignature(sceneLightingRootSignature_.Get());
                     commandList_->SetPipelineState(sceneLightingPso_.Get());
                     commandList_->SetGraphicsRootConstantBufferView(0, reflectionCaptureLightingBaseAddress + lightingOffset);
@@ -1421,22 +1537,62 @@
                     commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                     commandList_->DrawInstanced(3, 1, 0, 0);
 
+                    const bool usedSmaa = ExecuteReflectionCaptureSmaaPasses(projectSettings);
+                    ID3D12Resource* faceCopySource = usedSmaa
+                        ? reflectionCaptureSmaaOutputTexture_.Get()
+                        : reflectionCaptureFaceColorTexture_.Get();
+                    D3D12_RESOURCE_STATES faceCopySourceState = usedSmaa
+                        ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
+                        : D3D12_RESOURCE_STATE_RENDER_TARGET;
+
+                    const D3D12_RESOURCE_BARRIER sourceToCopy = TransitionBarrier(
+                        faceCopySource,
+                        faceCopySourceState,
+                        D3D12_RESOURCE_STATE_COPY_SOURCE);
+                    const D3D12_RESOURCE_BARRIER cubeToCopyDest = TransitionBarrierSubresource(
+                        reflectionCaptureSourceTexture_.Get(),
+                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                        D3D12_RESOURCE_STATE_COPY_DEST,
+                        ReflectionCaptureSourceSubresource(face));
                     const D3D12_RESOURCE_BARRIER restoreDepthBarrier =
                         TransitionBarrier(reflectionCaptureDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-                    const D3D12_RESOURCE_BARRIER toPs = TransitionBarrierSubresource(
-                        reflectionCaptureSourceTexture_.Get(),
-                        D3D12_RESOURCE_STATE_RENDER_TARGET,
-                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                        ReflectionCaptureSourceSubresource(face));
                     const D3D12_RESOURCE_BARRIER restoreDepthToPs =
                         TransitionBarrier(reflectionCaptureDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-                    const D3D12_RESOURCE_BARRIER restoreGbufferBarriers[] =
+                    const D3D12_RESOURCE_BARRIER preCopyBarriers[] =
                     {
+                        sourceToCopy,
+                        cubeToCopyDest,
                         restoreDepthBarrier,
-                        toPs,
                         restoreDepthToPs
                     };
-                    commandList_->ResourceBarrier(static_cast<UINT>(std::size(restoreGbufferBarriers)), restoreGbufferBarriers);
+                    commandList_->ResourceBarrier(static_cast<UINT>(std::size(preCopyBarriers)), preCopyBarriers);
+
+                    D3D12_TEXTURE_COPY_LOCATION destination{};
+                    destination.pResource = reflectionCaptureSourceTexture_.Get();
+                    destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                    destination.SubresourceIndex = ReflectionCaptureSourceSubresource(face);
+
+                    D3D12_TEXTURE_COPY_LOCATION source{};
+                    source.pResource = faceCopySource;
+                    source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                    source.SubresourceIndex = 0;
+                    commandList_->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+
+                    const D3D12_RESOURCE_BARRIER cubeToPs = TransitionBarrierSubresource(
+                        reflectionCaptureSourceTexture_.Get(),
+                        D3D12_RESOURCE_STATE_COPY_DEST,
+                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                        ReflectionCaptureSourceSubresource(face));
+                    const D3D12_RESOURCE_BARRIER sourceToPs = TransitionBarrier(
+                        faceCopySource,
+                        D3D12_RESOURCE_STATE_COPY_SOURCE,
+                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                    const D3D12_RESOURCE_BARRIER postCopyBarriers[] =
+                    {
+                        cubeToPs,
+                        sourceToPs
+                    };
+                    commandList_->ResourceBarrier(static_cast<UINT>(std::size(postCopyBarriers)), postCopyBarriers);
                 };
 
             auto prefilterReflectionCapture = [&](UINT slot)
