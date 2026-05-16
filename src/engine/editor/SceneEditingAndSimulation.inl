@@ -63,13 +63,13 @@
                 light.intensity = 1.0f;
                 light.range = 0.0f;
             }
-            else if (kind == SceneNodeKind::SkyLight)
-            {
-                // SkyLight now uses SkyLightState instead of LightState
-                light.intensity = 0.0f;
-                light.range = 0.0f;
-            }
             return light;
+        }
+
+
+        SkyLightState DefaultSkyLightState() const
+        {
+            return SkyLightState{};
         }
 
 
@@ -133,7 +133,7 @@
             node.light = DefaultLightState(kind);
             if (kind == SceneNodeKind::SkyLight)
             {
-                node.skyLight = SkyLightState{};
+                node.skyLight = DefaultSkyLightState();
             }
             if (kind == SceneNodeKind::DirectionalLight)
             {

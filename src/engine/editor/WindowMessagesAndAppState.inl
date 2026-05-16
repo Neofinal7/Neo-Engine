@@ -3,8 +3,6 @@
 // Source: EngineAppImplPart1.inl.bak1, EngineAppImplPart2.inl.bak1
 // This file is included from EngineAppImplPart1.inl. Do not compile it separately.
 
-        struct PreviewEnvironmentMapCache;
-
         std::string NextSceneNodeName(SceneNodeKind kind) const
         {
             const char* baseName = "Object";
@@ -462,16 +460,6 @@
             return staticMeshPreviewCache_.emplace(key, std::move(preview)).first->second;
         }
 
-        std::filesystem::path PreviewEnvironmentMapPath() const
-        {
-            return (std::filesystem::current_path() / "third_party" / "MaterialX" / "resources" / "Lights" / "san_giuseppe_bridge_split.hdr").lexically_normal();
-        }
-
-        void ReleasePreviewEnvironmentMapResources()
-        {
-            previewEnvironmentMap_ = PreviewEnvironmentMapCache{};
-        }
-
         const Neo::MaterialXAsset::MaterialParameters& ResolveStaticMeshPreviewMaterialParameters(
             const std::string& meshRelativePath,
             const std::string& defaultMaterialRelativePath)
@@ -513,234 +501,6 @@
             staticMeshPreviewMaterialCache_.materialWriteTimeValid = writeTimeOk;
             staticMeshPreviewMaterialCache_.parameters = parameters;
             return staticMeshPreviewMaterialCache_.parameters;
-        }
-
-        void FillPerspectiveEnvironmentBackdropRgba8(
-            const PreviewEnvironmentMapCache* env,
-            float yawDegrees,
-            float pitchDegrees,
-            float verticalFovDegrees,
-            UINT width,
-            UINT height,
-            float exposure,
-            std::vector<std::uint8_t>& outRgba) const
-        {
-            outRgba.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u);
-            if (env == nullptr || env->width == 0 || env->height == 0 || env->pixels.empty())
-            {
-                for (std::size_t i = 0; i < outRgba.size(); i += 4)
-                {
-                    outRgba[i + 0] = 22;
-                    outRgba[i + 1] = 26;
-                    outRgba[i + 2] = 32;
-                    outRgba[i + 3] = 255;
-                }
-                return;
-            }
-
-            constexpr float kPi = 3.14159265358979323846f;
-            const Vec3f forward = GetCameraForward(yawDegrees, pitchDegrees);
-            const Vec3f worldUp{ 0.0f, 1.0f, 0.0f };
-            Vec3f right = Cross(worldUp, forward);
-            if (LengthSquared(right) <= 1e-12f)
-            {
-                right = Vec3f{ 1.0f, 0.0f, 0.0f };
-            }
-            else
-            {
-                right = Normalize(right);
-            }
-            const Vec3f up = Normalize(Cross(forward, right));
-
-            const float tanHalfFovY = std::tan(verticalFovDegrees * kPi / 180.0f * 0.5f);
-            const float aspect = static_cast<float>(width) / static_cast<float>(std::max(1u, height));
-
-            auto linearDisplayToSrgb8 = [](float displayLinear) -> std::uint8_t
-                {
-                    const float x = std::clamp(displayLinear, 0.0f, 1.0f);
-                    const float srgb = x <= 0.0031308f
-                        ? x * 12.92f
-                        : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f;
-                    return static_cast<std::uint8_t>(std::round(std::clamp(srgb, 0.0f, 1.0f) * 255.0f));
-                };
-
-            for (UINT y = 0; y < height; ++y)
-            {
-                for (UINT x = 0; x < width; ++x)
-                {
-                    const float ndcX = (static_cast<float>(x) + 0.5f) / static_cast<float>(width) * 2.0f - 1.0f;
-                    const float ndcY = 1.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(height) * 2.0f;
-                    const float cx = ndcX * aspect * tanHalfFovY;
-                    const float cy = ndcY * tanHalfFovY;
-                    Vec3f dir = Normalize(forward + right * cx + up * cy);
-                    const std::array<float, 3> rad = SamplePreviewEnvironmentDirection(env, dir);
-                    const float er = rad[0] * exposure;
-                    const float eg = rad[1] * exposure;
-                    const float eb = rad[2] * exposure;
-                    const float nr = er / (1.0f + std::max(er, 0.0f));
-                    const float ng = eg / (1.0f + std::max(eg, 0.0f));
-                    const float nb = eb / (1.0f + std::max(eb, 0.0f));
-                    const std::size_t o = (static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)) * 4u;
-                    outRgba[o + 0] = linearDisplayToSrgb8(nr);
-                    outRgba[o + 1] = linearDisplayToSrgb8(ng);
-                    outRgba[o + 2] = linearDisplayToSrgb8(nb);
-                    outRgba[o + 3] = 255;
-                }
-            }
-        }
-
-        const PreviewEnvironmentMapCache* EnsurePreviewEnvironmentMap()
-        {
-            const std::filesystem::path environmentPath = PreviewEnvironmentMapPath();
-            std::error_code ec;
-            const std::filesystem::file_time_type currentWriteTime = std::filesystem::last_write_time(environmentPath, ec);
-            const bool needsReload =
-                previewEnvironmentMap_.resolvedPath != environmentPath
-                || !previewEnvironmentMap_.hasTimestamp
-                || ec
-                || previewEnvironmentMap_.lastWriteTime != currentWriteTime
-                || previewEnvironmentMap_.pixels.empty();
-
-            if (!needsReload)
-            {
-                return &previewEnvironmentMap_;
-            }
-
-            std::vector<float> pixels;
-            UINT width = 0;
-            UINT height = 0;
-            std::string loadError;
-            if (!LoadHdrRgba32fForProcessing(environmentPath, pixels, width, height, loadError))
-            {
-                previewEnvironmentMap_ = {};
-                return nullptr;
-            }
-
-            previewEnvironmentMap_.resolvedPath = environmentPath;
-            previewEnvironmentMap_.lastWriteTime = currentWriteTime;
-            previewEnvironmentMap_.hasTimestamp = !ec;
-            previewEnvironmentMap_.pixels = std::move(pixels);
-            previewEnvironmentMap_.width = width;
-            previewEnvironmentMap_.height = height;
-            previewEnvironmentMap_.revision += 1;
-            return &previewEnvironmentMap_;
-        }
-
-        std::array<float, 3> SamplePreviewEnvironmentDirection(const PreviewEnvironmentMapCache* cache, const Vec3f& direction) const
-        {
-            if (cache == nullptr || cache->width == 0 || cache->height == 0 || cache->pixels.empty())
-            {
-                return { 0.0f, 0.0f, 0.0f };
-            }
-
-            const Vec3f normalizedDirection = Normalize(direction);
-            if (LengthSquared(normalizedDirection) <= 0.000001f)
-            {
-                return { 0.0f, 0.0f, 0.0f };
-            }
-
-            constexpr float kPi = 3.14159265358979323846f;
-            const float wrappedU = 0.5f + std::atan2(normalizedDirection.x, normalizedDirection.z) / (2.0f * kPi);
-            const float clampedV = 0.5f - std::asin(std::clamp(normalizedDirection.y, -1.0f, 1.0f)) / kPi;
-            const float u = wrappedU - std::floor(wrappedU);
-            const float v = std::clamp(clampedV, 0.0f, 1.0f);
-            const float x = u * static_cast<float>(cache->width - 1u);
-            const float y = v * static_cast<float>(cache->height - 1u);
-            const UINT x0 = static_cast<UINT>(std::floor(x));
-            const UINT y0 = static_cast<UINT>(std::floor(y));
-            const UINT x1 = std::min(cache->width - 1u, x0 + 1u);
-            const UINT y1 = std::min(cache->height - 1u, y0 + 1u);
-            const float tx = x - static_cast<float>(x0);
-            const float ty = y - static_cast<float>(y0);
-
-            auto sample = [&](UINT sx, UINT sy) -> std::array<float, 3>
-                {
-                    const std::size_t offset = (static_cast<std::size_t>(sy) * static_cast<std::size_t>(cache->width) + static_cast<std::size_t>(sx)) * 4u;
-                    return {
-                        cache->pixels[offset + 0],
-                        cache->pixels[offset + 1],
-                        cache->pixels[offset + 2]
-                    };
-                };
-
-            const std::array<float, 3> c00 = sample(x0, y0);
-            const std::array<float, 3> c10 = sample(x1, y0);
-            const std::array<float, 3> c01 = sample(x0, y1);
-            const std::array<float, 3> c11 = sample(x1, y1);
-            return {
-                std::lerp(std::lerp(c00[0], c10[0], tx), std::lerp(c01[0], c11[0], tx), ty),
-                std::lerp(std::lerp(c00[1], c10[1], tx), std::lerp(c01[1], c11[1], tx), ty),
-                std::lerp(std::lerp(c00[2], c10[2], tx), std::lerp(c01[2], c11[2], tx), ty)
-            };
-        }
-
-        std::array<float, 3> SamplePreviewEnvironmentIrradiance(const PreviewEnvironmentMapCache* cache, const Vec3f& normal) const
-        {
-            const Vec3f n = Normalize(normal);
-            if (LengthSquared(n) <= 0.000001f)
-            {
-                return { 0.0f, 0.0f, 0.0f };
-            }
-
-            const Vec3f worldUp{ 0.0f, 1.0f, 0.0f };
-            const Vec3f helperAxis = std::fabs(n.y) < 0.92f ? worldUp : Vec3f{ 1.0f, 0.0f, 0.0f };
-            const Vec3f tangent = Normalize(Cross(helperAxis, n));
-            const Vec3f bitangent = Cross(n, tangent);
-            const Vec3f directions[] =
-            {
-                n,
-                Normalize(n + worldUp * 0.55f),
-                Normalize(n + tangent * 0.22f - worldUp * 0.20f),
-                Normalize(n - tangent * 0.22f - worldUp * 0.20f),
-                Normalize(n + bitangent * 0.22f - worldUp * 0.20f),
-                Normalize(n - bitangent * 0.22f - worldUp * 0.20f)
-            };
-            const float weights[] = { 0.34f, 0.20f, 0.115f, 0.115f, 0.115f, 0.115f };
-            std::array<float, 3> result{ 0.0f, 0.0f, 0.0f };
-            constexpr std::size_t directionCount = sizeof(directions) / sizeof(directions[0]);
-            for (std::size_t index = 0; index < directionCount; ++index)
-            {
-                const std::array<float, 3> sample = SamplePreviewEnvironmentDirection(cache, directions[index]);
-                result[0] += sample[0] * weights[index];
-                result[1] += sample[1] * weights[index];
-                result[2] += sample[2] * weights[index];
-            }
-            return result;
-        }
-
-        std::array<float, 3> SamplePreviewEnvironmentSpecular(const PreviewEnvironmentMapCache* cache, const Vec3f& reflectionDirection, float roughness) const
-        {
-            const Vec3f r = Normalize(reflectionDirection);
-            if (LengthSquared(r) <= 0.000001f)
-            {
-                return { 0.0f, 0.0f, 0.0f };
-            }
-
-            const float blur = std::clamp(roughness, 0.0f, 1.0f);
-            const float spread = 0.05f + blur * blur * 0.45f;
-            const Vec3f worldUp{ 0.0f, 1.0f, 0.0f };
-            const Vec3f helperAxis = std::fabs(r.y) < 0.92f ? worldUp : Vec3f{ 1.0f, 0.0f, 0.0f };
-            const Vec3f tangent = Normalize(Cross(helperAxis, r));
-            const Vec3f bitangent = Cross(r, tangent);
-            const Vec3f directions[] =
-            {
-                r,
-                Normalize(r + tangent * spread),
-                Normalize(r - tangent * spread),
-                Normalize(r + bitangent * spread),
-                Normalize(r - bitangent * spread)
-            };
-            const float weights[] = { 0.42f, 0.145f, 0.145f, 0.145f, 0.145f };
-            std::array<float, 3> result{ 0.0f, 0.0f, 0.0f };
-            constexpr std::size_t directionCount = sizeof(directions) / sizeof(directions[0]);
-            for (std::size_t index = 0; index < directionCount; ++index)
-            {
-                const std::array<float, 3> sample = SamplePreviewEnvironmentDirection(cache, directions[index]);
-                result[0] += sample[0] * weights[index];
-                result[1] += sample[1] * weights[index];
-                result[2] += sample[2] * weights[index];
-            }
-            return result;
         }
 
         std::array<float, 3> ToneMapPreviewColor(const std::array<float, 3>& color) const
@@ -906,22 +666,21 @@
                 meshNode.material.shaderPath = collisionSettings.defaultShaderPath;
                 previewNodes.push_back(std::move(meshNode));
 
-            SceneNodeState directionalLight{};
-            directionalLight.kind = SceneNodeKind::DirectionalLight;
-            directionalLight.name = "Preview Light";
-            directionalLight.transform.rotation = { -35.0f, 45.0f, 0.0f };
-            directionalLight.directionalLight = DirectionalLightState{};
-            directionalLight.directionalLight.intensity = 4.5f;
-            previewNodes.push_back(std::move(directionalLight));
+                SceneNodeState directionalLight{};
+                directionalLight.kind = SceneNodeKind::DirectionalLight;
+                directionalLight.name = "Preview Light";
+                directionalLight.transform.rotation = { -35.0f, 45.0f, 0.0f };
+                directionalLight.directionalLight = DirectionalLightState{};
+                directionalLight.directionalLight.intensity = 4.5f;
+                previewNodes.push_back(std::move(directionalLight));
 
-            SceneNodeState skyLight{};
-            skyLight.kind = SceneNodeKind::SkyLight;
-            skyLight.name = "Preview Sky Light";
-            skyLight.skyLight.color = { 0.62f, 0.72f, 0.86f };
-            skyLight.skyLight.intensity = 1.0f;
-            skyLight.skyLight.specularStrength = 0.65f;
-            skyLight.skyLight.groundColor = { 0.020f, 0.022f, 0.026f };
-            previewNodes.push_back(std::move(skyLight));
+                SceneNodeState skyLight{};
+                skyLight.kind = SceneNodeKind::SkyLight;
+                skyLight.name = "Preview Sky Light";
+                skyLight.skyLight.color = { 0.62f, 0.72f, 0.86f };
+                skyLight.skyLight.intensity = 1.0f;
+                skyLight.skyLight.groundColor = { 0.020f, 0.022f, 0.026f };
+                previewNodes.push_back(std::move(skyLight));
 
                 SceneNodeState skyAtmosphere{};
                 skyAtmosphere.kind = SceneNodeKind::SkyAtmosphere;
@@ -1412,16 +1171,6 @@
             std::uint64_t specularRevision = 0;
             std::uint64_t environmentRevision = 0;
         };
-        struct PreviewEnvironmentMapCache
-        {
-            std::filesystem::path resolvedPath{};
-            std::filesystem::file_time_type lastWriteTime{};
-            bool hasTimestamp = false;
-            std::vector<float> pixels{};
-            UINT width = 0;
-            UINT height = 0;
-            std::uint64_t revision = 0;
-        };
         HWND materialGraphEditorWindow_ = nullptr;
         std::unique_ptr<MaterialXGraphEditorSession> materialGraphEditorSession_{};
         Neo::MaterialXAsset::MaterialParameters materialEditorParameters_{};
@@ -1430,7 +1179,6 @@
         bool materialEditorPreviewTimestampValid_ = false;
         std::unordered_map<std::string, MaterialPreviewTextureCache> materialEditorPreviewTextures_{};
         MaterialPreviewFrameCache materialEditorPreviewFrameCache_{};
-        PreviewEnvironmentMapCache previewEnvironmentMap_{};
         struct StaticMeshPreviewMaterialCache
         {
             std::string meshAssetPath{};

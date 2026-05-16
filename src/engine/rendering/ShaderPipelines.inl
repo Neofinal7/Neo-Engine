@@ -125,8 +125,8 @@
                 device_->CreateRootSignature(0, geometryRootSignatureBlob->GetBufferPointer(), geometryRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneGeometryRootSignature_)),
                 "Failed to create geometry root signature.");
 
-            D3D12_DESCRIPTOR_RANGE lightingRanges[6]{};
-            for (UINT index = 0; index < 6; ++index)
+            D3D12_DESCRIPTOR_RANGE lightingRanges[4]{};
+            for (UINT index = 0; index < 4; ++index)
             {
                 lightingRanges[index].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
                 lightingRanges[index].NumDescriptors = 1;
@@ -134,11 +134,11 @@
                 lightingRanges[index].OffsetInDescriptorsFromTableStart = 0;
             }
 
-            D3D12_ROOT_PARAMETER lightingRootParameters[7]{};
+            D3D12_ROOT_PARAMETER lightingRootParameters[5]{};
             lightingRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
             lightingRootParameters[0].Descriptor.ShaderRegister = 0;
             lightingRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-            for (UINT index = 0; index < 6; ++index)
+            for (UINT index = 0; index < 4; ++index)
             {
                 lightingRootParameters[index + 1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
                 lightingRootParameters[index + 1].DescriptorTable.NumDescriptorRanges = 1;
@@ -157,25 +157,11 @@
             lightingSampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
             lightingSampler.MinLOD = 0.0f;
             lightingSampler.MaxLOD = D3D12_FLOAT32_MAX;
-
-            D3D12_STATIC_SAMPLER_DESC lightingEnvSampler{};
-            lightingEnvSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
-            lightingEnvSampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
-            lightingEnvSampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            lightingEnvSampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            lightingEnvSampler.ShaderRegister = 1;
-            lightingEnvSampler.RegisterSpace = 0;
-            lightingEnvSampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-            lightingEnvSampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-            lightingEnvSampler.MinLOD = 0.0f;
-            lightingEnvSampler.MaxLOD = D3D12_FLOAT32_MAX;
-
-            D3D12_STATIC_SAMPLER_DESC lightingSamplers[2] = { lightingSampler, lightingEnvSampler };
             D3D12_ROOT_SIGNATURE_DESC lightingRootSignatureDesc{};
             lightingRootSignatureDesc.NumParameters = static_cast<UINT>(std::size(lightingRootParameters));
             lightingRootSignatureDesc.pParameters = lightingRootParameters;
-            lightingRootSignatureDesc.NumStaticSamplers = 2;
-            lightingRootSignatureDesc.pStaticSamplers = lightingSamplers;
+            lightingRootSignatureDesc.NumStaticSamplers = 1;
+            lightingRootSignatureDesc.pStaticSamplers = &lightingSampler;
             lightingRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 
             ComPtr<ID3DBlob> lightingRootSignatureBlob;

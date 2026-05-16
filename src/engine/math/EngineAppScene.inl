@@ -437,7 +437,6 @@
         std::array<float, 3> color{ 0.85f, 0.90f, 1.0f };
         float intensity = 0.50f;
         std::array<float, 3> groundColor{ 0.15f, 0.15f, 0.18f };
-        float specularStrength = 1.0f;
     };
 
     struct DirectionalLightState

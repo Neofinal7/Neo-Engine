@@ -111,7 +111,7 @@
                 file << "scene." << i << ".skyGround=" << node.sky.groundColor[0] << ',' << node.sky.groundColor[1] << ',' << node.sky.groundColor[2] << '\n';
                 file << "scene." << i << ".skyParams=" << node.sky.density << ',' << node.sky.haze << ',' << node.sky.sunsetStrength << ',' << node.sky.nightStrength << ',' << node.sky.twilightRange << ',' << node.sky.nightRange << ',' << node.sky.sunTintStrength << '\n';
                 file << "scene." << i << ".skyLightColor=" << node.skyLight.color[0] << ',' << node.skyLight.color[1] << ',' << node.skyLight.color[2] << '\n';
-                file << "scene." << i << ".skyLightParams=" << node.skyLight.intensity << ',' << node.skyLight.specularStrength << '\n';
+                file << "scene." << i << ".skyLightIntensity=" << node.skyLight.intensity << '\n';
                 file << "scene." << i << ".skyLightGround=" << node.skyLight.groundColor[0] << ',' << node.skyLight.groundColor[1] << ',' << node.skyLight.groundColor[2] << '\n';
                 file << "scene." << i << ".postProcessUnbound=" << (node.postProcessVolume.unbound ? 1 : 0) << '\n';
                 file << "scene." << i << ".postProcessExposureEV100=" << node.postProcessVolume.exposure << '\n';
@@ -489,11 +489,9 @@
                                 &node.skyLight.color[1],
                                 &node.skyLight.color[2]);
                         }
-                        else if (field == "skyLightParams")
+                        else if (field == "skyLightIntensity")
                         {
-                            std::sscanf(value.c_str(), "%f,%f",
-                                &node.skyLight.intensity,
-                                &node.skyLight.specularStrength);
+                            node.skyLight.intensity = std::stof(value);
                         }
                         else if (field == "skyLightGround")
                         {

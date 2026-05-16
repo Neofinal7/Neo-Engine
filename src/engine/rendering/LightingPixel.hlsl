@@ -34,9 +34,7 @@ Texture2D gbufferAlbedo : register(t0);
 Texture2D gbufferNormal : register(t1);
 Texture2D gbufferMaterial : register(t2);
 Texture2D depthTexture : register(t3);
-Texture2D environmentMap : register(t4);
 SamplerState sceneSampler : register(s0);
-SamplerState envSampler : register(s1);
 
 struct PSInput
 {
@@ -237,67 +235,6 @@ float3 EvaluatePbrLight(float3 albedo, float3 n, float3 v, float roughness, floa
     return (diffuse + specularTerm) * lightColor * intensity * ndotl;
 }
 
-
-float3 SampleEnvironmentMap(float3 dir)
-{
-    float3 d = normalize(dir);
-    float u = 0.5 + atan2(d.x, d.z) / (2.0 * 3.14159265);
-    float v = 0.5 - asin(clamp(d.y, -1.0, 1.0)) / 3.14159265;
-    return environmentMap.SampleLevel(envSampler, float2(u, v), 0).rgb;
-}
-
-float3 ComputeEnvironmentIrradiance(float3 normal)
-{
-    float3 n = normalize(normal);
-    float3 up = abs(n.y) < 0.92 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-    float3 tangent = normalize(cross(up, n));
-    float3 bitangent = cross(n, tangent);
-    float3 samples[4];
-    samples[0] = n;
-    samples[1] = normalize(n + tangent * 0.35 + float3(0.0, 0.35, 0.0));
-    samples[2] = normalize(n - tangent * 0.35 + float3(0.0, 0.35, 0.0));
-    samples[3] = normalize(n - bitangent * 0.35 + float3(0.0, 0.35, 0.0));
-    float weights[4] = { 0.40, 0.20, 0.20, 0.20 };
-    float3 result = 0.0;
-    for (int i = 0; i < 4; ++i)
-    {
-        result += SampleEnvironmentMap(samples[i]) * weights[i];
-    }
-    return result;
-}
-
-float3 ComputeEnvironmentSpecular(float3 reflection, float roughness)
-{
-    float3 r = normalize(reflection);
-    if (roughness <= 0.045)
-    {
-        return SampleEnvironmentMap(r);
-    }
-
-    float blur = clamp(roughness, 0.0, 1.0);
-    float spread = 0.05 + blur * blur * 0.50;
-    float3 up = abs(r.y) < 0.92 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-    float3 tangent = normalize(cross(up, r));
-    float3 bitangent = cross(r, tangent);
-    float3 samples[3];
-    samples[0] = r;
-    samples[1] = normalize(r + tangent * spread);
-    samples[2] = normalize(r - bitangent * spread);
-    float3 result = SampleEnvironmentMap(samples[0]) * 0.72;
-    float totalWeight = 0.72;
-    if (roughness > 0.10)
-    {
-        result += SampleEnvironmentMap(samples[1]) * 0.14;
-        totalWeight += 0.14;
-    }
-    if (roughness > 0.32)
-    {
-        result += SampleEnvironmentMap(samples[2]) * 0.14;
-        totalWeight += 0.14;
-    }
-    return result / max(totalWeight, 1e-4);
-}
-
 float3 ComputeSkyIrradianceApprox(float3 normal)
 {
     float3 n = normalize(normal);
@@ -312,54 +249,10 @@ float3 ComputeSkyIrradianceApprox(float3 normal)
     return max(sky, 0.0.xxx);
 }
 
-float3 EvaluateSkyLightGradient(float3 direction)
-{
-    float hemisphere = saturate(normalize(direction).y * 0.5 + 0.5);
-    return max(lerp(skyLightGround.rgb, skyLight.rgb, hemisphere) * skyLight.w * SkyAmbientHdrScale(), 0.0.xxx);
-}
-
 float3 EvaluateSkyRadiance(float3 viewDirection)
 {
     float3 skyBase = EvaluateSkyBase(viewDirection);
     return max(skyBase + EvaluateSunDisk(viewDirection, skyBase), 0.0.xxx);
-}
-
-float3 ComputeFallbackSkySpecular(float3 reflection, float roughness)
-{
-    float3 r = normalize(reflection);
-    if (lightCounts.z > 0.0)
-    {
-        if (roughness <= 0.045)
-        {
-            return EvaluateSkyRadiance(r) * skyZenith.w * SkyHdrScale();
-        }
-
-        float blur = clamp(roughness, 0.0, 1.0);
-        float spread = 0.05 + blur * blur * 0.55;
-        float3 up = abs(r.y) < 0.92 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-        float3 tangent = normalize(cross(up, r));
-        float3 bitangent = cross(r, tangent);
-        float3 samples[3];
-        samples[0] = r;
-        samples[1] = normalize(r + tangent * spread);
-        samples[2] = normalize(r - bitangent * spread);
-
-        float3 result = EvaluateSkyRadiance(samples[0]) * 0.72;
-        float totalWeight = 0.72;
-        if (roughness > 0.10)
-        {
-            result += EvaluateSkyRadiance(samples[1]) * 0.14;
-            totalWeight += 0.14;
-        }
-        if (roughness > 0.32)
-        {
-            result += EvaluateSkyRadiance(samples[2]) * 0.14;
-            totalWeight += 0.14;
-        }
-        return result * (skyZenith.w * SkyHdrScale() / max(totalWeight, 1e-4));
-    }
-
-    return EvaluateSkyLightGradient(r);
 }
 
 
@@ -378,11 +271,6 @@ float4 main(PSInput input) : SV_Target
     {
         float3 skyWorld = ReconstructWorldPosition(input.uv, 0.0);
         float3 skyDirection = normalize(skyWorld - cameraPosition.xyz);
-        if (lightCounts.z <= 0.0)
-        {
-            float3 fallbackSky = EvaluateSkyLightGradient(skyDirection);
-            return float4(fallbackSky, 1.0);
-        }
         float3 skyBase = EvaluateSkyBase(skyDirection);
         float3 sky = skyBase + EvaluateSunDisk(skyDirection, skyBase);
         return float4(max(sky * skyZenith.w * SkyHdrScale(), 0.0.xxx), 1.0);
@@ -449,39 +337,15 @@ float4 main(PSInput input) : SV_Target
 
     float3 ambientDiffuse = 0.0.xxx;
     float3 ambientSpecular = 0.0.xxx;
-    bool hasSkyDiffuseIbl = skyLight.w > 0.0001;
-    bool hasSkySpecularIbl = skyLightGround.w > 0.0001;
-    if (hasSkyDiffuseIbl || hasSkySpecularIbl)
+    if (skyLight.w > 0.0001)
     {
-        float hemisphere = saturate(n.y * 0.5 + 0.5);
-        float3 skyAmbient = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
-        float3 fallbackAmbient = skyAmbient * skyLight.w * SkyAmbientHdrScale() * albedo * lerp(0.35, 0.08, metallic);
-
         float3 f0 = lerp((0.08 * max(specular, 0.01)).xxx, albedo, metallic);
         float ndotv = max(saturate(dot(n, v)), 0.001);
         float3 kS = FresnelSchlickRoughness(ndotv, f0, roughness);
         float3 kD = (1.0 - kS) * (1.0 - metallic);
-        float3 reflection = reflect(-v, n);
-        float2 envBrdf = EnvBrdfApprox(roughness, ndotv);
-        float3 specularIblWeight = ComputeSpecularIblWeight(kS, envBrdf);
-
-        ambientDiffuse = fallbackAmbient;
-        if (atmosphereBlendParams[3] > 0.0)
-        {
-            float iblIntensity = max(skyLight.w, 0.0);
-            float specIntensity = max(skyLightGround.w, 0.0);
-            float3 diffuseTint = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
-            float3 irradiance = ComputeSkyIrradianceApprox(n);
-            float3 specularRadiance = ComputeFallbackSkySpecular(reflection, roughness);
-            ambientDiffuse = kD * albedo * irradiance * diffuseTint * iblIntensity * SkyAmbientHdrScale();
-            ambientSpecular = specularRadiance * specularIblWeight * specIntensity * SkyAmbientHdrScale();
-        }
-        else if (hasSkySpecularIbl)
-        {
-            float specIntensity = max(skyLightGround.w, 0.0);
-            float3 fallbackSpecularRadiance = ComputeFallbackSkySpecular(reflection, roughness);
-            ambientSpecular = fallbackSpecularRadiance * specularIblWeight * specIntensity;
-        }
+        float hemisphere = saturate(n.y * 0.5 + 0.5);
+        float3 skyAmbient = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
+        ambientDiffuse = kD * albedo * skyAmbient * skyLight.w * SkyAmbientHdrScale();
     }
 
     float3 color = ambientDiffuse + ambientSpecular + lighting;

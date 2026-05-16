@@ -269,10 +269,13 @@
             lightingConstants.skyGround[1] = 0.018f;
             lightingConstants.skyGround[2] = 0.022f;
             lightingConstants.skyGround[3] = 1.0f;
+            lightingConstants.skyLight[0] = 0.0f;
+            lightingConstants.skyLight[1] = 0.0f;
+            lightingConstants.skyLight[2] = 0.0f;
             lightingConstants.skyLight[3] = 0.0f;
-            lightingConstants.skyLightGround[0] = 0.025f;
-            lightingConstants.skyLightGround[1] = 0.025f;
-            lightingConstants.skyLightGround[2] = 0.03f;
+            lightingConstants.skyLightGround[0] = 0.0f;
+            lightingConstants.skyLightGround[1] = 0.0f;
+            lightingConstants.skyLightGround[2] = 0.0f;
             lightingConstants.skyLightGround[3] = 0.0f;
             lightingConstants.atmosphereParams[0] = 1.25f;
             lightingConstants.atmosphereParams[1] = 0.35f;
@@ -286,6 +289,7 @@
             UINT directionalLightCount = 0;
             UINT pointLightCount = 0;
             bool hasSkyAtmosphere = false;
+            bool hasSkyLight = false;
             std::vector<PostProcessVolumeGpu> postProcessVolumeData{};
             postProcessVolumeData.reserve(sceneNodes.size());
 
@@ -586,11 +590,8 @@
                     lightingConstants.skyLightGround[0] = node.skyLight.groundColor[0];
                     lightingConstants.skyLightGround[1] = node.skyLight.groundColor[1];
                     lightingConstants.skyLightGround[2] = node.skyLight.groundColor[2];
-                    lightingConstants.skyLightGround[3] = std::max(node.skyLight.specularStrength, 0.0f);
-                    if (showEditorOverlays && !lineScratchValid)
-                    {
-                        AppendPointLightGlyph(sceneLineScratch_, getRenderTransform(), 8.0f, viewProj, selected ? selectionColor : MakeColor(0.55f, 0.78f, 1.0f));
-                    }
+                    lightingConstants.skyLightGround[3] = 1.0f;
+                    hasSkyLight = hasSkyLight || lightingConstants.skyLight[3] > 0.0f;
                     break;
 
                 case SceneNodeKind::PostProcessVolume:
@@ -684,16 +685,12 @@
             lightingConstants.lightCounts[0] = static_cast<float>(directionalLightCount);
             lightingConstants.lightCounts[1] = static_cast<float>(pointLightCount);
             lightingConstants.lightCounts[2] = hasSkyAtmosphere ? 1.0f : 0.0f;
+            lightingConstants.lightCounts[3] = hasSkyLight ? 1.0f : 0.0f;
             lightingConstants.postProcessParams[0] = static_cast<float>(postProcessVolumeData.size());
             const bool tonemapEnabled = projectSettings.tonemapOperator != ProjectSettingsState::TonemapOperator::None;
             lightingConstants.postProcessParams[1] = tonemapEnabled ? 1.0f : 0.0f;
             lightingConstants.postProcessParams[2] = 1.0f;
             lightingConstants.postProcessParams[3] = 0.0f;
-
-            const bool hasSkyIbl =
-                hasSkyAtmosphere
-                && (lightingConstants.skyLight[3] > 0.0001f || lightingConstants.skyLightGround[3] > 0.0001f);
-            lightingConstants.atmosphereBlendParams[3] = hasSkyIbl ? 1.0f : 0.0f;
 
             SceneFrameConstants sceneFrameConstants{};
             ToColumnMajorMatrix(viewProj, sceneFrameConstants.viewProj);
@@ -869,8 +866,6 @@
                 commandList_->SetGraphicsRootDescriptorTable(2, sceneGBufferNormalSrvGpu_);
                 commandList_->SetGraphicsRootDescriptorTable(3, sceneGBufferMaterialSrvGpu_);
                 commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
-                commandList_->SetGraphicsRootDescriptorTable(5, defaultBlackTextureSrv_);
-                commandList_->SetGraphicsRootDescriptorTable(6, defaultBlackTextureSrv_);
                 commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                 commandList_->DrawInstanced(3, 1, 0, 0);
                 const D3D12_RESOURCE_BARRIER restoreDepthBarrier =

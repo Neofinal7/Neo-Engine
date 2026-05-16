@@ -31,6 +31,8 @@
                 transform.position = { 0.0f, 3.0f, 0.0f };
                 break;
             case SceneNodeKind::SkyAtmosphere:
+                transform.position = { 0.0f, 3.0f, 0.0f };
+                break;
             case SceneNodeKind::SkyLight:
                 transform.position = { 0.0f, 3.0f, 0.0f };
                 break;
@@ -188,6 +190,11 @@
                 break;
             }
             case SceneNodeKind::SkyAtmosphere:
+                projectPoint(Vec3f{ -0.8f, 0.0f, 0.0f });
+                projectPoint(Vec3f{ 0.8f, 0.0f, 0.0f });
+                projectPoint(Vec3f{ 0.0f, -0.8f, 0.0f });
+                projectPoint(Vec3f{ 0.0f, 0.8f, 0.0f });
+                break;
             case SceneNodeKind::SkyLight:
                 projectPoint(Vec3f{ -0.8f, 0.0f, 0.0f });
                 projectPoint(Vec3f{ 0.8f, 0.0f, 0.0f });
@@ -543,7 +550,7 @@
                 {
                     threshold = 34.0f;
                 }
-                else if (node.kind == SceneNodeKind::SkyAtmosphere || node.kind == SceneNodeKind::SkyLight)
+                else if (node.kind == SceneNodeKind::SkyAtmosphere)
                 {
                     threshold = 34.0f;
                 }
@@ -1331,10 +1338,6 @@
                 DrawProjectSettingsWindow();
                 DrawStaticMeshEditorWindow(deltaSeconds);
                 DrawMaterialEditorWindow(deltaSeconds);
-                if (!staticMeshEditorOpen_ && !materialEditorOpen_)
-                {
-                    ReleasePreviewEnvironmentMapResources();
-                }
                 if (mode_ == AppMode::Launcher)
                 {
                     return;
@@ -2651,9 +2654,9 @@
                         {
                             node.skyLight = SkyLightState{};
                         });
-                    ImGui::TextWrapped("Controls image-based lighting (IBL) contribution from the sky. Sets ambient fill brightness, tint, and reflection strength.");
+                    ImGui::TextWrapped("Controls separate ambient fill from the sky without affecting the sky backdrop.");
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
-                    ImGui::TextUnformatted("Color (Ambient Tint)");
+                    ImGui::TextUnformatted("Color");
                     resetNodeProperty("SkyLightColor", InspectorFloatArrayIsDefault(node.skyLight.color, defaultSkyLight.color), [&] { node.skyLight.color = SkyLightState{}.color; });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::ColorEdit3("##SkyLightColor", node.skyLight.color.data(), ImGuiColorEditFlags_HDR))
@@ -2669,18 +2672,10 @@
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
                     }
-                    ImGui::TextUnformatted("Intensity (Ambient Brightness)");
+                    ImGui::TextUnformatted("Intensity");
                     resetNodeProperty("SkyLightIntensity", InspectorFloatIsDefault(node.skyLight.intensity, defaultSkyLight.intensity), [&] { node.skyLight.intensity = SkyLightState{}.intensity; });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::InputFloat("##SkyLightIntensity", &node.skyLight.intensity, 0.01f, 0.1f, "%.3f"))
-                    {
-                        BeginSceneEditTransaction();
-                        MarkProjectDirty();
-                    }
-                    ImGui::TextUnformatted("Specular Strength (Reflections)");
-                    resetNodeProperty("SkyLightSpecularStrength", InspectorFloatIsDefault(node.skyLight.specularStrength, defaultSkyLight.specularStrength), [&] { node.skyLight.specularStrength = SkyLightState{}.specularStrength; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::InputFloat("##SkyLightSpecularStrength", &node.skyLight.specularStrength, 0.01f, 0.1f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         MarkProjectDirty();
@@ -3370,9 +3365,9 @@
                 {
                     AddSceneNode(SceneNodeKind::SkyLight);
                 }
-                    if (ImGui::Selectable("Post Process Volume"))
-                    {
-                        AddSceneNode(SceneNodeKind::PostProcessVolume);
+                if (ImGui::Selectable("Post Process Volume"))
+                {
+                    AddSceneNode(SceneNodeKind::PostProcessVolume);
                 }
                 ImGui::EndPopup();
             }
@@ -4017,7 +4012,6 @@
                     skyLight.name = "Preview Sky Light";
                     skyLight.skyLight.color = { 0.62f, 0.72f, 0.86f };
                     skyLight.skyLight.intensity = 1.0f;
-                    skyLight.skyLight.specularStrength = 0.65f;
                     skyLight.skyLight.groundColor = { 0.020f, 0.022f, 0.026f };
                     previewNodes.push_back(std::move(skyLight));
 

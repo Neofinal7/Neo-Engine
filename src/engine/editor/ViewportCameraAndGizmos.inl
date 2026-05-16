@@ -124,6 +124,7 @@
                 || node.kind == SceneNodeKind::StaticMesh
                 || node.kind == SceneNodeKind::DirectionalLight
                 || node.kind == SceneNodeKind::PointLight
+                || node.kind == SceneNodeKind::SkyLight
                 || node.kind == SceneNodeKind::PostProcessVolume;
         }
 
