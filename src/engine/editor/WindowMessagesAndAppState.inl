@@ -32,9 +32,6 @@
             case SceneNodeKind::SkyLight:
                 baseName = "Sky Light";
                 break;
-            case SceneNodeKind::ReflectionCapture:
-                baseName = "Reflection Capture";
-                break;
             case SceneNodeKind::PostProcessVolume:
                 baseName = "Post Process Volume";
                 break;
@@ -55,12 +52,6 @@
 
             return std::string(baseName) + " " + std::to_string(suffix);
         }
-
-        std::uint64_t AllocateReflectionCaptureId()
-        {
-            return nextReflectionCaptureId_++;
-        }
-
 
         std::filesystem::path DefaultShaderAbsolutePath() const
         {
@@ -1484,7 +1475,6 @@
         std::vector<StaticMeshEditorUndoState> staticMeshEditorUndoStack_{};
 
         std::uint64_t editorUndoSequence_ = 0;
-        std::uint64_t nextReflectionCaptureId_ = 1;
 
         bool sceneEditTransactionActive_ = false;
 

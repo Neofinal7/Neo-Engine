@@ -69,11 +69,6 @@
                 light.intensity = 0.0f;
                 light.range = 0.0f;
             }
-            else if (kind == SceneNodeKind::ReflectionCapture)
-            {
-                light.intensity = 0.0f;
-                light.range = 0.0f;
-            }
             return light;
         }
 
@@ -139,11 +134,6 @@
             if (kind == SceneNodeKind::SkyLight)
             {
                 node.skyLight = SkyLightState{};
-            }
-            if (kind == SceneNodeKind::ReflectionCapture)
-            {
-                node.reflectionCapture = ReflectionCaptureState{};
-                node.reflectionCapture.id = AllocateReflectionCaptureId();
             }
             if (kind == SceneNodeKind::DirectionalLight)
             {

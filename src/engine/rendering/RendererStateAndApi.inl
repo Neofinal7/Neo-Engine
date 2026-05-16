@@ -316,7 +316,6 @@
             float viewProj[16]{};
             float cameraPosition[4]{};
             float viewportSize[4]{};
-            float reflectionCaptureCull[4]{};
         };
 
         struct MatrixConstants
@@ -346,13 +345,6 @@
             float tuning[4]{};
         };
 
-        struct ReflectionCaptureGpu
-        {
-            float positionRadius[4]{};
-            float projectionExtents[4]{};
-            float params[4]{};
-        };
-
         struct LightingConstants
         {
             float inverseViewProj[16]{};
@@ -366,17 +358,8 @@
             float atmosphereBlendParams[4]{};
             DirectionalLightGpu directionalLights[kMaxDirectionalLights]{};
             PointLightGpu pointLights[kMaxPointLights]{};
-            ReflectionCaptureGpu reflectionCaptures[kMaxReflectionCaptures]{};
             float lightCounts[4]{};
-            float reflectionCaptureParams[4]{};
             float postProcessParams[4]{};
-        };
-
-        struct ReflectionCaptureCacheEntry
-        {
-            std::uint64_t captureId = 0;
-            UINT slot = 0;
-            bool valid = false;
         };
 
         struct GeometryDrawItem
@@ -711,55 +694,6 @@
             jobSystem_ = jobSystem;
         }
 
-        void QueueReflectionCaptureBuild(std::uint64_t captureId)
-        {
-            if (captureId == 0)
-            {
-                return;
-            }
-
-            if (std::find(pendingReflectionCaptureBuilds_.begin(), pendingReflectionCaptureBuilds_.end(), captureId) == pendingReflectionCaptureBuilds_.end())
-            {
-                pendingReflectionCaptureBuilds_.push_back(captureId);
-            }
-
-            for (ReflectionCaptureCacheEntry& entry : reflectionCaptureCache_)
-            {
-                if (entry.captureId == captureId)
-                {
-                    entry.valid = false;
-                    break;
-                }
-            }
-        }
-
-        std::string ReflectionCaptureStatusLabel(std::uint64_t captureId) const
-        {
-            if (captureId == 0)
-            {
-                return "Invalid reflection capture";
-            }
-
-            const bool pending = std::find(
-                pendingReflectionCaptureBuilds_.begin(),
-                pendingReflectionCaptureBuilds_.end(),
-                captureId) != pendingReflectionCaptureBuilds_.end();
-            if (pending)
-            {
-                return "Pending build";
-            }
-
-            for (const ReflectionCaptureCacheEntry& entry : reflectionCaptureCache_)
-            {
-                if (entry.captureId == captureId)
-                {
-                    return entry.valid ? "Built" : "Needs rebuild";
-                }
-            }
-
-            return "Not built";
-        }
-
         void Initialize(HWND hwnd, UINT width, UINT height)
         {
             if (initialized_)
@@ -876,62 +810,6 @@
             scenePostProcessVolumeBuffer_.Reset();
             scenePostProcessVolumeBufferMapped_ = nullptr;
             scenePostProcessVolumeBufferCapacity_ = 0;
-            auto releaseReflectionCaptureDescriptor = [&](D3D12_CPU_DESCRIPTOR_HANDLE& cpuHandle, D3D12_GPU_DESCRIPTOR_HANDLE& gpuHandle, bool& allocated)
-            {
-                if (allocated && cpuHandle.ptr != 0)
-                {
-                    sceneDescriptorAllocator_.Free(cpuHandle);
-                }
-                cpuHandle = {};
-                gpuHandle = {};
-                allocated = false;
-            };
-            releaseReflectionCaptureDescriptor(sceneEnvCaptureSrvCpu_, sceneEnvCaptureSrvGpu_, sceneEnvCaptureSrvAllocated_);
-            sceneEnvCaptureTexture_.Reset();
-            sceneEnvCaptureRtvHeap_.Reset();
-            sceneEnvCaptureRtv_ = {};
-            envCaptureFrameCounter_ = 0;
-            releaseReflectionCaptureDescriptor(reflectionCaptureArraySrvCpu_, reflectionCaptureArraySrvGpu_, reflectionCaptureArraySrvAllocated_);
-            releaseReflectionCaptureDescriptor(reflectionCaptureSourceSrvCpu_, reflectionCaptureSourceSrvGpu_, reflectionCaptureSourceSrvAllocated_);
-            releaseReflectionCaptureDescriptor(reflectionCaptureFaceColorSrvCpu_, reflectionCaptureFaceColorSrvGpu_, reflectionCaptureFaceColorSrvAllocated_);
-            releaseReflectionCaptureDescriptor(reflectionCaptureGBufferAlbedoSrvCpu_, reflectionCaptureGBufferAlbedoSrvGpu_, reflectionCaptureGBufferAlbedoSrvAllocated_);
-            releaseReflectionCaptureDescriptor(reflectionCaptureGBufferNormalSrvCpu_, reflectionCaptureGBufferNormalSrvGpu_, reflectionCaptureGBufferNormalSrvAllocated_);
-            releaseReflectionCaptureDescriptor(reflectionCaptureGBufferMaterialSrvCpu_, reflectionCaptureGBufferMaterialSrvGpu_, reflectionCaptureGBufferMaterialSrvAllocated_);
-            releaseReflectionCaptureDescriptor(reflectionCaptureDepthSrvCpu_, reflectionCaptureDepthSrvGpu_, reflectionCaptureDepthSrvAllocated_);
-            releaseReflectionCaptureDescriptor(reflectionCaptureSmaaEdgesSrvCpu_, reflectionCaptureSmaaEdgesSrvGpu_, reflectionCaptureSmaaEdgesSrvAllocated_);
-            releaseReflectionCaptureDescriptor(reflectionCaptureSmaaBlendSrvCpu_, reflectionCaptureSmaaBlendSrvGpu_, reflectionCaptureSmaaBlendSrvAllocated_);
-            releaseReflectionCaptureDescriptor(reflectionCaptureSmaaOutputSrvCpu_, reflectionCaptureSmaaOutputSrvGpu_, reflectionCaptureSmaaOutputSrvAllocated_);
-            reflectionCaptureArrayTexture_.Reset();
-            reflectionCaptureSourceTexture_.Reset();
-            reflectionCaptureFaceColorTexture_.Reset();
-            reflectionCaptureGBufferAlbedoTexture_.Reset();
-            reflectionCaptureGBufferNormalTexture_.Reset();
-            reflectionCaptureGBufferMaterialTexture_.Reset();
-            reflectionCaptureDepthTexture_.Reset();
-            reflectionCaptureSmaaEdgesTexture_.Reset();
-            reflectionCaptureSmaaBlendTexture_.Reset();
-            reflectionCaptureSmaaOutputTexture_.Reset();
-            reflectionCaptureFrameConstantBuffer_.Reset();
-            reflectionCaptureLightingConstantBuffer_.Reset();
-            reflectionCaptureFrameConstantBufferMapped_ = nullptr;
-            reflectionCaptureLightingConstantBufferMapped_ = nullptr;
-            reflectionCaptureFrameConstantBufferCapacity_ = 0;
-            reflectionCaptureLightingConstantBufferCapacity_ = 0;
-            reflectionCaptureArrayCapacity_ = 0;
-            reflectionCaptureRtvHeap_.Reset();
-            reflectionCaptureDsvHeap_.Reset();
-            reflectionCaptureSourceRtvs_.fill({});
-            reflectionCaptureArrayRtvs_.clear();
-            reflectionCaptureFaceColorRtv_ = {};
-            reflectionCaptureGBufferAlbedoRtv_ = {};
-            reflectionCaptureGBufferNormalRtv_ = {};
-            reflectionCaptureGBufferMaterialRtv_ = {};
-            reflectionCaptureSmaaEdgesRtv_ = {};
-            reflectionCaptureSmaaBlendRtv_ = {};
-            reflectionCaptureSmaaOutputRtv_ = {};
-            reflectionCaptureDsvHandle_ = {};
-            reflectionCaptureCache_.clear();
-            pendingReflectionCaptureBuilds_.clear();
             ShutdownGpuTiming();
             if (scenePostProcessVolumeDisplaySrvAllocated_)
             {

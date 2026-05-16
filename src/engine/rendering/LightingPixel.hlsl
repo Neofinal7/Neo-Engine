@@ -13,13 +13,6 @@ struct PointLightData
     float4 tuning;
 };
 
-struct ReflectionCaptureData
-{
-    float4 positionRadius;
-    float4 projectionExtents;
-    float4 params;
-};
-
 cbuffer LightingConstants : register(b0)
 {
     float4x4 inverseViewProj;
@@ -33,9 +26,7 @@ cbuffer LightingConstants : register(b0)
     float4 atmosphereBlendParams;
     DirectionalLightData directionalLights[4];
     PointLightData pointLights[64];
-    ReflectionCaptureData reflectionCaptures[16];
     float4 lightCounts;
-    float4 reflectionCaptureParams;
     float4 postProcessParams;
 };
 
@@ -44,7 +35,6 @@ Texture2D gbufferNormal : register(t1);
 Texture2D gbufferMaterial : register(t2);
 Texture2D depthTexture : register(t3);
 Texture2D environmentMap : register(t4);
-TextureCubeArray reflectionCaptureArray : register(t5);
 SamplerState sceneSampler : register(s0);
 SamplerState envSampler : register(s1);
 
@@ -247,15 +237,6 @@ float3 EvaluatePbrLight(float3 albedo, float3 n, float3 v, float roughness, floa
     return (diffuse + specularTerm) * lightColor * intensity * ndotl;
 }
 
-float4 SampleReflectionCaptureRaw(float cubeIndex, float3 direction, float mipLevel)
-{
-    return reflectionCaptureArray.SampleLevel(envSampler, float4(normalize(direction), cubeIndex), mipLevel);
-}
-
-float3 SampleReflectionCapture(float cubeIndex, float3 direction, float mipLevel)
-{
-    return SampleReflectionCaptureRaw(cubeIndex, direction, mipLevel).rgb;
-}
 
 float3 SampleEnvironmentMap(float3 dir)
 {
@@ -381,177 +362,6 @@ float3 ComputeFallbackSkySpecular(float3 reflection, float roughness)
     return EvaluateSkyLightGradient(r);
 }
 
-float ComputeReflectionCaptureWeight(float3 worldPos, int captureIndex)
-{
-    float3 captureCenter = reflectionCaptures[captureIndex].positionRadius.xyz;
-    float influenceRadius = max(reflectionCaptures[captureIndex].positionRadius.w, 0.001);
-    float3 projectionExtents = max(reflectionCaptures[captureIndex].projectionExtents.xyz, 0.05.xxx);
-    float3 localPos = abs(worldPos - captureCenter);
-    float3 outside = max(localPos - projectionExtents, 0.0.xxx);
-    float outsideDistance = length(outside);
-    if (outsideDistance <= 0.0)
-    {
-        return 1.0;
-    }
-
-    float fadeDistance = max(0.35, min(influenceRadius, MaxComponent(projectionExtents) * 0.45));
-    float fade = 1.0 - saturate(outsideDistance / fadeDistance);
-    return fade * fade;
-}
-
-void SelectReflectionCaptures(float3 worldPos, out int primaryIndex, out int secondaryIndex, out float primaryBlend, out float secondaryBlend)
-{
-    primaryIndex = -1;
-    secondaryIndex = -1;
-    primaryBlend = 0.0;
-    secondaryBlend = 0.0;
-    const int captureCount = (int)reflectionCaptureParams.x;
-
-    [loop]
-    for (int i = 0; i < captureCount; ++i)
-    {
-        float3 captureOffset = worldPos - reflectionCaptures[i].positionRadius.xyz;
-        float radius = max(reflectionCaptures[i].positionRadius.w, 0.001);
-        float distanceSq = dot(captureOffset, captureOffset);
-        if (distanceSq > radius * radius)
-        {
-            continue;
-        }
-
-        float weight = ComputeReflectionCaptureWeight(worldPos, i);
-        if (weight <= 0.0)
-        {
-            continue;
-        }
-
-        if (weight > primaryBlend)
-        {
-            secondaryIndex = primaryIndex;
-            secondaryBlend = primaryBlend;
-            primaryIndex = i;
-            primaryBlend = weight;
-        }
-        else if (weight > secondaryBlend)
-        {
-            secondaryIndex = i;
-            secondaryBlend = weight;
-        }
-    }
-
-    float totalBlend = primaryBlend + secondaryBlend;
-    if (totalBlend > 1.0)
-    {
-        float invTotalBlend = 1.0 / totalBlend;
-        primaryBlend *= invTotalBlend;
-        secondaryBlend *= invTotalBlend;
-    }
-}
-
-struct BoxProjectionResult
-{
-    float3 direction;
-    float boundaryDistance;
-    float travelDistance;
-};
-
-float ComputeReflectionCaptureSpecularMipLevel(float roughness, float maxMip)
-{
-    // Keep very low roughness values close to mip 0 so glossy probes do not
-    // immediately wash out as soon as roughness rises above zero.
-    float perceptualRoughness = saturate(roughness);
-    float filteredRoughness = saturate((perceptualRoughness - 0.02) / 0.98);
-    filteredRoughness *= filteredRoughness;
-    return min(maxMip, filteredRoughness * maxMip);
-}
-
-BoxProjectionResult ComputeBoxProjection(float3 worldPos, float3 reflectionDir, float3 captureCenter, float3 projectionExtents)
-{
-    float3 dir = normalize(reflectionDir);
-    float3 safeDir = float3(
-        abs(dir.x) < 1e-4 ? (dir.x >= 0.0 ? 1e-4 : -1e-4) : dir.x,
-        abs(dir.y) < 1e-4 ? (dir.y >= 0.0 ? 1e-4 : -1e-4) : dir.y,
-        abs(dir.z) < 1e-4 ? (dir.z >= 0.0 ? 1e-4 : -1e-4) : dir.z);
-    float3 boxMin = captureCenter - projectionExtents;
-    float3 boxMax = captureCenter + projectionExtents;
-    float3 rbMax = (boxMax - worldPos) / safeDir;
-    float3 rbMin = (boxMin - worldPos) / safeDir;
-    float3 exitDistance = float3(
-        safeDir.x > 0.0 ? rbMax.x : rbMin.x,
-        safeDir.y > 0.0 ? rbMax.y : rbMin.y,
-        safeDir.z > 0.0 ? rbMax.z : rbMin.z);
-    float travel = min(min(exitDistance.x, exitDistance.y), exitDistance.z);
-    BoxProjectionResult result;
-    if (travel <= 0.0)
-    {
-        result.direction = dir;
-        result.boundaryDistance = MaxComponent(projectionExtents);
-        result.travelDistance = 0.0;
-        return result;
-    }
-
-    float3 hitPoint = worldPos + dir * travel;
-    result.direction = normalize(hitPoint - captureCenter);
-    result.boundaryDistance = length(hitPoint - captureCenter);
-    result.travelDistance = travel;
-    return result;
-}
-
-float3 SampleReflectionCaptureSpecular(float3 worldPos, float3 reflectionDir, int captureIndex, float roughness, float maxMip)
-{
-    float3 captureCenter = reflectionCaptures[captureIndex].positionRadius.xyz;
-    float3 projectionExtents = max(reflectionCaptures[captureIndex].projectionExtents.xyz, 0.05.xxx);
-    float captureSlot = reflectionCaptures[captureIndex].params.x;
-    BoxProjectionResult projected = ComputeBoxProjection(worldPos, reflectionDir, captureCenter, projectionExtents);
-    float mipLevel = ComputeReflectionCaptureSpecularMipLevel(roughness, maxMip);
-    return SampleReflectionCapture(captureSlot, projected.direction, mipLevel);
-}
-
-float3 SampleReflectionCaptureDiffuse(int captureIndex, float3 normal, float maxMip)
-{
-    float captureSlot = reflectionCaptures[captureIndex].params.x;
-    return SampleReflectionCapture(captureSlot, normal, maxMip);
-}
-
-float ComputeReflectionCaptureVisibility(float3 worldPos, float3 reflectionDir, int captureIndex, float roughness)
-{
-    float3 captureCenter = reflectionCaptures[captureIndex].positionRadius.xyz;
-    float3 projectionExtents = max(reflectionCaptures[captureIndex].projectionExtents.xyz, 0.05.xxx);
-    float captureSlot = reflectionCaptures[captureIndex].params.x;
-    BoxProjectionResult projected = ComputeBoxProjection(worldPos, reflectionDir, captureCenter, projectionExtents);
-    float3 reflectedRay = normalize(reflectionDir);
-    float hitDistance = SampleReflectionCaptureRaw(captureSlot, projected.direction, 0.0).a;
-    if (hitDistance >= 65000.0)
-    {
-        return 1.0;
-    }
-
-    float surfaceDistance = length(worldPos - captureCenter);
-    float selfShellBias = max(0.06, MaxComponent(projectionExtents) * lerp(0.010, 0.028, saturate(1.0 - roughness)));
-    float selfShellVisibility = smoothstep(
-        surfaceDistance + selfShellBias,
-        surfaceDistance + selfShellBias * 2.2,
-        hitDistance);
-
-    float3 hitPosition = captureCenter + projected.direction * hitDistance;
-    float3 toHit = hitPosition - worldPos;
-    float hitLengthSq = dot(toHit, toHit);
-    if (hitLengthSq <= 1e-6)
-    {
-        return 0.0;
-    }
-
-    float3 hitDirection = toHit * rsqrt(hitLengthSq);
-    float alignment = saturate(dot(hitDirection, normalize(reflectionDir)));
-    float hitTravel = dot(toHit, reflectedRay);
-    float travelTolerance = max(0.12, projected.travelDistance * lerp(0.08, 0.22, roughness));
-    float travelVisibility = 1.0 - smoothstep(
-        travelTolerance,
-        travelTolerance * 3.0,
-        abs(hitTravel - projected.travelDistance));
-    float alignmentVisibility = smoothstep(lerp(0.55, 0.72, roughness), 0.94, alignment);
-    float stableVisibility = selfShellVisibility * alignmentVisibility * travelVisibility;
-    return saturate(max(stableVisibility, alignmentVisibility * 0.85));
-}
 
 float3 ReconstructWorldPosition(float2 uv, float depth)
 {
@@ -571,11 +381,11 @@ float4 main(PSInput input) : SV_Target
         if (lightCounts.z <= 0.0)
         {
             float3 fallbackSky = EvaluateSkyLightGradient(skyDirection);
-            return float4(fallbackSky, reflectionCaptureParams[2] > 0.5 ? 65504.0 : 1.0);
+            return float4(fallbackSky, 1.0);
         }
         float3 skyBase = EvaluateSkyBase(skyDirection);
         float3 sky = skyBase + EvaluateSunDisk(skyDirection, skyBase);
-        return float4(max(sky * skyZenith.w * SkyHdrScale(), 0.0.xxx), reflectionCaptureParams[2] > 0.5 ? 65504.0 : 1.0);
+        return float4(max(sky * skyZenith.w * SkyHdrScale(), 0.0.xxx), 1.0);
     }
 
     float4 albedoData = gbufferAlbedo.Sample(sceneSampler, input.uv);
@@ -639,10 +449,9 @@ float4 main(PSInput input) : SV_Target
 
     float3 ambientDiffuse = 0.0.xxx;
     float3 ambientSpecular = 0.0.xxx;
-    bool hasReflectionCaptures = reflectionCaptureParams.x > 0.5;
     bool hasSkyDiffuseIbl = skyLight.w > 0.0001;
     bool hasSkySpecularIbl = skyLightGround.w > 0.0001;
-    if (hasReflectionCaptures || hasSkyDiffuseIbl || hasSkySpecularIbl)
+    if (hasSkyDiffuseIbl || hasSkySpecularIbl)
     {
         float hemisphere = saturate(n.y * 0.5 + 0.5);
         float3 skyAmbient = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
@@ -673,74 +482,9 @@ float4 main(PSInput input) : SV_Target
             float3 fallbackSpecularRadiance = ComputeFallbackSkySpecular(reflection, roughness);
             ambientSpecular = fallbackSpecularRadiance * specularIblWeight * specIntensity;
         }
-
-        int primaryCaptureIndex = -1;
-        int secondaryCaptureIndex = -1;
-        float primaryCaptureBlend = 0.0;
-        float secondaryCaptureBlend = 0.0;
-        SelectReflectionCaptures(worldPos, primaryCaptureIndex, secondaryCaptureIndex, primaryCaptureBlend, secondaryCaptureBlend);
-        if (primaryCaptureIndex >= 0)
-        {
-            float maxMip = max(reflectionCaptureParams.y, 1.0);
-            float3 captureSpecular = 0.0.xxx;
-            float3 captureDiffuse = 0.0.xxx;
-            bool useCaptureDiffuse = atmosphereBlendParams[3] <= 0.0;
-            bool useSecondaryCapture = secondaryCaptureIndex >= 0 && secondaryCaptureBlend > 0.18 && primaryCaptureBlend < 0.82;
-            float totalCaptureBlend = saturate(primaryCaptureBlend + (useSecondaryCapture ? secondaryCaptureBlend : 0.0));
-            float invCaptureBlend = totalCaptureBlend > 1e-4 ? (1.0 / totalCaptureBlend) : 0.0;
-            float primarySampleBlend = primaryCaptureBlend * invCaptureBlend;
-            float secondarySampleBlend = useSecondaryCapture ? (secondaryCaptureBlend * invCaptureBlend) : 0.0;
-
-            float primaryBrightness = max(reflectionCaptures[primaryCaptureIndex].params.y, 0.0);
-            float primaryVisibility = ComputeReflectionCaptureVisibility(worldPos, reflection, primaryCaptureIndex, roughness);
-            float primarySpecularWeight = primaryCaptureBlend * primaryVisibility;
-            if (useCaptureDiffuse)
-            {
-                captureDiffuse += SampleReflectionCaptureDiffuse(primaryCaptureIndex, n, maxMip) * primaryBrightness * primarySampleBlend;
-            }
-
-            float secondaryVisibility = 0.0;
-            float secondarySpecularWeight = 0.0;
-            if (useSecondaryCapture)
-            {
-                float secondaryBrightness = max(reflectionCaptures[secondaryCaptureIndex].params.y, 0.0);
-                secondaryVisibility = ComputeReflectionCaptureVisibility(worldPos, reflection, secondaryCaptureIndex, roughness);
-                secondarySpecularWeight = secondaryCaptureBlend * secondaryVisibility;
-                if (useCaptureDiffuse)
-                {
-                    captureDiffuse += SampleReflectionCaptureDiffuse(secondaryCaptureIndex, n, maxMip) * secondaryBrightness * secondarySampleBlend;
-                }
-            }
-
-            float totalSpecularWeight = primarySpecularWeight + secondarySpecularWeight;
-            if (totalSpecularWeight > 1e-4)
-            {
-                float primarySpecularSampleBlend = primarySpecularWeight / totalSpecularWeight;
-                captureSpecular += SampleReflectionCaptureSpecular(worldPos, reflection, primaryCaptureIndex, roughness, maxMip) * primaryBrightness * primarySpecularSampleBlend;
-                if (useSecondaryCapture)
-                {
-                    float secondaryBrightness = max(reflectionCaptures[secondaryCaptureIndex].params.y, 0.0);
-                    float secondarySpecularSampleBlend = secondarySpecularWeight / totalSpecularWeight;
-                    captureSpecular += SampleReflectionCaptureSpecular(worldPos, reflection, secondaryCaptureIndex, roughness, maxMip) * secondaryBrightness * secondarySpecularSampleBlend;
-                }
-            }
-
-            if (useCaptureDiffuse)
-            {
-                float diffuseBlend = totalCaptureBlend * 0.18;
-                ambientDiffuse = lerp(ambientDiffuse, kD * albedo * captureDiffuse, diffuseBlend);
-            }
-            float visibilityBlend = max(primaryVisibility, secondaryVisibility);
-            float specularBlend = saturate(totalCaptureBlend * visibilityBlend);
-            ambientSpecular = lerp(ambientSpecular, captureSpecular * specularIblWeight, specularBlend);
-        }
     }
 
     float3 color = ambientDiffuse + ambientSpecular + lighting;
     float outputAlpha = 1.0;
-    if (reflectionCaptureParams[2] > 0.5)
-    {
-        outputAlpha = length(worldPos - cameraPosition.xyz);
-    }
     return float4(max(color, 0.0.xxx), outputAlpha);
 }

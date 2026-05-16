@@ -15,7 +15,6 @@
     constexpr UINT kTextureArrayBatchMaxSlices = 256;
     constexpr UINT kMaxDirectionalLights = 4;
     constexpr UINT kMaxPointLights = 64;
-    constexpr UINT kMaxReflectionCaptures = 16;
     constexpr float kSidebarSplitterWidth = 6.0f;
     constexpr float kPhysicsFixedDelta = 1.0f / 60.0f;
     constexpr float kPhysicsPi = 3.14159265358979323846f;

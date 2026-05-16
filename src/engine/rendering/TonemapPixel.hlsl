@@ -13,13 +13,6 @@ struct PointLightData
     float4 tuning;
 };
 
-struct ReflectionCaptureData
-{
-    float4 positionRadius;
-    float4 projectionExtents;
-    float4 params;
-};
-
 struct PostProcessVolumeData
 {
     float4 centerExposure;
@@ -41,9 +34,7 @@ cbuffer LightingConstants : register(b0)
     float4 atmosphereBlendParams;
     DirectionalLightData directionalLights[4];
     PointLightData pointLights[64];
-    ReflectionCaptureData reflectionCaptures[16];
     float4 lightCounts;
-    float4 reflectionCaptureParams;
     float4 postProcessParams;
 };
 

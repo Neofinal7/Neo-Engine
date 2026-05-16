@@ -113,12 +113,6 @@
                 file << "scene." << i << ".skyLightColor=" << node.skyLight.color[0] << ',' << node.skyLight.color[1] << ',' << node.skyLight.color[2] << '\n';
                 file << "scene." << i << ".skyLightParams=" << node.skyLight.intensity << ',' << node.skyLight.specularStrength << '\n';
                 file << "scene." << i << ".skyLightGround=" << node.skyLight.groundColor[0] << ',' << node.skyLight.groundColor[1] << ',' << node.skyLight.groundColor[2] << '\n';
-                file << "scene." << i << ".reflectionCaptureId=" << node.reflectionCapture.id << '\n';
-                file << "scene." << i << ".reflectionCaptureParams=" << node.reflectionCapture.influenceRadius << ',' << node.reflectionCapture.brightness << '\n';
-                file << "scene." << i << ".reflectionCaptureProjectionExtents="
-                    << node.reflectionCapture.projectionExtents[0] << ','
-                    << node.reflectionCapture.projectionExtents[1] << ','
-                    << node.reflectionCapture.projectionExtents[2] << '\n';
                 file << "scene." << i << ".postProcessUnbound=" << (node.postProcessVolume.unbound ? 1 : 0) << '\n';
                 file << "scene." << i << ".postProcessExposureEV100=" << node.postProcessVolume.exposure << '\n';
                 file << "scene." << i << ".postProcessBrightness=" << node.postProcessVolume.brightness << '\n';
@@ -302,7 +296,7 @@
                         {
                             if (index != kEditorCameraNodeIndex)
                             {
-                                node.kind = static_cast<SceneNodeKind>(std::clamp(std::stoi(value), 0, 11));
+                                node.kind = static_cast<SceneNodeKind>(std::clamp(std::stoi(value), 0, 10));
                                 if (node.kind == SceneNodeKind::PostProcessVolume)
                                 {
                                     node.postProcessVolume = DefaultPostProcessVolumeState();
@@ -508,28 +502,6 @@
                                 &node.skyLight.groundColor[1],
                                 &node.skyLight.groundColor[2]);
                         }
-                        else if (field == "reflectionCaptureId")
-                        {
-                            node.reflectionCapture.id = static_cast<std::uint64_t>(std::max<long long>(0, std::stoll(value)));
-                        }
-                        else if (field == "reflectionCaptureParams")
-                        {
-                            float brightness = node.reflectionCapture.brightness;
-                            const int parsed = std::sscanf(value.c_str(), "%f,%f",
-                                &node.reflectionCapture.influenceRadius,
-                                &brightness);
-                            if (parsed >= 2)
-                            {
-                                node.reflectionCapture.brightness = brightness;
-                            }
-                        }
-                        else if (field == "reflectionCaptureProjectionExtents")
-                        {
-                            std::sscanf(value.c_str(), "%f,%f,%f",
-                                &node.reflectionCapture.projectionExtents[0],
-                                &node.reflectionCapture.projectionExtents[1],
-                                &node.reflectionCapture.projectionExtents[2]);
-                        }
                         else if (field == "postProcessUnbound")
                         {
                             node.postProcessVolume.unbound = std::stoi(value) != 0;
@@ -578,22 +550,6 @@
             ClampProjectSettings(projectSettings_);
             for (SceneNodeState& node : sceneNodes_)
             {
-                if (node.kind == SceneNodeKind::ReflectionCapture)
-                {
-                    if (node.reflectionCapture.id == 0)
-                    {
-                        node.reflectionCapture.id = AllocateReflectionCaptureId();
-                    }
-                    else
-                    {
-                        nextReflectionCaptureId_ = std::max(nextReflectionCaptureId_, node.reflectionCapture.id + 1);
-                    }
-                    node.reflectionCapture.influenceRadius = std::max(node.reflectionCapture.influenceRadius, 0.25f);
-                    node.reflectionCapture.brightness = std::max(node.reflectionCapture.brightness, 0.0f);
-                    node.reflectionCapture.projectionExtents[0] = std::max(node.reflectionCapture.projectionExtents[0], 0.0f);
-                    node.reflectionCapture.projectionExtents[1] = std::max(node.reflectionCapture.projectionExtents[1], 0.0f);
-                    node.reflectionCapture.projectionExtents[2] = std::max(node.reflectionCapture.projectionExtents[2], 0.0f);
-                }
                 if (node.kind == SceneNodeKind::PostProcessVolume)
                 {
                     ClampPostProcessVolumeState(node.postProcessVolume);
