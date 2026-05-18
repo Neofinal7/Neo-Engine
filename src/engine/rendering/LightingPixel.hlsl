@@ -255,6 +255,17 @@ float3 EvaluateSkyRadiance(float3 viewDirection)
     return max(skyBase + EvaluateSunDisk(viewDirection, skyBase), 0.0.xxx);
 }
 
+float3 ComputeSpecularSkyIbl(float3 n, float3 v, float roughness, float3 fresnel)
+{
+    float ndotv = max(saturate(dot(n, v)), 0.001);
+    float3 reflection = reflect(-v, n);
+    float3 dominantDirection = normalize(lerp(reflection, n, roughness * roughness));
+    float3 prefilteredColor = EvaluateSkyRadiance(dominantDirection) * skyLight.w * SkyHdrScale();
+    float2 envBrdf = EnvBrdfApprox(roughness, ndotv);
+    float3 specularWeight = ComputeSpecularIblWeight(fresnel, envBrdf);
+    return prefilteredColor * specularWeight;
+}
+
 
 float3 ReconstructWorldPosition(float2 uv, float depth)
 {
@@ -346,6 +357,7 @@ float4 main(PSInput input) : SV_Target
         float hemisphere = saturate(n.y * 0.5 + 0.5);
         float3 skyAmbient = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
         ambientDiffuse = kD * albedo * skyAmbient * skyLight.w * SkyAmbientHdrScale();
+        ambientSpecular = ComputeSpecularSkyIbl(n, v, roughness, kS);
     }
 
     float3 color = ambientDiffuse + ambientSpecular + lighting;
