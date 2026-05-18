@@ -804,6 +804,14 @@
             sceneSmaaOutputTexture_.Reset();
             sceneSmaaAreaTexture_.Reset();
             sceneSmaaSearchTexture_.Reset();
+            sceneSssrTraceTexture_.Reset();
+            sceneSssrDenoisedTexture_.Reset();
+            sceneSssrConstantBuffer_.Reset();
+            sceneSssrConstantBufferMapped_ = nullptr;
+            sceneSssrConstantBufferCapacity_ = 0;
+            sceneSssrTextureWidth_ = 0;
+            sceneSssrTextureHeight_ = 0;
+            sceneSssrRtvsInitialized_ = false;
             sceneFrameConstantBuffer_.Reset();
             sceneObjectConstantBuffer_.Reset();
             sceneLightingConstantBuffer_.Reset();
@@ -817,6 +825,18 @@
                 scenePostProcessVolumeSrvCpu_ = {};
                 scenePostProcessVolumeSrvGpu_ = {};
                 scenePostProcessVolumeDisplaySrvAllocated_ = false;
+            }
+            if (sceneSssrTraceSrvCpu_.ptr != 0)
+            {
+                sceneDescriptorAllocator_.Free(sceneSssrTraceSrvCpu_);
+                sceneSssrTraceSrvCpu_ = {};
+                sceneSssrTraceSrvGpu_ = {};
+            }
+            if (sceneSssrDenoisedSrvCpu_.ptr != 0)
+            {
+                sceneDescriptorAllocator_.Free(sceneSssrDenoisedSrvCpu_);
+                sceneSssrDenoisedSrvCpu_ = {};
+                sceneSssrDenoisedSrvGpu_ = {};
             }
             scenePresentationTextureId_ = 0;
             sceneColorDisplaySrvAllocated_ = false;

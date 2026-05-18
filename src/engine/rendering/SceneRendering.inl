@@ -359,6 +359,7 @@
                     volume.gradingPrimary[3] = node.postProcessVolume.shadows;
                     volume.gradingSecondary[0] = node.postProcessVolume.contrast;
                     volume.gradingSecondary[1] = node.postProcessVolume.brightness;
+                    PackPostProcessVolumeGpu(node.postProcessVolume, volume);
                     postProcessVolumeData.push_back(volume);
                 };
 
@@ -871,6 +872,15 @@
                 const D3D12_RESOURCE_BARRIER restoreDepthBarrier =
                     TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
                 commandList_->ResourceBarrier(1, &restoreDepthBarrier);
+            }
+
+            const ResolvedSssrSettings sssrSettings = ResolveSssrSettings(
+                sceneNodes,
+                resolveNodeDisplayTransforms(),
+                camera.position);
+            if (sssrSettings.enabled)
+            {
+                ExecuteSssrPasses(viewProj, sssrSettings);
             }
 
             const D3D12_CPU_DESCRIPTOR_HANDLE finalSceneRtv = sceneColorRtv_;

@@ -121,6 +121,16 @@
                 file << "scene." << i << ".postProcessHighlight=" << node.postProcessVolume.highlight << '\n';
                 file << "scene." << i << ".postProcessShadows=" << node.postProcessVolume.shadows << '\n';
                 file << "scene." << i << ".postProcessContrast=" << node.postProcessVolume.contrast << '\n';
+                file << "scene." << i << ".postProcessReflectionMethod=" << static_cast<int>(node.postProcessVolume.reflectionMethod) << '\n';
+                file << "scene." << i << ".postProcessSssrResolution=" << static_cast<int>(node.postProcessVolume.sssrResolution) << '\n';
+                file << "scene." << i << ".postProcessSssrIntensity=" << node.postProcessVolume.sssrIntensity << '\n';
+                file << "scene." << i << ".postProcessSssrMaxTraceDistance=" << node.postProcessVolume.sssrMaxTraceDistance << '\n';
+                file << "scene." << i << ".postProcessSssrThickness=" << node.postProcessVolume.sssrThickness << '\n';
+                file << "scene." << i << ".postProcessSssrRoughnessThreshold=" << node.postProcessVolume.sssrRoughnessThreshold << '\n';
+                file << "scene." << i << ".postProcessSssrStepStride=" << node.postProcessVolume.sssrStepStride << '\n';
+                file << "scene." << i << ".postProcessSssrMaxSteps=" << node.postProcessVolume.sssrMaxSteps << '\n';
+                file << "scene." << i << ".postProcessSssrScreenFade=" << node.postProcessVolume.sssrScreenFade << '\n';
+                file << "scene." << i << ".postProcessSssrSpecularFade=" << node.postProcessVolume.sssrSpecularFade << '\n';
             }
 
             return static_cast<bool>(file);
@@ -537,6 +547,46 @@
                         else if (field == "postProcessContrast")
                         {
                             node.postProcessVolume.contrast = std::stof(value);
+                        }
+                        else if (field == "postProcessReflectionMethod")
+                        {
+                            node.postProcessVolume.reflectionMethod = static_cast<ReflectionMethod>(std::clamp(std::stoi(value), 0, 1));
+                        }
+                        else if (field == "postProcessSssrResolution")
+                        {
+                            node.postProcessVolume.sssrResolution = static_cast<SssrResolution>(std::clamp(std::stoi(value), 0, 1));
+                        }
+                        else if (field == "postProcessSssrIntensity")
+                        {
+                            node.postProcessVolume.sssrIntensity = std::stof(value);
+                        }
+                        else if (field == "postProcessSssrMaxTraceDistance")
+                        {
+                            node.postProcessVolume.sssrMaxTraceDistance = std::stof(value);
+                        }
+                        else if (field == "postProcessSssrThickness")
+                        {
+                            node.postProcessVolume.sssrThickness = std::stof(value);
+                        }
+                        else if (field == "postProcessSssrRoughnessThreshold")
+                        {
+                            node.postProcessVolume.sssrRoughnessThreshold = std::stof(value);
+                        }
+                        else if (field == "postProcessSssrStepStride")
+                        {
+                            node.postProcessVolume.sssrStepStride = std::stof(value);
+                        }
+                        else if (field == "postProcessSssrMaxSteps")
+                        {
+                            node.postProcessVolume.sssrMaxSteps = std::stoi(value);
+                        }
+                        else if (field == "postProcessSssrScreenFade")
+                        {
+                            node.postProcessVolume.sssrScreenFade = std::stof(value);
+                        }
+                        else if (field == "postProcessSssrSpecularFade")
+                        {
+                            node.postProcessVolume.sssrSpecularFade = std::stof(value);
                         }
                     }
                 }

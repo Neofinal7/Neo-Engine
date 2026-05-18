@@ -342,6 +342,7 @@
             createLinePso(true, sceneLinePso_);
             createLinePso(false, sceneOverlayLinePso_);
             CreateSmaaPipelines();
+            CreateSssrPipelines();
 
             ResizeSceneVertexBuffer(sceneLineVertexBuffer_, sceneLineMapped_, sceneLineVertexCapacity_, kSceneVertexCapacity);
             ResizeSceneVertexBuffer(sceneOverlayLineVertexBuffer_, sceneOverlayLineMapped_, sceneOverlayLineVertexCapacity_, kSceneVertexCapacity);

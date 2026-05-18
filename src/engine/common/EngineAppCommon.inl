@@ -3,7 +3,7 @@
     constexpr UINT kImGuiDescriptorCount = 32;
     constexpr UINT kSceneSrvDescriptorCount = 8192;
     constexpr UINT kBindlessTextureDescriptorCount = kSceneSrvDescriptorCount;
-    constexpr UINT kSceneRtvDescriptorCount = 8;
+    constexpr UINT kSceneRtvDescriptorCount = 10;
     constexpr DXGI_FORMAT kSceneColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
     constexpr DXGI_FORMAT kScenePresentationFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
     constexpr DXGI_FORMAT kSceneTemporalFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
