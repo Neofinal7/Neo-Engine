@@ -6,8 +6,6 @@
     constexpr UINT kSceneRtvDescriptorCount = 10;
     constexpr DXGI_FORMAT kSceneColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
     constexpr DXGI_FORMAT kScenePresentationFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
-    constexpr DXGI_FORMAT kSceneTemporalFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
-    constexpr DXGI_FORMAT kSceneVelocityFormat = DXGI_FORMAT_R32_UINT;
     constexpr DXGI_FORMAT kSceneLinearDepthFormat = DXGI_FORMAT_R16_UNORM;
     constexpr UINT kSceneVertexCapacity = 8192;
     constexpr std::size_t kMaxSelectionMeshOutlinePoints = 96;
