@@ -11,6 +11,16 @@ float3 SampleSceneRadiance(float2 uv)
     return max(sceneColorTexture.SampleLevel(sceneSampler, uv, 0).rgb, 0.0.xxx);
 }
 
+int2 UvToScreenPixel(float2 uv)
+{
+    return clamp((int2)(uv * screenSize.xy), int2(0, 0), (int2)screenSize.xy - int2(1, 1));
+}
+
+float LoadDepthNearest(float2 uv)
+{
+    return depthTexture.Load(int3(UvToScreenPixel(uv), 0)).r;
+}
+
 bool TraceScreenSpaceRay(
     float2 startUv,
     float startDeviceDepth,
@@ -105,7 +115,7 @@ bool TraceScreenSpaceRay(
         float4 rayClip = startClip + clipDelta * rayT;
         float rayDeviceDepth = rayClip.z / max(rayClip.w, 0.0001);
 
-        float sceneDeviceDepth = depthTexture.SampleLevel(sceneSampler, sampleUv, 0).r;
+        float sceneDeviceDepth = LoadDepthNearest(sampleUv);
         if (sceneDeviceDepth <= 0.00001)
         {
             continue;
@@ -121,7 +131,7 @@ bool TraceScreenSpaceRay(
             float denom = max(prevDepthDelta - depthDelta, 0.00001);
             float hitT = lerp(prevT, t, saturate(prevDepthDelta / denom));
             float2 crossingUv = startUv + deltaUv * hitT;
-            float sceneAtCrossingDepth = depthTexture.SampleLevel(sceneSampler, crossingUv, 0).r;
+            float sceneAtCrossingDepth = LoadDepthNearest(crossingUv);
             if (sceneAtCrossingDepth > 0.00001)
             {
                 float targetNdc = solveAlongX ? (crossingUv.x * 2.0 - 1.0) : ((1.0 - crossingUv.y) * 2.0 - 1.0);
@@ -157,7 +167,7 @@ bool TraceScreenSpaceRay(
 float4 main(PSInput input) : SV_Target
 {
     float2 traceUv = input.uv;
-    float depth = depthTexture.SampleLevel(sceneSampler, traceUv, 0).r;
+    float depth = LoadDepthNearest(traceUv);
     if (depth <= 0.00001)
     {
         return float4(0.0, 0.0, 0.0, 0.0);
