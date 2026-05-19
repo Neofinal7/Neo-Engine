@@ -242,7 +242,9 @@ float4 main(PSInput input) : SV_Target
 
     float3 hitRadiance = SampleSceneRadiance(hitUv);
     float2 edgeDist = abs(traceUv * 2.0 - 1.0);
-    float borderFade = saturate(screenFade - max(edgeDist.x, edgeDist.y));
+    float edgeMax = max(edgeDist.x, edgeDist.y);
+    float fadeRange = max(1.0 - screenFade, 0.0001);
+    float borderFade = saturate((1.0 - edgeMax) / fadeRange);
     float ndotv = saturate(dot(n, v));
     float3 albedo = gbufferAlbedo.SampleLevel(sceneSampler, traceUv, 0).rgb;
     float3 f0 = lerp((0.08 * max(specular, 0.01)).xxx, albedo, metallic);

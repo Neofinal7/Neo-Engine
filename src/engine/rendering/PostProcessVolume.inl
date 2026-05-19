@@ -111,7 +111,7 @@
         state.sssrRoughnessThreshold = std::clamp(state.sssrRoughnessThreshold, 0.0f, 1.0f);
         state.sssrStepStride = std::clamp(state.sssrStepStride, 0.25f, 8.0f);
         state.sssrMaxSteps = std::clamp(state.sssrMaxSteps, 8, 128);
-        state.sssrScreenFade = std::clamp(state.sssrScreenFade, 0.0f, 1.0f);
+        state.sssrScreenFade = std::clamp(state.sssrScreenFade, 0.0f, 1.0f); 
         state.sssrSpecularFade = std::clamp(state.sssrSpecularFade, 0.0f, 1.0f);
     }
 
