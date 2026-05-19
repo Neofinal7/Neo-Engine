@@ -25,5 +25,6 @@ backups/
 NeoEngine.exe
 dxcompiler.dll
 dxil.dll
+WinPixEventRuntime.dll
 NeoEngine.recent
 imgui.ini

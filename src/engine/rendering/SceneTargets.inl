@@ -15,6 +15,7 @@
                 && sceneGBufferAlbedoTexture_ != nullptr
                 && sceneGBufferNormalTexture_ != nullptr
                 && sceneGBufferMaterialTexture_ != nullptr
+                && sceneSssrMotionTexture_ != nullptr
                 && sceneSmaaEdgesTexture_ != nullptr
                 && sceneSmaaBlendTexture_ != nullptr
                 && sceneSmaaOutputTexture_ != nullptr
@@ -76,6 +77,7 @@
             releaseSceneDescriptor(sceneGBufferAlbedoSrvCpu_, sceneGBufferAlbedoSrvGpu_);
             releaseSceneDescriptor(sceneGBufferNormalSrvCpu_, sceneGBufferNormalSrvGpu_);
             releaseSceneDescriptor(sceneGBufferMaterialSrvCpu_, sceneGBufferMaterialSrvGpu_);
+            releaseSceneDescriptor(sceneSssrMotionSrvCpu_, sceneSssrMotionSrvGpu_);
             releaseSceneDescriptor(sceneDepthSrvCpu_, sceneDepthSrvGpu_);
             releaseSceneDescriptor(sceneSmaaEdgesSrvCpu_, sceneSmaaEdgesSrvGpu_);
             releaseSceneDescriptor(sceneSmaaBlendSrvCpu_, sceneSmaaBlendSrvGpu_);
@@ -83,12 +85,15 @@
 
             scenePresentationTextureId_ = 0;
             sceneSmaaResolvedThisFrame_ = false;
+            previousSceneViewProjValid_ = false;
+            previousSceneObjectModelsValid_.clear();
             sceneColorTexture_.Reset();
             scenePresentationTexture_.Reset();
             sceneDepthTexture_.Reset();
             sceneGBufferAlbedoTexture_.Reset();
             sceneGBufferNormalTexture_.Reset();
             sceneGBufferMaterialTexture_.Reset();
+            sceneSssrMotionTexture_.Reset();
             sceneSmaaEdgesTexture_.Reset();
             sceneSmaaBlendTexture_.Reset();
             sceneSmaaOutputTexture_.Reset();
@@ -148,6 +153,8 @@
             sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
             sceneGBufferMaterialRtv_ = sceneRtvHandle;
             sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
+            sceneSssrMotionRtv_ = sceneRtvHandle;
+            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
             sceneSmaaEdgesRtv_ = sceneRtvHandle;
             sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
             sceneSmaaBlendRtv_ = sceneRtvHandle;
@@ -206,6 +213,21 @@
                     IID_PPV_ARGS(&sceneGBufferMaterialTexture_)),
                 "Failed to create scene material texture.");
             device_->CreateRenderTargetView(sceneGBufferMaterialTexture_.Get(), nullptr, sceneGBufferMaterialRtv_);
+
+            D3D12_RESOURCE_DESC motionDesc = colorDesc;
+            motionDesc.Format = DXGI_FORMAT_R16G16_FLOAT;
+            D3D12_CLEAR_VALUE motionClear{};
+            motionClear.Format = DXGI_FORMAT_R16G16_FLOAT;
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &motionDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &motionClear,
+                    IID_PPV_ARGS(&sceneSssrMotionTexture_)),
+                "Failed to create scene motion vector texture.");
+            device_->CreateRenderTargetView(sceneSssrMotionTexture_.Get(), nullptr, sceneSssrMotionRtv_);
 
             D3D12_RESOURCE_DESC smaaEdgesDesc = colorDesc;
             smaaEdgesDesc.Format = DXGI_FORMAT_R8G8_UNORM;
@@ -319,6 +341,14 @@
 
             sceneDescriptorAllocator_.Allocate(&sceneGBufferMaterialSrvCpu_, &sceneGBufferMaterialSrvGpu_);
             device_->CreateShaderResourceView(sceneGBufferMaterialTexture_.Get(), &gBufferSrvDesc, sceneGBufferMaterialSrvCpu_);
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC motionSrvDesc{};
+            motionSrvDesc.Format = DXGI_FORMAT_R16G16_FLOAT;
+            motionSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            motionSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            motionSrvDesc.Texture2D.MipLevels = 1;
+            sceneDescriptorAllocator_.Allocate(&sceneSssrMotionSrvCpu_, &sceneSssrMotionSrvGpu_);
+            device_->CreateShaderResourceView(sceneSssrMotionTexture_.Get(), &motionSrvDesc, sceneSssrMotionSrvCpu_);
 
             sceneDescriptorAllocator_.Allocate(&sceneDepthSrvCpu_, &sceneDepthSrvGpu_);
             D3D12_SHADER_RESOURCE_VIEW_DESC depthSrvDesc{};

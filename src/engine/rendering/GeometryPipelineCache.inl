@@ -20,7 +20,7 @@
             psoDesc.VS = { sceneGeometryVertexShader_->GetBufferPointer(), sceneGeometryVertexShader_->GetBufferSize() };
             psoDesc.PS = { pixelShader.bytecode->GetBufferPointer(), pixelShader.bytecode->GetBufferSize() };
             psoDesc.BlendState = {};
-            for (UINT index = 0; index < 3; ++index)
+            for (UINT index = 0; index < 4; ++index)
             {
                 psoDesc.BlendState.RenderTarget[index].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
             }
@@ -35,10 +35,11 @@
             psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
             psoDesc.InputLayout = { kGeometryInputLayout, static_cast<UINT>(std::size(kGeometryInputLayout)) };
             psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-            psoDesc.NumRenderTargets = 3;
+            psoDesc.NumRenderTargets = 4;
             psoDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
             psoDesc.RTVFormats[1] = DXGI_FORMAT_R8G8B8A8_UNORM;
             psoDesc.RTVFormats[2] = DXGI_FORMAT_R8G8B8A8_UNORM;
+            psoDesc.RTVFormats[3] = DXGI_FORMAT_R16G16_FLOAT;
             psoDesc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
             psoDesc.SampleDesc.Count = 1;
 

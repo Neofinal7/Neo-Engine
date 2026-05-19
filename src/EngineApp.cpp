@@ -37,6 +37,9 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 
+#include <FidelityFX/host/backends/dx12/ffx_dx12.h>
+#include <FidelityFX/host/ffx_sssr.h>
+
 #include <MaterialXRender/StbImageLoader.h>
 
 #include "engine/rendering/MaterialX implementation/MaterialXGraphEditor/MaterialXGraphEditorSession.h"

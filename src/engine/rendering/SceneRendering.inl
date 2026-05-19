@@ -59,7 +59,8 @@
                 || sceneDepthTexture_ == nullptr
                 || sceneGBufferAlbedoTexture_ == nullptr
                 || sceneGBufferNormalTexture_ == nullptr
-                || sceneGBufferMaterialTexture_ == nullptr)
+                || sceneGBufferMaterialTexture_ == nullptr
+                || sceneSssrMotionTexture_ == nullptr)
             {
                 return;
             }
@@ -70,6 +71,7 @@
             const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraTarget, Vec3f{ 0.0f, 1.0f, 0.0f });
             const Mat4f projectionMatrix = PerspectiveFovLHReverseZ(65.0f, static_cast<float>(sceneWidth_) / static_cast<float>(sceneHeight_), 0.1f, 500.0f);
             const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
+            const Mat4f previousViewProj = previousSceneViewProjValid_ ? previousSceneViewProj_ : viewProj;
             cachedInverseViewProj_ = InverseMatrix(viewProj);
             cachedInverseViewProjCameraPosition_ = camera.position;
             cachedInverseViewProjYaw_ = camera.yawDegrees;
@@ -363,11 +365,17 @@
                     postProcessVolumeData.push_back(volume);
                 };
 
-            auto makeObjectConstants = [&](const TransformState& transform)
+            auto makeObjectConstants = [&](std::size_t sceneNodeIndex, const TransformState& transform)
                 {
+                    const Mat4f model = ComposeTransform(transform);
+                    const Mat4f previousModel =
+                        sceneNodeIndex < previousSceneObjectModels_.size() && sceneNodeIndex < previousSceneObjectModelsValid_.size() && previousSceneObjectModelsValid_[sceneNodeIndex]
+                        ? previousSceneObjectModels_[sceneNodeIndex]
+                        : model;
                     ObjectConstants constants{};
-                    ToColumnMajorMatrix(ComposeTransform(transform), constants.model);
+                    ToColumnMajorMatrix(model, constants.model);
                     ToColumnMajorMatrix(ComposeNormalTransform(transform), constants.normalMatrix);
+                    ToColumnMajorMatrix(previousModel, constants.prevModel);
                     return constants;
                 };
 
@@ -419,7 +427,7 @@
                         if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
                         if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                        drawItem.constants = makeObjectConstants(getRenderTransform());
+                        drawItem.constants = makeObjectConstants(i, getRenderTransform());
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
                     if (showEditorOverlays && selected && !lineScratchValid)
@@ -448,7 +456,7 @@
                         if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
                         if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                        drawItem.constants = makeObjectConstants(getRenderTransform());
+                        drawItem.constants = makeObjectConstants(i, getRenderTransform());
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
                     if (showEditorOverlays && selected && !lineScratchValid)
@@ -477,7 +485,7 @@
                         if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
                         if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                        drawItem.constants = makeObjectConstants(getRenderTransform());
+                        drawItem.constants = makeObjectConstants(i, getRenderTransform());
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
                     if (showEditorOverlays && selected && !lineScratchValid)
@@ -523,7 +531,7 @@
                                     drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Roughness, false);
                                     drawItem.specularSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Specular, false);
 
-                                    drawItem.constants = makeObjectConstants(getRenderTransform());
+                                    drawItem.constants = makeObjectConstants(i, getRenderTransform());
                                     cachedGeometryDrawItems_.push_back(drawItem);
                                 }
                             }
@@ -638,7 +646,7 @@
                     }
 
                     const TransformState currentTransform = nodeDisplayTransform(drawItem.sceneNodeIndex, sceneNodes[drawItem.sceneNodeIndex]);
-                    drawItem.constants = makeObjectConstants(currentTransform);
+                    drawItem.constants = makeObjectConstants(drawItem.sceneNodeIndex, currentTransform);
                 }
                 UpdateCachedGeometryNodeTransforms(sceneNodes, resolveNodeDisplayTransforms());
             }
@@ -695,6 +703,7 @@
 
             SceneFrameConstants sceneFrameConstants{};
             ToColumnMajorMatrix(viewProj, sceneFrameConstants.viewProj);
+            ToColumnMajorMatrix(previousViewProj, sceneFrameConstants.prevViewProj);
             sceneFrameConstants.cameraPosition[0] = cameraPosition.x;
             sceneFrameConstants.cameraPosition[1] = cameraPosition.y;
             sceneFrameConstants.cameraPosition[2] = cameraPosition.z;
@@ -791,6 +800,7 @@
                 TransitionBarrier(sceneGBufferAlbedoTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneGBufferNormalTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneGBufferMaterialTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                TransitionBarrier(sceneSssrMotionTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE)
             };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(geometryBarriers)), geometryBarriers);
@@ -799,12 +809,15 @@
             {
                 sceneGBufferAlbedoRtv_,
                 sceneGBufferNormalRtv_,
-                sceneGBufferMaterialRtv_
+                sceneGBufferMaterialRtv_,
+                sceneSssrMotionRtv_
 };
             commandList_->OMSetRenderTargets(static_cast<UINT>(std::size(geometryRtvs)), geometryRtvs, FALSE, &sceneDsvHandle_);
             commandList_->ClearRenderTargetView(sceneGBufferAlbedoRtv_, clearColor_.data(), 0, nullptr);
             commandList_->ClearRenderTargetView(sceneGBufferNormalRtv_, kClearNormal_.data(), 0, nullptr);
             commandList_->ClearRenderTargetView(sceneGBufferMaterialRtv_, kClearMaterial_.data(), 0, nullptr);
+            constexpr float kClearMotion[4]{ 0.0f, 0.0f, 0.0f, 0.0f };
+            commandList_->ClearRenderTargetView(sceneSssrMotionRtv_, kClearMotion, 0, nullptr);
             commandList_->ClearDepthStencilView(sceneDsvHandle_, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, nullptr);
 
             ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
@@ -850,6 +863,7 @@
                 TransitionBarrier(sceneGBufferAlbedoTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneGBufferNormalTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneGBufferMaterialTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                TransitionBarrier(sceneSssrMotionTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)
             };
@@ -880,7 +894,7 @@
                 camera.position);
             if (sssrSettings.enabled)
             {
-                ExecuteSssrPasses(viewProj, sssrSettings);
+                ExecuteSssrPasses(viewMatrix, projectionMatrix, viewProj, previousViewProj, sssrSettings);
             }
 
             const D3D12_CPU_DESCRIPTOR_HANDLE finalSceneRtv = sceneColorRtv_;
@@ -912,5 +926,14 @@
             {
                 EnforceTextureStreamingBudget();
                 nextTextureBudgetEnforcementTickMs_ = textureStreamingTickMs_ + kTextureBudgetEnforcementIntervalMs;
+            }
+
+            previousSceneViewProj_ = viewProj;
+            previousSceneViewProjValid_ = true;
+            previousSceneObjectModels_.resize(sceneNodes.size());
+            previousSceneObjectModelsValid_.assign(sceneNodes.size(), true);
+            for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+            {
+                previousSceneObjectModels_[index] = ComposeTransform(nodeDisplayTransform(index, sceneNodes[index]));
             }
         }

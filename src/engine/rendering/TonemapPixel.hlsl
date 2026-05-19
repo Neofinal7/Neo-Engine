@@ -21,6 +21,7 @@ struct PostProcessVolumeData
     float4 gradingSecondary;
     float4 sssrParams;
     float4 sssrTuning;
+    float4 sssrDispatch;
 };
 
 cbuffer LightingConstants : register(b0)

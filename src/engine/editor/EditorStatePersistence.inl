@@ -122,15 +122,17 @@
                 file << "scene." << i << ".postProcessShadows=" << node.postProcessVolume.shadows << '\n';
                 file << "scene." << i << ".postProcessContrast=" << node.postProcessVolume.contrast << '\n';
                 file << "scene." << i << ".postProcessReflectionMethod=" << static_cast<int>(node.postProcessVolume.reflectionMethod) << '\n';
-                file << "scene." << i << ".postProcessSssrResolution=" << static_cast<int>(node.postProcessVolume.sssrResolution) << '\n';
                 file << "scene." << i << ".postProcessSssrIntensity=" << node.postProcessVolume.sssrIntensity << '\n';
-                file << "scene." << i << ".postProcessSssrMaxTraceDistance=" << node.postProcessVolume.sssrMaxTraceDistance << '\n';
-                file << "scene." << i << ".postProcessSssrThickness=" << node.postProcessVolume.sssrThickness << '\n';
+                file << "scene." << i << ".postProcessSssrIblFactor=" << node.postProcessVolume.sssrIblFactor << '\n';
+                file << "scene." << i << ".postProcessSssrTemporalStabilityFactor=" << node.postProcessVolume.sssrTemporalStabilityFactor << '\n';
+                file << "scene." << i << ".postProcessSssrDepthBufferThickness=" << node.postProcessVolume.sssrDepthBufferThickness << '\n';
                 file << "scene." << i << ".postProcessSssrRoughnessThreshold=" << node.postProcessVolume.sssrRoughnessThreshold << '\n';
-                file << "scene." << i << ".postProcessSssrStepStride=" << node.postProcessVolume.sssrStepStride << '\n';
-                file << "scene." << i << ".postProcessSssrMaxSteps=" << node.postProcessVolume.sssrMaxSteps << '\n';
-                file << "scene." << i << ".postProcessSssrScreenFade=" << node.postProcessVolume.sssrScreenFade << '\n';
-                file << "scene." << i << ".postProcessSssrSpecularFade=" << node.postProcessVolume.sssrSpecularFade << '\n';
+                file << "scene." << i << ".postProcessSssrVarianceThreshold=" << node.postProcessVolume.sssrVarianceThreshold << '\n';
+                file << "scene." << i << ".postProcessSssrMaxTraversalIntersections=" << node.postProcessVolume.sssrMaxTraversalIntersections << '\n';
+                file << "scene." << i << ".postProcessSssrMinTraversalOccupancy=" << node.postProcessVolume.sssrMinTraversalOccupancy << '\n';
+                file << "scene." << i << ".postProcessSssrMostDetailedMip=" << node.postProcessVolume.sssrMostDetailedMip << '\n';
+                file << "scene." << i << ".postProcessSssrSamplesPerQuad=" << node.postProcessVolume.sssrSamplesPerQuad << '\n';
+                file << "scene." << i << ".postProcessSssrTemporalVarianceGuidedTracing=" << (node.postProcessVolume.sssrTemporalVarianceGuidedTracing ? 1 : 0) << '\n';
             }
 
             return static_cast<bool>(file);
@@ -552,41 +554,73 @@
                         {
                             node.postProcessVolume.reflectionMethod = static_cast<ReflectionMethod>(std::clamp(std::stoi(value), 0, 1));
                         }
-                        else if (field == "postProcessSssrResolution")
-                        {
-                            node.postProcessVolume.sssrResolution = static_cast<SssrResolution>(std::clamp(std::stoi(value), 0, 1));
-                        }
                         else if (field == "postProcessSssrIntensity")
                         {
                             node.postProcessVolume.sssrIntensity = std::stof(value);
                         }
+                        else if (field == "postProcessSssrIblFactor")
+                        {
+                            node.postProcessVolume.sssrIblFactor = std::stof(value);
+                        }
+                        else if (field == "postProcessSssrTemporalStabilityFactor")
+                        {
+                            node.postProcessVolume.sssrTemporalStabilityFactor = std::stof(value);
+                        }
+                        else if (field == "postProcessSssrDepthBufferThickness")
+                        {
+                            node.postProcessVolume.sssrDepthBufferThickness = std::stof(value);
+                        }
                         else if (field == "postProcessSssrMaxTraceDistance")
                         {
-                            node.postProcessVolume.sssrMaxTraceDistance = std::stof(value);
+                            (void)std::stof(value);
                         }
                         else if (field == "postProcessSssrThickness")
                         {
-                            node.postProcessVolume.sssrThickness = std::stof(value);
+                            node.postProcessVolume.sssrDepthBufferThickness = std::stof(value);
                         }
                         else if (field == "postProcessSssrRoughnessThreshold")
                         {
                             node.postProcessVolume.sssrRoughnessThreshold = std::stof(value);
                         }
+                        else if (field == "postProcessSssrVarianceThreshold")
+                        {
+                            node.postProcessVolume.sssrVarianceThreshold = std::stof(value);
+                        }
                         else if (field == "postProcessSssrStepStride")
                         {
-                            node.postProcessVolume.sssrStepStride = std::stof(value);
+                            (void)std::stof(value);
                         }
                         else if (field == "postProcessSssrMaxSteps")
                         {
-                            node.postProcessVolume.sssrMaxSteps = std::stoi(value);
+                            node.postProcessVolume.sssrMaxTraversalIntersections = std::stoi(value);
+                        }
+                        else if (field == "postProcessSssrMaxTraversalIntersections")
+                        {
+                            node.postProcessVolume.sssrMaxTraversalIntersections = std::stoi(value);
+                        }
+                        else if (field == "postProcessSssrMinTraversalOccupancy")
+                        {
+                            node.postProcessVolume.sssrMinTraversalOccupancy = std::stoi(value);
+                        }
+                        else if (field == "postProcessSssrMostDetailedMip")
+                        {
+                            node.postProcessVolume.sssrMostDetailedMip = std::stoi(value);
+                        }
+                        else if (field == "postProcessSssrSamplesPerQuad")
+                        {
+                            node.postProcessVolume.sssrSamplesPerQuad = std::stoi(value);
+                        }
+                        else if (field == "postProcessSssrTemporalVarianceGuidedTracing")
+                        {
+                            node.postProcessVolume.sssrTemporalVarianceGuidedTracing = std::stoi(value) != 0;
                         }
                         else if (field == "postProcessSssrScreenFade")
                         {
-                            node.postProcessVolume.sssrScreenFade = std::stof(value);
+                            (void)std::stof(value);
                         }
                         else if (field == "postProcessSssrSpecularFade")
                         {
-                            node.postProcessVolume.sssrSpecularFade = std::stof(value);
+                            (void)std::stof(value);
                         }
                     }
                 }

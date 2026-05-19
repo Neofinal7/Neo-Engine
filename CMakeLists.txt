@@ -38,6 +38,32 @@ set(ASSIMP_BUILD_OBJ_IMPORTER ON CACHE BOOL "" FORCE)
 set(ASSIMP_BUILD_GLTF_IMPORTER ON CACHE BOOL "" FORCE)
 set(ASSIMP_BUILD_FBX_IMPORTER ON CACHE BOOL "" FORCE)
 
+set(FFX_API_BACKEND DX12_X64 CACHE STRING "" FORCE)
+set(FFX_SSSR ON CACHE BOOL "" FORCE)
+set(FFX_DENOISER ON CACHE BOOL "" FORCE)
+set(FFX_ALL OFF CACHE BOOL "" FORCE)
+set(FFX_FSR1 OFF CACHE BOOL "" FORCE)
+set(FFX_FSR2 OFF CACHE BOOL "" FORCE)
+set(FFX_FSR3 OFF CACHE BOOL "" FORCE)
+set(FFX_FSR3UPSCALER OFF CACHE BOOL "" FORCE)
+set(FFX_FI OFF CACHE BOOL "" FORCE)
+set(FFX_OF OFF CACHE BOOL "" FORCE)
+set(FFX_SPD OFF CACHE BOOL "" FORCE)
+set(FFX_CACAO OFF CACHE BOOL "" FORCE)
+set(FFX_LPM OFF CACHE BOOL "" FORCE)
+set(FFX_BLUR OFF CACHE BOOL "" FORCE)
+set(FFX_VRS OFF CACHE BOOL "" FORCE)
+set(FFX_CAS OFF CACHE BOOL "" FORCE)
+set(FFX_DOF OFF CACHE BOOL "" FORCE)
+set(FFX_LENS OFF CACHE BOOL "" FORCE)
+set(FFX_PARALLEL_SORT OFF CACHE BOOL "" FORCE)
+set(FFX_CLASSIFIER OFF CACHE BOOL "" FORCE)
+set(FFX_BREADCRUMBS OFF CACHE BOOL "" FORCE)
+set(FFX_BRIXELIZER OFF CACHE BOOL "" FORCE)
+set(FFX_BRIXELIZER_GI OFF CACHE BOOL "" FORCE)
+set(FFX_BUILD_AS_DLL OFF CACHE BOOL "" FORCE)
+set(FFX_AUTO_COMPILE_SHADERS ON CACHE BOOL "" FORCE)
+
 set(MATERIALX_BUILD_PYTHON OFF CACHE BOOL "" FORCE)
 set(MATERIALX_BUILD_VIEWER OFF CACHE BOOL "" FORCE)
 set(MATERIALX_BUILD_GRAPH_EDITOR OFF CACHE BOOL "" FORCE)
@@ -136,6 +162,8 @@ target_link_libraries(imgui PUBLIC
 
 add_subdirectory(third_party/JoltPhysics/Build _EXCLUDE_FROM_ALL)
 add_subdirectory(third_party/MaterialX _EXCLUDE_FROM_ALL_MaterialX)
+set(NEO_FIDELITYFX_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/rendering/FidelityFX-SDK/sdk")
+add_subdirectory("${NEO_FIDELITYFX_SDK_DIR}" _EXCLUDE_FROM_ALL_FidelityFX)
 
 add_executable(NeoEngine WIN32
     src/EngineApp.cpp
@@ -209,6 +237,9 @@ target_link_libraries(NeoEngine PRIVATE
     MaterialXGenGlsl
     MaterialXRender
     MaterialXRenderGlsl
+    ffx_sssr_x64
+    ffx_denoiser_x64
+    ffx_backend_dx12_x64
     d3d12
     dxgi
     dxcompiler
@@ -227,6 +258,13 @@ add_custom_command(TARGET NeoEngine POST_BUILD
         "${NEO_DXC_BIN_DIR}/dxil.dll"
         "$<TARGET_FILE_DIR:NeoEngine>"
     COMMENT "Copying DXC runtime and DXIL signing DLLs"
+)
+
+add_custom_command(TARGET NeoEngine POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${NEO_FIDELITYFX_SDK_DIR}/libs/pix/bin/x64/WinPixEventRuntime.dll"
+        "$<TARGET_FILE_DIR:NeoEngine>"
+    COMMENT "Copying FidelityFX PIX runtime dependency"
 )
 
 set(CMAKE_VS_STARTUP_PROJECT NeoEngine)

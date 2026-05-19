@@ -314,6 +314,7 @@
         struct SceneFrameConstants
         {
             float viewProj[16]{};
+            float prevViewProj[16]{};
             float cameraPosition[4]{};
             float viewportSize[4]{};
         };
@@ -327,6 +328,7 @@
         {
             float model[16]{};
             float normalMatrix[16]{};
+            float prevModel[16]{};
             std::array<std::uint32_t, 8> textureDescriptorIndices{};
         };
 
@@ -804,8 +806,21 @@
             sceneSmaaOutputTexture_.Reset();
             sceneSmaaAreaTexture_.Reset();
             sceneSmaaSearchTexture_.Reset();
+            if (sceneFfxSssrContextCreated_)
+            {
+                (void)ffxSssrContextDestroy(&sceneFfxSssrContext_);
+                sceneFfxSssrContext_ = {};
+                sceneFfxSssrBackendInterface_ = {};
+                sceneFfxSssrScratchBuffer_.clear();
+                sceneFfxSssrContextCreated_ = false;
+                sceneSssrContextWidth_ = 0;
+                sceneSssrContextHeight_ = 0;
+            }
             sceneSssrTraceTexture_.Reset();
             sceneSssrDenoisedTexture_.Reset();
+            sceneSssrMotionTexture_.Reset();
+            sceneSssrEnvironmentCubeTexture_.Reset();
+            sceneSssrBrdfTexture_.Reset();
             sceneSssrConstantBuffer_.Reset();
             sceneSssrConstantBufferMapped_ = nullptr;
             sceneSssrConstantBufferCapacity_ = 0;
@@ -837,6 +852,24 @@
                 sceneDescriptorAllocator_.Free(sceneSssrDenoisedSrvCpu_);
                 sceneSssrDenoisedSrvCpu_ = {};
                 sceneSssrDenoisedSrvGpu_ = {};
+            }
+            if (sceneSssrMotionSrvCpu_.ptr != 0)
+            {
+                sceneDescriptorAllocator_.Free(sceneSssrMotionSrvCpu_);
+                sceneSssrMotionSrvCpu_ = {};
+                sceneSssrMotionSrvGpu_ = {};
+            }
+            if (sceneSssrEnvironmentCubeSrvCpu_.ptr != 0)
+            {
+                sceneDescriptorAllocator_.Free(sceneSssrEnvironmentCubeSrvCpu_);
+                sceneSssrEnvironmentCubeSrvCpu_ = {};
+                sceneSssrEnvironmentCubeSrvGpu_ = {};
+            }
+            if (sceneSssrBrdfSrvCpu_.ptr != 0)
+            {
+                sceneDescriptorAllocator_.Free(sceneSssrBrdfSrvCpu_);
+                sceneSssrBrdfSrvCpu_ = {};
+                sceneSssrBrdfSrvGpu_ = {};
             }
             scenePresentationTextureId_ = 0;
             sceneColorDisplaySrvAllocated_ = false;

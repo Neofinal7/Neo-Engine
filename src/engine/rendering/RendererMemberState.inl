@@ -93,6 +93,9 @@
         ComPtr<ID3D12Resource> sceneSmaaSearchTexture_;
         ComPtr<ID3D12Resource> sceneSssrTraceTexture_;
         ComPtr<ID3D12Resource> sceneSssrDenoisedTexture_;
+        ComPtr<ID3D12Resource> sceneSssrMotionTexture_;
+        ComPtr<ID3D12Resource> sceneSssrEnvironmentCubeTexture_;
+        ComPtr<ID3D12Resource> sceneSssrBrdfTexture_;
         ComPtr<ID3D12Resource> sceneSssrConstantBuffer_;
         ComPtr<ID3D12Resource> sceneFrameConstantBuffer_;
         ComPtr<ID3D12Resource> sceneObjectConstantBuffer_;
@@ -117,6 +120,8 @@
         UINT sceneSssrConstantBufferCapacity_ = 0;
         UINT sceneSssrTextureWidth_ = 0;
         UINT sceneSssrTextureHeight_ = 0;
+        UINT sceneSssrContextWidth_ = 0;
+        UINT sceneSssrContextHeight_ = 0;
         UINT scenePostProcessVolumeBufferCapacity_ = 0;
         UINT sceneLineVertexCapacity_ = 0;
         UINT sceneOverlayLineVertexCapacity_ = 0;
@@ -127,6 +132,7 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferAlbedoRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferNormalRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferMaterialRtv_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrMotionRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaEdgesRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaBlendRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaOutputRtv_{};
@@ -151,6 +157,9 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaSearchSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrTraceSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrDenoisedSrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrMotionSrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrEnvironmentCubeSrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrBrdfSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE defaultWhiteTextureSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE defaultBlackTextureSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE defaultNormalTextureSrvCpu_{};
@@ -166,6 +175,9 @@
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaSearchSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrTraceSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrDenoisedSrvGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrMotionSrvGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrEnvironmentCubeSrvGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrBrdfSrvGpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE scenePostProcessVolumeSrvCpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE scenePostProcessVolumeSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE defaultWhiteTextureSrv_{};
@@ -177,6 +189,10 @@
         bool scenePostProcessVolumeDisplaySrvAllocated_ = false;
         bool sceneSmaaResolvedThisFrame_ = false;
         bool sceneSssrRtvsInitialized_ = false;
+        bool sceneFfxSssrContextCreated_ = false;
+        FfxSssrContext sceneFfxSssrContext_{};
+        FfxInterface sceneFfxSssrBackendInterface_{};
+        std::vector<std::uint8_t> sceneFfxSssrScratchBuffer_{};
         ImTextureID scenePresentationTextureId_ = 0;
         ComPtr<ID3D12Resource> materialPreviewTexture_{};
         D3D12_CPU_DESCRIPTOR_HANDLE materialPreviewTextureSrvCpu_{};
@@ -249,6 +265,10 @@
         UINT cachedInverseViewProjWidth_ = 0;
         UINT cachedInverseViewProjHeight_ = 0;
         bool cachedInverseViewProjValid_ = false;
+        Mat4f previousSceneViewProj_{};
+        bool previousSceneViewProjValid_ = false;
+        std::vector<Mat4f> previousSceneObjectModels_{};
+        std::vector<bool> previousSceneObjectModelsValid_{};
 
         // Cached geometry draw items are rebuilt only when scene node assets
         // or material bindings change, not when transforms or the camera move.

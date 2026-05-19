@@ -9,6 +9,7 @@ struct PostProcessVolumeData
     float4 gradingSecondary;
     float4 sssrParams;
     float4 sssrTuning;
+    float4 sssrDispatch;
 };
 
 cbuffer SssrLightingConstants : register(b0)
@@ -136,13 +137,13 @@ void ResolveSssrVolume(
         {
             reflectionMethod = postProcessVolumes[i].gradingSecondary.z;
             intensity = postProcessVolumes[i].sssrParams.x;
-            maxTraceDistance = postProcessVolumes[i].sssrParams.y;
+            maxTraceDistance = 500.0;
             thickness = postProcessVolumes[i].sssrParams.z;
             roughnessThreshold = postProcessVolumes[i].sssrParams.w;
-            stepStride = postProcessVolumes[i].sssrTuning.x;
-            maxSteps = postProcessVolumes[i].sssrTuning.y;
-            screenFade = postProcessVolumes[i].sssrTuning.z;
-            specularFade = postProcessVolumes[i].sssrTuning.w;
+            stepStride = 1.0;
+            maxSteps = postProcessVolumes[i].sssrTuning.z;
+            screenFade = 1.0;
+            specularFade = 0.0;
         }
     }
 }

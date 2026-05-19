@@ -5,6 +5,7 @@
 cbuffer SceneFrameConstants : register(b0)
 {
     float4x4 viewProj;
+    float4x4 prevViewProj;
     float4 cameraPosition;
     float4 viewportSize;
 };
@@ -13,6 +14,7 @@ cbuffer ObjectConstants : register(b1)
 {
     float4x4 model;
     float4x4 normalMatrix;
+    float4x4 prevModel;
     uint4 textureDescriptorIndices0;
     uint4 textureDescriptorIndices1;
 };
@@ -62,6 +64,8 @@ struct VSOutput
     float3 worldNormal : TEXCOORD1;
     float4 worldTangent : TEXCOORD2;
     float2 uv : TEXCOORD3;
+    float4 currentClipPosition : TEXCOORD4;
+    float4 previousClipPosition : TEXCOORD5;
 };
 
 struct MaterialInput

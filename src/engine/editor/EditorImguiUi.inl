@@ -2806,22 +2806,6 @@
                     }
                     const bool sssrEnabled = node.postProcessVolume.reflectionMethod == ReflectionMethod::Sssr;
                     ImGui::BeginDisabled(!sssrEnabled);
-                    int sssrResolutionIndex = static_cast<int>(node.postProcessVolume.sssrResolution);
-                    ImGui::TextUnformatted("SSSR Resolution");
-                    resetNodeProperty(
-                        "PostProcessVolumeSssrResolution",
-                        node.postProcessVolume.sssrResolution == defaultVolume.sssrResolution,
-                        [&] { node.postProcessVolume.sssrResolution = defaultVolume.sssrResolution; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::Combo(
-                            "##PostProcessVolumeSssrResolution",
-                            &sssrResolutionIndex,
-                            "Half Res\0Full Res\0\0"))
-                    {
-                        BeginSceneEditTransaction();
-                        node.postProcessVolume.sssrResolution = static_cast<SssrResolution>(std::clamp(sssrResolutionIndex, 0, 1));
-                        MarkProjectDirty();
-                    }
                     ImGui::TextUnformatted("SSSR Intensity");
                     resetNodeProperty(
                         "PostProcessVolumeSssrIntensity",
@@ -2834,25 +2818,37 @@
                         ClampPostProcessVolumeState(node.postProcessVolume);
                         MarkProjectDirty();
                     }
-                    ImGui::TextUnformatted("Max Trace Distance");
+                    ImGui::TextUnformatted("IBL Factor");
                     resetNodeProperty(
-                        "PostProcessVolumeSssrMaxTraceDistance",
-                        InspectorFloatIsDefault(node.postProcessVolume.sssrMaxTraceDistance, defaultVolume.sssrMaxTraceDistance),
-                        [&] { node.postProcessVolume.sssrMaxTraceDistance = defaultVolume.sssrMaxTraceDistance; });
+                        "PostProcessVolumeSssrIblFactor",
+                        InspectorFloatIsDefault(node.postProcessVolume.sssrIblFactor, defaultVolume.sssrIblFactor),
+                        [&] { node.postProcessVolume.sssrIblFactor = defaultVolume.sssrIblFactor; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeSssrMaxTraceDistance", &node.postProcessVolume.sssrMaxTraceDistance, 0.5f, 1.0f, 200.0f, "%.1f m"))
+                    if (ImGui::DragFloat("##PostProcessVolumeSssrIblFactor", &node.postProcessVolume.sssrIblFactor, 0.01f, 0.0f, 4.0f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         ClampPostProcessVolumeState(node.postProcessVolume);
                         MarkProjectDirty();
                     }
-                    ImGui::TextUnformatted("Hit Thickness");
+                    ImGui::TextUnformatted("Temporal Stability");
                     resetNodeProperty(
-                        "PostProcessVolumeSssrThickness",
-                        InspectorFloatIsDefault(node.postProcessVolume.sssrThickness, defaultVolume.sssrThickness),
-                        [&] { node.postProcessVolume.sssrThickness = defaultVolume.sssrThickness; });
+                        "PostProcessVolumeSssrTemporalStabilityFactor",
+                        InspectorFloatIsDefault(node.postProcessVolume.sssrTemporalStabilityFactor, defaultVolume.sssrTemporalStabilityFactor),
+                        [&] { node.postProcessVolume.sssrTemporalStabilityFactor = defaultVolume.sssrTemporalStabilityFactor; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeSssrThickness", &node.postProcessVolume.sssrThickness, 0.01f, 0.01f, 8.0f, "%.2f m"))
+                    if (ImGui::DragFloat("##PostProcessVolumeSssrTemporalStabilityFactor", &node.postProcessVolume.sssrTemporalStabilityFactor, 0.01f, 0.0f, 1.0f, "%.3f"))
+                    {
+                        BeginSceneEditTransaction();
+                        ClampPostProcessVolumeState(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Depth Buffer Thickness");
+                    resetNodeProperty(
+                        "PostProcessVolumeSssrDepthBufferThickness",
+                        InspectorFloatIsDefault(node.postProcessVolume.sssrDepthBufferThickness, defaultVolume.sssrDepthBufferThickness),
+                        [&] { node.postProcessVolume.sssrDepthBufferThickness = defaultVolume.sssrDepthBufferThickness; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##PostProcessVolumeSssrDepthBufferThickness", &node.postProcessVolume.sssrDepthBufferThickness, 0.01f, 0.0f, 8.0f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         ClampPostProcessVolumeState(node.postProcessVolume);
@@ -2870,37 +2866,71 @@
                         ClampPostProcessVolumeState(node.postProcessVolume);
                         MarkProjectDirty();
                     }
-                    ImGui::TextUnformatted("Step Stride");
+                    ImGui::TextUnformatted("Variance Threshold");
                     resetNodeProperty(
-                        "PostProcessVolumeSssrStepStride",
-                        InspectorFloatIsDefault(node.postProcessVolume.sssrStepStride, defaultVolume.sssrStepStride),
-                        [&] { node.postProcessVolume.sssrStepStride = defaultVolume.sssrStepStride; });
+                        "PostProcessVolumeSssrVarianceThreshold",
+                        InspectorFloatIsDefault(node.postProcessVolume.sssrVarianceThreshold, defaultVolume.sssrVarianceThreshold),
+                        [&] { node.postProcessVolume.sssrVarianceThreshold = defaultVolume.sssrVarianceThreshold; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeSssrStepStride", &node.postProcessVolume.sssrStepStride, 0.05f, 0.25f, 8.0f, "%.2f"))
+                    if (ImGui::DragFloat("##PostProcessVolumeSssrVarianceThreshold", &node.postProcessVolume.sssrVarianceThreshold, 0.01f, 0.0f, 1.0f, "%.3f"))
                     {
                         BeginSceneEditTransaction();
                         ClampPostProcessVolumeState(node.postProcessVolume);
                         MarkProjectDirty();
                     }
-                    ImGui::TextUnformatted("Max Steps");
+                    ImGui::TextUnformatted("Max Traversal Intersections");
                     resetNodeProperty(
-                        "PostProcessVolumeSssrMaxSteps",
-                        node.postProcessVolume.sssrMaxSteps == defaultVolume.sssrMaxSteps,
-                        [&] { node.postProcessVolume.sssrMaxSteps = defaultVolume.sssrMaxSteps; });
+                        "PostProcessVolumeSssrMaxTraversalIntersections",
+                        node.postProcessVolume.sssrMaxTraversalIntersections == defaultVolume.sssrMaxTraversalIntersections,
+                        [&] { node.postProcessVolume.sssrMaxTraversalIntersections = defaultVolume.sssrMaxTraversalIntersections; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragInt("##PostProcessVolumeSssrMaxSteps", &node.postProcessVolume.sssrMaxSteps, 1, 8, 128))
+                    if (ImGui::DragInt("##PostProcessVolumeSssrMaxTraversalIntersections", &node.postProcessVolume.sssrMaxTraversalIntersections, 1, 1, 512))
                     {
                         BeginSceneEditTransaction();
                         ClampPostProcessVolumeState(node.postProcessVolume);
                         MarkProjectDirty();
                     }
-                    ImGui::TextUnformatted("Screen Edge Fade");
+                    ImGui::TextUnformatted("Min Traversal Occupancy");
                     resetNodeProperty(
-                        "PostProcessVolumeSssrScreenFade",
-                        InspectorFloatIsDefault(node.postProcessVolume.sssrScreenFade, defaultVolume.sssrScreenFade),
-                        [&] { node.postProcessVolume.sssrScreenFade = defaultVolume.sssrScreenFade; });
+                        "PostProcessVolumeSssrMinTraversalOccupancy",
+                        node.postProcessVolume.sssrMinTraversalOccupancy == defaultVolume.sssrMinTraversalOccupancy,
+                        [&] { node.postProcessVolume.sssrMinTraversalOccupancy = defaultVolume.sssrMinTraversalOccupancy; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeSssrScreenFade", &node.postProcessVolume.sssrScreenFade, 0.01f, 0.0f, 1.0f, "%.3f"))
+                    if (ImGui::DragInt("##PostProcessVolumeSssrMinTraversalOccupancy", &node.postProcessVolume.sssrMinTraversalOccupancy, 1, 1, 64))
+                    {
+                        BeginSceneEditTransaction();
+                        ClampPostProcessVolumeState(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Most Detailed Mip");
+                    resetNodeProperty(
+                        "PostProcessVolumeSssrMostDetailedMip",
+                        node.postProcessVolume.sssrMostDetailedMip == defaultVolume.sssrMostDetailedMip,
+                        [&] { node.postProcessVolume.sssrMostDetailedMip = defaultVolume.sssrMostDetailedMip; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragInt("##PostProcessVolumeSssrMostDetailedMip", &node.postProcessVolume.sssrMostDetailedMip, 1, 0, 12))
+                    {
+                        BeginSceneEditTransaction();
+                        ClampPostProcessVolumeState(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextUnformatted("Samples Per Quad");
+                    resetNodeProperty(
+                        "PostProcessVolumeSssrSamplesPerQuad",
+                        node.postProcessVolume.sssrSamplesPerQuad == defaultVolume.sssrSamplesPerQuad,
+                        [&] { node.postProcessVolume.sssrSamplesPerQuad = defaultVolume.sssrSamplesPerQuad; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragInt("##PostProcessVolumeSssrSamplesPerQuad", &node.postProcessVolume.sssrSamplesPerQuad, 1, 1, 4))
+                    {
+                        BeginSceneEditTransaction();
+                        ClampPostProcessVolumeState(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
+                    resetNodeProperty(
+                        "PostProcessVolumeSssrTemporalVarianceGuidedTracing",
+                        node.postProcessVolume.sssrTemporalVarianceGuidedTracing == defaultVolume.sssrTemporalVarianceGuidedTracing,
+                        [&] { node.postProcessVolume.sssrTemporalVarianceGuidedTracing = defaultVolume.sssrTemporalVarianceGuidedTracing; });
+                    if (ImGui::Checkbox("Temporal Variance Guided Tracing", &node.postProcessVolume.sssrTemporalVarianceGuidedTracing))
                     {
                         BeginSceneEditTransaction();
                         ClampPostProcessVolumeState(node.postProcessVolume);

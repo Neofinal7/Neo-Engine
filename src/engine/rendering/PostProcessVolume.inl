@@ -16,12 +16,6 @@
         Sssr = 1
     };
 
-    enum class SssrResolution : std::uint8_t
-    {
-        Half = 0,
-        Full = 1
-    };
-
     struct PostProcessVolumeState
     {
         bool unbound = false;
@@ -33,15 +27,17 @@
         float shadows = 1.0f;
         float contrast = 1.0f;
         ReflectionMethod reflectionMethod = ReflectionMethod::Sssr;
-        SssrResolution sssrResolution = SssrResolution::Half;
         float sssrIntensity = 1.0f;
-        float sssrMaxTraceDistance = 50.0f;
-        float sssrThickness = 0.35f;
+        float sssrIblFactor = 0.0f;
+        float sssrTemporalStabilityFactor = 0.95f;
+        float sssrDepthBufferThickness = 0.35f;
         float sssrRoughnessThreshold = 0.65f;
-        float sssrStepStride = 1.5f;
-        int sssrMaxSteps = 48;
-        float sssrScreenFade = 0.85f;
-        float sssrSpecularFade = 0.15f;
+        float sssrVarianceThreshold = 0.0f;
+        int sssrMaxTraversalIntersections = 64;
+        int sssrMinTraversalOccupancy = 4;
+        int sssrMostDetailedMip = 0;
+        int sssrSamplesPerQuad = 1;
+        bool sssrTemporalVarianceGuidedTracing = false;
     };
 
     struct PostProcessVolumeGpu
@@ -52,6 +48,7 @@
         float gradingSecondary[4]{};
         float sssrParams[4]{};
         float sssrTuning[4]{};
+        float sssrDispatch[4]{};
     };
 
     constexpr float kDefaultPostProcessExposure = 0.0f;
@@ -62,15 +59,17 @@
     constexpr float kDefaultPostProcessShadows = 1.0f;
     constexpr float kDefaultPostProcessContrast = 1.0f;
     constexpr ReflectionMethod kDefaultReflectionMethod = ReflectionMethod::Sssr;
-    constexpr SssrResolution kDefaultSssrResolution = SssrResolution::Half;
     constexpr float kDefaultSssrIntensity = 1.0f;
-    constexpr float kDefaultSssrMaxTraceDistance = 50.0f;
-    constexpr float kDefaultSssrThickness = 0.35f;
+    constexpr float kDefaultSssrIblFactor = 0.0f;
+    constexpr float kDefaultSssrTemporalStabilityFactor = 0.95f;
+    constexpr float kDefaultSssrDepthBufferThickness = 0.35f;
     constexpr float kDefaultSssrRoughnessThreshold = 0.65f;
-    constexpr float kDefaultSssrStepStride = 1.5f;
-    constexpr int kDefaultSssrMaxSteps = 48;
-    constexpr float kDefaultSssrScreenFade = 0.85f;
-    constexpr float kDefaultSssrSpecularFade = 0.15f;
+    constexpr float kDefaultSssrVarianceThreshold = 0.0f;
+    constexpr int kDefaultSssrMaxTraversalIntersections = 64;
+    constexpr int kDefaultSssrMinTraversalOccupancy = 4;
+    constexpr int kDefaultSssrMostDetailedMip = 0;
+    constexpr int kDefaultSssrSamplesPerQuad = 1;
+    constexpr bool kDefaultSssrTemporalVarianceGuidedTracing = false;
 
     PostProcessVolumeState DefaultPostProcessVolumeState()
     {
@@ -83,15 +82,17 @@
         state.shadows = kDefaultPostProcessShadows;
         state.contrast = kDefaultPostProcessContrast;
         state.reflectionMethod = kDefaultReflectionMethod;
-        state.sssrResolution = kDefaultSssrResolution;
         state.sssrIntensity = kDefaultSssrIntensity;
-        state.sssrMaxTraceDistance = kDefaultSssrMaxTraceDistance;
-        state.sssrThickness = kDefaultSssrThickness;
+        state.sssrIblFactor = kDefaultSssrIblFactor;
+        state.sssrTemporalStabilityFactor = kDefaultSssrTemporalStabilityFactor;
+        state.sssrDepthBufferThickness = kDefaultSssrDepthBufferThickness;
         state.sssrRoughnessThreshold = kDefaultSssrRoughnessThreshold;
-        state.sssrStepStride = kDefaultSssrStepStride;
-        state.sssrMaxSteps = kDefaultSssrMaxSteps;
-        state.sssrScreenFade = kDefaultSssrScreenFade;
-        state.sssrSpecularFade = kDefaultSssrSpecularFade;
+        state.sssrVarianceThreshold = kDefaultSssrVarianceThreshold;
+        state.sssrMaxTraversalIntersections = kDefaultSssrMaxTraversalIntersections;
+        state.sssrMinTraversalOccupancy = kDefaultSssrMinTraversalOccupancy;
+        state.sssrMostDetailedMip = kDefaultSssrMostDetailedMip;
+        state.sssrSamplesPerQuad = kDefaultSssrSamplesPerQuad;
+        state.sssrTemporalVarianceGuidedTracing = kDefaultSssrTemporalVarianceGuidedTracing;
         return state;
     }
 
@@ -106,27 +107,33 @@
         state.shadows = std::clamp(state.shadows, -32.0f, 32.0f);
         state.contrast = std::clamp(state.contrast, -32.0f, 32.0f);
         state.sssrIntensity = std::clamp(state.sssrIntensity, 0.0f, 4.0f);
-        state.sssrMaxTraceDistance = std::clamp(state.sssrMaxTraceDistance, 1.0f, 200.0f);
-        state.sssrThickness = std::clamp(state.sssrThickness, 0.01f, 8.0f);
+        state.sssrIblFactor = std::clamp(state.sssrIblFactor, 0.0f, 4.0f);
+        state.sssrTemporalStabilityFactor = std::clamp(state.sssrTemporalStabilityFactor, 0.0f, 1.0f);
+        state.sssrDepthBufferThickness = std::clamp(state.sssrDepthBufferThickness, 0.0f, 8.0f);
         state.sssrRoughnessThreshold = std::clamp(state.sssrRoughnessThreshold, 0.0f, 1.0f);
-        state.sssrStepStride = std::clamp(state.sssrStepStride, 0.25f, 8.0f);
-        state.sssrMaxSteps = std::clamp(state.sssrMaxSteps, 8, 128);
-        state.sssrScreenFade = std::clamp(state.sssrScreenFade, 0.0f, 1.0f); 
-        state.sssrSpecularFade = std::clamp(state.sssrSpecularFade, 0.0f, 1.0f);
+        state.sssrVarianceThreshold = std::clamp(state.sssrVarianceThreshold, 0.0f, 1.0f);
+        state.sssrMaxTraversalIntersections = std::clamp(state.sssrMaxTraversalIntersections, 1, 512);
+        state.sssrMinTraversalOccupancy = std::clamp(state.sssrMinTraversalOccupancy, 1, 64);
+        state.sssrMostDetailedMip = std::clamp(state.sssrMostDetailedMip, 0, 12);
+        state.sssrSamplesPerQuad = std::clamp(state.sssrSamplesPerQuad, 1, 4);
     }
 
     void PackPostProcessVolumeGpu(const PostProcessVolumeState& state, PostProcessVolumeGpu& volume)
     {
         volume.gradingSecondary[2] = static_cast<float>(static_cast<std::uint8_t>(state.reflectionMethod));
-        volume.gradingSecondary[3] = static_cast<float>(static_cast<std::uint8_t>(state.sssrResolution));
+        volume.gradingSecondary[3] = state.sssrTemporalVarianceGuidedTracing ? 1.0f : 0.0f;
         volume.sssrParams[0] = state.sssrIntensity;
-        volume.sssrParams[1] = state.sssrMaxTraceDistance;
-        volume.sssrParams[2] = state.sssrThickness;
+        volume.sssrParams[1] = state.sssrIblFactor;
+        volume.sssrParams[2] = state.sssrDepthBufferThickness;
         volume.sssrParams[3] = state.sssrRoughnessThreshold;
-        volume.sssrTuning[0] = state.sssrStepStride;
-        volume.sssrTuning[1] = static_cast<float>(state.sssrMaxSteps);
-        volume.sssrTuning[2] = state.sssrScreenFade;
-        volume.sssrTuning[3] = state.sssrSpecularFade;
+        volume.sssrTuning[0] = state.sssrTemporalStabilityFactor;
+        volume.sssrTuning[1] = state.sssrVarianceThreshold;
+        volume.sssrTuning[2] = static_cast<float>(state.sssrMaxTraversalIntersections);
+        volume.sssrTuning[3] = static_cast<float>(state.sssrMinTraversalOccupancy);
+        volume.sssrDispatch[0] = static_cast<float>(state.sssrMostDetailedMip);
+        volume.sssrDispatch[1] = static_cast<float>(state.sssrSamplesPerQuad);
+        volume.sssrDispatch[2] = state.sssrTemporalVarianceGuidedTracing ? 1.0f : 0.0f;
+        volume.sssrDispatch[3] = 0.0f;
     }
 
     const char* ReflectionMethodLabel(ReflectionMethod method)
@@ -139,19 +146,6 @@
             return "SSSR";
         default:
             return "SSSR";
-        }
-    }
-
-    const char* SssrResolutionLabel(SssrResolution resolution)
-    {
-        switch (resolution)
-        {
-        case SssrResolution::Half:
-            return "Half Res";
-        case SssrResolution::Full:
-            return "Full Res";
-        default:
-            return "Half Res";
         }
     }
 
