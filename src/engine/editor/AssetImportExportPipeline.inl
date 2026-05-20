@@ -49,6 +49,40 @@
         }
 
 
+        bool RemoveConvertedSourceTexture(const std::filesystem::path& sourcePath, const std::filesystem::path& optimizedPath, std::string& outError)
+        {
+            if (sourcePath.empty()
+                || optimizedPath.empty()
+                || ToLowerAsciiCopy(sourcePath.extension().generic_string()) == ".dds")
+            {
+                return true;
+            }
+
+            std::error_code ec;
+            const std::filesystem::path normalizedSource = sourcePath.lexically_normal();
+            const std::filesystem::path normalizedOptimized = optimizedPath.lexically_normal();
+            if (std::filesystem::equivalent(normalizedSource, normalizedOptimized, ec))
+            {
+                return true;
+            }
+            ec.clear();
+
+            if (!std::filesystem::exists(normalizedSource, ec) || ec)
+            {
+                return true;
+            }
+            ec.clear();
+
+            if (!std::filesystem::remove(normalizedSource, ec) || ec)
+            {
+                outError = "Texture was converted, but failed to remove source file: " + normalizedSource.generic_string();
+                return false;
+            }
+
+            return true;
+        }
+
+
         void QueueTextureCompression(const std::filesystem::path& texturePath)
         {
             if (!IsSourceTextureAssetPath(texturePath))
@@ -76,8 +110,18 @@
                 UINT ddsMipCount = 0;
                 const bool hasValidMipChain = ReadDdsDxt1Header(optimizedPath, ddsWidth, ddsHeight, ddsMipCount)
                     && ddsMipCount >= ExpectedMipCount(ddsWidth, ddsHeight);
-                if (hasValidMipChain && optimizedWriteTime >= sourceWriteTime)
+                UINT sourceWidth = 0;
+                UINT sourceHeight = 0;
+                const bool dimensionsMatch = ReadTextureDimensionsForProcessing(texturePath, sourceWidth, sourceHeight)
+                    && sourceWidth == ddsWidth
+                    && sourceHeight == ddsHeight;
+                if (hasValidMipChain && dimensionsMatch && optimizedWriteTime >= sourceWriteTime)
                 {
+                    std::string cleanupError;
+                    if (!RemoveConvertedSourceTexture(texturePath, optimizedPath, cleanupError) && textureCompressionError_.empty())
+                    {
+                        textureCompressionError_ = cleanupError;
+                    }
                     return;
                 }
             }
@@ -159,6 +203,11 @@
             else
             {
                 renderer_.InvalidateTexture(optimizedPath);
+                std::string cleanupError;
+                if (!RemoveConvertedSourceTexture(sourcePath, optimizedPath, cleanupError) && textureCompressionError_.empty())
+                {
+                    textureCompressionError_ = cleanupError;
+                }
             }
             ++textureCompressionCompleted_;
 

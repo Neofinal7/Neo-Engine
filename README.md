@@ -34,7 +34,7 @@ Launcher-first 3D game engine bootstrap with DX12, ImGui, Jolt, a deferred PBR e
 - Supports authoring material shaders as `.hlsl` assets in Content instead of requiring a material editor.
 - Supports material shader assignment on mesh inspectors, with material behavior controlled in HLSL rather than mesh inspector color/roughness/metallic/specular factors.
 - Precompiles material shaders during project load with a dedicated shader compilation loading stage to reduce first-frame viewport hitches.
-- Builds optimized GPU-native `.dds` sidecars for imported source textures and shows a compression overlay while texture work is active.
+- Converts imported source textures to optimized GPU-native `.dds` files at their original dimensions, removes the copied source images after conversion, and shows a compression overlay while texture work is active.
 - Tracks texture residency with an adaptive GPU-memory budget and evicts cold texture resources under budget pressure.
 - Uses a bindless texture path for geometry shading: material draws pass texture descriptor indices and shaders fetch from one global SRV descriptor table.
 - Reuses persistent scene SRV descriptors through allocator pooling to reduce descriptor churn and per-frame heap pressure.
@@ -81,7 +81,7 @@ DXC reflection data is extracted from each compile result and converted with `ID
 
 ## Texture pipeline
 
-Neo Engine imports common source textures into project content and builds optimized `.dds` sidecars for runtime use. The first compression path writes GPU-native BC1/DXT texture assets with full mip chains, upgrades existing single-mip DXT1 DDS assets in place, prefers optimized files when loading, and tracks resident texture memory against an adaptive budget derived from the active DXGI adapter. Cold textures are released when the budget is exceeded.
+Neo Engine imports common source textures into project content and converts them to optimized `.dds` files for runtime use, preserving the source dimensions and removing the copied `.png`, `.jpg`, `.jpeg`, or `.tga` once conversion succeeds. The compression path writes GPU-native BC1/DXT texture assets with full mip chains, upgrades existing single-mip DXT1 DDS assets in place, prefers optimized files when loading, and tracks resident texture memory against an adaptive budget derived from the active DXGI adapter. Cold textures are released when the budget is exceeded.
 Texture streaming and mipmaps had subtle texture performance improvements.
 
 At render time, texture resources are exposed through a bindless descriptor-index path rather than per-draw descriptor table rebinding. Material/object data carries texture indices for base color, normal, metallic, roughness, and specular maps.

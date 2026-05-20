@@ -372,6 +372,48 @@
             && fourCc == 0x31545844u;
     }
 
+    bool ReadTextureDimensionsForProcessing(const std::filesystem::path& texturePath, UINT& outWidth, UINT& outHeight)
+    {
+        outWidth = 0;
+        outHeight = 0;
+
+        if (ToLowerAsciiCopy(texturePath.extension().generic_string()) == ".dds")
+        {
+            UINT mipCount = 0;
+            return ReadDdsDxt1Header(texturePath, outWidth, outHeight, mipCount);
+        }
+
+        const HRESULT initHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        if (FAILED(initHr) && initHr != RPC_E_CHANGED_MODE)
+        {
+            return false;
+        }
+
+        ComPtr<IWICImagingFactory> wicFactory;
+        HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wicFactory));
+        if (FAILED(hr))
+        {
+            return false;
+        }
+
+        ComPtr<IWICBitmapDecoder> decoder;
+        hr = wicFactory->CreateDecoderFromFilename(texturePath.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &decoder);
+        if (FAILED(hr))
+        {
+            return false;
+        }
+
+        ComPtr<IWICBitmapFrameDecode> frame;
+        hr = decoder->GetFrame(0, &frame);
+        if (FAILED(hr))
+        {
+            return false;
+        }
+
+        hr = frame->GetSize(&outWidth, &outHeight);
+        return SUCCEEDED(hr) && outWidth > 0 && outHeight > 0;
+    }
+
     bool LoadDdsDxt1TopMipRgba8ForProcessing(
         const std::filesystem::path& texturePath,
         std::vector<std::uint8_t>& outPixels,
@@ -533,7 +575,6 @@
             return false;
         }
 
-        DownsampleToMaxDimension(pixels, width, height, 2048u);
         std::vector<EncodedBc1Mip> mips;
         std::vector<std::uint8_t> mipPixels = pixels;
         UINT mipWidth = width;

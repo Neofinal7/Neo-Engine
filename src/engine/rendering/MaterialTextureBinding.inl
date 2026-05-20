@@ -13,31 +13,56 @@
                 return {};
             }
 
-            std::error_code ec;
-            if (std::filesystem::exists(candidate, ec) && !ec)
+            auto resolveExistingTexture = [](const std::filesystem::path& path) -> std::filesystem::path
+                {
+                    if (path.empty())
+                    {
+                        return {};
+                    }
+
+                    std::error_code ec;
+                    if (std::filesystem::exists(path, ec) && !ec)
+                    {
+                        return path.lexically_normal();
+                    }
+
+                    if (IsSourceTextureAssetPath(path))
+                    {
+                        const std::filesystem::path optimizedPath = OptimizedTexturePathForSource(path);
+                        ec.clear();
+                        if (std::filesystem::exists(optimizedPath, ec) && !ec)
+                        {
+                            return optimizedPath.lexically_normal();
+                        }
+                    }
+
+                    return {};
+                };
+
+            if (const std::filesystem::path resolvedPath = resolveExistingTexture(candidate); !resolvedPath.empty())
             {
-                return candidate.lexically_normal();
+                return resolvedPath;
             }
 
             const std::filesystem::path meshSibling = meshPath.parent_path() / candidate;
-            ec.clear();
-            if (std::filesystem::exists(meshSibling, ec) && !ec)
+            if (const std::filesystem::path resolvedPath = resolveExistingTexture(meshSibling); !resolvedPath.empty())
             {
-                return meshSibling.lexically_normal();
+                return resolvedPath;
             }
 
             const std::filesystem::path meshSiblingByFileName = meshPath.parent_path() / candidate.filename();
-            ec.clear();
-            if (std::filesystem::exists(meshSiblingByFileName, ec) && !ec)
+            if (const std::filesystem::path resolvedPath = resolveExistingTexture(meshSiblingByFileName); !resolvedPath.empty())
             {
-                return meshSiblingByFileName.lexically_normal();
+                return resolvedPath;
             }
 
             const std::filesystem::path contentCandidate = contentRoot / candidate.filename();
-            ec.clear();
-            if (!contentRoot.empty() && std::filesystem::exists(contentCandidate, ec) && !ec)
+            if (!contentRoot.empty())
             {
-                return contentCandidate.lexically_normal();
+                if (const std::filesystem::path resolvedPath = resolveExistingTexture(contentCandidate); !resolvedPath.empty())
+                {
+                    return resolvedPath;
+                }
             }
 
             return {};
