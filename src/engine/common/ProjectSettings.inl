@@ -70,7 +70,7 @@
         float taaHistoryWeight = 0.94f;
         float taaClampGamma = 1.25f;
         float taaMotionRejection = 128.0f;
-        float taaDepthRejection = 0.006f;
+        float taaDepthRejection = 0.6f;
         float taaJitterScale = 1.0f;
         float taaSharpness = 0.04f;
         int taaJitterPhaseCount = 16;
