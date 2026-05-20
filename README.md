@@ -117,15 +117,23 @@ Neo Engine currently uses an explicit deferred PBR scene model:
 - `third_party/imgui` is cloned from the ImGui repository.
 - `third_party/JoltPhysics` is cloned from the official Jolt Physics repository.
 - `third_party/ImGuizmo` is included for viewport transform gizmos.
+- `third_party/MaterialX` is vendored because the material graph/editor stack is a core engine dependency.
 - Assimp is fetched by CMake for mesh import support.
 - Microsoft DirectX Shader Compiler is fetched by CMake from the `Microsoft.Direct3D.DXC` NuGet package for SM 6.6 shader compilation and reflection.
 
 ## Build
 
+Clone the engine:
+
+```powershell
+git clone https://github.com/Neofinal7/Neo-Engine.git
+```
+
 Fast path:
 
 - Double-click `build.bat` or run it from a terminal.
-- It configures the `vs2026-release` preset if needed and builds the `NeoEngine` target.
+- It validates required local dependencies, configures the `vs2026-release` preset if needed, and builds the `NeoEngine` target.
+- It does not clone or update dependencies during build.
 
 Visual Studio path:
 

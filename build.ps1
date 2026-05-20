@@ -32,15 +32,6 @@ function Get-CmakePath {
     throw "cmake.exe was not found on PATH or in a known Visual Studio install location."
 }
 
-function Get-GitPath {
-    $cmd = Get-Command git.exe -ErrorAction SilentlyContinue
-    if ($cmd) {
-        return $cmd.Source
-    }
-
-    throw "git.exe was not found on PATH. Git is required to initialize and patch submodules."
-}
-
 function Invoke-Checked {
     param(
         [string]$FilePath,
@@ -59,25 +50,28 @@ function Invoke-Checked {
     }
 }
 
-function Initialize-Submodules {
-    param([string]$Git)
+function Assert-MaterialXReady {
+    param([string]$RepoRoot)
 
-    Invoke-Checked `
-        -FilePath $Git `
-        -Arguments @('submodule', 'update', '--init', '--', 'third_party/MaterialX') `
-        -FailureMessage 'Failed to initialize git submodules.'
+    $materialXCMake = Join-Path $RepoRoot 'third_party\MaterialX\CMakeLists.txt'
+    if (-not (Test-Path -LiteralPath $materialXCMake)) {
+        throw @"
+MaterialX is missing from third_party\MaterialX.
+
+MaterialX is vendored with Neo Engine, so this checkout is incomplete. Re-clone the repository or restore third_party\MaterialX before building.
+"@
+    }
 }
 
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $buildDir = Join-Path $repoRoot "build\$Preset"
 $cmake = Get-CmakePath
-$git = Get-GitPath
 
 Write-Host "Using cmake: $cmake"
 Write-Host "Preset: $Preset"
 Write-Host "Target: $Target"
 
-Initialize-Submodules -Git $git
+Assert-MaterialXReady -RepoRoot $repoRoot
 
 Invoke-Checked `
     -FilePath $cmake `
