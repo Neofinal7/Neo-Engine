@@ -315,8 +315,11 @@
         {
             float viewProj[16]{};
             float prevViewProj[16]{};
+            float viewProjUnjittered[16]{};
+            float prevViewProjUnjittered[16]{};
             float cameraPosition[4]{};
             float viewportSize[4]{};
+            float jitterPixels[4]{};
         };
 
         struct MatrixConstants
@@ -806,6 +809,8 @@
             sceneSmaaOutputTexture_.Reset();
             sceneSmaaAreaTexture_.Reset();
             sceneSmaaSearchTexture_.Reset();
+            sceneTaaHistoryTextureA_.Reset();
+            sceneTaaHistoryTextureB_.Reset();
             if (sceneFfxSssrContextCreated_)
             {
                 (void)ffxSssrContextDestroy(&sceneFfxSssrContext_);
@@ -863,11 +868,31 @@
                 sceneSssrBrdfSrvCpu_ = {};
                 sceneSssrBrdfSrvGpu_ = {};
             }
+            if (sceneTaaHistorySrvCpuA_.ptr != 0)
+            {
+                sceneDescriptorAllocator_.Free(sceneTaaHistorySrvCpuA_);
+                sceneTaaHistorySrvCpuA_ = {};
+                sceneTaaHistorySrvGpuA_ = {};
+            }
+            if (sceneTaaHistorySrvCpuB_.ptr != 0)
+            {
+                sceneDescriptorAllocator_.Free(sceneTaaHistorySrvCpuB_);
+                sceneTaaHistorySrvCpuB_ = {};
+                sceneTaaHistorySrvGpuB_ = {};
+            }
             scenePresentationTextureId_ = 0;
             sceneColorDisplaySrvAllocated_ = false;
             scenePresentationDisplaySrvAllocated_ = false;
             sceneSmaaDisplaySrvAllocated_ = false;
             scenePostProcessVolumeDisplaySrvAllocated_ = false;
+            sceneAaResolvedThisFrame_ = false;
+            sceneAaResolvedSrvGpu_ = {};
+            sceneTaaHistoryValid_ = false;
+            sceneTaaHistoryWriteToA_ = false;
+            sceneTaaFrameIndex_ = 0;
+            sceneTaaCurrentJitterPixels_ = { 0.0f, 0.0f };
+            sceneTaaPreviousJitterPixels_ = { 0.0f, 0.0f };
+            previousSceneViewProjUnjittered_ = Mat4f{};
             wicFactory_.Reset();
             if (rendererComInitialized_)
             {

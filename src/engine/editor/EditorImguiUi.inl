@@ -1879,6 +1879,17 @@
                     }
                     ImGui::Spacing();
                 };
+            auto resetProjectProperty = [&](const char* resetId, bool isDefault, auto&& resetAction)
+                {
+                    if (!DrawInspectorDefaultReset(resetId, isDefault))
+                    {
+                        return false;
+                    }
+
+                    resetAction();
+                    MarkProjectDirty();
+                    return true;
+                };
 
             ImGui::BeginChild("##ProjectSettingsScroll", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_AlwaysVerticalScrollbar);
 
@@ -1895,13 +1906,14 @@
                     ImGui::TextDisabled("Controls how the editor presents frames to the screen.");
 
                     ImGui::TextUnformatted("VSync");
-                    if (ImGui::SmallButton("Reset##ProjectVsync"))
-                    {
-                        projectSettings_.vsyncEnabled = defaultSettings.vsyncEnabled;
-                        ResetFramePacing();
-                        MarkProjectDirty();
-                    }
-                    ImGui::SameLine();
+                    resetProjectProperty(
+                        "ProjectVsync",
+                        projectSettings_.vsyncEnabled == defaultSettings.vsyncEnabled,
+                        [&]
+                        {
+                            projectSettings_.vsyncEnabled = defaultSettings.vsyncEnabled;
+                            ResetFramePacing();
+                        });
                     if (ImGui::Checkbox("##ProjectVsync", &projectSettings_.vsyncEnabled))
                     {
                         ResetFramePacing();
@@ -1909,12 +1921,14 @@
                     }
 
                     ImGui::TextUnformatted("Frame Limit");
-                    if (ImGui::SmallButton("Reset##ProjectFrameLimit"))
-                    {
-                        projectSettings_.frameLimit = defaultSettings.frameLimit;
-                        ResetFramePacing();
-                        MarkProjectDirty();
-                    }
+                    resetProjectProperty(
+                        "ProjectFrameLimit",
+                        projectSettings_.frameLimit == defaultSettings.frameLimit,
+                        [&]
+                        {
+                            projectSettings_.frameLimit = defaultSettings.frameLimit;
+                            ResetFramePacing();
+                        });
                     ImGui::Text("Current: %s", FrameLimitLabel(projectSettings_.frameLimit));
                     int frameLimitIndex = static_cast<int>(projectSettings_.frameLimit);
                     constexpr const char* kFrameLimitItems =
@@ -1937,30 +1951,39 @@
                     ImGui::TextDisabled("When VSync is off, the frame limit sets the editor pacing target.");
                 });
 
-            drawCategory("Anti-Aliasing", "anti aliasing smaa smoothing preset threshold search steps diag corner rounding enabled custom", [&]
+            drawCategory("Anti-Aliasing", "anti aliasing aa method mode none smaa taa temporal smoothing preset threshold search steps diag corner rounding jitter history clamp sharpness", [&]
                 {
-                    ImGui::TextDisabled("Project-wide SMAA quality settings.");
+                    ImGui::TextDisabled("Project-wide anti-aliasing selection and quality controls.");
 
-                    ImGui::TextUnformatted("Enabled");
-                    if (ImGui::SmallButton("Reset##ProjectSmaaEnabled"))
+                    ImGui::TextUnformatted("Method");
+                    resetProjectProperty(
+                        "ProjectAAMethod",
+                        projectSettings_.antiAliasingMode == defaultSettings.antiAliasingMode,
+                        [&] { projectSettings_.antiAliasingMode = defaultSettings.antiAliasingMode; });
+                    ImGui::Text("Current: %s", AntiAliasingModeLabel(projectSettings_.antiAliasingMode));
+                    int antiAliasingModeIndex = static_cast<int>(projectSettings_.antiAliasingMode);
+                    if (ImGui::Combo("##ProjectAAMethod", &antiAliasingModeIndex, "None\0SMAA\0TAA\0"))
                     {
-                        projectSettings_.smaaEnabled = defaultSettings.smaaEnabled;
+                        projectSettings_.antiAliasingMode = static_cast<AntiAliasingMode>(
+                            std::clamp(
+                                antiAliasingModeIndex,
+                                0,
+                                static_cast<int>(AntiAliasingMode::Count) - 1));
                         MarkProjectDirty();
                     }
-                    ImGui::SameLine();
-                    if (ImGui::Checkbox("##ProjectSmaaEnabled", &projectSettings_.smaaEnabled))
-                    {
-                        MarkProjectDirty();
-                    }
 
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("SMAA Controls");
+                    ImGui::BeginDisabled(projectSettings_.antiAliasingMode != AntiAliasingMode::Smaa);
                     ImGui::TextUnformatted("Preset");
-                    if (ImGui::SmallButton("Reset##ProjectSmaaPreset"))
-                    {
-                        projectSettings_.smaaPreset = defaultSettings.smaaPreset;
-                        ApplySmaaPresetDefaults(projectSettings_, defaultSettings.smaaPreset);
-                        projectSettings_.smaaEnabled = defaultSettings.smaaEnabled;
-                        MarkProjectDirty();
-                    }
+                    resetProjectProperty(
+                        "ProjectSmaaPreset",
+                        projectSettings_.smaaPreset == defaultSettings.smaaPreset,
+                        [&]
+                        {
+                            projectSettings_.smaaPreset = defaultSettings.smaaPreset;
+                            ApplySmaaPresetDefaults(projectSettings_, defaultSettings.smaaPreset);
+                        });
                     int smaaPresetIndex = static_cast<int>(projectSettings_.smaaPreset);
                     if (ImGui::Combo("##ProjectSmaaPreset", &smaaPresetIndex, "Low\0Med\0High\0Ultra\0Custom\0"))
                     {
@@ -1976,6 +1999,14 @@
                     ImGui::BeginDisabled(!customSmaa);
 
                     ImGui::TextUnformatted("Threshold");
+                    resetProjectProperty(
+                        "ProjectSmaaThreshold",
+                        InspectorFloatIsDefault(projectSettings_.smaaThreshold, defaultSettings.smaaThreshold),
+                        [&]
+                        {
+                            projectSettings_.smaaThreshold = defaultSettings.smaaThreshold;
+                            ClampSmaaSettings(projectSettings_);
+                        });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragFloat("##ProjectSmaaThreshold", &projectSettings_.smaaThreshold, 0.005f, 0.01f, 0.2f, "%.3f"))
                     {
@@ -1984,6 +2015,14 @@
                     }
 
                     ImGui::TextUnformatted("Max Search Steps");
+                    resetProjectProperty(
+                        "ProjectSmaaMaxSearchSteps",
+                        projectSettings_.smaaMaxSearchSteps == defaultSettings.smaaMaxSearchSteps,
+                        [&]
+                        {
+                            projectSettings_.smaaMaxSearchSteps = defaultSettings.smaaMaxSearchSteps;
+                            ClampSmaaSettings(projectSettings_);
+                        });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragInt("##ProjectSmaaMaxSearchSteps", &projectSettings_.smaaMaxSearchSteps, 1.0f, 1, 64, "%d"))
                     {
@@ -1992,6 +2031,14 @@
                     }
 
                     ImGui::TextUnformatted("Diag Steps");
+                    resetProjectProperty(
+                        "ProjectSmaaMaxSearchStepsDiag",
+                        projectSettings_.smaaMaxSearchStepsDiag == defaultSettings.smaaMaxSearchStepsDiag,
+                        [&]
+                        {
+                            projectSettings_.smaaMaxSearchStepsDiag = defaultSettings.smaaMaxSearchStepsDiag;
+                            ClampSmaaSettings(projectSettings_);
+                        });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragInt("##ProjectSmaaMaxSearchStepsDiag", &projectSettings_.smaaMaxSearchStepsDiag, 1.0f, 0, 64, "%d"))
                     {
@@ -2000,10 +2047,137 @@
                     }
 
                     ImGui::TextUnformatted("Corner Rounding");
+                    resetProjectProperty(
+                        "ProjectSmaaCornerRounding",
+                        projectSettings_.smaaCornerRounding == defaultSettings.smaaCornerRounding,
+                        [&]
+                        {
+                            projectSettings_.smaaCornerRounding = defaultSettings.smaaCornerRounding;
+                            ClampSmaaSettings(projectSettings_);
+                        });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragInt("##ProjectSmaaCornerRounding", &projectSettings_.smaaCornerRounding, 1.0f, 0, 100, "%d"))
                     {
                         ClampSmaaSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::EndDisabled();
+                    ImGui::EndDisabled();
+
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("TAA Controls");
+                    ImGui::BeginDisabled(projectSettings_.antiAliasingMode != AntiAliasingMode::Taa);
+
+                    ImGui::TextUnformatted("History Weight");
+                    resetProjectProperty(
+                        "ProjectTaaHistoryWeight",
+                        InspectorFloatIsDefault(projectSettings_.taaHistoryWeight, defaultSettings.taaHistoryWeight),
+                        [&]
+                        {
+                            projectSettings_.taaHistoryWeight = defaultSettings.taaHistoryWeight;
+                            ClampTaaSettings(projectSettings_);
+                        });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##ProjectTaaHistoryWeight", &projectSettings_.taaHistoryWeight, 0.0025f, 0.0f, 0.995f, "%.3f"))
+                    {
+                        ClampTaaSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextUnformatted("Clamp Gamma");
+                    resetProjectProperty(
+                        "ProjectTaaClampGamma",
+                        InspectorFloatIsDefault(projectSettings_.taaClampGamma, defaultSettings.taaClampGamma),
+                        [&]
+                        {
+                            projectSettings_.taaClampGamma = defaultSettings.taaClampGamma;
+                            ClampTaaSettings(projectSettings_);
+                        });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##ProjectTaaClampGamma", &projectSettings_.taaClampGamma, 0.025f, 0.0f, 4.0f, "%.3f"))
+                    {
+                        ClampTaaSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextUnformatted("Motion Rejection (px)");
+                    resetProjectProperty(
+                        "ProjectTaaMotionRejection",
+                        InspectorFloatIsDefault(projectSettings_.taaMotionRejection, defaultSettings.taaMotionRejection),
+                        [&]
+                        {
+                            projectSettings_.taaMotionRejection = defaultSettings.taaMotionRejection;
+                            ClampTaaSettings(projectSettings_);
+                        });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##ProjectTaaMotionRejection", &projectSettings_.taaMotionRejection, 1.0f, 1.0f, 2048.0f, "%.1f"))
+                    {
+                        ClampTaaSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextUnformatted("Depth Rejection");
+                    resetProjectProperty(
+                        "ProjectTaaDepthRejection",
+                        InspectorFloatIsDefault(projectSettings_.taaDepthRejection, defaultSettings.taaDepthRejection),
+                        [&]
+                        {
+                            projectSettings_.taaDepthRejection = defaultSettings.taaDepthRejection;
+                            ClampTaaSettings(projectSettings_);
+                        });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##ProjectTaaDepthRejection", &projectSettings_.taaDepthRejection, 0.00005f, 0.00001f, 1.0f, "%.5f"))
+                    {
+                        ClampTaaSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextUnformatted("Jitter Scale");
+                    resetProjectProperty(
+                        "ProjectTaaJitterScale",
+                        InspectorFloatIsDefault(projectSettings_.taaJitterScale, defaultSettings.taaJitterScale),
+                        [&]
+                        {
+                            projectSettings_.taaJitterScale = defaultSettings.taaJitterScale;
+                            ClampTaaSettings(projectSettings_);
+                        });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##ProjectTaaJitterScale", &projectSettings_.taaJitterScale, 0.01f, 0.0f, 2.0f, "%.3f"))
+                    {
+                        ClampTaaSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextUnformatted("Sharpness");
+                    resetProjectProperty(
+                        "ProjectTaaSharpness",
+                        InspectorFloatIsDefault(projectSettings_.taaSharpness, defaultSettings.taaSharpness),
+                        [&]
+                        {
+                            projectSettings_.taaSharpness = defaultSettings.taaSharpness;
+                            ClampTaaSettings(projectSettings_);
+                        });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##ProjectTaaSharpness", &projectSettings_.taaSharpness, 0.01f, 0.0f, 1.0f, "%.3f"))
+                    {
+                        ClampTaaSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::TextUnformatted("Jitter Phases");
+                    resetProjectProperty(
+                        "ProjectTaaJitterPhaseCount",
+                        projectSettings_.taaJitterPhaseCount == defaultSettings.taaJitterPhaseCount,
+                        [&]
+                        {
+                            projectSettings_.taaJitterPhaseCount = defaultSettings.taaJitterPhaseCount;
+                            ClampTaaSettings(projectSettings_);
+                        });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragInt("##ProjectTaaJitterPhaseCount", &projectSettings_.taaJitterPhaseCount, 1.0f, 2, 64, "%d"))
+                    {
+                        ClampTaaSettings(projectSettings_);
                         MarkProjectDirty();
                     }
 
@@ -2016,11 +2190,10 @@
                     ImGui::TextDisabled("Final fullscreen post pass controls.");
 
                     ImGui::TextUnformatted("Tonemapper");
-                    if (ImGui::SmallButton("Reset##ProjectTonemapOperator"))
-                    {
-                        projectSettings_.tonemapOperator = defaultSettings.tonemapOperator;
-                        MarkProjectDirty();
-                    }
+                    resetProjectProperty(
+                        "ProjectTonemapOperator",
+                        projectSettings_.tonemapOperator == defaultSettings.tonemapOperator,
+                        [&] { projectSettings_.tonemapOperator = defaultSettings.tonemapOperator; });
                     ImGui::Text("Current: %s", TonemapOperatorLabel(projectSettings_.tonemapOperator));
                     int tonemapIndex = static_cast<int>(projectSettings_.tonemapOperator);
                     if (ImGui::Combo("##ProjectTonemapOperator", &tonemapIndex, "None\0Reinhard\0ACES\0"))
@@ -2041,12 +2214,14 @@
                     ImGui::TextDisabled("Reinhard Controls");
                     ImGui::BeginDisabled(!reinhardSelected);
                     ImGui::TextUnformatted("White Point");
-                    if (ImGui::SmallButton("Reset##ProjectTonemapReinhardWhitePoint"))
-                    {
-                        projectSettings_.tonemapReinhardWhitePoint = defaultSettings.tonemapReinhardWhitePoint;
-                        ClampProjectSettings(projectSettings_);
-                        MarkProjectDirty();
-                    }
+                    resetProjectProperty(
+                        "ProjectTonemapReinhardWhitePoint",
+                        InspectorFloatIsDefault(projectSettings_.tonemapReinhardWhitePoint, defaultSettings.tonemapReinhardWhitePoint),
+                        [&]
+                        {
+                            projectSettings_.tonemapReinhardWhitePoint = defaultSettings.tonemapReinhardWhitePoint;
+                            ClampProjectSettings(projectSettings_);
+                        });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragFloat("##ProjectTonemapReinhardWhitePoint", &projectSettings_.tonemapReinhardWhitePoint, 0.05f, 0.001f, 256.0f, "%.3f"))
                     {
@@ -2059,12 +2234,14 @@
                     ImGui::TextDisabled("ACES Controls");
                     ImGui::BeginDisabled(!acesSelected);
                     ImGui::TextUnformatted("Strength");
-                    if (ImGui::SmallButton("Reset##ProjectTonemapAcesStrength"))
-                    {
-                        projectSettings_.tonemapAcesStrength = defaultSettings.tonemapAcesStrength;
-                        ClampProjectSettings(projectSettings_);
-                        MarkProjectDirty();
-                    }
+                    resetProjectProperty(
+                        "ProjectTonemapAcesStrength",
+                        InspectorFloatIsDefault(projectSettings_.tonemapAcesStrength, defaultSettings.tonemapAcesStrength),
+                        [&]
+                        {
+                            projectSettings_.tonemapAcesStrength = defaultSettings.tonemapAcesStrength;
+                            ClampProjectSettings(projectSettings_);
+                        });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragFloat("##ProjectTonemapAcesStrength", &projectSettings_.tonemapAcesStrength, 0.01f, 0.0f, 4.0f, "%.3f"))
                     {
@@ -2072,12 +2249,14 @@
                         MarkProjectDirty();
                     }
                     ImGui::TextUnformatted("Shoulder");
-                    if (ImGui::SmallButton("Reset##ProjectTonemapAcesShoulder"))
-                    {
-                        projectSettings_.tonemapAcesShoulder = defaultSettings.tonemapAcesShoulder;
-                        ClampProjectSettings(projectSettings_);
-                        MarkProjectDirty();
-                    }
+                    resetProjectProperty(
+                        "ProjectTonemapAcesShoulder",
+                        InspectorFloatIsDefault(projectSettings_.tonemapAcesShoulder, defaultSettings.tonemapAcesShoulder),
+                        [&]
+                        {
+                            projectSettings_.tonemapAcesShoulder = defaultSettings.tonemapAcesShoulder;
+                            ClampProjectSettings(projectSettings_);
+                        });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragFloat("##ProjectTonemapAcesShoulder", &projectSettings_.tonemapAcesShoulder, 0.01f, 0.05f, 8.0f, "%.3f"))
                     {
@@ -3322,8 +3501,8 @@
                         ImGui::Spacing();
                         drawGpuTimingLine("Geometry", std::array<std::string_view, 4>{ "Geometry", "Scene Lines", "Overlay Lines", {} }, 3);
                         drawGpuTimingLine("Lighting", std::array<std::string_view, 4>{ "Lighting", {}, {}, {} }, 1);
-                        drawGpuTimingLine("SMAA", std::array<std::string_view, 4>{ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend", {} }, 3);
-                        drawGpuTimingLine("Post Processing", std::array<std::string_view, 4>{ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend", "Tonemap" }, 4);
+                        drawGpuTimingLine("Anti-Aliasing", std::array<std::string_view, 4>{ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend", "TAA Resolve" }, 4);
+                        drawGpuTimingLine("Post Processing", std::array<std::string_view, 4>{ "TAA Resolve", "Tonemap", {}, {} }, 2);
 
                         if (ImGui::TreeNode("Details"))
                         {
@@ -3333,6 +3512,7 @@
                             drawGpuTimingLine("SMAA edge detection", std::array<std::string_view, 4>{ "SMAA Edge Detection", {}, {}, {} }, 1);
                             drawGpuTimingLine("SMAA blend weights", std::array<std::string_view, 4>{ "SMAA Blend Weights", {}, {}, {} }, 1);
                             drawGpuTimingLine("SMAA neighborhood blend", std::array<std::string_view, 4>{ "SMAA Neighborhood Blend", {}, {}, {} }, 1);
+                            drawGpuTimingLine("TAA resolve", std::array<std::string_view, 4>{ "TAA Resolve", {}, {}, {} }, 1);
                             drawGpuTimingLine("Tonemap", std::array<std::string_view, 4>{ "Tonemap", {}, {}, {} }, 1);
                             ImGui::TreePop();
                         }

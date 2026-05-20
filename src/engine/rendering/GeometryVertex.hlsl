@@ -3,8 +3,11 @@ cbuffer SceneFrameConstants : register(b0)
 {
     float4x4 viewProj;
     float4x4 prevViewProj;
+    float4x4 viewProjUnjittered;
+    float4x4 prevViewProjUnjittered;
     float4 cameraPosition;
     float4 viewportSize;
+    float4 jitterPixels;
 };
 
 cbuffer ObjectConstants : register(b1)
@@ -37,11 +40,11 @@ VSOutput main(VSInput input)
 {
     VSOutput output;
     float4 worldPosition = mul(model, float4(input.position, 1.0));
-    float4 currentClipPosition = mul(viewProj, worldPosition);
+    float4 currentClipPosition = mul(viewProjUnjittered, worldPosition);
     float4 previousWorldPosition = mul(prevModel, float4(input.position, 1.0));
-    output.position = currentClipPosition;
+    output.position = mul(viewProj, worldPosition);
     output.currentClipPosition = currentClipPosition;
-    output.previousClipPosition = mul(prevViewProj, previousWorldPosition);
+    output.previousClipPosition = mul(prevViewProjUnjittered, previousWorldPosition);
     output.worldPosition = worldPosition.xyz;
     output.worldNormal = normalize(mul((float3x3)normalMatrix, input.normal));
     output.worldTangent = float4(normalize(mul((float3x3)normalMatrix, input.tangent.xyz)), input.tangent.w);

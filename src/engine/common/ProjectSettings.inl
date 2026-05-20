@@ -41,6 +41,14 @@
         "540 FPS"
     };
 
+    enum class AntiAliasingMode : int
+    {
+        None = 0,
+        Smaa,
+        Taa,
+        Count
+    };
+
     struct ProjectSettingsState
     {
         enum class TonemapOperator : int
@@ -53,12 +61,19 @@
 
         bool vsyncEnabled = true;
         FrameLimitMode frameLimit = FrameLimitMode::Uncapped;
-        bool smaaEnabled = true;
+        AntiAliasingMode antiAliasingMode = AntiAliasingMode::Smaa;
         SmaaPreset smaaPreset = SmaaPreset::High;
         float smaaThreshold = 0.1f;
         int smaaMaxSearchSteps = 16;
         int smaaMaxSearchStepsDiag = 8;
         int smaaCornerRounding = 25;
+        float taaHistoryWeight = 0.94f;
+        float taaClampGamma = 1.25f;
+        float taaMotionRejection = 128.0f;
+        float taaDepthRejection = 0.006f;
+        float taaJitterScale = 1.0f;
+        float taaSharpness = 0.04f;
+        int taaJitterPhaseCount = 16;
         TonemapOperator tonemapOperator = TonemapOperator::Aces;
         float tonemapReinhardWhitePoint = 4.0f;
         float tonemapAcesStrength = 1.0f;
@@ -130,9 +145,23 @@
         state.smaaCornerRounding = std::clamp(state.smaaCornerRounding, 0, 100);
     }
 
+    void ClampTaaSettings(ProjectSettingsState& state)
+    {
+        state.taaHistoryWeight = std::clamp(state.taaHistoryWeight, 0.0f, 0.995f);
+        state.taaClampGamma = std::clamp(state.taaClampGamma, 0.0f, 4.0f);
+        state.taaMotionRejection = std::clamp(state.taaMotionRejection, 1.0f, 2048.0f);
+        state.taaDepthRejection = std::clamp(state.taaDepthRejection, 0.00001f, 1.0f);
+        state.taaJitterScale = std::clamp(state.taaJitterScale, 0.0f, 2.0f);
+        state.taaSharpness = std::clamp(state.taaSharpness, 0.0f, 1.0f);
+        state.taaJitterPhaseCount = std::clamp(state.taaJitterPhaseCount, 2, 64);
+    }
+
     void ClampProjectSettings(ProjectSettingsState& state)
     {
         ClampSmaaSettings(state);
+        ClampTaaSettings(state);
+        const int antiAliasingModeIndex = std::clamp(static_cast<int>(state.antiAliasingMode), 0, static_cast<int>(AntiAliasingMode::Count) - 1);
+        state.antiAliasingMode = static_cast<AntiAliasingMode>(antiAliasingModeIndex);
         const int frameLimitIndex = std::clamp(static_cast<int>(state.frameLimit), 0, static_cast<int>(FrameLimitMode::Count) - 1);
         state.frameLimit = static_cast<FrameLimitMode>(frameLimitIndex);
         const int tonemapIndex = std::clamp(static_cast<int>(state.tonemapOperator), 0, static_cast<int>(ProjectSettingsState::TonemapOperator::Count) - 1);
@@ -154,6 +183,21 @@
             return "ACES";
         default:
             return "ACES";
+        }
+    }
+
+    const char* AntiAliasingModeLabel(AntiAliasingMode mode)
+    {
+        switch (mode)
+        {
+        case AntiAliasingMode::None:
+            return "None";
+        case AntiAliasingMode::Smaa:
+            return "SMAA";
+        case AntiAliasingMode::Taa:
+            return "TAA";
+        default:
+            return "SMAA";
         }
     }
 

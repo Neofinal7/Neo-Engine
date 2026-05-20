@@ -70,8 +70,41 @@
             const Vec3f cameraTarget = cameraPosition + cameraForward;
             const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraTarget, Vec3f{ 0.0f, 1.0f, 0.0f });
             const Mat4f projectionMatrix = PerspectiveFovLHReverseZ(65.0f, static_cast<float>(sceneWidth_) / static_cast<float>(sceneHeight_), 0.1f, 500.0f);
-            const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
+            const Mat4f viewProjUnjittered = Multiply(projectionMatrix, viewMatrix);
+
+            auto halton = [](std::uint64_t index, std::uint32_t base) -> float
+                {
+                    float result = 0.0f;
+                    float fraction = 1.0f / static_cast<float>(base);
+                    std::uint64_t value = index;
+                    while (value > 0)
+                    {
+                        result += fraction * static_cast<float>(value % base);
+                        value /= base;
+                        fraction /= static_cast<float>(base);
+                    }
+                    return result;
+                };
+
+            const bool taaEnabled = projectSettings.antiAliasingMode == AntiAliasingMode::Taa;
+            const int taaPhaseCount = std::max(2, projectSettings.taaJitterPhaseCount);
+            const std::uint64_t jitterFrame = sceneTaaFrameIndex_ % static_cast<std::uint64_t>(taaPhaseCount);
+            const float jitterScale = taaEnabled ? std::clamp(projectSettings.taaJitterScale, 0.0f, 2.0f) : 0.0f;
+            const float jitterX = (halton(jitterFrame + 1, 2u) - 0.5f) * jitterScale;
+            const float jitterY = (halton(jitterFrame + 1, 3u) - 0.5f) * jitterScale;
+
+            Mat4f projectionMatrixJittered = projectionMatrix;
+            if (taaEnabled && sceneWidth_ > 0 && sceneHeight_ > 0)
+            {
+                const float jitterNdcX = (2.0f * jitterX) / static_cast<float>(sceneWidth_);
+                const float jitterNdcY = (-2.0f * jitterY) / static_cast<float>(sceneHeight_);
+                projectionMatrixJittered.m[0][2] += jitterNdcX;
+                projectionMatrixJittered.m[1][2] += jitterNdcY;
+            }
+
+            const Mat4f viewProj = Multiply(projectionMatrixJittered, viewMatrix);
             const Mat4f previousViewProj = previousSceneViewProjValid_ ? previousSceneViewProj_ : viewProj;
+            const Mat4f previousViewProjUnjittered = previousSceneViewProjValid_ ? previousSceneViewProjUnjittered_ : viewProjUnjittered;
             cachedInverseViewProj_ = InverseMatrix(viewProj);
             cachedInverseViewProjCameraPosition_ = camera.position;
             cachedInverseViewProjYaw_ = camera.yawDegrees;
@@ -79,6 +112,8 @@
             cachedInverseViewProjWidth_ = sceneWidth_;
             cachedInverseViewProjHeight_ = sceneHeight_;
             cachedInverseViewProjValid_ = true;
+            sceneTaaCurrentJitterPixels_[0] = jitterX;
+            sceneTaaCurrentJitterPixels_[1] = jitterY;
 
             const std::array<float, 4> floorColor = MakeColor(0.27f, 0.31f, 0.36f, 1.0f);
             const std::array<float, 4> floorSelectedColor = MakeColor(0.30f, 0.42f, 0.50f, 1.0f);
@@ -704,6 +739,8 @@
             SceneFrameConstants sceneFrameConstants{};
             ToColumnMajorMatrix(viewProj, sceneFrameConstants.viewProj);
             ToColumnMajorMatrix(previousViewProj, sceneFrameConstants.prevViewProj);
+            ToColumnMajorMatrix(viewProjUnjittered, sceneFrameConstants.viewProjUnjittered);
+            ToColumnMajorMatrix(previousViewProjUnjittered, sceneFrameConstants.prevViewProjUnjittered);
             sceneFrameConstants.cameraPosition[0] = cameraPosition.x;
             sceneFrameConstants.cameraPosition[1] = cameraPosition.y;
             sceneFrameConstants.cameraPosition[2] = cameraPosition.z;
@@ -712,6 +749,10 @@
             sceneFrameConstants.viewportSize[1] = static_cast<float>(sceneHeight_);
             sceneFrameConstants.viewportSize[2] = sceneWidth_ > 0 ? 1.0f / static_cast<float>(sceneWidth_) : 0.0f;
             sceneFrameConstants.viewportSize[3] = sceneHeight_ > 0 ? 1.0f / static_cast<float>(sceneHeight_) : 0.0f;
+            sceneFrameConstants.jitterPixels[0] = sceneTaaCurrentJitterPixels_[0];
+            sceneFrameConstants.jitterPixels[1] = sceneTaaCurrentJitterPixels_[1];
+            sceneFrameConstants.jitterPixels[2] = sceneTaaPreviousJitterPixels_[0];
+            sceneFrameConstants.jitterPixels[3] = sceneTaaPreviousJitterPixels_[1];
 
             EnsureConstantBufferCapacity(sceneFrameConstantBuffer_, sceneFrameConstantBufferMapped_, sceneFrameConstantBufferCapacity_, AlignConstantBufferSize(sizeof(SceneFrameConstants)));
             EnsureConstantBufferCapacity(sceneLightingConstantBuffer_, sceneLightingConstantBufferMapped_, sceneLightingConstantBufferCapacity_, AlignConstantBufferSize(sizeof(LightingConstants)));
@@ -895,7 +936,7 @@
                 camera.position);
             if (sssrSettings.enabled)
             {
-                ExecuteSssrPasses(viewMatrix, projectionMatrix, viewProj, previousViewProj, lightingConstants, sssrSettings);
+                ExecuteSssrPasses(viewMatrix, projectionMatrix, viewProjUnjittered, previousViewProjUnjittered, lightingConstants, sssrSettings);
             }
 
             const D3D12_CPU_DESCRIPTOR_HANDLE finalSceneRtv = sceneColorRtv_;
@@ -920,7 +961,7 @@
                 commandList_->DrawInstanced(overlayLineVertexCount, 1, 0, 0);
             }
 
-            ExecuteSmaaPasses(projectSettings);
+            ExecuteAntiAliasingPasses(projectSettings);
             ExecuteTonemapPass(projectSettings);
             constexpr std::uint64_t kTextureBudgetEnforcementIntervalMs = 250u;
             if (textureStreamingTickMs_ >= nextTextureBudgetEnforcementTickMs_)
@@ -930,7 +971,10 @@
             }
 
             previousSceneViewProj_ = viewProj;
+            previousSceneViewProjUnjittered_ = viewProjUnjittered;
             previousSceneViewProjValid_ = true;
+            sceneTaaPreviousJitterPixels_ = sceneTaaCurrentJitterPixels_;
+            ++sceneTaaFrameIndex_;
             previousSceneObjectModels_.resize(sceneNodes.size());
             previousSceneObjectModelsValid_.assign(sceneNodes.size(), true);
             for (std::size_t index = 0; index < sceneNodes.size(); ++index)

@@ -63,6 +63,7 @@
         ComPtr<ID3D12RootSignature> sceneLightingRootSignature_;
         ComPtr<ID3D12RootSignature> sceneLineRootSignature_;
         ComPtr<ID3D12RootSignature> sceneSmaaRootSignature_;
+        ComPtr<ID3D12RootSignature> sceneTaaRootSignature_;
         ComPtr<ID3D12RootSignature> sceneTonemapRootSignature_;
         ComPtr<ID3D12RootSignature> sceneSssrRootSignature_;
         ComPtr<ID3D12PipelineState> defaultGeometryPso_;
@@ -72,6 +73,7 @@
         ComPtr<ID3D12PipelineState> sceneSmaaEdgeDetectionPso_;
         ComPtr<ID3D12PipelineState> sceneSmaaBlendWeightsPso_;
         ComPtr<ID3D12PipelineState> sceneSmaaNeighborhoodBlendPso_;
+        ComPtr<ID3D12PipelineState> sceneTaaResolvePso_;
         ComPtr<ID3D12PipelineState> sceneTonemapPso_;
         ComPtr<ID3D12PipelineState> sceneSssrCompositePso_;
         ComPtr<IDxcBlob> sceneGeometryVertexShader_;
@@ -89,6 +91,8 @@
         ComPtr<ID3D12Resource> sceneSmaaOutputTexture_;
         ComPtr<ID3D12Resource> sceneSmaaAreaTexture_;
         ComPtr<ID3D12Resource> sceneSmaaSearchTexture_;
+        ComPtr<ID3D12Resource> sceneTaaHistoryTextureA_;
+        ComPtr<ID3D12Resource> sceneTaaHistoryTextureB_;
         ComPtr<ID3D12Resource> sceneSssrDenoisedTexture_;
         ComPtr<ID3D12Resource> sceneSssrMotionTexture_;
         ComPtr<ID3D12Resource> sceneSssrEnvironmentCubeTexture_;
@@ -133,6 +137,8 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaEdgesRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaBlendRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaOutputRtv_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistoryRtvA_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistoryRtvB_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDsvHandle_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneColorSceneSrvCpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneColorSceneSrvGpu_{};
@@ -150,6 +156,8 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaOutputSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaAreaSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaSearchSrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistorySrvCpuA_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistorySrvCpuB_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrDenoisedSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrMotionSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrEnvironmentCubeSrvCpu_{};
@@ -167,6 +175,8 @@
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaOutputSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaAreaSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaSearchSrvGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaHistorySrvGpuA_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaHistorySrvGpuB_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrDenoisedSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrMotionSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrEnvironmentCubeSrvGpu_{};
@@ -181,6 +191,13 @@
         bool sceneSmaaDisplaySrvAllocated_ = false;
         bool scenePostProcessVolumeDisplaySrvAllocated_ = false;
         bool sceneSmaaResolvedThisFrame_ = false;
+        bool sceneAaResolvedThisFrame_ = false;
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneAaResolvedSrvGpu_{};
+        bool sceneTaaHistoryValid_ = false;
+        bool sceneTaaHistoryWriteToA_ = false;
+        std::uint64_t sceneTaaFrameIndex_ = 0;
+        std::array<float, 2> sceneTaaCurrentJitterPixels_{};
+        std::array<float, 2> sceneTaaPreviousJitterPixels_{};
         bool sceneFfxSssrContextCreated_ = false;
         FfxSssrContext sceneFfxSssrContext_{};
         FfxInterface sceneFfxSssrBackendInterface_{};
@@ -258,6 +275,7 @@
         UINT cachedInverseViewProjHeight_ = 0;
         bool cachedInverseViewProjValid_ = false;
         Mat4f previousSceneViewProj_{};
+        Mat4f previousSceneViewProjUnjittered_{};
         bool previousSceneViewProjValid_ = false;
         std::vector<Mat4f> previousSceneObjectModels_{};
         std::vector<bool> previousSceneObjectModelsValid_{};

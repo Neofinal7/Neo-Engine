@@ -2,8 +2,12 @@
 cbuffer SceneFrameConstants : register(b0)
 {
     float4x4 viewProj;
+    float4x4 prevViewProj;
+    float4x4 viewProjUnjittered;
+    float4x4 prevViewProjUnjittered;
     float4 cameraPosition;
     float4 viewportSize;
+    float4 jitterPixels;
 };
 
 struct VSInput

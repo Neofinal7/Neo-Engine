@@ -21,6 +21,8 @@
                 && sceneSmaaOutputTexture_ != nullptr
                 && sceneSmaaAreaTexture_ != nullptr
                 && sceneSmaaSearchTexture_ != nullptr
+                && sceneTaaHistoryTextureA_ != nullptr
+                && sceneTaaHistoryTextureB_ != nullptr
                 && ((allowShrink && sceneWidth_ == width && sceneHeight_ == height)
                     || (!allowShrink && sceneWidth_ >= width && sceneHeight_ >= height)))
             {
@@ -82,9 +84,18 @@
             releaseSceneDescriptor(sceneSmaaEdgesSrvCpu_, sceneSmaaEdgesSrvGpu_);
             releaseSceneDescriptor(sceneSmaaBlendSrvCpu_, sceneSmaaBlendSrvGpu_);
             releaseSceneDescriptor(sceneSmaaOutputSrvCpu_, sceneSmaaOutputSrvGpu_);
+            releaseSceneDescriptor(sceneTaaHistorySrvCpuA_, sceneTaaHistorySrvGpuA_);
+            releaseSceneDescriptor(sceneTaaHistorySrvCpuB_, sceneTaaHistorySrvGpuB_);
 
             scenePresentationTextureId_ = 0;
             sceneSmaaResolvedThisFrame_ = false;
+            sceneAaResolvedThisFrame_ = false;
+            sceneAaResolvedSrvGpu_ = {};
+            sceneTaaHistoryValid_ = false;
+            sceneTaaHistoryWriteToA_ = false;
+            sceneTaaFrameIndex_ = 0;
+            sceneTaaCurrentJitterPixels_ = { 0.0f, 0.0f };
+            sceneTaaPreviousJitterPixels_ = { 0.0f, 0.0f };
             previousSceneViewProjValid_ = false;
             previousSceneObjectModelsValid_.clear();
             sceneColorTexture_.Reset();
@@ -97,6 +108,8 @@
             sceneSmaaEdgesTexture_.Reset();
             sceneSmaaBlendTexture_.Reset();
             sceneSmaaOutputTexture_.Reset();
+            sceneTaaHistoryTextureA_.Reset();
+            sceneTaaHistoryTextureB_.Reset();
 
             if (sceneDsvHeap_ == nullptr)
             {
@@ -160,6 +173,10 @@
             sceneSmaaBlendRtv_ = sceneRtvHandle;
             sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
             sceneSmaaOutputRtv_ = sceneRtvHandle;
+            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
+            sceneTaaHistoryRtvA_ = sceneRtvHandle;
+            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
+            sceneTaaHistoryRtvB_ = sceneRtvHandle;
 
             D3D12_RESOURCE_DESC presentationDesc = colorDesc;
             presentationDesc.Format = kScenePresentationFormat;
@@ -270,6 +287,28 @@
                 "Failed to create SMAA output texture.");
             device_->CreateRenderTargetView(sceneSmaaOutputTexture_.Get(), nullptr, sceneSmaaOutputRtv_);
 
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &colorDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &colorClear,
+                    IID_PPV_ARGS(&sceneTaaHistoryTextureA_)),
+                "Failed to create TAA history texture A.");
+            device_->CreateRenderTargetView(sceneTaaHistoryTextureA_.Get(), nullptr, sceneTaaHistoryRtvA_);
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &colorDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &colorClear,
+                    IID_PPV_ARGS(&sceneTaaHistoryTextureB_)),
+                "Failed to create TAA history texture B.");
+            device_->CreateRenderTargetView(sceneTaaHistoryTextureB_.Get(), nullptr, sceneTaaHistoryRtvB_);
+
             D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
             dsvDesc.Format = DXGI_FORMAT_D32_FLOAT;
             dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
@@ -376,6 +415,12 @@
 
             sceneDescriptorAllocator_.Allocate(&sceneSmaaOutputSrvCpu_, &sceneSmaaOutputSrvGpu_);
             device_->CreateShaderResourceView(sceneSmaaOutputTexture_.Get(), &sceneColorSrvDesc, sceneSmaaOutputSrvCpu_);
+
+            sceneDescriptorAllocator_.Allocate(&sceneTaaHistorySrvCpuA_, &sceneTaaHistorySrvGpuA_);
+            device_->CreateShaderResourceView(sceneTaaHistoryTextureA_.Get(), &sceneColorSrvDesc, sceneTaaHistorySrvCpuA_);
+
+            sceneDescriptorAllocator_.Allocate(&sceneTaaHistorySrvCpuB_, &sceneTaaHistorySrvGpuB_);
+            device_->CreateShaderResourceView(sceneTaaHistoryTextureB_.Get(), &sceneColorSrvDesc, sceneTaaHistorySrvCpuB_);
 
             // Pre-allocate post-process volume buffer descriptor
             if (!scenePostProcessVolumeDisplaySrvAllocated_)

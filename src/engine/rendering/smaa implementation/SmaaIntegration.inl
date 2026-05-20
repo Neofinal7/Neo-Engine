@@ -460,10 +460,6 @@
         void ExecuteSmaaPasses(const ProjectSettingsState& projectSettings)
         {
             sceneSmaaResolvedThisFrame_ = false;
-            if (!projectSettings.smaaEnabled)
-            {
-                return;
-            }
 
             const SmaaPipelineVariant& smaaVariant = EnsureSmaaPipelineVariant(projectSettings);
             const bool smaaReady = sceneWidth_ > 0
@@ -574,15 +570,14 @@
                 return;
             }
 
-            const bool useSmaaSource = sceneSmaaResolvedThisFrame_
-                && sceneSmaaOutputTexture_ != nullptr
-                && sceneSmaaOutputSrvGpu_.ptr != 0;
+            const bool useAaSource = sceneAaResolvedThisFrame_
+                && sceneAaResolvedSrvGpu_.ptr != 0;
 
             if (!tonemapEnabled)
             {
-                if (useSmaaSource)
+                if (useAaSource)
                 {
-                    scenePresentationTextureId_ = static_cast<ImTextureID>(sceneSmaaOutputSrvGpu_.ptr);
+                    scenePresentationTextureId_ = static_cast<ImTextureID>(sceneAaResolvedSrvGpu_.ptr);
                     return;
                 }
 
@@ -595,18 +590,18 @@
 
             GpuTimingScope tonemapScope(*this, "Tonemap");
 
-            const D3D12_GPU_DESCRIPTOR_HANDLE sourceSrv = useSmaaSource ? sceneSmaaOutputSrvGpu_ : sceneColorSceneSrvGpu_;
+            const D3D12_GPU_DESCRIPTOR_HANDLE sourceSrv = useAaSource ? sceneAaResolvedSrvGpu_ : sceneColorSceneSrvGpu_;
             const D3D12_RESOURCE_BARRIER tonemapBarriers[] =
             {
-                useSmaaSource
+                useAaSource
                     ? TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
                     : TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                useSmaaSource
+                useAaSource
                     ? TransitionBarrier(scenePresentationTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)
                     : TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
             };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(tonemapBarriers)), tonemapBarriers);
-            if (!useSmaaSource)
+            if (!useAaSource)
             {
                 const D3D12_RESOURCE_BARRIER toPresentationRt =
                     TransitionBarrier(scenePresentationTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
