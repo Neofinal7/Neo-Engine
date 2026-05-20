@@ -881,6 +881,7 @@
                 commandList_->SetGraphicsRootDescriptorTable(2, sceneGBufferNormalSrvGpu_);
                 commandList_->SetGraphicsRootDescriptorTable(3, sceneGBufferMaterialSrvGpu_);
                 commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
+                commandList_->SetGraphicsRootDescriptorTable(5, scenePostProcessVolumeSrvGpu_);
                 commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                 commandList_->DrawInstanced(3, 1, 0, 0);
                 const D3D12_RESOURCE_BARRIER restoreDepthBarrier =
@@ -894,7 +895,7 @@
                 camera.position);
             if (sssrSettings.enabled)
             {
-                ExecuteSssrPasses(viewMatrix, projectionMatrix, viewProj, previousViewProj, sssrSettings);
+                ExecuteSssrPasses(viewMatrix, projectionMatrix, viewProj, previousViewProj, lightingConstants, sssrSettings);
             }
 
             const D3D12_CPU_DESCRIPTOR_HANDLE finalSceneRtv = sceneColorRtv_;

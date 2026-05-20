@@ -28,7 +28,7 @@
         float contrast = 1.0f;
         ReflectionMethod reflectionMethod = ReflectionMethod::Sssr;
         float sssrIntensity = 1.0f;
-        float sssrIblFactor = 0.0f;
+        float sssrIblFactor = 1.0f;
         float sssrTemporalStabilityFactor = 0.7f;
         float sssrDepthBufferThickness = 0.015f;
         float sssrRoughnessThreshold = 0.2f;
@@ -60,7 +60,7 @@
     constexpr float kDefaultPostProcessContrast = 1.0f;
     constexpr ReflectionMethod kDefaultReflectionMethod = ReflectionMethod::Sssr;
     constexpr float kDefaultSssrIntensity = 1.0f;
-    constexpr float kDefaultSssrIblFactor = 0.0f;
+    constexpr float kDefaultSssrIblFactor = 1.0f;
     constexpr float kDefaultSssrTemporalStabilityFactor = 0.7f;
     constexpr float kDefaultSssrDepthBufferThickness = 0.015f;
     constexpr float kDefaultSssrRoughnessThreshold = 0.2f;

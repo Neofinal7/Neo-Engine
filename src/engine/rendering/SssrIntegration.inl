@@ -182,6 +182,8 @@
                 "Failed to create SSSR BRDF texture.");
 
             D3D12_RESOURCE_DESC cubeDesc = brdfDesc;
+            cubeDesc.Width = 16;
+            cubeDesc.Height = 16;
             cubeDesc.DepthOrArraySize = 6;
             ThrowIfFailed(
                 device_->CreateCommittedResource(
@@ -193,7 +195,7 @@
                     IID_PPV_ARGS(&sceneSssrEnvironmentCubeTexture_)),
                 "Failed to create SSSR environment cube texture.");
 
-            auto initializeTextureToZero = [&](ID3D12Resource* texture, UINT subresourceCount, const char* failureMessage)
+            auto initializeTextureToTexel = [&](ID3D12Resource* texture, UINT subresourceCount, const std::array<std::uint16_t, 4>& texel, const char* failureMessage)
                 {
                     const D3D12_RESOURCE_DESC textureDescription = texture->GetDesc();
                     std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(subresourceCount);
@@ -236,6 +238,20 @@
                     std::uint8_t* mapped = nullptr;
                     ThrowIfFailed(uploadResource->Map(0, nullptr, reinterpret_cast<void**>(&mapped)), failureMessage);
                     std::memset(mapped, 0, static_cast<std::size_t>(uploadSize));
+                    for (UINT subresource = 0; subresource < subresourceCount; ++subresource)
+                    {
+                        const UINT width = footprints[subresource].Footprint.Width;
+                        const UINT height = footprints[subresource].Footprint.Height;
+                        const std::size_t texelSize = texel.size() * sizeof(texel[0]);
+                        for (UINT y = 0; y < height; ++y)
+                        {
+                            std::uint8_t* row = mapped + footprints[subresource].Offset + static_cast<std::size_t>(y) * footprints[subresource].Footprint.RowPitch;
+                            for (UINT x = 0; x < width; ++x)
+                            {
+                                std::memcpy(row + static_cast<std::size_t>(x) * texelSize, texel.data(), texelSize);
+                            }
+                        }
+                    }
                     uploadResource->Unmap(0, nullptr);
 
                     for (UINT subresource = 0; subresource < subresourceCount; ++subresource)
@@ -256,13 +272,15 @@
                     frameUploadGarbage_[frameIndex_].push_back(uploadResource);
                 };
 
-            initializeTextureToZero(sceneSssrBrdfTexture_.Get(), 1, "Failed to initialize SSSR BRDF texture.");
-            initializeTextureToZero(sceneSssrEnvironmentCubeTexture_.Get(), 6, "Failed to initialize SSSR environment cube texture.");
+            static constexpr std::array<std::uint16_t, 4> kBlackHalfTexel{ 0x0000u, 0x0000u, 0x0000u, 0x0000u };
+            static constexpr std::array<std::uint16_t, 4> kSkyFallbackHalfTexel{ 0x399Au, 0x3A8Fu, 0x3C00u, 0x3C00u };
+            initializeTextureToTexel(sceneSssrBrdfTexture_.Get(), 1, kBlackHalfTexel, "Failed to initialize SSSR BRDF texture.");
+            initializeTextureToTexel(sceneSssrEnvironmentCubeTexture_.Get(), 6, kSkyFallbackHalfTexel, "Failed to initialize SSSR environment cube texture.");
 
             const D3D12_RESOURCE_BARRIER sssrInputReadyBarriers[] =
             {
-                TransitionBarrier(sceneSssrBrdfTexture_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                TransitionBarrier(sceneSssrEnvironmentCubeTexture_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+                TransitionBarrier(sceneSssrBrdfTexture_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                TransitionBarrier(sceneSssrEnvironmentCubeTexture_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
             };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(sssrInputReadyBarriers)), sssrInputReadyBarriers);
 
@@ -441,11 +459,294 @@
                 AlignConstantBufferSize(sizeof(SssrPassConstants)));
         }
 
+        void UpdateSssrEnvironmentCube(const LightingConstants& lightingConstants)
+        {
+            if (sceneSssrEnvironmentCubeTexture_ == nullptr)
+            {
+                return;
+            }
+
+            const D3D12_RESOURCE_DESC textureDescription = sceneSssrEnvironmentCubeTexture_->GetDesc();
+            const UINT subresourceCount = textureDescription.DepthOrArraySize;
+            std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(subresourceCount);
+            std::vector<UINT> rowCounts(subresourceCount);
+            std::vector<UINT64> rowSizes(subresourceCount);
+            UINT64 uploadSize = 0;
+            device_->GetCopyableFootprints(
+                &textureDescription,
+                0,
+                subresourceCount,
+                0,
+                footprints.data(),
+                rowCounts.data(),
+                rowSizes.data(),
+                &uploadSize);
+
+            D3D12_HEAP_PROPERTIES uploadHeap{};
+            uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
+
+            D3D12_RESOURCE_DESC uploadDescription{};
+            uploadDescription.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            uploadDescription.Width = uploadSize;
+            uploadDescription.Height = 1;
+            uploadDescription.DepthOrArraySize = 1;
+            uploadDescription.MipLevels = 1;
+            uploadDescription.SampleDesc.Count = 1;
+            uploadDescription.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+            ComPtr<ID3D12Resource> uploadResource;
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &uploadHeap,
+                    D3D12_HEAP_FLAG_NONE,
+                    &uploadDescription,
+                    D3D12_RESOURCE_STATE_GENERIC_READ,
+                    nullptr,
+                    IID_PPV_ARGS(&uploadResource)),
+                "Failed to create SSSR environment upload buffer.");
+
+            auto saturate = [](float value) -> float
+                {
+                    return std::clamp(value, 0.0f, 1.0f);
+                };
+            auto smoothstep = [&](float edge0, float edge1, float value) -> float
+                {
+                    const float t = saturate((value - edge0) / std::max(edge1 - edge0, 0.0001f));
+                    return t * t * (3.0f - 2.0f * t);
+                };
+            auto lerpFloat = [](float a, float b, float t) -> float
+                {
+                    return a + (b - a) * t;
+                };
+            auto lerpVec = [&](const Vec3f& a, const Vec3f& b, float t) -> Vec3f
+                {
+                    return Vec3f
+                    {
+                        lerpFloat(a.x, b.x, t),
+                        lerpFloat(a.y, b.y, t),
+                        lerpFloat(a.z, b.z, t)
+                    };
+                };
+            auto maxVec = [](const Vec3f& value, float minimum) -> Vec3f
+                {
+                    return Vec3f
+                    {
+                        std::max(value.x, minimum),
+                        std::max(value.y, minimum),
+                        std::max(value.z, minimum)
+                    };
+                };
+            auto floatToHalf = [](float value) -> std::uint16_t
+                {
+                    if (!std::isfinite(value))
+                    {
+                        value = 0.0f;
+                    }
+
+                    std::uint32_t bits = 0;
+                    std::memcpy(&bits, &value, sizeof(bits));
+                    const std::uint32_t sign = (bits >> 16) & 0x8000u;
+                    const std::uint32_t exponent = (bits >> 23) & 0xffu;
+                    std::uint32_t mantissa = bits & 0x7fffffu;
+
+                    if (exponent == 0xffu)
+                    {
+                        return static_cast<std::uint16_t>(sign | 0x7c00u);
+                    }
+
+                    int halfExponent = static_cast<int>(exponent) - 127 + 15;
+                    if (halfExponent >= 31)
+                    {
+                        return static_cast<std::uint16_t>(sign | 0x7c00u);
+                    }
+                    if (halfExponent <= 0)
+                    {
+                        if (halfExponent < -10)
+                        {
+                            return static_cast<std::uint16_t>(sign);
+                        }
+                        mantissa = (mantissa | 0x800000u) >> (1 - halfExponent);
+                        return static_cast<std::uint16_t>(sign | ((mantissa + 0x1000u) >> 13));
+                    }
+
+                    std::uint32_t halfMantissa = (mantissa + 0x1000u) >> 13;
+                    if (halfMantissa == 0x400u)
+                    {
+                        halfMantissa = 0;
+                        ++halfExponent;
+                        if (halfExponent >= 31)
+                        {
+                            return static_cast<std::uint16_t>(sign | 0x7c00u);
+                        }
+                    }
+
+                    return static_cast<std::uint16_t>(sign | (static_cast<std::uint32_t>(halfExponent) << 10) | halfMantissa);
+                };
+            auto packHalf = [&](const Vec3f& color) -> std::array<std::uint16_t, 4>
+                {
+                    return
+                    {
+                        floatToHalf(std::max(color.x, 0.0f)),
+                        floatToHalf(std::max(color.y, 0.0f)),
+                        floatToHalf(std::max(color.z, 0.0f)),
+                        floatToHalf(1.0f)
+                    };
+                };
+            auto cubeDirection = [](UINT face, UINT x, UINT y, UINT size) -> Vec3f
+                {
+                    const float s = (static_cast<float>(x) + 0.5f) / static_cast<float>(size) * 2.0f - 1.0f;
+                    const float t = (static_cast<float>(y) + 0.5f) / static_cast<float>(size) * 2.0f - 1.0f;
+                    switch (face)
+                    {
+                    case 0: return Normalize(Vec3f{ 1.0f, -t, -s });
+                    case 1: return Normalize(Vec3f{ -1.0f, -t, s });
+                    case 2: return Normalize(Vec3f{ s, 1.0f, t });
+                    case 3: return Normalize(Vec3f{ s, -1.0f, -t });
+                    case 4: return Normalize(Vec3f{ s, -t, 1.0f });
+                    default: return Normalize(Vec3f{ -s, -t, -1.0f });
+                    }
+                };
+
+            auto evaluateSkyBase = [&](const Vec3f& viewDirection) -> Vec3f
+                {
+                    float sunHeight = 1.0f;
+                    if (lightingConstants.lightCounts[0] > 0.0f && lightingConstants.directionalLights[0].sun[0] > 0.0f)
+                    {
+                        const Vec3f sunDirection = Normalize(Vec3f
+                        {
+                            lightingConstants.directionalLights[0].direction[0],
+                            lightingConstants.directionalLights[0].direction[1],
+                            lightingConstants.directionalLights[0].direction[2]
+                        });
+                        sunHeight = sunDirection.y;
+                    }
+
+                    const float altitude = viewDirection.y;
+                    const float upMask = saturate(altitude);
+                    const float downMask = saturate(-altitude);
+                    const float horizonMask = std::exp2(-std::fabs(altitude) * lerpFloat(2.0f, 12.0f, saturate(lightingConstants.atmosphereParams[1])));
+                    const float zenithBlend = std::pow(upMask, std::max(lightingConstants.atmosphereParams[0], 0.01f));
+                    const float sunsetStrength = std::max(lightingConstants.atmosphereParams[2], 0.0f);
+                    const float nightStrength = std::max(lightingConstants.atmosphereParams[3], 0.0f);
+                    const float twilightRange = std::max(lightingConstants.atmosphereBlendParams[0], 0.01f);
+                    const float nightRange = std::max(lightingConstants.atmosphereBlendParams[1], 0.01f);
+
+                    const float dayBlend = smoothstep(-nightRange, twilightRange * 0.45f, sunHeight);
+                    const float twilightCore = 1.0f - smoothstep(0.02f, twilightRange, std::fabs(sunHeight));
+                    const float sunsetBlend = saturate(twilightCore * sunsetStrength);
+                    const float nightBlend = saturate(smoothstep(-nightRange, 0.0f, -sunHeight) * nightStrength);
+
+                    Vec3f zenithColor = lerpVec(Vec3f{ 0.005f, 0.010f, 0.028f }, Vec3f{ lightingConstants.skyZenith[0], lightingConstants.skyZenith[1], lightingConstants.skyZenith[2] }, dayBlend);
+                    Vec3f horizonColor = lerpVec(Vec3f{ 0.010f, 0.018f, 0.045f }, Vec3f{ lightingConstants.skyHorizon[0], lightingConstants.skyHorizon[1], lightingConstants.skyHorizon[2] }, dayBlend);
+                    Vec3f groundColor = lerpVec(Vec3f{ 0.002f, 0.004f, 0.010f }, Vec3f{ lightingConstants.skyGround[0], lightingConstants.skyGround[1], lightingConstants.skyGround[2] }, dayBlend);
+
+                    zenithColor = lerpVec(zenithColor, Vec3f{ 0.92f, 0.35f, 0.12f }, sunsetBlend);
+                    horizonColor = lerpVec(horizonColor, Vec3f{ 1.00f, 0.58f, 0.20f }, sunsetBlend);
+                    groundColor = lerpVec(groundColor, Vec3f{ 0.28f, 0.11f, 0.06f }, sunsetBlend);
+
+                    zenithColor = lerpVec(zenithColor, Vec3f{ 0.005f, 0.010f, 0.028f }, nightBlend);
+                    horizonColor = lerpVec(horizonColor, Vec3f{ 0.010f, 0.018f, 0.045f }, nightBlend);
+                    groundColor = lerpVec(groundColor, Vec3f{ 0.002f, 0.004f, 0.010f }, nightBlend);
+
+                    Vec3f sky = lerpVec(horizonColor, zenithColor, zenithBlend);
+                    sky = lerpVec(sky, horizonColor, saturate(horizonMask * 0.65f));
+                    sky = lerpVec(sky, groundColor, downMask * downMask);
+                    return sky;
+                };
+            auto evaluateSunDisk = [&](const Vec3f& viewDirection, const Vec3f& skyColor) -> Vec3f
+                {
+                    if (lightingConstants.lightCounts[0] <= 0.0f || lightingConstants.directionalLights[0].sun[0] <= 0.0f)
+                    {
+                        return Vec3f{};
+                    }
+
+                    const Vec3f sunDirection = Normalize(Vec3f
+                    {
+                        lightingConstants.directionalLights[0].direction[0],
+                        lightingConstants.directionalLights[0].direction[1],
+                        lightingConstants.directionalLights[0].direction[2]
+                    });
+                    const float sunHeight = sunDirection.y;
+                    const float sunVisible = smoothstep(-0.25f, 0.08f, sunHeight);
+                    if (sunVisible <= 0.0f)
+                    {
+                        return Vec3f{};
+                    }
+
+                    const float sunDot = saturate(Dot(viewDirection, sunDirection));
+                    const float sunIntensity = std::max(lightingConstants.directionalLights[0].sun[0], 0.0f);
+                    const float sunSize = std::clamp(lightingConstants.directionalLights[0].sun[1], 0.0001f, 2.0f);
+                    const float sharpnessControl = std::max(lightingConstants.directionalLights[0].sun[2], 0.0f);
+                    const float sharpness = sharpnessControl / (1.0f + sharpnessControl);
+                    const float sunAngle = std::sqrt(std::max(2.0f * (1.0f - sunDot), 0.0f));
+                    const float diskFeather = std::max(0.00035f, sunSize * lerpFloat(0.32f, 0.015f, sharpness));
+                    const float sunDisk = 1.0f - smoothstep(sunSize - diskFeather, sunSize + diskFeather, sunAngle);
+                    const float twilightRange = std::max(lightingConstants.atmosphereBlendParams[0], 0.01f);
+                    const float sunTintStrength = std::max(lightingConstants.atmosphereBlendParams[2], 0.0f);
+                    const float sunsetBlend = std::max((1.0f - smoothstep(0.04f, twilightRange, sunHeight)) * sunTintStrength, 0.0f);
+                    const Vec3f sunColor = lerpVec(Vec3f{ 1.0f, 0.985f, 0.92f }, Vec3f{ 1.0f, 0.74f, 0.34f }, sunsetBlend);
+                    const Vec3f diskColor = sunColor * (sunIntensity * sunVisible);
+                    return (diskColor - skyColor) * sunDisk;
+                };
+
+            std::uint8_t* mapped = nullptr;
+            ThrowIfFailed(uploadResource->Map(0, nullptr, reinterpret_cast<void**>(&mapped)), "Failed to map SSSR environment upload buffer.");
+            std::memset(mapped, 0, static_cast<std::size_t>(uploadSize));
+            for (UINT face = 0; face < subresourceCount; ++face)
+            {
+                const UINT width = footprints[face].Footprint.Width;
+                const UINT height = footprints[face].Footprint.Height;
+                for (UINT y = 0; y < height; ++y)
+                {
+                    std::uint8_t* row = mapped + footprints[face].Offset + static_cast<std::size_t>(y) * footprints[face].Footprint.RowPitch;
+                    for (UINT x = 0; x < width; ++x)
+                    {
+                        const Vec3f direction = cubeDirection(face, x, y, width);
+                        const Vec3f baseSky = evaluateSkyBase(direction);
+                        Vec3f skyRadiance = maxVec(baseSky + evaluateSunDisk(direction, baseSky), 0.0f);
+                        skyRadiance = skyRadiance * std::max(lightingConstants.skyZenith[3], 0.0f);
+                        const std::array<std::uint16_t, 4> texel = packHalf(skyRadiance);
+                        std::memcpy(row + static_cast<std::size_t>(x) * texel.size() * sizeof(texel[0]), texel.data(), texel.size() * sizeof(texel[0]));
+                    }
+                }
+            }
+            uploadResource->Unmap(0, nullptr);
+
+            const D3D12_RESOURCE_BARRIER uploadBarriers[] =
+            {
+                TransitionBarrier(sceneSssrEnvironmentCubeTexture_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)
+            };
+            commandList_->ResourceBarrier(static_cast<UINT>(std::size(uploadBarriers)), uploadBarriers);
+
+            for (UINT subresource = 0; subresource < subresourceCount; ++subresource)
+            {
+                D3D12_TEXTURE_COPY_LOCATION destination{};
+                destination.pResource = sceneSssrEnvironmentCubeTexture_.Get();
+                destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                destination.SubresourceIndex = subresource;
+
+                D3D12_TEXTURE_COPY_LOCATION source{};
+                source.pResource = uploadResource.Get();
+                source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+                source.PlacedFootprint = footprints[subresource];
+
+                commandList_->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+            }
+
+            const D3D12_RESOURCE_BARRIER readyBarriers[] =
+            {
+                TransitionBarrier(sceneSssrEnvironmentCubeTexture_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
+            };
+            commandList_->ResourceBarrier(static_cast<UINT>(std::size(readyBarriers)), readyBarriers);
+            frameUploadGarbage_[frameIndex_].push_back(uploadResource);
+        }
+
         void ExecuteSssrPasses(
             const Mat4f& viewMatrix,
             const Mat4f& projectionMatrix,
             const Mat4f& viewProj,
             const Mat4f& previousViewProj,
+            const LightingConstants& lightingConstants,
             const ResolvedSssrSettings& settings)
         {
             if (!settings.enabled
@@ -464,6 +765,7 @@
             const UINT traceWidth = sceneWidth_;
             const UINT traceHeight = sceneHeight_;
             EnsureSssrResources(traceWidth, traceHeight);
+            UpdateSssrEnvironmentCube(lightingConstants);
 
             SssrPassConstants passConstants{};
             ToColumnMajorMatrix(viewProj, passConstants.viewProj);
@@ -602,7 +904,7 @@
             commandList_->SetGraphicsRootDescriptorTable(3, sceneGBufferNormalSrvGpu_);
             commandList_->SetGraphicsRootDescriptorTable(4, sceneGBufferMaterialSrvGpu_);
             commandList_->SetGraphicsRootDescriptorTable(5, sceneDepthSrvGpu_);
-            commandList_->SetGraphicsRootDescriptorTable(6, sceneColorSceneSrvGpu_);
+            commandList_->SetGraphicsRootDescriptorTable(6, defaultBlackTextureSrv_);
             commandList_->SetGraphicsRootDescriptorTable(7, scenePostProcessVolumeSrvGpu_);
             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 

@@ -125,8 +125,8 @@
                 device_->CreateRootSignature(0, geometryRootSignatureBlob->GetBufferPointer(), geometryRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneGeometryRootSignature_)),
                 "Failed to create geometry root signature.");
 
-            D3D12_DESCRIPTOR_RANGE lightingRanges[4]{};
-            for (UINT index = 0; index < 4; ++index)
+            D3D12_DESCRIPTOR_RANGE lightingRanges[5]{};
+            for (UINT index = 0; index < 5; ++index)
             {
                 lightingRanges[index].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
                 lightingRanges[index].NumDescriptors = 1;
@@ -134,11 +134,11 @@
                 lightingRanges[index].OffsetInDescriptorsFromTableStart = 0;
             }
 
-            D3D12_ROOT_PARAMETER lightingRootParameters[5]{};
+            D3D12_ROOT_PARAMETER lightingRootParameters[6]{};
             lightingRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
             lightingRootParameters[0].Descriptor.ShaderRegister = 0;
             lightingRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-            for (UINT index = 0; index < 4; ++index)
+            for (UINT index = 0; index < 5; ++index)
             {
                 lightingRootParameters[index + 1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
                 lightingRootParameters[index + 1].DescriptorTable.NumDescriptorRanges = 1;

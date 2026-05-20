@@ -13,6 +13,17 @@ struct PointLightData
     float4 tuning;
 };
 
+struct PostProcessVolumeData
+{
+    float4 centerExposure;
+    float4 extentUnbound;
+    float4 gradingPrimary;
+    float4 gradingSecondary;
+    float4 sssrParams;
+    float4 sssrTuning;
+    float4 sssrDispatch;
+};
+
 cbuffer LightingConstants : register(b0)
 {
     float4x4 inverseViewProj;
@@ -34,6 +45,7 @@ Texture2D gbufferAlbedo : register(t0);
 Texture2D gbufferNormal : register(t1);
 Texture2D gbufferMaterial : register(t2);
 Texture2D depthTexture : register(t3);
+StructuredBuffer<PostProcessVolumeData> postProcessVolumes : register(t4);
 SamplerState sceneSampler : register(s0);
 
 struct PSInput
@@ -212,6 +224,28 @@ float3 ComputeSpecularIblWeight(float3 fresnel, float2 envBrdf)
     return max(fresnel * envBrdf.x + envBrdf.y, 0.0.xxx);
 }
 
+bool SssrReplacesSkySpecular(float3 worldPosition, float alphaRoughness)
+{
+    [loop]
+    for (int i = 0; i < (int)postProcessParams.x; ++i)
+    {
+        float3 center = postProcessVolumes[i].centerExposure.xyz;
+        float3 extent = max(postProcessVolumes[i].extentUnbound.xyz, float3(0.0, 0.0, 0.0));
+        bool unbound = postProcessVolumes[i].extentUnbound.w > 0.5;
+        if (unbound || all(abs(worldPosition - center) <= extent))
+        {
+            bool reflectionMethodSssr = postProcessVolumes[i].gradingSecondary.z > 0.5;
+            float roughnessThreshold = max(postProcessVolumes[i].sssrParams.w, 0.0);
+            if (reflectionMethodSssr && alphaRoughness <= roughnessThreshold)
+            {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 float3 EvaluatePbrLight(float3 albedo, float3 n, float3 v, float roughness, float metallic, float specular, float3 lightDirection, float3 lightColor, float intensity, float diffuseStrength, float specularStrength, float roughnessBoost)
 {
     float3 l = normalize(lightDirection);
@@ -294,6 +328,7 @@ float4 main(PSInput input) : SV_Target
     float3 albedo = albedoData.rgb;
     float3 n = normalize(normalData.xyz * 2.0 - 1.0);
     float roughness = saturate(normalData.w);
+    float alphaRoughness = saturate(materialData.y);
     float metallic = saturate(materialData.x);
     float specular = saturate(materialData.z);
 
@@ -357,7 +392,10 @@ float4 main(PSInput input) : SV_Target
         float hemisphere = saturate(n.y * 0.5 + 0.5);
         float3 skyAmbient = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
         ambientDiffuse = kD * albedo * skyAmbient * skyLight.w * SkyAmbientHdrScale();
-        ambientSpecular = ComputeSpecularSkyIbl(n, v, roughness, kS);
+        if (!SssrReplacesSkySpecular(worldPos, alphaRoughness))
+        {
+            ambientSpecular = ComputeSpecularSkyIbl(n, v, roughness, kS);
+        }
     }
 
     float3 color = ambientDiffuse + ambientSpecular + lighting;
