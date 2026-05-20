@@ -1,7 +1,8 @@
 param(
-    [string]$Preset = 'vs2026-release',
-    [string]$Configuration = 'Release',
-    [string]$Target = 'NeoEngine'
+    [string]$Preset = 'vs2026-dev',
+    [string]$Configuration = 'RelWithDebInfo',
+    [string]$Target = 'NeoEngine',
+    [switch]$ForceConfigure
 )
 
 $ErrorActionPreference = 'Stop'
@@ -63,6 +64,39 @@ MaterialX is vendored with Neo Engine, so this checkout is incomplete. Re-clone 
     }
 }
 
+function Test-ConfigureNeeded {
+    param(
+        [string]$RepoRoot,
+        [string]$BuildDir,
+        [switch]$Force
+    )
+
+    if ($Force) {
+        return $true
+    }
+
+    $cacheFile = Join-Path $BuildDir 'CMakeCache.txt'
+    if (-not (Test-Path -LiteralPath $cacheFile)) {
+        return $true
+    }
+
+    $cacheTime = (Get-Item -LiteralPath $cacheFile).LastWriteTimeUtc
+    $configureInputs = @(
+        'CMakeLists.txt',
+        'CMakePresets.json',
+        'build.ps1'
+    )
+
+    foreach ($relativePath in $configureInputs) {
+        $inputPath = Join-Path $RepoRoot $relativePath
+        if ((Test-Path -LiteralPath $inputPath) -and (Get-Item -LiteralPath $inputPath).LastWriteTimeUtc -gt $cacheTime) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $buildDir = Join-Path $repoRoot "build\$Preset"
 $cmake = Get-CmakePath
@@ -73,10 +107,14 @@ Write-Host "Target: $Target"
 
 Assert-MaterialXReady -RepoRoot $repoRoot
 
-Invoke-Checked `
-    -FilePath $cmake `
-    -Arguments @('--preset', $Preset) `
-    -FailureMessage "CMake generation failed for preset '$Preset'."
+if (Test-ConfigureNeeded -RepoRoot $repoRoot -BuildDir $buildDir -Force:$ForceConfigure) {
+    Invoke-Checked `
+        -FilePath $cmake `
+        -Arguments @('--preset', $Preset) `
+        -FailureMessage "CMake generation failed for preset '$Preset'."
+} else {
+    Write-Host "Configure: up to date"
+}
 
 Invoke-Checked `
     -FilePath $cmake `

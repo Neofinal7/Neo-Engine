@@ -132,8 +132,28 @@ git clone https://github.com/Neofinal7/Neo-Engine.git
 Fast path:
 
 - Double-click `build.bat` or run it from a terminal.
-- It validates required local dependencies, configures the `vs2026-release` preset if needed, and builds the `NeoEngine` target.
+- It validates required local dependencies, configures the `vs2026-dev` preset if needed, and builds the `NeoEngine` target.
 - It does not clone or update dependencies during build.
+- Repeated builds skip CMake configure when the generated build files are already up to date.
+
+Release build:
+
+```powershell
+.\build.bat -Preset vs2026-release -Configuration Release
+```
+
+Force CMake configure:
+
+```powershell
+.\build.bat -ForceConfigure
+```
+
+Optional Ninja presets are available if `ninja.exe` is installed:
+
+```powershell
+.\build.bat -Preset ninja-dev
+.\build.bat -Preset ninja-release -Configuration Release
+```
 
 Visual Studio path:
 
@@ -141,7 +161,8 @@ Visual Studio path:
 
 Preferred preset:
 
-- `vs2026-release`
+- `vs2026-dev` for local iteration.
+- `vs2026-release` for final optimized builds.
 
 Launchables:
 

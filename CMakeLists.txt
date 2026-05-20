@@ -83,6 +83,7 @@ set(MATERIALX_BUILD_RENDER_PLATFORMS ON CACHE BOOL "" FORCE)
 set(MATERIALX_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(MATERIALX_BUILD_DATA_LIBRARY OFF CACHE BOOL "" FORCE)
 set(MATERIALX_BUILD_MONOLITHIC OFF CACHE BOOL "" FORCE)
+set(MATERIALX_INSTALL_RESOURCES OFF CACHE BOOL "" FORCE)
 set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
 set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "" FORCE)
@@ -264,10 +265,35 @@ if (MSVC)
     )
 endif()
 
-set_property(TARGET imgui PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-set_property(TARGET imgui PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO TRUE)
-set_property(TARGET NeoEngine PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-set_property(TARGET NeoEngine PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO TRUE)
+target_precompile_headers(NeoEngine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/NeoEnginePch.h")
+
+set_source_files_properties(
+    src/main.cpp
+    src/assets/MeshImporter.cpp
+    src/core/Platform.cpp
+    src/core/Memory.cpp
+    src/core/JobSystem.cpp
+    src/core/Profiler.cpp
+    src/core/FramePipeline.cpp
+    src/core/Assets.cpp
+    src/core/TaskGraph.cpp
+    src/core/Project.cpp
+    third_party/ImGuizmo/ImGuizmo.cpp
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/Graph.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/Layout.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/UiNode.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/FileDialog.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/RenderView.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/MaterialXGraphEditorSession.cpp"
+    "third_party/imgui/misc/cpp/imgui_stdlib.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor/crude_json.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor/imgui_canvas.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor/imgui_node_editor.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor/imgui_node_editor_api.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor/examples/blueprints-example/utilities/drawing.cpp"
+    "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor/examples/blueprints-example/utilities/widgets.cpp"
+    PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+)
 
 target_link_libraries(NeoEngine PRIVATE
     imgui

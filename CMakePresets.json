@@ -7,6 +7,31 @@
       "generator": "Visual Studio 18 2026",
       "binaryDir": "${sourceDir}/build/vs2026-release",
       "architecture": "x64"
+    },
+    {
+      "name": "vs2026-dev",
+      "displayName": "Visual Studio 2026 Dev",
+      "generator": "Visual Studio 18 2026",
+      "binaryDir": "${sourceDir}/build/vs2026-dev",
+      "architecture": "x64"
+    },
+    {
+      "name": "ninja-dev",
+      "displayName": "Ninja Dev",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/ninja-dev",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
+    },
+    {
+      "name": "ninja-release",
+      "displayName": "Ninja Release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/ninja-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
     }
   ],
   "buildPresets": [
@@ -14,6 +39,19 @@
       "name": "vs2026-release",
       "configurePreset": "vs2026-release",
       "configuration": "Release"
+    },
+    {
+      "name": "vs2026-dev",
+      "configurePreset": "vs2026-dev",
+      "configuration": "RelWithDebInfo"
+    },
+    {
+      "name": "ninja-dev",
+      "configurePreset": "ninja-dev"
+    },
+    {
+      "name": "ninja-release",
+      "configurePreset": "ninja-release"
     }
   ]
 }
