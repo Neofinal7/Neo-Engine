@@ -132,6 +132,7 @@
                 file << "scene." << i << ".postProcessSssrMinTraversalOccupancy=" << node.postProcessVolume.sssrMinTraversalOccupancy << '\n';
                 file << "scene." << i << ".postProcessSssrMostDetailedMip=" << node.postProcessVolume.sssrMostDetailedMip << '\n';
                 file << "scene." << i << ".postProcessSssrSamplesPerQuad=" << node.postProcessVolume.sssrSamplesPerQuad << '\n';
+                file << "scene." << i << ".postProcessSssrDenoiserEnabled=" << (node.postProcessVolume.sssrDenoiserEnabled ? 1 : 0) << '\n';
                 file << "scene." << i << ".postProcessSssrTemporalVarianceGuidedTracing=" << (node.postProcessVolume.sssrTemporalVarianceGuidedTracing ? 1 : 0) << '\n';
             }
 
@@ -609,6 +610,10 @@
                         else if (field == "postProcessSssrSamplesPerQuad")
                         {
                             node.postProcessVolume.sssrSamplesPerQuad = std::stoi(value);
+                        }
+                        else if (field == "postProcessSssrDenoiserEnabled")
+                        {
+                            node.postProcessVolume.sssrDenoiserEnabled = std::stoi(value) != 0;
                         }
                         else if (field == "postProcessSssrTemporalVarianceGuidedTracing")
                         {

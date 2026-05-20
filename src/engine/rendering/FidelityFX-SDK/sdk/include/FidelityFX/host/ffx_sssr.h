@@ -139,6 +139,7 @@ typedef struct FfxSssrDispatchDescription {
     uint32_t            minTraversalOccupancy;                  ///< Exit the core loop early if less than this number of threads are running.
     uint32_t            mostDetailedMip;                        ///< The most detailed MIP map level in the depth hierarchy. Perfect mirrors always use 0 as the most detailed level.
     uint32_t            samplesPerQuad;                         ///< The minimum number of rays per quad. Variance guided tracing can increase this up to a maximum of 4.
+    uint32_t            denoiserEnabled;                        ///< A boolean controlling whether the reflections denoiser should run.
     uint32_t            temporalVarianceGuidedTracingEnabled;   ///< A boolean controlling whether a ray should be spawned on pixels where a temporal variance is detected or not.
 } FfxSssrDispatchDescription;
 

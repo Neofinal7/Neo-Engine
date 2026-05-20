@@ -37,6 +37,7 @@
         int sssrMinTraversalOccupancy = 4;
         int sssrMostDetailedMip = 0;
         int sssrSamplesPerQuad = 1;
+        bool sssrDenoiserEnabled = true;
         bool sssrTemporalVarianceGuidedTracing = true;
     };
 
@@ -69,6 +70,7 @@
     constexpr int kDefaultSssrMinTraversalOccupancy = 4;
     constexpr int kDefaultSssrMostDetailedMip = 0;
     constexpr int kDefaultSssrSamplesPerQuad = 1;
+    constexpr bool kDefaultSssrDenoiserEnabled = true;
     constexpr bool kDefaultSssrTemporalVarianceGuidedTracing = true;
 
     PostProcessVolumeState DefaultPostProcessVolumeState()
@@ -92,6 +94,7 @@
         state.sssrMinTraversalOccupancy = kDefaultSssrMinTraversalOccupancy;
         state.sssrMostDetailedMip = kDefaultSssrMostDetailedMip;
         state.sssrSamplesPerQuad = kDefaultSssrSamplesPerQuad;
+        state.sssrDenoiserEnabled = kDefaultSssrDenoiserEnabled;
         state.sssrTemporalVarianceGuidedTracing = kDefaultSssrTemporalVarianceGuidedTracing;
         return state;
     }
@@ -133,7 +136,7 @@
         volume.sssrDispatch[0] = static_cast<float>(state.sssrMostDetailedMip);
         volume.sssrDispatch[1] = static_cast<float>(state.sssrSamplesPerQuad);
         volume.sssrDispatch[2] = state.sssrTemporalVarianceGuidedTracing ? 1.0f : 0.0f;
-        volume.sssrDispatch[3] = 0.0f;
+        volume.sssrDispatch[3] = state.sssrDenoiserEnabled ? 1.0f : 0.0f;
     }
 
     const char* ReflectionMethodLabel(ReflectionMethod method)

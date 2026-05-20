@@ -21,6 +21,7 @@
             int minTraversalOccupancy = kDefaultSssrMinTraversalOccupancy;
             int mostDetailedMip = kDefaultSssrMostDetailedMip;
             int samplesPerQuad = kDefaultSssrSamplesPerQuad;
+            bool denoiserEnabled = kDefaultSssrDenoiserEnabled;
             bool temporalVarianceGuidedTracingEnabled = kDefaultSssrTemporalVarianceGuidedTracing;
         };
 
@@ -74,6 +75,7 @@
                     settings.minTraversalOccupancy = node.postProcessVolume.sssrMinTraversalOccupancy;
                     settings.mostDetailedMip = node.postProcessVolume.sssrMostDetailedMip;
                     settings.samplesPerQuad = node.postProcessVolume.sssrSamplesPerQuad;
+                    settings.denoiserEnabled = node.postProcessVolume.sssrDenoiserEnabled;
                     settings.temporalVarianceGuidedTracingEnabled = node.postProcessVolume.sssrTemporalVarianceGuidedTracing;
                 }
                 else if (node.postProcessVolume.reflectionMethod == ReflectionMethod::None)
@@ -874,6 +876,7 @@
             dispatchDescription.minTraversalOccupancy = static_cast<uint32_t>(settings.minTraversalOccupancy);
             dispatchDescription.mostDetailedMip = static_cast<uint32_t>(settings.mostDetailedMip);
             dispatchDescription.samplesPerQuad = static_cast<uint32_t>(settings.samplesPerQuad);
+            dispatchDescription.denoiserEnabled = settings.denoiserEnabled ? 1 : 0;
             dispatchDescription.temporalVarianceGuidedTracingEnabled = settings.temporalVarianceGuidedTracingEnabled ? 1 : 0;
 
             {
@@ -885,9 +888,12 @@
                 }
             }
 
+            const D3D12_RESOURCE_STATES sssrOutputState = settings.denoiserEnabled
+                ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS
+                : D3D12_RESOURCE_STATE_COPY_DEST;
             const D3D12_RESOURCE_BARRIER compositeBarriers[] =
             {
-                TransitionBarrier(sceneSssrDenoisedTexture_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                TransitionBarrier(sceneSssrDenoisedTexture_.Get(), sssrOutputState, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneGBufferNormalTexture_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneGBufferMaterialTexture_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),

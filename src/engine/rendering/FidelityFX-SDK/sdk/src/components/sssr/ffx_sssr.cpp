@@ -688,6 +688,21 @@ static FfxErrorCode sssrDispatch(FfxSssrContext_Private* context, const FfxSssrD
 
     // Execute all jobs up to date so resources will be in the correct state when importing into the denoiser
     context->contextDescription.backendInterface.fpExecuteGpuJobs(&context->contextDescription.backendInterface, commandList, context->effectContextId);
+
+    if (!params->denoiserEnabled)
+    {
+        FfxGpuJobDescription copyJob = { FFX_GPU_JOB_COPY };
+        wcscpy_s(copyJob.jobLabel, L"SSSR_CopyRawRadiance");
+        copyJob.copyJobDescriptor.src = context->srvResources[FFX_SSSR_RESOURCE_IDENTIFIER_RADIANCE];
+        copyJob.copyJobDescriptor.dst = context->srvResources[FFX_SSSR_RESOURCE_IDENTIFIER_OUTPUT];
+        copyJob.copyJobDescriptor.size = 0;
+        context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &copyJob);
+        context->contextDescription.backendInterface.fpExecuteGpuJobs(&context->contextDescription.backendInterface, commandList, context->effectContextId);
+
+        context->constants.frameIndex++;
+        context->contextDescription.backendInterface.fpUnregisterResources(&context->contextDescription.backendInterface, commandList, context->effectContextId);
+        return FFX_OK;
+    }
     
     FfxDenoiserReflectionsDispatchDescription denoiserDispatchParameters = {};
     denoiserDispatchParameters.commandList              = commandList;

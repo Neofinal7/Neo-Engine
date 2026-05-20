@@ -2927,6 +2927,16 @@
                         MarkProjectDirty();
                     }
                     resetNodeProperty(
+                        "PostProcessVolumeSssrDenoiserEnabled",
+                        node.postProcessVolume.sssrDenoiserEnabled == defaultVolume.sssrDenoiserEnabled,
+                        [&] { node.postProcessVolume.sssrDenoiserEnabled = defaultVolume.sssrDenoiserEnabled; });
+                    if (ImGui::Checkbox("Denoiser", &node.postProcessVolume.sssrDenoiserEnabled))
+                    {
+                        BeginSceneEditTransaction();
+                        ClampPostProcessVolumeState(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
+                    resetNodeProperty(
                         "PostProcessVolumeSssrTemporalVarianceGuidedTracing",
                         node.postProcessVolume.sssrTemporalVarianceGuidedTracing == defaultVolume.sssrTemporalVarianceGuidedTracing,
                         [&] { node.postProcessVolume.sssrTemporalVarianceGuidedTracing = defaultVolume.sssrTemporalVarianceGuidedTracing; });
