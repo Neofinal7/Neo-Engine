@@ -408,6 +408,13 @@
                     psoDesc.VS = { lightingVertexShader.bytecode->GetBufferPointer(), lightingVertexShader.bytecode->GetBufferSize() };
                     psoDesc.PS = { pixelShader.bytecode->GetBufferPointer(), pixelShader.bytecode->GetBufferSize() };
                     psoDesc.BlendState = {};
+                    psoDesc.BlendState.RenderTarget[0].BlendEnable = TRUE;
+                    psoDesc.BlendState.RenderTarget[0].SrcBlend = D3D12_BLEND_ONE;
+                    psoDesc.BlendState.RenderTarget[0].DestBlend = D3D12_BLEND_ONE;
+                    psoDesc.BlendState.RenderTarget[0].BlendOp = D3D12_BLEND_OP_ADD;
+                    psoDesc.BlendState.RenderTarget[0].SrcBlendAlpha = D3D12_BLEND_ZERO;
+                    psoDesc.BlendState.RenderTarget[0].DestBlendAlpha = D3D12_BLEND_ONE;
+                    psoDesc.BlendState.RenderTarget[0].BlendOpAlpha = D3D12_BLEND_OP_ADD;
                     psoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
                     psoDesc.SampleMask = UINT_MAX;
                     psoDesc.RasterizerState = {};

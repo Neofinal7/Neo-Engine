@@ -9,11 +9,10 @@ struct PSInput
 float4 main(PSInput input) : SV_Target
 {
     float2 uv = input.uv;
-    float3 scene = max(sceneColorTexture.SampleLevel(sceneSampler, uv, 0).rgb, 0.0.xxx);
     float depth = depthTexture.SampleLevel(sceneSampler, uv, 0).r;
     if (depth <= 0.00001)
     {
-        return float4(scene, 1.0);
+        return float4(0.0.xxx, 0.0);
     }
 
     float3 worldPos = ReconstructWorldPosition(uv, depth);
@@ -40,7 +39,7 @@ float4 main(PSInput input) : SV_Target
 
     if (reflectionMethod < 0.5 || intensity <= 0.0001)
     {
-        return float4(scene, 1.0);
+        return float4(0.0.xxx, 0.0);
     }
 
     float3 radiance = max(sssrSourceTexture.SampleLevel(sceneSampler, uv, 0).rgb, 0.0.xxx);
@@ -55,6 +54,6 @@ float4 main(PSInput input) : SV_Target
     float2 envBrdf = EnvBrdfApprox(perceptualRoughness, ndotv);
     float3 specularWeight = max(f0 * envBrdf.x + envBrdf.y, 0.0.xxx);
 
-    float3 result = scene + radiance * specularWeight * intensity;
-    return float4(max(result, 0.0.xxx), 1.0);
+    float3 result = radiance * specularWeight * intensity;
+    return float4(max(result, 0.0.xxx), 0.0);
 }
