@@ -53,7 +53,6 @@
 
         void UpdateCachedGeometryNodeState(const std::vector<SceneNodeState>& sceneNodes, const std::vector<TransformState>& renderTransforms)
         {
-            const std::size_t previousSize = cachedGeometryNodeStates_.size();
             cachedGeometryNodeStates_.resize(sceneNodes.size());
             for (std::size_t index = 0; index < sceneNodes.size(); ++index)
             {

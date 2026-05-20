@@ -4,6 +4,17 @@
 // This file is included from EngineAppImplPart1.inl. Do not compile it separately.
 
 
+        template <typename... Args>
+        static int ParseEditorStateScalars(const std::string& value, const char* format, Args... args)
+        {
+#if defined(_MSC_VER)
+            return sscanf_s(value.c_str(), format, args...);
+#else
+            return std::sscanf(value.c_str(), format, args...);
+#endif
+        }
+
+
         void SaveAll()
         {
             if (!currentProject_.IsValid())
@@ -212,7 +223,7 @@
                     }
                     else if (key == "cameraPos")
                     {
-                        std::sscanf(value.c_str(), "%f,%f,%f", &camera_.position[0], &camera_.position[1], &camera_.position[2]);
+                        ParseEditorStateScalars(value, "%f,%f,%f", &camera_.position[0], &camera_.position[1], &camera_.position[2]);
                     }
                     else if (key == "cameraYaw")
                     {
@@ -373,11 +384,11 @@
                         }
                         else if (field == "pos")
                         {
-                            std::sscanf(value.c_str(), "%f,%f,%f", &node.transform.position[0], &node.transform.position[1], &node.transform.position[2]);
+                            ParseEditorStateScalars(value, "%f,%f,%f", &node.transform.position[0], &node.transform.position[1], &node.transform.position[2]);
                         }
                         else if (field == "rot")
                         {
-                            std::sscanf(value.c_str(), "%f,%f,%f", &node.transform.rotation[0], &node.transform.rotation[1], &node.transform.rotation[2]);
+                            ParseEditorStateScalars(value, "%f,%f,%f", &node.transform.rotation[0], &node.transform.rotation[1], &node.transform.rotation[2]);
                             if (node.kind == SceneNodeKind::PostProcessVolume)
                             {
                                 node.transform.rotation = { 0.0f, 0.0f, 0.0f };
@@ -385,7 +396,7 @@
                         }
                         else if (field == "scl")
                         {
-                            std::sscanf(value.c_str(), "%f,%f,%f", &node.transform.scale[0], &node.transform.scale[1], &node.transform.scale[2]);
+                            ParseEditorStateScalars(value, "%f,%f,%f", &node.transform.scale[0], &node.transform.scale[1], &node.transform.scale[2]);
                         }
                         else if (field == "asset")
                         {
@@ -425,7 +436,7 @@
                         }
                         else if (field == "physicsParams")
                         {
-                            std::sscanf(value.c_str(), "%f,%f,%f,%f,%f",
+                            ParseEditorStateScalars(value, "%f,%f,%f,%f,%f",
                                 &node.physics.mass,
                                 &node.physics.friction,
                                 &node.physics.restitution,
@@ -434,20 +445,20 @@
                         }
                         else if (field == "lightColor")
                         {
-                            std::sscanf(value.c_str(), "%f,%f,%f",
+                            ParseEditorStateScalars(value, "%f,%f,%f",
                                 &node.light.color[0],
                                 &node.light.color[1],
                                 &node.light.color[2]);
                         }
                         else if (field == "lightParams")
                         {
-                            std::sscanf(value.c_str(), "%f,%f",
+                            ParseEditorStateScalars(value, "%f,%f",
                                 &node.light.intensity,
                                 &node.light.range);
                         }
                         else if (field == "lightTuning")
                         {
-                            std::sscanf(value.c_str(), "%f,%f,%f,%f",
+                            ParseEditorStateScalars(value, "%f,%f,%f,%f",
                                 &node.light.sourceRadius,
                                 &node.light.falloff,
                                 &node.light.diffuseStrength,
@@ -456,7 +467,7 @@
                         else if (field == "lightSun")
                         {
                             float sunDiskSharpness = node.light.sunDiskSharpness;
-                            const int parsed = std::sscanf(value.c_str(), "%f,%f,%f",
+                            const int parsed = ParseEditorStateScalars(value, "%f,%f,%f",
                                 &node.light.sunIntensity,
                                 &node.light.sunSize,
                                 &sunDiskSharpness);
@@ -467,14 +478,14 @@
                         }
                         else if (field == "skyHorizon")
                         {
-                            std::sscanf(value.c_str(), "%f,%f,%f",
+                            ParseEditorStateScalars(value, "%f,%f,%f",
                                 &node.sky.horizonColor[0],
                                 &node.sky.horizonColor[1],
                                 &node.sky.horizonColor[2]);
                         }
                         else if (field == "skyGround")
                         {
-                            std::sscanf(value.c_str(), "%f,%f,%f",
+                            ParseEditorStateScalars(value, "%f,%f,%f",
                                 &node.sky.groundColor[0],
                                 &node.sky.groundColor[1],
                                 &node.sky.groundColor[2]);
@@ -486,7 +497,7 @@
                             float twilightRange = node.sky.twilightRange;
                             float nightRange = node.sky.nightRange;
                             float sunTintStrength = node.sky.sunTintStrength;
-                            const int parsed = std::sscanf(value.c_str(), "%f,%f,%f,%f,%f,%f,%f",
+                            const int parsed = ParseEditorStateScalars(value, "%f,%f,%f,%f,%f,%f,%f",
                                 &node.sky.density,
                                 &node.sky.haze,
                                 &sunsetStrength,
@@ -517,7 +528,7 @@
                         }
                         else if (field == "dirLightColor")
                         {
-                            std::sscanf(value.c_str(), "%f,%f,%f",
+                            ParseEditorStateScalars(value, "%f,%f,%f",
                                 &node.directionalLight.color[0],
                                 &node.directionalLight.color[1],
                                 &node.directionalLight.color[2]);
@@ -526,7 +537,7 @@
                         {
                             float specularSoftness = node.directionalLight.specularSoftness;
                             float specularStrength = node.directionalLight.specularStrength;
-                            const int parsed = std::sscanf(value.c_str(), "%f,%f,%f,%f",
+                            const int parsed = ParseEditorStateScalars(value, "%f,%f,%f,%f",
                                 &node.directionalLight.intensity,
                                 &specularSoftness,
                                 &node.directionalLight.diffuseStrength,
@@ -537,7 +548,7 @@
                         else if (field == "dirLightSun")
                         {
                             float diskSharpness = node.directionalLight.sunDiskSharpness;
-                            const int parsed = std::sscanf(value.c_str(), "%f,%f,%f",
+                            const int parsed = ParseEditorStateScalars(value, "%f,%f,%f",
                                 &node.directionalLight.sunIntensity,
                                 &node.directionalLight.sunSize,
                                 &diskSharpness);
@@ -545,7 +556,7 @@
                         }
                         else if (field == "skyLightColor")
                         {
-                            std::sscanf(value.c_str(), "%f,%f,%f",
+                            ParseEditorStateScalars(value, "%f,%f,%f",
                                 &node.skyLight.color[0],
                                 &node.skyLight.color[1],
                                 &node.skyLight.color[2]);
@@ -556,7 +567,7 @@
                         }
                         else if (field == "skyLightGround")
                         {
-                            std::sscanf(value.c_str(), "%f,%f,%f",
+                            ParseEditorStateScalars(value, "%f,%f,%f",
                                 &node.skyLight.groundColor[0],
                                 &node.skyLight.groundColor[1],
                                 &node.skyLight.groundColor[2]);

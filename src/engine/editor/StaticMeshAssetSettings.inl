@@ -3,6 +3,17 @@
 // Source: EngineAppImplPart1.inl.bak1, EngineAppImplPart2.inl.bak1
 // This file is included from EngineAppImplPart1.inl. Do not compile it separately.
 
+        template <typename... Args>
+        static int ParseStaticMeshAssetScalars(const std::string& value, const char* format, Args... args)
+        {
+#if defined(_MSC_VER)
+            return sscanf_s(value.c_str(), format, args...);
+#else
+            return std::sscanf(value.c_str(), format, args...);
+#endif
+        }
+
+
         void PushStaticMeshEditorUndoSnapshot(const std::string& relativePath, const MeshCollisionSettings& settings)
         {
             if (relativePath.empty())
@@ -182,21 +193,21 @@
                     }
                     else if (key == "customBoxCenter")
                     {
-                        std::sscanf(value.c_str(), "%f,%f,%f",
+                        ParseStaticMeshAssetScalars(value, "%f,%f,%f",
                             &settings.customBoxCenter[0],
                             &settings.customBoxCenter[1],
                             &settings.customBoxCenter[2]);
                     }
                     else if (key == "customShapeRotation")
                     {
-                        std::sscanf(value.c_str(), "%f,%f,%f",
+                        ParseStaticMeshAssetScalars(value, "%f,%f,%f",
                             &settings.customShapeRotation[0],
                             &settings.customShapeRotation[1],
                             &settings.customShapeRotation[2]);
                     }
                     else if (key == "customBoxHalfExtent")
                     {
-                        std::sscanf(value.c_str(), "%f,%f,%f",
+                        ParseStaticMeshAssetScalars(value, "%f,%f,%f",
                             &settings.customBoxHalfExtent[0],
                             &settings.customBoxHalfExtent[1],
                             &settings.customBoxHalfExtent[2]);
@@ -215,7 +226,7 @@
                     }
                     else if (key == "defaultScale")
                     {
-                        std::sscanf(value.c_str(), "%f,%f,%f",
+                        ParseStaticMeshAssetScalars(value, "%f,%f,%f",
                             &settings.defaultScale[0],
                             &settings.defaultScale[1],
                             &settings.defaultScale[2]);

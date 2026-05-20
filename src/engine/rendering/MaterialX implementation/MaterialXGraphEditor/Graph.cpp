@@ -301,6 +301,8 @@ void Graph::addExtraNodes()
 
 ed::PinId Graph::getOutputPin(UiNodePtr node, UiNodePtr upNode, UiPinPtr input)
 {
+    (void)node;
+
     if (upNode->getNodeGraph() != nullptr)
     {
         // For nodegraph need to get the correct output pin according to the names of the output nodes
@@ -732,6 +734,8 @@ void Graph::updateMaterials(mx::InputPtr input /* = nullptr */, mx::ValuePtr val
 
 void Graph::showPropertyEditorValue(UiNodePtr node, mx::InputPtr input, const mx::UIProperties& uiProperties)
 {
+    (void)node;
+
     ImGui::PushItemWidth(-1);
 
     mx::ValuePtr minVal = uiProperties.uiMin;
@@ -818,12 +822,12 @@ void Graph::showPropertyEditorValue(UiNodePtr node, mx::InputPtr input, const mx
         if (val && val->isA<mx::Color4>())
         {
             // Read material value and convert RGB components to display space
-            mx::Color4 linearCol = val->asA<mx::Color4>();
-            mx::Color3 displayCol3 = mx::Color3(linearCol[0], linearCol[1], linearCol[2]).linearToSrgb();
+            mx::Color4 inputLinearColor = val->asA<mx::Color4>();
+            mx::Color3 displayCol3 = mx::Color3(inputLinearColor[0], inputLinearColor[1], inputLinearColor[2]).linearToSrgb();
 
             mx::Color4 prev, temp;
             // Create 4D vector with converted RGB and non-converted, stored Alpha value
-            prev = temp = mx::Color4(displayCol3[0], displayCol3[1], displayCol3[2], linearCol[3]);
+            prev = temp = mx::Color4(displayCol3[0], displayCol3[1], displayCol3[2], inputLinearColor[3]);
 
             // Use ImGuiColorEditFlags_Uint8 flag for built-in Uint8 input fields
             ImGui::ColorEdit4("##color", &temp[0], ImGuiColorEditFlags_Uint8);
