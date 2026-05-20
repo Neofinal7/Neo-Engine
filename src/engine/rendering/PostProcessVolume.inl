@@ -29,15 +29,15 @@
         ReflectionMethod reflectionMethod = ReflectionMethod::Sssr;
         float sssrIntensity = 1.0f;
         float sssrIblFactor = 0.0f;
-        float sssrTemporalStabilityFactor = 0.95f;
-        float sssrDepthBufferThickness = 0.35f;
-        float sssrRoughnessThreshold = 0.65f;
+        float sssrTemporalStabilityFactor = 0.7f;
+        float sssrDepthBufferThickness = 0.015f;
+        float sssrRoughnessThreshold = 0.2f;
         float sssrVarianceThreshold = 0.0f;
-        int sssrMaxTraversalIntersections = 64;
+        int sssrMaxTraversalIntersections = 128;
         int sssrMinTraversalOccupancy = 4;
         int sssrMostDetailedMip = 0;
         int sssrSamplesPerQuad = 1;
-        bool sssrTemporalVarianceGuidedTracing = false;
+        bool sssrTemporalVarianceGuidedTracing = true;
     };
 
     struct PostProcessVolumeGpu
@@ -61,15 +61,15 @@
     constexpr ReflectionMethod kDefaultReflectionMethod = ReflectionMethod::Sssr;
     constexpr float kDefaultSssrIntensity = 1.0f;
     constexpr float kDefaultSssrIblFactor = 0.0f;
-    constexpr float kDefaultSssrTemporalStabilityFactor = 0.95f;
-    constexpr float kDefaultSssrDepthBufferThickness = 0.35f;
-    constexpr float kDefaultSssrRoughnessThreshold = 0.65f;
+    constexpr float kDefaultSssrTemporalStabilityFactor = 0.7f;
+    constexpr float kDefaultSssrDepthBufferThickness = 0.015f;
+    constexpr float kDefaultSssrRoughnessThreshold = 0.2f;
     constexpr float kDefaultSssrVarianceThreshold = 0.0f;
-    constexpr int kDefaultSssrMaxTraversalIntersections = 64;
+    constexpr int kDefaultSssrMaxTraversalIntersections = 128;
     constexpr int kDefaultSssrMinTraversalOccupancy = 4;
     constexpr int kDefaultSssrMostDetailedMip = 0;
     constexpr int kDefaultSssrSamplesPerQuad = 1;
-    constexpr bool kDefaultSssrTemporalVarianceGuidedTracing = false;
+    constexpr bool kDefaultSssrTemporalVarianceGuidedTracing = true;
 
     PostProcessVolumeState DefaultPostProcessVolumeState()
     {

@@ -43,14 +43,18 @@ float4 main(PSInput input) : SV_Target
         return float4(scene, 1.0);
     }
 
-    float4 sssrSample = sssrSourceTexture.SampleLevel(sceneSampler, uv, 0);
-    float confidence = sssrSample.a;
-    float3 reflection = sssrSample.rgb;
+    float3 radiance = max(sssrSourceTexture.SampleLevel(sceneSampler, uv, 0).rgb, 0.0.xxx);
+    float4 materialData = gbufferMaterial.SampleLevel(sceneSampler, uv, 0);
+    float metallic = saturate(materialData.x);
+    float perceptualRoughness = sqrt(saturate(materialData.y));
+    float3 baseColor = max(gbufferAlbedo.SampleLevel(sceneSampler, uv, 0).rgb, 0.0.xxx);
+    float3 normal = normalize(gbufferNormal.SampleLevel(sceneSampler, uv, 0).xyz * 2.0 - 1.0);
+    float3 view = normalize(cameraPosition.xyz - worldPos);
+    float ndotv = saturate(dot(normal, view));
+    float3 f0 = lerp(0.04.xxx, baseColor, metallic.xxx);
+    float2 envBrdf = EnvBrdfApprox(perceptualRoughness, ndotv);
+    float3 specularWeight = max(f0 * envBrdf.x + envBrdf.y, 0.0.xxx);
 
-    float roughness = saturate(gbufferNormal.SampleLevel(sceneSampler, uv, 0).w);
-    float smoothFade = 1.0 - smoothstep(roughnessThreshold * 0.85, roughnessThreshold, roughness);
-    reflection *= smoothFade;
-
-    float3 result = scene + reflection * saturate(confidence);
+    float3 result = scene + radiance * specularWeight * intensity;
     return float4(max(result, 0.0.xxx), 1.0);
 }

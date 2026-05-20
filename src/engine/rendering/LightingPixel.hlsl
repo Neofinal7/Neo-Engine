@@ -295,7 +295,7 @@ float4 main(PSInput input) : SV_Target
     float3 n = normalize(normalData.xyz * 2.0 - 1.0);
     float roughness = saturate(normalData.w);
     float metallic = saturate(materialData.x);
-    float specular = saturate(materialData.y);
+    float specular = saturate(materialData.z);
 
     float3 worldPos = ReconstructWorldPosition(input.uv, depth);
     float3 v = normalize(cameraPosition.xyz - worldPos);

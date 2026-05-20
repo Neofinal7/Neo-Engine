@@ -31,7 +31,7 @@ PSOutput main(VSOutput input)
     PSOutput output;
     output.albedo = float4(surface.baseColor, 1.0);
     output.normalRoughness = float4(surface.normal * 0.5 + 0.5, surface.roughness);
-    output.material = float4(surface.metallic, surface.specular, 0.0, 1.0);
+    output.material = float4(surface.metallic, surface.roughness * surface.roughness, surface.specular, 1.0);
     float2 currentNdc = input.currentClipPosition.xy / max(input.currentClipPosition.w, 0.0001);
     float2 previousNdc = input.previousClipPosition.xy / max(input.previousClipPosition.w, 0.0001);
     float2 currentUv = float2(currentNdc.x * 0.5 + 0.5, 0.5 - currentNdc.y * 0.5);

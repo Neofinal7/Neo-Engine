@@ -73,8 +73,6 @@
         ComPtr<ID3D12PipelineState> sceneSmaaBlendWeightsPso_;
         ComPtr<ID3D12PipelineState> sceneSmaaNeighborhoodBlendPso_;
         ComPtr<ID3D12PipelineState> sceneTonemapPso_;
-        ComPtr<ID3D12PipelineState> sceneSssrTracePso_;
-        ComPtr<ID3D12PipelineState> sceneSssrDenoisePso_;
         ComPtr<ID3D12PipelineState> sceneSssrCompositePso_;
         ComPtr<IDxcBlob> sceneGeometryVertexShader_;
         ComPtr<ID3D12DescriptorHeap> sceneSrvHeap_;
@@ -91,7 +89,6 @@
         ComPtr<ID3D12Resource> sceneSmaaOutputTexture_;
         ComPtr<ID3D12Resource> sceneSmaaAreaTexture_;
         ComPtr<ID3D12Resource> sceneSmaaSearchTexture_;
-        ComPtr<ID3D12Resource> sceneSssrTraceTexture_;
         ComPtr<ID3D12Resource> sceneSssrDenoisedTexture_;
         ComPtr<ID3D12Resource> sceneSssrMotionTexture_;
         ComPtr<ID3D12Resource> sceneSssrEnvironmentCubeTexture_;
@@ -136,8 +133,6 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaEdgesRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaBlendRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaOutputRtv_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrTraceRtv_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrDenoisedRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDsvHandle_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneColorSceneSrvCpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneColorSceneSrvGpu_{};
@@ -155,7 +150,6 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaOutputSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaAreaSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaSearchSrvCpu_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrTraceSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrDenoisedSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrMotionSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrEnvironmentCubeSrvCpu_{};
@@ -173,7 +167,6 @@
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaOutputSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaAreaSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaSearchSrvGpu_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrTraceSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrDenoisedSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrMotionSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrEnvironmentCubeSrvGpu_{};
@@ -188,7 +181,6 @@
         bool sceneSmaaDisplaySrvAllocated_ = false;
         bool scenePostProcessVolumeDisplaySrvAllocated_ = false;
         bool sceneSmaaResolvedThisFrame_ = false;
-        bool sceneSssrRtvsInitialized_ = false;
         bool sceneFfxSssrContextCreated_ = false;
         FfxSssrContext sceneFfxSssrContext_{};
         FfxInterface sceneFfxSssrBackendInterface_{};
