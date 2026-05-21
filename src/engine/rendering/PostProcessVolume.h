@@ -33,7 +33,7 @@ namespace Neo::Engine::Internal
         float sssrIntensity = 1.0f;
         float sssrIblFactor = 1.0f;
         float sssrTemporalStabilityFactor = 0.7f;
-        float sssrDepthBufferThickness = 0.015f;
+        float sssrDepthBufferThickness = 0.35f;
         float sssrRoughnessThreshold = 0.2f;
         float sssrVarianceThreshold = 0.0f;
         int sssrMaxTraversalIntersections = 128;
@@ -66,7 +66,7 @@ namespace Neo::Engine::Internal
     inline constexpr float kDefaultSssrIntensity = 1.0f;
     inline constexpr float kDefaultSssrIblFactor = 1.0f;
     inline constexpr float kDefaultSssrTemporalStabilityFactor = 0.7f;
-    inline constexpr float kDefaultSssrDepthBufferThickness = 0.015f;
+    inline constexpr float kDefaultSssrDepthBufferThickness = 0.35f;
     inline constexpr float kDefaultSssrRoughnessThreshold = 0.2f;
     inline constexpr float kDefaultSssrVarianceThreshold = 0.0f;
     inline constexpr int kDefaultSssrMaxTraversalIntersections = 128;
