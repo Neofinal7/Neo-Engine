@@ -2,54 +2,24 @@
 
 ## Build Instructions
 
-Use `build.bat` as the default Windows build entry point:
+Use `build.bat` as the default Windows build entry point. For normal agent work, build with this command:
 
 ```powershell
 .\build.bat
 ```
 
-This uses `build.ps1` with:
+`build.bat` calls `build.ps1` with:
 
 - preset: `vs2026-dev`
 - target: `NeoEngine`
 - configuration: `RelWithDebInfo`
 - output: `NeoEngine.exe` in the repo root
 
-Useful explicit form:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
-```
-
 Force CMake regeneration when build files seem stale:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -ForceConfigure
 ```
-
-## Unity Build
-
-Unity build is available for faster full rebuilds:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -UnityBuild
-```
-
-Use unity build when:
-
-- checking whether the whole engine still compiles after broad changes
-- doing full rebuilds
-- preparing CI/release-style validation
-- build time matters more than precise incremental rebuild behavior
-
-Avoid unity build when:
-
-- iterating on a small `.cpp` change
-- measuring whether a `.inl` to `.cpp` migration improved incremental compile time
-- debugging source-order, macro, anonymous namespace, or duplicate symbol issues
-- making small renderer/editor changes where fast single-file rebuilds matter
-
-Default developer builds should stay non-unity unless the user explicitly asks for the fastest full-build path.
 
 ## Compile-Time Strategy
 
@@ -77,4 +47,3 @@ The long-term goal is:
 1. Promote shared math, scene, and renderer-facing types to real headers.
 2. Create a proper `Dx12Renderer` header/facade.
 3. Move renderer implementation chunks out of `.inl` and into `.cpp` files.
-4. Keep unity build as an optional full-rebuild speed mode.

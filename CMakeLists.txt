@@ -4,9 +4,6 @@ project(NeoEngine VERSION 0.1.0 LANGUAGES CXX)
 
 include(FetchContent)
 
-option(NEO_UNITY_BUILD "Build NeoEngine sources with CMake unity batches for faster full rebuilds." OFF)
-set(NEO_UNITY_BUILD_BATCH_SIZE 8 CACHE STRING "Number of source files per NeoEngine unity translation unit.")
-
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -276,11 +273,6 @@ if (MSVC)
     )
 endif()
 
-set_target_properties(NeoEngine PROPERTIES
-    UNITY_BUILD ${NEO_UNITY_BUILD}
-    UNITY_BUILD_BATCH_SIZE ${NEO_UNITY_BUILD_BATCH_SIZE}
-)
-
 target_precompile_headers(NeoEngine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/NeoEnginePch.h")
 
 set_source_files_properties(
@@ -310,7 +302,6 @@ set_source_files_properties(
     "src/engine/rendering/MaterialX implementation/MaterialXGraphEditor/External/ImGuiNodeEditor/examples/blueprints-example/utilities/widgets.cpp"
     PROPERTIES
         SKIP_PRECOMPILE_HEADERS ON
-        SKIP_UNITY_BUILD_INCLUSION ON
 )
 
 target_link_libraries(NeoEngine PRIVATE
