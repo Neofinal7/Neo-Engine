@@ -8,64 +8,7 @@
             const std::filesystem::path& meshPath,
             const std::filesystem::path& candidate) const
         {
-            if (candidate.empty())
-            {
-                return {};
-            }
-
-            auto resolveExistingTexture = [](const std::filesystem::path& path) -> std::filesystem::path
-                {
-                    if (path.empty())
-                    {
-                        return {};
-                    }
-
-                    std::error_code ec;
-                    if (std::filesystem::exists(path, ec) && !ec)
-                    {
-                        return path.lexically_normal();
-                    }
-
-                    if (IsSourceTextureAssetPath(path))
-                    {
-                        const std::filesystem::path optimizedPath = OptimizedTexturePathForSource(path);
-                        ec.clear();
-                        if (std::filesystem::exists(optimizedPath, ec) && !ec)
-                        {
-                            return optimizedPath.lexically_normal();
-                        }
-                    }
-
-                    return {};
-                };
-
-            if (const std::filesystem::path resolvedPath = resolveExistingTexture(candidate); !resolvedPath.empty())
-            {
-                return resolvedPath;
-            }
-
-            const std::filesystem::path meshSibling = meshPath.parent_path() / candidate;
-            if (const std::filesystem::path resolvedPath = resolveExistingTexture(meshSibling); !resolvedPath.empty())
-            {
-                return resolvedPath;
-            }
-
-            const std::filesystem::path meshSiblingByFileName = meshPath.parent_path() / candidate.filename();
-            if (const std::filesystem::path resolvedPath = resolveExistingTexture(meshSiblingByFileName); !resolvedPath.empty())
-            {
-                return resolvedPath;
-            }
-
-            const std::filesystem::path contentCandidate = contentRoot / candidate.filename();
-            if (!contentRoot.empty())
-            {
-                if (const std::filesystem::path resolvedPath = resolveExistingTexture(contentCandidate); !resolvedPath.empty())
-                {
-                    return resolvedPath;
-                }
-            }
-
-            return {};
+            return ResolveRendererImportedTexturePath(contentRoot, meshPath, candidate);
         }
 
         bool EnsureTextureLoaded(const std::filesystem::path& texturePath, bool srgb)

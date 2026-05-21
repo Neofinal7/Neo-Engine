@@ -215,7 +215,10 @@ add_executable(NeoEngine WIN32
     src/engine/common/EngineAppAssets.cpp
     src/engine/common/EngineAppCommon.cpp
     src/engine/common/ProjectSettings.cpp
+    src/engine/rendering/MaterialShaderAssembly.cpp
     src/engine/rendering/PostProcessVolume.cpp
+    src/engine/rendering/RendererAssetPaths.cpp
+    src/engine/rendering/SmaaShaderConfig.cpp
     src/core/Platform.cpp
     src/core/Memory.cpp
     src/core/JobSystem.cpp

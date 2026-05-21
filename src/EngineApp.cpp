@@ -60,6 +60,9 @@
 #include "engine/common/EngineAppAssets.h"
 #include "engine/common/EngineAppCommon.h"
 #include "engine/rendering/PostProcessVolume.h"
+#include "engine/rendering/MaterialShaderAssembly.h"
+#include "engine/rendering/RendererAssetPaths.h"
+#include "engine/rendering/SmaaShaderConfig.h"
 #include "engine/common/ProjectSettings.h"
 
 #include <Jolt/Jolt.h>

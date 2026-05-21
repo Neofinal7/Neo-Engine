@@ -80,7 +80,12 @@ function Test-ConfigureNeeded {
         return $true
     }
 
-    $cacheTime = (Get-Item -LiteralPath $cacheFile).LastWriteTimeUtc
+    $stampFile = Join-Path $BuildDir 'CMakeFiles\generate.stamp'
+    $configureTime = if (Test-Path -LiteralPath $stampFile) {
+        (Get-Item -LiteralPath $stampFile).LastWriteTimeUtc
+    } else {
+        (Get-Item -LiteralPath $cacheFile).LastWriteTimeUtc
+    }
     $configureInputs = @(
         'CMakeLists.txt',
         'CMakePresets.json',
@@ -89,7 +94,7 @@ function Test-ConfigureNeeded {
 
     foreach ($relativePath in $configureInputs) {
         $inputPath = Join-Path $RepoRoot $relativePath
-        if ((Test-Path -LiteralPath $inputPath) -and (Get-Item -LiteralPath $inputPath).LastWriteTimeUtc -gt $cacheTime) {
+        if ((Test-Path -LiteralPath $inputPath) -and (Get-Item -LiteralPath $inputPath).LastWriteTimeUtc -gt $configureTime) {
             return $true
         }
     }

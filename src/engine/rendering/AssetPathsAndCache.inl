@@ -5,38 +5,12 @@
 
         std::filesystem::path ResolveProjectAssetPath(const std::filesystem::path& contentRoot, const std::string& assetPath) const
         {
-            if (assetPath.empty())
-            {
-                return {};
-            }
-
-            std::filesystem::path path = std::filesystem::path(assetPath);
-            if (path.is_absolute())
-            {
-                return path.lexically_normal();
-            }
-
-            if (contentRoot.empty())
-            {
-                return path.lexically_normal();
-            }
-
-            return (contentRoot / path).lexically_normal();
+            return ResolveRendererProjectAssetPath(contentRoot, assetPath);
         }
 
         std::filesystem::path ResolveOptimizedTexturePath(const std::filesystem::path& texturePath) const
         {
-            if (IsSourceTextureAssetPath(texturePath))
-            {
-                const std::filesystem::path optimizedPath = OptimizedTexturePathForSource(texturePath);
-                std::error_code ec;
-                if (std::filesystem::exists(optimizedPath, ec) && !ec)
-                {
-                    return optimizedPath.lexically_normal();
-                }
-            }
-
-            return texturePath.lexically_normal();
+            return ResolveRendererOptimizedTexturePath(texturePath);
         }
 
         MeshCacheEntry* FindMeshCacheEntry(const std::filesystem::path& absolutePath)
