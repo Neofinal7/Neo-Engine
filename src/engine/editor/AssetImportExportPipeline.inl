@@ -109,7 +109,7 @@
                 UINT ddsHeight = 0;
                 UINT ddsMipCount = 0;
                 const bool hasValidMipChain = ReadDdsDxt1Header(optimizedPath, ddsWidth, ddsHeight, ddsMipCount)
-                    && ddsMipCount >= ExpectedMipCount(ddsWidth, ddsHeight);
+                    && ddsMipCount == ExpectedMipCount(ddsWidth, ddsHeight);
                 UINT sourceWidth = 0;
                 UINT sourceHeight = 0;
                 const bool dimensionsMatch = ReadTextureDimensionsForProcessing(texturePath, sourceWidth, sourceHeight)

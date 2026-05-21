@@ -250,7 +250,16 @@
                 return false;
             }
 
+            const UINT expectedMipCount = ExpectedMipCount(width, height);
             const UINT safeMipCount = std::max(1u, mipCount);
+            if (safeMipCount != expectedMipCount)
+            {
+                outError = "DDS texture does not contain the full mip chain: " + texturePath.generic_string()
+                    + " has " + std::to_string(safeMipCount)
+                    + " mip(s), expected " + std::to_string(expectedMipCount) + ".";
+                return false;
+            }
+
             outTexture.mips.clear();
             outTexture.mips.reserve(safeMipCount);
             UINT mipWidth = width;

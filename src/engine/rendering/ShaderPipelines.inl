@@ -108,7 +108,7 @@
             geometrySampler.RegisterSpace = 0;
             geometrySampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
             geometrySampler.MipLODBias = 0.0f;
-            geometrySampler.MaxAnisotropy = 8;
+            geometrySampler.MaxAnisotropy = kMaterialTextureMaxAnisotropy;
             geometrySampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
             geometrySampler.MinLOD = 0.0f;
             geometrySampler.MaxLOD = D3D12_FLOAT32_MAX;

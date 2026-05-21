@@ -11,6 +11,7 @@
     constexpr std::size_t kMaxSelectionMeshOutlinePoints = 96;
     constexpr UINT kTextureArrayBatchTargetBytes = 64u * 1024u * 1024u;
     constexpr UINT kTextureArrayBatchMaxSlices = 256;
+    constexpr UINT kMaterialTextureMaxAnisotropy = 16;
     constexpr UINT kMaxDirectionalLights = 4;
     constexpr UINT kMaxPointLights = 64;
     constexpr float kSidebarSplitterWidth = 6.0f;
