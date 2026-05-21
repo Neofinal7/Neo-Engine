@@ -2,6 +2,7 @@ param(
     [string]$Preset = 'vs2026-dev',
     [string]$Configuration = 'RelWithDebInfo',
     [string]$Target = 'NeoEngine',
+    [switch]$UnityBuild,
     [switch]$ForceConfigure
 )
 
@@ -68,6 +69,7 @@ function Test-ConfigureNeeded {
     param(
         [string]$RepoRoot,
         [string]$BuildDir,
+        [bool]$DesiredUnityBuild,
         [switch]$Force
     )
 
@@ -77,6 +79,16 @@ function Test-ConfigureNeeded {
 
     $cacheFile = Join-Path $BuildDir 'CMakeCache.txt'
     if (-not (Test-Path -LiteralPath $cacheFile)) {
+        return $true
+    }
+
+    $cacheUnityBuild = Select-String -Path $cacheFile -Pattern '^NEO_UNITY_BUILD:BOOL=(.*)$' -ErrorAction SilentlyContinue
+    if ($cacheUnityBuild) {
+        $cachedEnabled = $cacheUnityBuild.Matches[0].Groups[1].Value -match '^(ON|TRUE|1)$'
+        if ($cachedEnabled -ne $DesiredUnityBuild) {
+            return $true
+        }
+    } elseif ($DesiredUnityBuild) {
         return $true
     }
 
@@ -109,13 +121,16 @@ $cmake = Get-CmakePath
 Write-Host "Using cmake: $cmake"
 Write-Host "Preset: $Preset"
 Write-Host "Target: $Target"
+Write-Host "Unity build: $($UnityBuild.IsPresent)"
 
 Assert-MaterialXReady -RepoRoot $repoRoot
 
-if (Test-ConfigureNeeded -RepoRoot $repoRoot -BuildDir $buildDir -Force:$ForceConfigure) {
+$unityBuildValue = if ($UnityBuild.IsPresent) { 'ON' } else { 'OFF' }
+
+if (Test-ConfigureNeeded -RepoRoot $repoRoot -BuildDir $buildDir -DesiredUnityBuild:$UnityBuild.IsPresent -Force:$ForceConfigure) {
     Invoke-Checked `
         -FilePath $cmake `
-        -Arguments @('--preset', $Preset) `
+        -Arguments @('--preset', $Preset, "-DNEO_UNITY_BUILD=$unityBuildValue") `
         -FailureMessage "CMake generation failed for preset '$Preset'."
 } else {
     Write-Host "Configure: up to date"
