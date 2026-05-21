@@ -1,78 +1,10 @@
-// Shared post-process volume state and helpers.
-// Included from EngineApp.cpp before scene/editor/renderer sections.
+#include "PostProcessVolume.h"
 
-    enum class SmaaPreset : std::uint8_t
-    {
-        Low = 0,
-        Medium = 1,
-        High = 2,
-        Ultra = 3,
-        Custom = 4
-    };
+#include <algorithm>
+#include <cmath>
 
-    enum class ReflectionMethod : std::uint8_t
-    {
-        None = 0,
-        Sssr = 1
-    };
-
-    struct PostProcessVolumeState
-    {
-        bool unbound = false;
-        float exposure = 1.0f;
-        float brightness = 1.0f;
-        float saturation = 1.0f;
-        float gamma = 0.580f;
-        float highlight = 2.600f;
-        float shadows = 1.0f;
-        float contrast = 1.0f;
-        ReflectionMethod reflectionMethod = ReflectionMethod::Sssr;
-        float sssrIntensity = 1.0f;
-        float sssrIblFactor = 1.0f;
-        float sssrTemporalStabilityFactor = 0.7f;
-        float sssrDepthBufferThickness = 0.015f;
-        float sssrRoughnessThreshold = 0.2f;
-        float sssrVarianceThreshold = 0.0f;
-        int sssrMaxTraversalIntersections = 128;
-        int sssrMinTraversalOccupancy = 4;
-        int sssrMostDetailedMip = 0;
-        int sssrSamplesPerQuad = 1;
-        bool sssrDenoiserEnabled = true;
-        bool sssrTemporalVarianceGuidedTracing = true;
-    };
-
-    struct PostProcessVolumeGpu
-    {
-        float centerExposure[4]{};
-        float extentUnbound[4]{};
-        float gradingPrimary[4]{};
-        float gradingSecondary[4]{};
-        float sssrParams[4]{};
-        float sssrTuning[4]{};
-        float sssrDispatch[4]{};
-    };
-
-    constexpr float kDefaultPostProcessExposure = 0.0f;
-    constexpr float kDefaultPostProcessBrightness = 1.0f;
-    constexpr float kDefaultPostProcessSaturation = 1.0f;
-    constexpr float kDefaultPostProcessGamma = 0.580f;
-    constexpr float kDefaultPostProcessHighlight = 2.600f;
-    constexpr float kDefaultPostProcessShadows = 1.0f;
-    constexpr float kDefaultPostProcessContrast = 1.0f;
-    constexpr ReflectionMethod kDefaultReflectionMethod = ReflectionMethod::Sssr;
-    constexpr float kDefaultSssrIntensity = 1.0f;
-    constexpr float kDefaultSssrIblFactor = 1.0f;
-    constexpr float kDefaultSssrTemporalStabilityFactor = 0.7f;
-    constexpr float kDefaultSssrDepthBufferThickness = 0.015f;
-    constexpr float kDefaultSssrRoughnessThreshold = 0.2f;
-    constexpr float kDefaultSssrVarianceThreshold = 0.0f;
-    constexpr int kDefaultSssrMaxTraversalIntersections = 128;
-    constexpr int kDefaultSssrMinTraversalOccupancy = 4;
-    constexpr int kDefaultSssrMostDetailedMip = 0;
-    constexpr int kDefaultSssrSamplesPerQuad = 1;
-    constexpr bool kDefaultSssrDenoiserEnabled = true;
-    constexpr bool kDefaultSssrTemporalVarianceGuidedTracing = true;
-
+namespace Neo::Engine::Internal
+{
     PostProcessVolumeState DefaultPostProcessVolumeState()
     {
         PostProcessVolumeState state{};
@@ -101,7 +33,6 @@
 
     void ClampPostProcessVolumeState(PostProcessVolumeState& state)
     {
-        // Keep only broad stability guards. Artistic control should remain wide.
         state.exposure = std::clamp(state.exposure, -64.0f, 64.0f);
         state.brightness = std::clamp(state.brightness, 0.0f, 32.0f);
         state.saturation = std::clamp(state.saturation, -32.0f, 32.0f);
@@ -180,8 +111,4 @@
     {
         return "Post Process Volume";
     }
-
-    const char* PostProcessVolumeModeLabel(bool unbound)
-    {
-        return unbound ? "Unbound" : "Bounded";
-    }
+}

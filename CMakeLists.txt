@@ -212,6 +212,10 @@ add_executable(NeoEngine WIN32
     src/EngineApp.cpp
     src/main.cpp
     src/assets/MeshImporter.cpp
+    src/engine/common/EngineAppAssets.cpp
+    src/engine/common/EngineAppCommon.cpp
+    src/engine/common/ProjectSettings.cpp
+    src/engine/rendering/PostProcessVolume.cpp
     src/core/Platform.cpp
     src/core/Memory.cpp
     src/core/JobSystem.cpp

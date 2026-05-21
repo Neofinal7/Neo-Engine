@@ -1,4 +1,78 @@
-    bool IsMeshAssetPath(const std::filesystem::path& path)
+#include "EngineAppAssets.h"
+
+#include "EngineAppCommon.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <string_view>
+#include <thread>
+#include <utility>
+
+#include <wincodec.h>
+#include <wrl/client.h>
+
+#include <MaterialXRender/StbImageLoader.h>
+
+#include <Jolt/Jolt.h>
+
+using Microsoft::WRL::ComPtr;
+
+namespace Neo::Engine::Internal
+{
+    namespace
+    {
+        bool LoadHdrRgba32fViaMaterialX(
+            const std::filesystem::path& texturePath,
+            std::vector<float>& outPixels,
+            UINT& outWidth,
+            UINT& outHeight,
+            std::string& outError)
+        {
+            const MaterialX::StbImageLoaderPtr loader = MaterialX::StbImageLoader::create();
+            const MaterialX::ImagePtr image = loader != nullptr ? loader->loadImage(MaterialX::FilePath(texturePath.generic_string())) : nullptr;
+            if (image == nullptr || image->getBaseType() != MaterialX::Image::BaseType::FLOAT)
+            {
+                outError = "Failed to open HDR texture: " + texturePath.generic_string();
+                return false;
+            }
+
+            const unsigned int width = image->getWidth();
+            const unsigned int height = image->getHeight();
+            const unsigned int channelCount = image->getChannelCount();
+            const float* loadedPixels = static_cast<const float*>(image->getResourceBuffer());
+            if (width == 0 || height == 0 || channelCount == 0 || loadedPixels == nullptr)
+            {
+                outError = "Invalid HDR texture dimensions: " + texturePath.generic_string();
+                return false;
+            }
+
+            outWidth = static_cast<UINT>(width);
+            outHeight = static_cast<UINT>(height);
+            outPixels.resize(static_cast<std::size_t>(outWidth) * static_cast<std::size_t>(outHeight) * 4u);
+            for (UINT y = 0; y < outHeight; ++y)
+            {
+                for (UINT x = 0; x < outWidth; ++x)
+                {
+                    const std::size_t sourceOffset = (static_cast<std::size_t>(y) * static_cast<std::size_t>(outWidth) + static_cast<std::size_t>(x)) * static_cast<std::size_t>(channelCount);
+                    const std::size_t destinationOffset = (static_cast<std::size_t>(y) * static_cast<std::size_t>(outWidth) + static_cast<std::size_t>(x)) * 4u;
+                    const float r = loadedPixels[sourceOffset + 0];
+                    const float g = channelCount > 1u ? loadedPixels[sourceOffset + 1] : r;
+                    const float b = channelCount > 2u ? loadedPixels[sourceOffset + 2] : r;
+                    const float a = channelCount > 3u ? loadedPixels[sourceOffset + 3] : 1.0f;
+                    outPixels[destinationOffset + 0] = r;
+                    outPixels[destinationOffset + 1] = g;
+                    outPixels[destinationOffset + 2] = b;
+                    outPixels[destinationOffset + 3] = a;
+                }
+            }
+
+            return true;
+        }
+    }
+bool IsMeshAssetPath(const std::filesystem::path& path)
     {
         static constexpr std::array<std::string_view, 2> kExtensions{ ".neo-mesh", ".mesh" };
         return PathExtensionIsAny(path, kExtensions);
@@ -615,17 +689,6 @@
 )";
     }
 
-    enum class ContentCategory : int
-    {
-        All,
-        Meshes,
-        Textures,
-        Audio,
-        Data,
-        Materials,
-        Other
-    };
-
     bool MatchesContentCategory(const Neo::Core::AssetRecord& asset, ContentCategory category)
     {
         switch (category)
@@ -650,7 +713,7 @@
     }
 
 #ifdef JPH_ENABLE_ASSERTS
-    bool AssertFailedImpl(const char* expr, const char* message, const char* file, uint line)
+    bool AssertFailedImpl(const char* expr, const char* message, const char* file, unsigned int line)
     {
         std::string output = file;
         output += ":";
@@ -677,4 +740,6 @@
         }
         return 1;
     }
+
+}
 

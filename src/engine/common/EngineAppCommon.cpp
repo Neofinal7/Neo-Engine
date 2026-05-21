@@ -1,28 +1,20 @@
-    constexpr UINT kFrameCount = 3;
-    constexpr UINT kRtvDescriptorCount = kFrameCount;
-    constexpr UINT kImGuiDescriptorCount = 32;
-    constexpr UINT kSceneSrvDescriptorCount = 8192;
-    constexpr UINT kBindlessTextureDescriptorCount = kSceneSrvDescriptorCount;
-    constexpr UINT kSceneRtvDescriptorCount = 11;
-    constexpr DXGI_FORMAT kSceneColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
-    constexpr DXGI_FORMAT kScenePresentationFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
-    constexpr DXGI_FORMAT kSceneLinearDepthFormat = DXGI_FORMAT_R16_UNORM;
-    constexpr UINT kSceneVertexCapacity = 8192;
-    constexpr std::size_t kMaxSelectionMeshOutlinePoints = 96;
-    constexpr UINT kTextureArrayBatchTargetBytes = 64u * 1024u * 1024u;
-    constexpr UINT kTextureArrayBatchMaxSlices = 256;
-    constexpr UINT kMaterialTextureMaxAnisotropy = 16;
-    constexpr UINT kMaxDirectionalLights = 4;
-    constexpr UINT kMaxPointLights = 64;
-    constexpr float kSidebarSplitterWidth = 6.0f;
-    constexpr float kPhysicsFixedDelta = 1.0f / 60.0f;
-    constexpr float kPhysicsPi = 3.14159265358979323846f;
-    constexpr int kPhysicsMaxSubsteps = 8;
-    constexpr uint32_t kPhysicsMaxBodies = 1024;
-    constexpr uint32_t kPhysicsMaxBodyPairs = 1024;
-    constexpr uint32_t kPhysicsMaxContactConstraints = 1024;
-    constexpr uint32_t kPhysicsBodyMutexes = 0;
+#include "EngineAppCommon.h"
 
+#include <algorithm>
+#include <cctype>
+#include <cstdarg>
+#include <cstdio>
+#include <stdexcept>
+#include <system_error>
+#include <unordered_set>
+
+#include <shobjidl.h>
+#include <wrl/client.h>
+
+using Microsoft::WRL::ComPtr;
+
+namespace Neo::Engine::Internal
+{
     void ThrowIfFailed(HRESULT hr, const char* message)
     {
         if (FAILED(hr))
@@ -68,11 +60,6 @@
         return barrier;
     }
 
-    constexpr UINT CalcSubresourceIndex(UINT mipSlice, UINT arraySlice, UINT planeSlice, UINT mipLevels, UINT arraySize)
-    {
-        return mipSlice + (arraySlice * mipLevels) + (planeSlice * mipLevels * arraySize);
-    }
-
     void TraceImpl(const char* fmt, ...)
     {
         char buffer[1024];
@@ -112,17 +99,6 @@
             }
         }
         return true;
-    }
-
-    template <std::size_t N>
-    bool PathExtensionIsAny(const std::filesystem::path& path, const std::array<std::string_view, N>& extensions)
-    {
-        const std::string extension = path.extension().generic_string();
-        return std::any_of(extensions.begin(), extensions.end(),
-            [&](std::string_view candidate)
-            {
-                return EqualsAsciiIgnoreCase(extension, candidate);
-            });
     }
 
     bool PickFolderDialog(HWND owner, std::filesystem::path& outPath)
@@ -359,4 +335,4 @@
 
         return std::string(first, last);
     }
-
+}
