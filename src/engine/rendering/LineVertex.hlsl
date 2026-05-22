@@ -8,6 +8,7 @@ cbuffer SceneFrameConstants : register(b0)
     float4 cameraPosition;
     float4 viewportSize;
     float4 jitterPixels;
+    float4 timeSeconds;
 };
 
 struct VSInput

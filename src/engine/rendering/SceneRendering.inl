@@ -66,6 +66,9 @@
             }
 
             const Vec3f cameraPosition{ camera.position[0], camera.position[1], camera.position[2] };
+            static const auto sceneStartTime = std::chrono::steady_clock::now();
+            const float sceneTimeSeconds = static_cast<float>(
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - sceneStartTime).count());
             const Vec3f cameraForward = GetCameraForward(camera.yawDegrees, camera.pitchDegrees);
             const Vec3f cameraTarget = cameraPosition + cameraForward;
             const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraTarget, Vec3f{ 0.0f, 1.0f, 0.0f });
@@ -753,6 +756,10 @@
             sceneFrameConstants.jitterPixels[1] = sceneTaaCurrentJitterPixels_[1];
             sceneFrameConstants.jitterPixels[2] = sceneTaaPreviousJitterPixels_[0];
             sceneFrameConstants.jitterPixels[3] = sceneTaaPreviousJitterPixels_[1];
+            sceneFrameConstants.timeSeconds[0] = sceneTimeSeconds;
+            sceneFrameConstants.timeSeconds[1] = sceneTimeSeconds * 0.5f;
+            sceneFrameConstants.timeSeconds[2] = sceneTimeSeconds * 2.0f;
+            sceneFrameConstants.timeSeconds[3] = 1.0f;
 
             EnsureConstantBufferCapacity(sceneFrameConstantBuffer_, sceneFrameConstantBufferMapped_, sceneFrameConstantBufferCapacity_, AlignConstantBufferSize(sizeof(SceneFrameConstants)));
             EnsureConstantBufferCapacity(sceneLightingConstantBuffer_, sceneLightingConstantBufferMapped_, sceneLightingConstantBufferCapacity_, AlignConstantBufferSize(sizeof(LightingConstants)));

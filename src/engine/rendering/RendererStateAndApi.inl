@@ -320,6 +320,7 @@
             float cameraPosition[4]{};
             float viewportSize[4]{};
             float jitterPixels[4]{};
+            float timeSeconds[4]{};
         };
 
         struct MatrixConstants
