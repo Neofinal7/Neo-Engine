@@ -77,9 +77,9 @@ namespace Neo::Engine::Internal
         float taaClampGamma = 1.25f;
         float taaMotionRejection = 128.0f;
         float taaDepthRejection = 0.6f;
-        float taaJitterScale = 1.0f;
-        float taaSharpness = 0.04f;
-        int taaJitterPhaseCount = 16;
+        float taaJitterScale = 2.0f;
+        float taaSharpness = 0.15f;
+        int taaJitterPhaseCount = 8;
         TonemapOperator tonemapOperator = TonemapOperator::Aces;
         float tonemapReinhardWhitePoint = 4.0f;
         float tonemapAcesStrength = 1.0f;
