@@ -224,7 +224,7 @@ namespace Neo::Core
         {
             return "Data";
         }
-        if (extension == ".material" || extension == ".mat" || extension == ".mtlx" || extension == ".hlsl")
+        if (extension == ".material" || extension == ".mat" || extension == ".hlsl" || extension == ".hlsl")
         {
             return "Material";
         }

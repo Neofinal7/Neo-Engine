@@ -51,19 +51,6 @@ function Invoke-Checked {
     }
 }
 
-function Assert-MaterialXReady {
-    param([string]$RepoRoot)
-
-    $materialXCMake = Join-Path $RepoRoot 'third_party\MaterialX\CMakeLists.txt'
-    if (-not (Test-Path -LiteralPath $materialXCMake)) {
-        throw @"
-MaterialX is missing from third_party\MaterialX.
-
-MaterialX is vendored with Neo Engine, so this checkout is incomplete. Re-clone the repository or restore third_party\MaterialX before building.
-"@
-    }
-}
-
 function Test-ConfigureNeeded {
     param(
         [string]$RepoRoot,
@@ -109,8 +96,6 @@ $cmake = Get-CmakePath
 Write-Host "Using cmake: $cmake"
 Write-Host "Preset: $Preset"
 Write-Host "Target: $Target"
-
-Assert-MaterialXReady -RepoRoot $repoRoot
 
 if (Test-ConfigureNeeded -RepoRoot $repoRoot -BuildDir $buildDir -Force:$ForceConfigure) {
     Invoke-Checked `

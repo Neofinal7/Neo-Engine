@@ -50,6 +50,9 @@
             const std::string kLightingPixelShaderSource =
                 loadRendererShaderSource("LightingPixel.hlsl");
 
+            const std::string kDefaultMaterialShaderSource =
+                loadRendererShaderSource("DefaultMaterial.hlsl");
+
             const std::string kTonemapPixelShaderSource =
                 loadRendererShaderSource("TonemapPixel.hlsl");
 
@@ -70,7 +73,7 @@
 
             const CompiledShader geometryVertexShader = compileShader(kGeometryVertexShaderSource, "EmbeddedGeometryVS", "main", "vs_6_6");
             const CompiledShader defaultGeometryPixelShader = compileShader(
-                BuildMaterialPixelShaderSource(Neo::MaterialXAsset::BuildShaderSource(Neo::MaterialXAsset::DefaultParameters("DefaultPbr"))),
+                BuildMaterialPixelShaderSource(kDefaultMaterialShaderSource),
                 "EmbeddedDefaultMaterialPS",
                 "main",
                 "ps_6_6");

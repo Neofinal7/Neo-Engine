@@ -24,9 +24,9 @@
             }
 
             const std::filesystem::path materialPath = DefaultShaderAbsolutePath();
-            const Neo::MaterialXAsset::MaterialParameters parameters = Neo::MaterialXAsset::DefaultParameters("DefaultPbr");
+            const Neo::HlslMaterialAsset::MaterialParameters parameters = Neo::HlslMaterialAsset::DefaultParameters("DefaultPbr");
             std::string errorMessage;
-            return Neo::MaterialXAsset::EnsureDocument(materialPath, parameters, &errorMessage);
+            return Neo::HlslMaterialAsset::EnsureDocument(materialPath, parameters, &errorMessage);
         }
 
 

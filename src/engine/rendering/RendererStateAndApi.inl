@@ -1504,7 +1504,7 @@
                         continue;
                     }
 
-                    if (ToLowerAsciiCopy(entry.path().extension().generic_string()) == ".mtlx")
+                    if (ToLowerAsciiCopy(entry.path().extension().generic_string()) == ".hlsl")
                     {
                         materialPaths.push_back(entry.path().lexically_normal());
                     }

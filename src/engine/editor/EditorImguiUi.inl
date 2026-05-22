@@ -815,9 +815,9 @@
                 return;
             }
 
-            ImGui::TextDisabled("Create MaterialX Material");
+            ImGui::TextDisabled("Create HLSL material");
             ImGui::Separator();
-            ImGui::TextWrapped("This writes a new .mtlx file under Content/Materials. After creation, pick it from a mesh's Material dropdown.");
+            ImGui::TextWrapped("This writes a new .hlsl file under Content/Materials. After creation, pick it from a mesh's Material dropdown.");
             ImGui::Spacing();
             ImGui::SetNextItemWidth(260.0f);
             ImGui::InputText("Name", createShaderName_.data(), createShaderName_.size());
@@ -857,7 +857,7 @@
             ImGui::SetNextItemWidth(-1.0f);
             if (ImGui::BeginCombo(comboId, preview))
             {
-                ImGui::TextDisabled("Search and select a MaterialX material from the current project's Content folder.");
+                ImGui::TextDisabled("Search and select a HLSL material from the current project's Content folder.");
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 const std::string searchId = std::string(comboId) + "Search";
                 ImGui::InputTextWithHint(searchId.c_str(), "Search materials", shaderSearch_.data(), shaderSearch_.size());
@@ -893,17 +893,17 @@
                     });
 
                 const std::string defaultShaderPath = DefaultShaderRelativePath();
-                const std::string defaultShaderSearchKey = ToLowerAsciiCopy(defaultShaderPath + " DefaultPbr.mtlx");
+                const std::string defaultShaderSearchKey = ToLowerAsciiCopy(defaultShaderPath + " DefaultPbr.hlsl");
                 if ((queryLower.empty() || defaultShaderSearchKey.find(queryLower) != std::string::npos)
                     && currentProject_.IsValid()
                     && std::filesystem::exists(DefaultShaderAbsolutePath()))
                 {
-                    addShaderAsset(defaultShaderPath, "DefaultPbr.mtlx");
+                    addShaderAsset(defaultShaderPath, "DefaultPbr.hlsl");
                 }
 
                 if (shaderAssets.empty())
                 {
-                    ImGui::TextDisabled("No MaterialX material assets found.");
+                    ImGui::TextDisabled("No HLSL material assets found.");
                     ImGui::TextWrapped("Use the Content Drawer to create a material first.");
                 }
                 else
@@ -1262,14 +1262,14 @@
                 return false;
             }
 
-            const std::string sanitizedName = Neo::MaterialXAsset::SanitizeName(shaderName);
+            const std::string sanitizedName = Neo::HlslMaterialAsset::SanitizeName(shaderName);
             const std::filesystem::path materialDirectory = currentProject_.ContentPath() / "Materials";
-            const std::filesystem::path fileName = sanitizedName + ".mtlx";
+            const std::filesystem::path fileName = sanitizedName + ".hlsl";
             const std::filesystem::path materialPath = MakeUniquePath(materialDirectory, fileName);
             std::string errorMessage;
-            const bool success = Neo::MaterialXAsset::WriteDocument(
+            const bool success = Neo::HlslMaterialAsset::WriteDocument(
                 materialPath,
-                Neo::MaterialXAsset::DefaultParameters(sanitizedName),
+                Neo::HlslMaterialAsset::DefaultParameters(sanitizedName),
                 &errorMessage);
             if (success)
             {
@@ -1281,7 +1281,7 @@
                 saveStatusMessage_ = "Created material";
                 saveStatusTimer_ = 2.0f;
                 MarkProjectDirty();
-                OpenMaterialGraphEditor((std::filesystem::path("Materials") / (sanitizedName + ".mtlx")).generic_string());
+                OpenMaterialGraphEditor((std::filesystem::path("Materials") / (sanitizedName + ".hlsl")).generic_string());
             }
             return success;
         }
@@ -4145,10 +4145,10 @@
             std::string errorMessage;
             if (!saved)
             {
-                saved = Neo::MaterialXAsset::WriteDocument(materialPath, materialEditorParameters_, &errorMessage);
+                saved = Neo::HlslMaterialAsset::WriteDocument(materialPath, materialEditorParameters_, &errorMessage);
                 if (!saved && errorMessage.empty())
                 {
-                    errorMessage = "Failed to save MaterialX graph document.";
+                    errorMessage = "Failed to save HLSL material document.";
                 }
             }
 
@@ -4185,7 +4185,7 @@
             }
 
             bool open = materialEditorOpen_;
-            const bool visible = ImGui::Begin("MaterialX Editor", &open);
+            const bool visible = ImGui::Begin("HLSL Material Editor", &open);
             materialEditorOpen_ = open;
             if (!materialEditorOpen_ || !visible)
             {
@@ -4206,8 +4206,8 @@
             }
 
             const std::filesystem::path materialPath = ResolveAssetPath(currentProject_.ContentPath(), materialEditorAssetPath_);
-            const std::filesystem::path materialXRoot = std::filesystem::current_path() / "third_party" / "MaterialX";
-            ImGui::TextDisabled("MaterialX Material Editor");
+            const std::filesystem::path HLSLRoot = std::filesystem::current_path() / "third_party" / "HLSL";
+            ImGui::TextDisabled("HLSL material Editor");
             ImGui::Separator();
             ImGui::Text("Asset: %s", materialPath.filename().generic_string().c_str());
             ImGui::TextDisabled("%s", materialEditorAssetPath_.c_str());
@@ -4220,15 +4220,15 @@
 
             if (!materialGraphEditorSession_)
             {
-                materialGraphEditorSession_ = std::make_unique<MaterialXGraphEditorSession>();
+                materialGraphEditorSession_ = std::make_unique<HlslMaterialEditorSession>();
             }
 
             if (!materialGraphEditorSession_->IsOpen()
                 || materialGraphEditorSession_->MaterialPath() != std::filesystem::absolute(materialPath))
             {
-                if (!materialGraphEditorSession_->Open(materialPath, materialXRoot))
+                if (!materialGraphEditorSession_->Open(materialPath, HLSLRoot))
                 {
-                    ImGui::TextDisabled("Unable to open the embedded MaterialX graph editor.");
+                    ImGui::TextDisabled("Unable to open the embedded HLSL material editor.");
                 }
             }
 
@@ -4239,7 +4239,7 @@
             ImGui::SameLine();
             if (ImGui::Button("Reset To Default"))
             {
-                materialEditorParameters_ = Neo::MaterialXAsset::DefaultParameters(materialPath.stem().generic_string());
+                materialEditorParameters_ = Neo::HlslMaterialAsset::DefaultParameters(materialPath.stem().generic_string());
                 materialEditorStatus_.clear();
                 materialEditorPreviewTimestampValid_ = false;
                 FrameMaterialEditorPreviewCamera();
@@ -4252,7 +4252,7 @@
                 && materialGraphEditorSession_->IsOpen()
                 && materialGraphEditorSession_->MaterialPath() == absoluteMaterialPath)
             {
-                Neo::MaterialXAsset::MaterialParameters livePreviewParameters = materialEditorParameters_;
+                Neo::HlslMaterialAsset::MaterialParameters livePreviewParameters = materialEditorParameters_;
                 if (materialGraphEditorSession_->CaptureMaterialParameters(livePreviewParameters))
                 {
                     materialEditorParameters_ = livePreviewParameters;
@@ -4273,9 +4273,9 @@
                 const std::filesystem::file_time_type currentWriteTime = std::filesystem::last_write_time(materialPath, previewEc);
                 if (!previewEc && (!materialEditorPreviewTimestampValid_ || currentWriteTime != materialEditorPreviewTimestamp_))
                 {
-                    Neo::MaterialXAsset::MaterialParameters previewParameters = materialEditorParameters_;
+                    Neo::HlslMaterialAsset::MaterialParameters previewParameters = materialEditorParameters_;
                     std::string previewErrorMessage;
-                    if (Neo::MaterialXAsset::LoadDocument(materialPath, previewParameters, &previewErrorMessage))
+                    if (Neo::HlslMaterialAsset::LoadDocument(materialPath, previewParameters, &previewErrorMessage))
                     {
                         materialEditorParameters_ = previewParameters;
                         materialEditorPreviewTimestamp_ = currentWriteTime;

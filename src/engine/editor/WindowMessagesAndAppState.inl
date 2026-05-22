@@ -53,17 +53,17 @@
 
         std::filesystem::path DefaultShaderAbsolutePath() const
         {
-            return currentProject_.ContentPath() / "Materials" / "DefaultPbr.mtlx";
+            return currentProject_.ContentPath() / "Materials" / "DefaultPbr.hlsl";
         }
 
 
         std::string DefaultShaderRelativePath() const
         {
-            return "Materials/DefaultPbr.mtlx";
+            return "Materials/DefaultPbr.hlsl";
         }
 
 
-        std::filesystem::path MaterialXGraphEditorExecutablePath() const
+        std::filesystem::path HlslMaterialEditorExecutablePath() const
         {
             std::array<wchar_t, MAX_PATH> moduleBuffer{};
             const DWORD length = GetModuleFileNameW(nullptr, moduleBuffer.data(), static_cast<DWORD>(moduleBuffer.size()));
@@ -71,14 +71,14 @@
                 ? std::filesystem::path(moduleBuffer.data()).parent_path()
                 : std::filesystem::current_path();
 
-            const std::filesystem::path candidate = executableDirectory / "MaterialXGraphEditor.exe";
+            const std::filesystem::path candidate = executableDirectory / "HlslMaterialEditor.exe";
             std::error_code ec;
             if (std::filesystem::exists(candidate, ec) && !ec)
             {
                 return candidate;
             }
 
-            const std::filesystem::path fallback = std::filesystem::current_path() / "MaterialXGraphEditor.exe";
+            const std::filesystem::path fallback = std::filesystem::current_path() / "HlslMaterialEditor.exe";
             ec.clear();
             if (std::filesystem::exists(fallback, ec) && !ec)
             {
@@ -89,17 +89,17 @@
         }
 
 
-        bool LaunchMaterialXGraphEditor(const std::filesystem::path& materialPath) const
+        bool LaunchHlslMaterialEditor(const std::filesystem::path& materialPath) const
         {
             if (materialPath.empty())
             {
                 return false;
             }
 
-            const std::filesystem::path graphEditorPath = MaterialXGraphEditorExecutablePath();
-            const std::filesystem::path materialXRoot = std::filesystem::current_path() / "third_party" / "MaterialX";
+            const std::filesystem::path graphEditorPath = HlslMaterialEditorExecutablePath();
+            const std::filesystem::path HLSLRoot = std::filesystem::current_path() / "third_party" / "HLSL";
             const std::wstring arguments =
-                L"--material \"" + materialPath.wstring() + L"\" --path \"" + materialXRoot.wstring() + L"\"";
+                L"--material \"" + materialPath.wstring() + L"\" --path \"" + HLSLRoot.wstring() + L"\"";
 
             std::string errorMessage;
             if (!Neo::Core::Platform::LaunchProcess(graphEditorPath, arguments, &errorMessage))
@@ -112,13 +112,13 @@
         }
 
 
-        HWND FindMaterialXGraphEditorWindow() const
+        HWND FindHlslMaterialEditorWindow() const
         {
-            return FindWindowW(nullptr, L"MaterialX Graph Editor");
+            return FindWindowW(nullptr, L"HLSL material Editor");
         }
 
 
-        void AttachMaterialXGraphEditorWindow(HWND graphWindow)
+        void AttachHlslMaterialEditorWindow(HWND graphWindow)
         {
             if (!graphWindow || !hwnd_)
             {
@@ -147,7 +147,7 @@
         }
 
 
-        void ReleaseMaterialXGraphEditorWindow()
+        void ReleaseHlslMaterialEditorWindow()
         {
             if (materialGraphEditorWindow_ && IsWindow(materialGraphEditorWindow_))
             {
@@ -160,38 +160,38 @@
         }
 
 
-        void UpdateMaterialXGraphEditorDocking(const std::filesystem::path& materialPath, const ImVec2& hostPos, const ImVec2& hostSize)
+        void UpdateHlslMaterialEditorDocking(const std::filesystem::path& materialPath, const ImVec2& hostPos, const ImVec2& hostSize)
         {
             if (materialPath.empty() || !materialEditorOpen_)
             {
-                ReleaseMaterialXGraphEditorWindow();
+                ReleaseHlslMaterialEditorWindow();
                 return;
             }
 
             if (!materialGraphEditorWindow_ || !IsWindow(materialGraphEditorWindow_))
             {
-                materialGraphEditorWindow_ = FindMaterialXGraphEditorWindow();
+                materialGraphEditorWindow_ = FindHlslMaterialEditorWindow();
                 if (!materialGraphEditorWindow_)
                 {
                     if (!materialGraphEditorLaunchRequested_)
                     {
-                        if (LaunchMaterialXGraphEditor(materialPath))
+                        if (LaunchHlslMaterialEditor(materialPath))
                         {
                             materialGraphEditorLaunchRequested_ = true;
-                            saveStatusMessage_ = "Launching MaterialX Graph Editor";
+                            saveStatusMessage_ = "Launching HLSL material Editor";
                             saveStatusTimer_ = 2.0f;
                         }
                     }
                     return;
                 }
 
-                AttachMaterialXGraphEditorWindow(materialGraphEditorWindow_);
+                AttachHlslMaterialEditorWindow(materialGraphEditorWindow_);
                 materialGraphEditorLaunchRequested_ = false;
             }
 
             if (!materialGraphEditorWindow_ || !IsWindow(materialGraphEditorWindow_))
             {
-                ReleaseMaterialXGraphEditorWindow();
+                ReleaseHlslMaterialEditorWindow();
                 return;
             }
 
@@ -460,7 +460,7 @@
             return staticMeshPreviewCache_.emplace(key, std::move(preview)).first->second;
         }
 
-        const Neo::MaterialXAsset::MaterialParameters& ResolveStaticMeshPreviewMaterialParameters(
+        const Neo::HlslMaterialAsset::MaterialParameters& ResolveStaticMeshPreviewMaterialParameters(
             const std::string& meshRelativePath,
             const std::string& defaultMaterialRelativePath)
         {
@@ -482,14 +482,14 @@
                 return staticMeshPreviewMaterialCache_.parameters;
             }
 
-            Neo::MaterialXAsset::MaterialParameters parameters = Neo::MaterialXAsset::DefaultParameters("Preview");
+            Neo::HlslMaterialAsset::MaterialParameters parameters = Neo::HlslMaterialAsset::DefaultParameters("Preview");
             parameters.baseColor = { 0.78f, 0.80f, 0.82f };
 
             if (!defaultMaterialRelativePath.empty())
             {
                 const std::filesystem::path materialPath = ResolveAssetPath(currentProject_.ContentPath(), defaultMaterialRelativePath);
                 std::string loadError;
-                if (Neo::MaterialXAsset::LoadDocument(materialPath, parameters, &loadError))
+                if (Neo::HlslMaterialAsset::LoadDocument(materialPath, parameters, &loadError))
                 {
                     parameters.name = materialPath.stem().generic_string();
                 }
@@ -1161,7 +1161,7 @@
             int renderWidth = 0;
             int renderHeight = 0;
             CameraState camera{};
-            Neo::MaterialXAsset::MaterialParameters parameters{};
+            Neo::HlslMaterialAsset::MaterialParameters parameters{};
             std::filesystem::file_time_type materialWriteTime{};
             bool materialWriteTimeValid = false;
             std::uint64_t baseColorRevision = 0;
@@ -1172,8 +1172,8 @@
             std::uint64_t environmentRevision = 0;
         };
         HWND materialGraphEditorWindow_ = nullptr;
-        std::unique_ptr<MaterialXGraphEditorSession> materialGraphEditorSession_{};
-        Neo::MaterialXAsset::MaterialParameters materialEditorParameters_{};
+        std::unique_ptr<HlslMaterialEditorSession> materialGraphEditorSession_{};
+        Neo::HlslMaterialAsset::MaterialParameters materialEditorParameters_{};
         std::string materialEditorStatus_{};
         std::filesystem::file_time_type materialEditorPreviewTimestamp_{};
         bool materialEditorPreviewTimestampValid_ = false;
@@ -1185,7 +1185,7 @@
             std::string materialRelativePath{};
             std::filesystem::file_time_type materialWriteTime{};
             bool materialWriteTimeValid = false;
-            Neo::MaterialXAsset::MaterialParameters parameters{};
+            Neo::HlslMaterialAsset::MaterialParameters parameters{};
         };
         StaticMeshPreviewMaterialCache staticMeshPreviewMaterialCache_{};
         CameraState materialEditorPreviewCamera_{ { 0.0f, 0.12f, 6.75f }, 180.0f, -4.0f, 7.5f, 0.12f };

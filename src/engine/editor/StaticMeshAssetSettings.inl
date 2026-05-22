@@ -349,9 +349,9 @@
             materialEditorPreviewTextures_.clear();
             const std::filesystem::path materialPath = ResolveAssetPath(currentProject_.ContentPath(), relativePath);
             std::string errorMessage;
-            if (!Neo::MaterialXAsset::LoadDocument(materialPath, materialEditorParameters_, &errorMessage))
+            if (!Neo::HlslMaterialAsset::LoadDocument(materialPath, materialEditorParameters_, &errorMessage))
             {
-                materialEditorParameters_ = Neo::MaterialXAsset::DefaultParameters(materialPath.stem().generic_string());
+                materialEditorParameters_ = Neo::HlslMaterialAsset::DefaultParameters(materialPath.stem().generic_string());
                 materialEditorStatus_ = errorMessage;
             }
             else
@@ -379,18 +379,18 @@
 
             if (!materialGraphEditorSession_)
             {
-                materialGraphEditorSession_ = std::make_unique<MaterialXGraphEditorSession>();
+                materialGraphEditorSession_ = std::make_unique<HlslMaterialEditorSession>();
             }
 
-            const std::filesystem::path materialXRoot = std::filesystem::current_path() / "third_party" / "MaterialX";
-            if (materialGraphEditorSession_->Open(materialPath, materialXRoot))
+            const std::filesystem::path HLSLRoot = std::filesystem::current_path() / "third_party" / "HLSL";
+            if (materialGraphEditorSession_->Open(materialPath, HLSLRoot))
             {
-                saveStatusMessage_ = "Opened MaterialX Graph Editor";
+                saveStatusMessage_ = "Opened HLSL material Editor";
                 saveStatusTimer_ = 2.0f;
             }
             else
             {
-                saveStatusMessage_ = "Failed to open MaterialX Graph Editor";
+                saveStatusMessage_ = "Failed to open HLSL material Editor";
                 saveStatusTimer_ = 3.0f;
             }
         }

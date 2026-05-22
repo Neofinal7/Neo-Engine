@@ -117,7 +117,7 @@ Neo Engine currently uses an explicit deferred PBR scene model:
 - `third_party/imgui` is cloned from the ImGui repository.
 - `third_party/JoltPhysics` is cloned from the official Jolt Physics repository.
 - `third_party/ImGuizmo` is included for viewport transform gizmos.
-- `third_party/MaterialX` is vendored because the material graph/editor stack is a core engine dependency.
+- `third_party/HLSL` is vendored because the material graph/editor stack is a core engine dependency.
 - Assimp is fetched by CMake for mesh import support.
 - Microsoft DirectX Shader Compiler is fetched by CMake from the `Microsoft.Direct3D.DXC` NuGet package for SM 6.6 shader compilation and reflection.
 

@@ -40,8 +40,6 @@
 #include <FidelityFX/host/backends/dx12/ffx_dx12.h>
 #include <FidelityFX/host/ffx_sssr.h>
 
-#include "engine/rendering/MaterialX implementation/MaterialXGraphEditor/MaterialXGraphEditorSession.h"
-
 #include <imgui.h>
 #include <imgui_impl_dx12.h>
 #include <imgui_impl_win32.h>
@@ -56,11 +54,12 @@
 #include <neo/core/Platform.h>
 #include <neo/core/Profiler.h>
 #include <neo/assets/MeshImporter.h>
-#include "engine/rendering/MaterialX implementation/MaterialXMaterialAsset.h"
 #include "engine/common/EngineAppAssets.h"
 #include "engine/common/EngineAppCommon.h"
 #include "engine/rendering/PostProcessVolume.h"
 #include "engine/rendering/MaterialShaderAssembly.h"
+#include "engine/rendering/HlslMaterialAsset.h"
+#include "engine/rendering/HlslMaterialEditorSession.h"
 #include "engine/rendering/RendererAssetPaths.h"
 #include "engine/rendering/SmaaShaderConfig.h"
 #include "engine/common/ProjectSettings.h"
