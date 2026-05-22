@@ -267,7 +267,14 @@
                         || c.normalTexture != n.material.normalTexture
                         || c.metallicTexture != n.material.metallicTexture
                         || c.roughnessTexture != n.material.roughnessTexture
-                        || c.specularTexture != n.material.specularTexture)
+                        || c.specularTexture != n.material.specularTexture
+                        || c.baseColorTint != n.material.baseColorTint
+                        || c.roughnessFactor != n.material.roughnessFactor
+                        || c.metallicFactor != n.material.metallicFactor
+                        || c.specularFactor != n.material.specularFactor
+                        || c.brightness != n.material.brightness
+                        || c.saturation != n.material.saturation
+                        || c.normalStrength != n.material.normalStrength)
                     {
                         drawItemsValid = false;
                         objectConstantsDirty = true;
@@ -403,8 +410,16 @@
                     postProcessVolumeData.push_back(volume);
                 };
 
-            auto makeObjectConstants = [&](std::size_t sceneNodeIndex, const TransformState& transform)
+            auto makeObjectConstants = [&](
+                std::size_t sceneNodeIndex,
+                const TransformState& transform,
+                const CachedMeshMaterial* meshMaterial,
+                bool hasBaseColorTexture,
+                bool hasMetallicTexture,
+                bool hasRoughnessTexture,
+                bool hasSpecularTexture)
                 {
+                    const SceneNodeState& node = sceneNodes[sceneNodeIndex];
                     const Mat4f model = ComposeTransform(transform);
                     const Mat4f previousModel =
                         sceneNodeIndex < previousSceneObjectModels_.size() && sceneNodeIndex < previousSceneObjectModelsValid_.size() && previousSceneObjectModelsValid_[sceneNodeIndex]
@@ -414,7 +429,37 @@
                     ToColumnMajorMatrix(model, constants.model);
                     ToColumnMajorMatrix(ComposeNormalTransform(transform), constants.normalMatrix);
                     ToColumnMajorMatrix(previousModel, constants.prevModel);
+                    const std::array<float, 4> meshBaseColor = meshMaterial != nullptr ? meshMaterial->baseColorFactor : std::array<float, 4>{ 1.0f, 1.0f, 1.0f, 1.0f };
+                    constants.materialBaseColor[0] = meshBaseColor[0] * node.material.baseColorTint[0];
+                    constants.materialBaseColor[1] = meshBaseColor[1] * node.material.baseColorTint[1];
+                    constants.materialBaseColor[2] = meshBaseColor[2] * node.material.baseColorTint[2];
+                    constants.materialBaseColor[3] = meshBaseColor[3];
+                    constants.materialPbr[0] = node.material.roughnessFactor;
+                    constants.materialPbr[1] = node.material.metallicFactor;
+                    constants.materialPbr[2] = node.material.specularFactor;
+                    constants.materialPbr[3] = node.material.normalStrength;
+                    constants.materialAdjust[0] = node.material.brightness;
+                    constants.materialAdjust[1] = node.material.saturation;
+                    constants.materialTextureFlags[0] = hasMetallicTexture ? 1.0f : 0.0f;
+                    constants.materialTextureFlags[1] = hasRoughnessTexture ? 1.0f : 0.0f;
+                    constants.materialTextureFlags[2] = hasSpecularTexture ? 1.0f : 0.0f;
+                    constants.materialTextureFlags[3] = hasBaseColorTexture ? 1.0f : 0.0f;
                     return constants;
+                };
+            auto updateObjectTransformConstants = [&](ObjectConstants& constants, std::size_t sceneNodeIndex, const TransformState& transform)
+                {
+                    const Mat4f model = ComposeTransform(transform);
+                    const Mat4f previousModel =
+                        sceneNodeIndex < previousSceneObjectModels_.size() && sceneNodeIndex < previousSceneObjectModelsValid_.size() && previousSceneObjectModelsValid_[sceneNodeIndex]
+                        ? previousSceneObjectModels_[sceneNodeIndex]
+                        : model;
+                    ToColumnMajorMatrix(model, constants.model);
+                    ToColumnMajorMatrix(ComposeNormalTransform(transform), constants.normalMatrix);
+                    ToColumnMajorMatrix(previousModel, constants.prevModel);
+                };
+            auto isAuthoredTexture = [&](D3D12_GPU_DESCRIPTOR_HANDLE handle, TextureSemantic semantic)
+                {
+                    return handle.ptr != 0 && handle.ptr != DefaultTextureForSemantic(semantic).ptr;
                 };
 
             for (std::size_t i = 0; i < sceneNodes.size(); ++i)
@@ -460,12 +505,16 @@
                         drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
                         drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Roughness, false);
                         drawItem.specularSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Specular, false);
+                        const bool hasBaseColorTexture = isAuthoredTexture(drawItem.baseColorSrv, TextureSemantic::BaseColor);
+                        const bool hasMetallicTexture = isAuthoredTexture(drawItem.metallicSrv, TextureSemantic::Metallic);
+                        const bool hasRoughnessTexture = isAuthoredTexture(drawItem.roughnessSrv, TextureSemantic::Roughness);
+                        const bool hasSpecularTexture = isAuthoredTexture(drawItem.specularSrv, TextureSemantic::Specular);
                         if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
-                        if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
+                        if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                        drawItem.constants = makeObjectConstants(i, getRenderTransform());
+                        drawItem.constants = makeObjectConstants(i, getRenderTransform(), nullptr, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
                     if (showEditorOverlays && selected && !lineScratchValid)
@@ -489,12 +538,16 @@
                         drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
                         drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Roughness, false);
                         drawItem.specularSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Specular, false);
+                        const bool hasBaseColorTexture = isAuthoredTexture(drawItem.baseColorSrv, TextureSemantic::BaseColor);
+                        const bool hasMetallicTexture = isAuthoredTexture(drawItem.metallicSrv, TextureSemantic::Metallic);
+                        const bool hasRoughnessTexture = isAuthoredTexture(drawItem.roughnessSrv, TextureSemantic::Roughness);
+                        const bool hasSpecularTexture = isAuthoredTexture(drawItem.specularSrv, TextureSemantic::Specular);
                         if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
-                        if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
+                        if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                        drawItem.constants = makeObjectConstants(i, getRenderTransform());
+                        drawItem.constants = makeObjectConstants(i, getRenderTransform(), nullptr, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
                     if (showEditorOverlays && selected && !lineScratchValid)
@@ -518,12 +571,16 @@
                         drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
                         drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Roughness, false);
                         drawItem.specularSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Specular, false);
+                        const bool hasBaseColorTexture = isAuthoredTexture(drawItem.baseColorSrv, TextureSemantic::BaseColor);
+                        const bool hasMetallicTexture = isAuthoredTexture(drawItem.metallicSrv, TextureSemantic::Metallic);
+                        const bool hasRoughnessTexture = isAuthoredTexture(drawItem.roughnessSrv, TextureSemantic::Roughness);
+                        const bool hasSpecularTexture = isAuthoredTexture(drawItem.specularSrv, TextureSemantic::Specular);
                         if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
-                        if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
+                        if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                        drawItem.constants = makeObjectConstants(i, getRenderTransform());
+                        drawItem.constants = makeObjectConstants(i, getRenderTransform(), nullptr, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
                     if (showEditorOverlays && selected && !lineScratchValid)
@@ -568,8 +625,17 @@
                                     drawItem.metallicSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Metallic, false);
                                     drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Roughness, false);
                                     drawItem.specularSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Specular, false);
+                                    const bool hasBaseColorTexture = isAuthoredTexture(drawItem.baseColorSrv, TextureSemantic::BaseColor);
+                                    const bool hasMetallicTexture = isAuthoredTexture(drawItem.metallicSrv, TextureSemantic::Metallic);
+                                    const bool hasRoughnessTexture = isAuthoredTexture(drawItem.roughnessSrv, TextureSemantic::Roughness);
+                                    const bool hasSpecularTexture = isAuthoredTexture(drawItem.specularSrv, TextureSemantic::Specular);
 
-                                    drawItem.constants = makeObjectConstants(i, getRenderTransform());
+                                    if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
+                                    if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
+                                    if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultWhiteTextureSrv_; }
+                                    if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
+                                    if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
+                                    drawItem.constants = makeObjectConstants(i, getRenderTransform(), meshMaterial, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
                                     cachedGeometryDrawItems_.push_back(drawItem);
                                 }
                             }
@@ -684,7 +750,7 @@
                     }
 
                     const TransformState currentTransform = nodeDisplayTransform(drawItem.sceneNodeIndex, sceneNodes[drawItem.sceneNodeIndex]);
-                    drawItem.constants = makeObjectConstants(drawItem.sceneNodeIndex, currentTransform);
+                    updateObjectTransformConstants(drawItem.constants, drawItem.sceneNodeIndex, currentTransform);
                 }
                 UpdateCachedGeometryNodeTransforms(sceneNodes, resolveNodeDisplayTransforms());
             }

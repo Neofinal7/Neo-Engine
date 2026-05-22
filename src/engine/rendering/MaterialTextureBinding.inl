@@ -241,8 +241,6 @@
                 {
                     return shaderHandle;
                 }
-
-                return DefaultTextureForSemantic(semantic);
             }
 
             D3D12_GPU_DESCRIPTOR_HANDLE handle = ResolveExplicitMaterialTexture(contentRoot, material, semantic, srgb);

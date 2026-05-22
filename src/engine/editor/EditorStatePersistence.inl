@@ -108,6 +108,9 @@
                 file << "scene." << i << ".texMetallic=" << node.material.metallicTexture << '\n';
                 file << "scene." << i << ".texRoughness=" << node.material.roughnessTexture << '\n';
                 file << "scene." << i << ".texSpecular=" << node.material.specularTexture << '\n';
+                file << "scene." << i << ".materialBaseColorTint=" << node.material.baseColorTint[0] << ',' << node.material.baseColorTint[1] << ',' << node.material.baseColorTint[2] << '\n';
+                file << "scene." << i << ".materialPbr=" << node.material.roughnessFactor << ',' << node.material.metallicFactor << ',' << node.material.specularFactor << ',' << node.material.normalStrength << '\n';
+                file << "scene." << i << ".materialAdjust=" << node.material.brightness << ',' << node.material.saturation << '\n';
                 file << "scene." << i << ".mobility=" << static_cast<int>(node.mobility) << '\n';
                 file << "scene." << i << ".physicsSimulate=" << (node.physics.simulate ? 1 : 0) << '\n';
                 file << "scene." << i << ".physicsParams="
@@ -425,6 +428,22 @@
                         else if (field == "texSpecular")
                         {
                             node.material.specularTexture = value;
+                        }
+                        else if (field == "materialBaseColorTint")
+                        {
+                            ParseEditorStateScalars(value, "%f,%f,%f", &node.material.baseColorTint[0], &node.material.baseColorTint[1], &node.material.baseColorTint[2]);
+                        }
+                        else if (field == "materialPbr")
+                        {
+                            ParseEditorStateScalars(value, "%f,%f,%f,%f",
+                                &node.material.roughnessFactor,
+                                &node.material.metallicFactor,
+                                &node.material.specularFactor,
+                                &node.material.normalStrength);
+                        }
+                        else if (field == "materialAdjust")
+                        {
+                            ParseEditorStateScalars(value, "%f,%f", &node.material.brightness, &node.material.saturation);
                         }
                         else if (field == "mobility")
                         {

@@ -7,12 +7,23 @@
         bool MaterialStateIsDefault(const MaterialState& material) const
         {
             const MaterialState defaults = DefaultMaterialState();
+            const auto floatIsDefault = [](float value, float defaultValue)
+                {
+                    return std::fabs(value - defaultValue) <= 0.0001f;
+                };
             return material.shaderPath == defaults.shaderPath
                 && material.baseColorTexture == defaults.baseColorTexture
                 && material.normalTexture == defaults.normalTexture
                 && material.metallicTexture == defaults.metallicTexture
                 && material.roughnessTexture == defaults.roughnessTexture
-                && material.specularTexture == defaults.specularTexture;
+                && material.specularTexture == defaults.specularTexture
+                && material.baseColorTint == defaults.baseColorTint
+                && floatIsDefault(material.roughnessFactor, defaults.roughnessFactor)
+                && floatIsDefault(material.metallicFactor, defaults.metallicFactor)
+                && floatIsDefault(material.specularFactor, defaults.specularFactor)
+                && floatIsDefault(material.brightness, defaults.brightness)
+                && floatIsDefault(material.saturation, defaults.saturation)
+                && floatIsDefault(material.normalStrength, defaults.normalStrength);
         }
 
 

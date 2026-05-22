@@ -45,12 +45,13 @@ float4 main(PSInput input) : SV_Target
     float3 radiance = max(sssrSourceTexture.SampleLevel(sceneSampler, uv, 0).rgb, 0.0.xxx);
     float4 materialData = gbufferMaterial.SampleLevel(sceneSampler, uv, 0);
     float metallic = saturate(materialData.x);
+    float specular = saturate(materialData.z);
     float perceptualRoughness = sqrt(saturate(materialData.y));
     float3 baseColor = max(gbufferAlbedo.SampleLevel(sceneSampler, uv, 0).rgb, 0.0.xxx);
     float3 normal = normalize(gbufferNormal.SampleLevel(sceneSampler, uv, 0).xyz * 2.0 - 1.0);
     float3 view = normalize(cameraPosition.xyz - worldPos);
     float ndotv = saturate(dot(normal, view));
-    float3 f0 = lerp(0.04.xxx, baseColor, metallic.xxx);
+    float3 f0 = lerp((0.08 * max(specular, 0.01)).xxx, baseColor, metallic.xxx);
     float2 envBrdf = EnvBrdfApprox(perceptualRoughness, ndotv);
     float3 specularWeight = max(f0 * envBrdf.x + envBrdf.y, 0.0.xxx);
 

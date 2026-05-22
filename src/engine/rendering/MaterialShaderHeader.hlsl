@@ -21,6 +21,10 @@ cbuffer ObjectConstants : register(b1)
     float4x4 prevModel;
     uint4 textureDescriptorIndices0;
     uint4 textureDescriptorIndices1;
+    float4 materialBaseColor;
+    float4 materialPbr;
+    float4 materialAdjust;
+    float4 materialTextureFlags;
 };
 
 Texture2D materialTextures[{{BINDLESS_TEXTURE_DESCRIPTOR_COUNT}}] : register(t0);
@@ -108,9 +112,11 @@ MaterialSurface DefaultMaterialSurface(MaterialInput input)
     float roughnessSample = SampleRoughnessTexture(input.uv).r;
     float specularSample = SampleSpecularTexture(input.uv).r;
 
+    normalSample.xy *= max(materialPbr.w, 0.0);
+
     float3x3 tangentBasis = BuildTangentBasis(normalize(input.worldNormal), normalize(input.worldTangent), input.tangentSign);
     surface.baseColor = baseColorSample.rgb;
-    surface.normal = normalize(mul(normalSample, tangentBasis));
+    surface.normal = normalize(mul(normalize(normalSample), tangentBasis));
     surface.roughness = roughnessSample;
     surface.metallic = metallicSample;
     surface.specular = specularSample;

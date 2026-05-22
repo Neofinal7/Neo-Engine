@@ -20,13 +20,13 @@ PSOutput main(VSOutput input)
     materialInput.uv = input.uv;
 
     MaterialSurface surface = EvaluateMaterial(materialInput);
-    // Keep material color scene-referred so later tonemapping can shape the
-    // final image instead of us baking display compression into the G-buffer.
-    surface.baseColor = max(surface.baseColor, 0.0.xxx);
+    float3 resolvedBaseColor = lerp(materialBaseColor.rgb, surface.baseColor * materialBaseColor.rgb, saturate(materialTextureFlags.w));
+    float surfaceLuminance = dot(resolvedBaseColor, float3(0.2126, 0.7152, 0.0722));
+    surface.baseColor = max(lerp(surfaceLuminance.xxx, resolvedBaseColor, max(materialAdjust.y, 0.0)) * max(materialAdjust.x, 0.0), 0.0.xxx);
     surface.normal = normalize(surface.normal);
-    surface.roughness = clamp(surface.roughness, 0.04, 1.0);
-    surface.metallic = saturate(surface.metallic);
-    surface.specular = saturate(surface.specular);
+    surface.roughness = clamp(lerp(materialPbr.x, surface.roughness * materialPbr.x, saturate(materialTextureFlags.y)), 0.02, 1.0);
+    surface.metallic = saturate(lerp(materialPbr.y, surface.metallic * materialPbr.y, saturate(materialTextureFlags.x)));
+    surface.specular = saturate(lerp(materialPbr.z, surface.specular * materialPbr.z, saturate(materialTextureFlags.z)));
 
     PSOutput output;
     output.albedo = float4(surface.baseColor, 1.0);

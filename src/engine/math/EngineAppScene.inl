@@ -394,6 +394,13 @@
         std::string metallicTexture{};
         std::string roughnessTexture{};
         std::string specularTexture{};
+        std::array<float, 3> baseColorTint{ 0.8f, 0.8f, 0.8f };
+        float roughnessFactor = 0.5f;
+        float metallicFactor = 0.0f;
+        float specularFactor = 0.5f;
+        float brightness = 1.0f;
+        float saturation = 1.0f;
+        float normalStrength = 1.0f;
     };
 
     enum class TextureSemantic : std::uint8_t

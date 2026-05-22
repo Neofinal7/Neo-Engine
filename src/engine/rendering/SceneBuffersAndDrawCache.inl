@@ -68,6 +68,13 @@
                 cachedNode.metallicTexture = node.material.metallicTexture;
                 cachedNode.roughnessTexture = node.material.roughnessTexture;
                 cachedNode.specularTexture = node.material.specularTexture;
+                cachedNode.baseColorTint = node.material.baseColorTint;
+                cachedNode.roughnessFactor = node.material.roughnessFactor;
+                cachedNode.metallicFactor = node.material.metallicFactor;
+                cachedNode.specularFactor = node.material.specularFactor;
+                cachedNode.brightness = node.material.brightness;
+                cachedNode.saturation = node.material.saturation;
+                cachedNode.normalStrength = node.material.normalStrength;
             }
         }
 

@@ -24,6 +24,13 @@
             std::string metallicTexture{};
             std::string roughnessTexture{};
             std::string specularTexture{};
+            std::array<float, 3> baseColorTint{ 1.0f, 1.0f, 1.0f };
+            float roughnessFactor = 1.0f;
+            float metallicFactor = 1.0f;
+            float specularFactor = 1.0f;
+            float brightness = 1.0f;
+            float saturation = 1.0f;
+            float normalStrength = 1.0f;
         };
 
         HWND hwnd_ = nullptr;

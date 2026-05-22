@@ -203,6 +203,10 @@
 
         struct CachedMeshMaterial
         {
+            std::array<float, 4> baseColorFactor{ 1.0f, 1.0f, 1.0f, 1.0f };
+            float metallicFactor = 0.0f;
+            float roughnessFactor = 1.0f;
+            float specularFactor = 0.5f;
             std::filesystem::path baseColorTexture{};
             std::filesystem::path normalTexture{};
             std::filesystem::path metallicTexture{};
@@ -334,6 +338,10 @@
             float normalMatrix[16]{};
             float prevModel[16]{};
             std::array<std::uint32_t, 8> textureDescriptorIndices{};
+            float materialBaseColor[4]{ 1.0f, 1.0f, 1.0f, 1.0f };
+            float materialPbr[4]{ 1.0f, 1.0f, 1.0f, 1.0f };
+            float materialAdjust[4]{ 1.0f, 1.0f, 0.0f, 0.0f };
+            float materialTextureFlags[4]{};
         };
 
         struct DirectionalLightGpu

@@ -62,6 +62,10 @@
             for (const Neo::Assets::ImportedMaterial& importedMaterial : importedModel.materials)
             {
                 CachedMeshMaterial material{};
+                material.baseColorFactor = importedMaterial.baseColorFactor;
+                material.metallicFactor = importedMaterial.metallicFactor;
+                material.roughnessFactor = importedMaterial.roughnessFactor;
+                material.specularFactor = importedMaterial.specularFactor;
                 material.baseColorTexture = importedMaterial.textures.baseColor;
                 material.normalTexture = importedMaterial.textures.normal;
                 material.metallicTexture = importedMaterial.textures.metallic;

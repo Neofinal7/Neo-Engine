@@ -840,28 +840,40 @@
         bool DrawShaderPathSelector(std::string& shaderPath, const char* label, const char* comboId, bool recordSceneUndo)
         {
             bool changed = false;
-            const std::string engineDefaultPreview = std::string("Engine Default (") + DefaultShaderRelativePath() + ")";
-            const char* preview = shaderPath.empty() ? engineDefaultPreview.c_str() : shaderPath.c_str();
+            const std::string defaultShaderPath = DefaultShaderRelativePath();
+            const std::string defaultPbrPreview = "Default PBR";
+            std::string customPreview{};
+            const char* preview = defaultPbrPreview.c_str();
+            if (!shaderPath.empty() && shaderPath != defaultShaderPath)
+            {
+                customPreview = "Custom (" + shaderPath + ")";
+                preview = customPreview.c_str();
+            }
 
             ImGui::TextUnformatted(label);
-            if (DrawInspectorDefaultReset(comboId, shaderPath == DefaultShaderRelativePath()))
+            if (DrawInspectorDefaultReset(comboId, shaderPath.empty() || shaderPath == defaultShaderPath))
             {
                 if (recordSceneUndo)
                 {
                     BeginSceneEditTransaction();
                 }
-                shaderPath = DefaultShaderRelativePath();
+                shaderPath = defaultShaderPath;
                 MarkProjectDirty();
                 changed = true;
             }
             ImGui::SetNextItemWidth(-1.0f);
             if (ImGui::BeginCombo(comboId, preview))
             {
-                ImGui::TextDisabled("Search and select a HLSL material from the current project's Content folder.");
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                const std::string searchId = std::string(comboId) + "Search";
-                ImGui::InputTextWithHint(searchId.c_str(), "Search materials", shaderSearch_.data(), shaderSearch_.size());
-                ImGui::Separator();
+                if (ImGui::Selectable(defaultPbrPreview.c_str(), shaderPath.empty() || shaderPath == defaultShaderPath))
+                {
+                    if (recordSceneUndo)
+                    {
+                        BeginSceneEditTransaction();
+                    }
+                    shaderPath = defaultShaderPath;
+                    MarkProjectDirty();
+                    changed = true;
+                }
 
                 std::vector<std::pair<std::string, std::string>> shaderAssets;
                 const std::string queryLower = ToLowerAsciiCopy(shaderSearch_.data());
@@ -883,6 +895,10 @@
                         {
                             return;
                         }
+                        if (asset.relativePath == defaultShaderPath)
+                        {
+                            return;
+                        }
 
                         if (!queryLower.empty() && asset.searchKeyLower.find(queryLower) == std::string::npos)
                         {
@@ -892,33 +908,20 @@
                         addShaderAsset(asset.relativePath, asset.fileName);
                     });
 
-                const std::string defaultShaderPath = DefaultShaderRelativePath();
-                const std::string defaultShaderSearchKey = ToLowerAsciiCopy(defaultShaderPath + " DefaultPbr.hlsl");
-                if ((queryLower.empty() || defaultShaderSearchKey.find(queryLower) != std::string::npos)
-                    && currentProject_.IsValid()
-                    && std::filesystem::exists(DefaultShaderAbsolutePath()))
-                {
-                    addShaderAsset(defaultShaderPath, "DefaultPbr.hlsl");
-                }
+                ImGui::Separator();
+                ImGui::TextDisabled("Custom");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                const std::string searchId = std::string(comboId) + "Search";
+                ImGui::InputTextWithHint(searchId.c_str(), "Search custom materials", shaderSearch_.data(), shaderSearch_.size());
+                ImGui::Separator();
 
                 if (shaderAssets.empty())
                 {
-                    ImGui::TextDisabled("No HLSL material assets found.");
+                    ImGui::TextDisabled("No custom HLSL material assets found.");
                     ImGui::TextWrapped("Use the Content Drawer to create a material first.");
                 }
                 else
                 {
-                    if (ImGui::Selectable(engineDefaultPreview.c_str(), shaderPath.empty()))
-                    {
-                        if (recordSceneUndo)
-                        {
-                            BeginSceneEditTransaction();
-                        }
-                        shaderPath.clear();
-                        MarkProjectDirty();
-                        changed = true;
-                    }
-
                     for (const auto& shaderAsset : shaderAssets)
                     {
                         const std::string& assetShaderPath = shaderAsset.first;
@@ -1060,8 +1063,21 @@
         bool DrawMaterialControls(SceneNodeState& node)
         {
             bool changed = false;
+            const auto applyMaterialEdit = [&]()
+                {
+                    node.material.baseColorTint[0] = std::clamp(node.material.baseColorTint[0], 0.0f, 8.0f);
+                    node.material.baseColorTint[1] = std::clamp(node.material.baseColorTint[1], 0.0f, 8.0f);
+                    node.material.baseColorTint[2] = std::clamp(node.material.baseColorTint[2], 0.0f, 8.0f);
+                    node.material.roughnessFactor = std::clamp(node.material.roughnessFactor, 0.02f, 1.0f);
+                    node.material.metallicFactor = std::clamp(node.material.metallicFactor, 0.0f, 1.0f);
+                    node.material.specularFactor = std::clamp(node.material.specularFactor, 0.0f, 1.0f);
+                    node.material.brightness = std::clamp(node.material.brightness, 0.0f, 4.0f);
+                    node.material.saturation = std::clamp(node.material.saturation, 0.0f, 2.0f);
+                    node.material.normalStrength = std::clamp(node.material.normalStrength, 0.0f, 2.0f);
+                    MarkProjectDirty();
+                };
             ImGui::Spacing();
-            ImGui::TextDisabled("Material");
+            ImGui::TextDisabled("Custom Material");
             ImGui::SameLine();
             if (ImGui::SmallButton("Reset All##Material") && !MaterialStateIsDefault(node.material))
             {
@@ -1073,23 +1089,56 @@
             ImGui::Separator();
             changed = DrawMaterialShaderSelector(node) || changed;
             ImGui::Spacing();
+            ImGui::TextDisabled("Surface");
+            ImGui::TextUnformatted("Base Color / Tint");
+            if (DrawInspectorDefaultReset("MaterialBaseColorTint", InspectorFloatArrayIsDefault(node.material.baseColorTint, DefaultMaterialState().baseColorTint)))
+            {
+                BeginSceneEditTransaction();
+                node.material.baseColorTint = DefaultMaterialState().baseColorTint;
+                applyMaterialEdit();
+                changed = true;
+            }
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::ColorEdit3("##MaterialBaseColorTint", node.material.baseColorTint.data(), ImGuiColorEditFlags_Float))
+            {
+                BeginSceneEditTransaction();
+                applyMaterialEdit();
+                changed = true;
+            }
+            auto drawMaterialSlider = [&](const char* label, const char* id, float& value, float defaultValue, float minValue, float maxValue, const char* format)
+                {
+                    bool sliderChanged = false;
+                    ImGui::TextUnformatted(label);
+                    if (DrawInspectorDefaultReset(id, InspectorFloatIsDefault(value, defaultValue)))
+                    {
+                        BeginSceneEditTransaction();
+                        value = defaultValue;
+                        applyMaterialEdit();
+                        sliderChanged = true;
+                    }
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::SliderFloat(id, &value, minValue, maxValue, format, ImGuiSliderFlags_AlwaysClamp))
+                    {
+                        BeginSceneEditTransaction();
+                        applyMaterialEdit();
+                        sliderChanged = true;
+                    }
+                    return sliderChanged;
+                };
+            const MaterialState defaultMaterial = DefaultMaterialState();
+            changed = drawMaterialSlider("Roughness", "##MaterialRoughness", node.material.roughnessFactor, defaultMaterial.roughnessFactor, 0.02f, 1.0f, "%.2f") || changed;
+            changed = drawMaterialSlider("Metallic", "##MaterialMetallic", node.material.metallicFactor, defaultMaterial.metallicFactor, 0.0f, 1.0f, "%.2f") || changed;
+            changed = drawMaterialSlider("Specular", "##MaterialSpecular", node.material.specularFactor, defaultMaterial.specularFactor, 0.0f, 1.0f, "%.2f") || changed;
+            changed = drawMaterialSlider("Brightness", "##MaterialBrightness", node.material.brightness, defaultMaterial.brightness, 0.0f, 4.0f, "%.2f") || changed;
+            changed = drawMaterialSlider("Saturation", "##MaterialSaturation", node.material.saturation, defaultMaterial.saturation, 0.0f, 2.0f, "%.2f") || changed;
+            changed = drawMaterialSlider("Normal Strength", "##MaterialNormalStrength", node.material.normalStrength, defaultMaterial.normalStrength, 0.0f, 2.0f, "%.2f") || changed;
+            ImGui::Spacing();
             ImGui::TextDisabled("Texture Bindings");
-            if (!node.material.shaderPath.empty())
-            {
-                DrawHlslMaterialTextureSlot(TextureSemantic::BaseColor);
-                DrawHlslMaterialTextureSlot(TextureSemantic::Normal);
-                DrawHlslMaterialTextureSlot(TextureSemantic::Metallic);
-                DrawHlslMaterialTextureSlot(TextureSemantic::Roughness);
-                DrawHlslMaterialTextureSlot(TextureSemantic::Specular);
-            }
-            else
-            {
-                changed = DrawMaterialTextureSelector(node, TextureSemantic::BaseColor) || changed;
-                changed = DrawMaterialTextureSelector(node, TextureSemantic::Normal) || changed;
-                changed = DrawMaterialTextureSelector(node, TextureSemantic::Metallic) || changed;
-                changed = DrawMaterialTextureSelector(node, TextureSemantic::Roughness) || changed;
-                changed = DrawMaterialTextureSelector(node, TextureSemantic::Specular) || changed;
-            }
+            changed = DrawMaterialTextureSelector(node, TextureSemantic::BaseColor) || changed;
+            changed = DrawMaterialTextureSelector(node, TextureSemantic::Normal) || changed;
+            changed = DrawMaterialTextureSelector(node, TextureSemantic::Metallic) || changed;
+            changed = DrawMaterialTextureSelector(node, TextureSemantic::Roughness) || changed;
+            changed = DrawMaterialTextureSelector(node, TextureSemantic::Specular) || changed;
 
             return changed;
         }
