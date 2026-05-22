@@ -3154,6 +3154,34 @@
                         ClampPostProcessVolumeState(node.postProcessVolume);
                         MarkProjectDirty();
                     }
+                    int sssrResolutionModeIndex = static_cast<int>(node.postProcessVolume.sssrResolutionMode);
+                    ImGui::TextUnformatted("SSSR Resolution");
+                    resetNodeProperty(
+                        "PostProcessVolumeSssrResolutionMode",
+                        node.postProcessVolume.sssrResolutionMode == defaultVolume.sssrResolutionMode,
+                        [&] { node.postProcessVolume.sssrResolutionMode = defaultVolume.sssrResolutionMode; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::Combo("##PostProcessVolumeSssrResolutionMode", &sssrResolutionModeIndex, "Full\0Half\0\0"))
+                    {
+                        BeginSceneEditTransaction();
+                        node.postProcessVolume.sssrResolutionMode = static_cast<SssrResolutionMode>(std::clamp(sssrResolutionModeIndex, 0, 1));
+                        ClampPostProcessVolumeState(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
+                    int sssrDenoiserModeIndex = static_cast<int>(node.postProcessVolume.sssrDenoiserMode);
+                    ImGui::TextUnformatted("SSSR Denoiser Mode");
+                    resetNodeProperty(
+                        "PostProcessVolumeSssrDenoiserMode",
+                        node.postProcessVolume.sssrDenoiserMode == defaultVolume.sssrDenoiserMode,
+                        [&] { node.postProcessVolume.sssrDenoiserMode = defaultVolume.sssrDenoiserMode; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::Combo("##PostProcessVolumeSssrDenoiserMode", &sssrDenoiserModeIndex, "FidelityFX\0Fast\0\0"))
+                    {
+                        BeginSceneEditTransaction();
+                        node.postProcessVolume.sssrDenoiserMode = static_cast<SssrDenoiserMode>(std::clamp(sssrDenoiserModeIndex, 0, 1));
+                        ClampPostProcessVolumeState(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
                     resetNodeProperty(
                         "PostProcessVolumeSssrDenoiserEnabled",
                         node.postProcessVolume.sssrDenoiserEnabled == defaultVolume.sssrDenoiserEnabled,

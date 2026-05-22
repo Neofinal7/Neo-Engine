@@ -27,6 +27,8 @@ namespace Neo::Engine::Internal
         state.sssrMostDetailedMip = kDefaultSssrMostDetailedMip;
         state.sssrSamplesPerQuad = kDefaultSssrSamplesPerQuad;
         state.sssrDenoiserEnabled = kDefaultSssrDenoiserEnabled;
+        state.sssrResolutionMode = kDefaultSssrResolutionMode;
+        state.sssrDenoiserMode = kDefaultSssrDenoiserMode;
         state.sssrTemporalVarianceGuidedTracing = kDefaultSssrTemporalVarianceGuidedTracing;
         return state;
     }
@@ -50,6 +52,10 @@ namespace Neo::Engine::Internal
         state.sssrMinTraversalOccupancy = std::clamp(state.sssrMinTraversalOccupancy, 1, 64);
         state.sssrMostDetailedMip = std::clamp(state.sssrMostDetailedMip, 0, 12);
         state.sssrSamplesPerQuad = std::clamp(state.sssrSamplesPerQuad, 1, 4);
+        state.sssrResolutionMode = static_cast<SssrResolutionMode>(
+            std::clamp(static_cast<int>(state.sssrResolutionMode), 0, 1));
+        state.sssrDenoiserMode = static_cast<SssrDenoiserMode>(
+            std::clamp(static_cast<int>(state.sssrDenoiserMode), 0, 1));
     }
 
     void PackPostProcessVolumeGpu(const PostProcessVolumeState& state, PostProcessVolumeGpu& volume)
@@ -80,6 +86,32 @@ namespace Neo::Engine::Internal
             return "SSSR";
         default:
             return "SSSR";
+        }
+    }
+
+    const char* SssrResolutionModeLabel(SssrResolutionMode mode)
+    {
+        switch (mode)
+        {
+        case SssrResolutionMode::Full:
+            return "Full";
+        case SssrResolutionMode::Half:
+            return "Half";
+        default:
+            return "Half";
+        }
+    }
+
+    const char* SssrDenoiserModeLabel(SssrDenoiserMode mode)
+    {
+        switch (mode)
+        {
+        case SssrDenoiserMode::FidelityFX:
+            return "FidelityFX";
+        case SssrDenoiserMode::Fast:
+            return "Fast";
+        default:
+            return "Fast";
         }
     }
 

@@ -831,6 +831,14 @@
                 sceneSssrContextHeight_ = 0;
             }
             sceneSssrDenoisedTexture_.Reset();
+            sceneSssrRawTexture_.Reset();
+            sceneSssrHalfColorTexture_.Reset();
+            sceneSssrHalfDepthTexture_.Reset();
+            sceneSssrHalfMotionTexture_.Reset();
+            sceneSssrHalfNormalTexture_.Reset();
+            sceneSssrHalfMaterialTexture_.Reset();
+            sceneSssrFastHistoryTextureA_.Reset();
+            sceneSssrFastHistoryTextureB_.Reset();
             sceneSssrMotionTexture_.Reset();
             sceneSssrEnvironmentCubeTexture_.Reset();
             sceneSssrBrdfTexture_.Reset();
@@ -839,6 +847,10 @@
             sceneSssrConstantBufferCapacity_ = 0;
             sceneSssrTextureWidth_ = 0;
             sceneSssrTextureHeight_ = 0;
+            sceneSssrFullInputWidth_ = 0;
+            sceneSssrFullInputHeight_ = 0;
+            sceneSssrFastHistoryWriteToA_ = true;
+            sceneSssrFastHistoryValid_ = false;
             sceneFrameConstantBuffer_.Reset();
             sceneObjectConstantBuffer_.Reset();
             sceneLightingConstantBuffer_.Reset();
@@ -859,6 +871,32 @@
                 sceneSssrDenoisedSrvCpu_ = {};
                 sceneSssrDenoisedSrvGpu_ = {};
             }
+            auto releaseSceneDescriptor = [&](D3D12_CPU_DESCRIPTOR_HANDLE& cpuHandle, D3D12_GPU_DESCRIPTOR_HANDLE& gpuHandle)
+                {
+                    if (cpuHandle.ptr != 0)
+                    {
+                        sceneDescriptorAllocator_.Free(cpuHandle);
+                        cpuHandle = {};
+                        gpuHandle = {};
+                    }
+                };
+            releaseSceneDescriptor(sceneSssrDenoisedUavCpu_, sceneSssrDenoisedUavGpu_);
+            releaseSceneDescriptor(sceneSssrRawSrvCpu_, sceneSssrRawSrvGpu_);
+            releaseSceneDescriptor(sceneSssrRawUavCpu_, sceneSssrRawUavGpu_);
+            releaseSceneDescriptor(sceneSssrHalfColorSrvCpu_, sceneSssrHalfColorSrvGpu_);
+            releaseSceneDescriptor(sceneSssrHalfDepthSrvCpu_, sceneSssrHalfDepthSrvGpu_);
+            releaseSceneDescriptor(sceneSssrHalfMotionSrvCpu_, sceneSssrHalfMotionSrvGpu_);
+            releaseSceneDescriptor(sceneSssrHalfNormalSrvCpu_, sceneSssrHalfNormalSrvGpu_);
+            releaseSceneDescriptor(sceneSssrHalfMaterialSrvCpu_, sceneSssrHalfMaterialSrvGpu_);
+            releaseSceneDescriptor(sceneSssrHalfColorUavCpu_, sceneSssrHalfColorUavGpu_);
+            releaseSceneDescriptor(sceneSssrHalfDepthUavCpu_, sceneSssrHalfDepthUavGpu_);
+            releaseSceneDescriptor(sceneSssrHalfMotionUavCpu_, sceneSssrHalfMotionUavGpu_);
+            releaseSceneDescriptor(sceneSssrHalfNormalUavCpu_, sceneSssrHalfNormalUavGpu_);
+            releaseSceneDescriptor(sceneSssrHalfMaterialUavCpu_, sceneSssrHalfMaterialUavGpu_);
+            releaseSceneDescriptor(sceneSssrFastHistorySrvCpuA_, sceneSssrFastHistorySrvGpuA_);
+            releaseSceneDescriptor(sceneSssrFastHistorySrvCpuB_, sceneSssrFastHistorySrvGpuB_);
+            releaseSceneDescriptor(sceneSssrFastHistoryUavCpuA_, sceneSssrFastHistoryUavGpuA_);
+            releaseSceneDescriptor(sceneSssrFastHistoryUavCpuB_, sceneSssrFastHistoryUavGpuB_);
             if (sceneSssrMotionSrvCpu_.ptr != 0)
             {
                 sceneDescriptorAllocator_.Free(sceneSssrMotionSrvCpu_);

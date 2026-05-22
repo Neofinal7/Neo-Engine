@@ -19,6 +19,18 @@ namespace Neo::Engine::Internal
         Sssr = 1
     };
 
+    enum class SssrResolutionMode : std::uint8_t
+    {
+        Full = 0,
+        Half = 1
+    };
+
+    enum class SssrDenoiserMode : std::uint8_t
+    {
+        FidelityFX = 0,
+        Fast = 1
+    };
+
     struct PostProcessVolumeState
     {
         bool unbound = false;
@@ -41,6 +53,8 @@ namespace Neo::Engine::Internal
         int sssrMostDetailedMip = 0;
         int sssrSamplesPerQuad = 1;
         bool sssrDenoiserEnabled = true;
+        SssrResolutionMode sssrResolutionMode = SssrResolutionMode::Half;
+        SssrDenoiserMode sssrDenoiserMode = SssrDenoiserMode::Fast;
         bool sssrTemporalVarianceGuidedTracing = true;
     };
 
@@ -74,12 +88,16 @@ namespace Neo::Engine::Internal
     inline constexpr int kDefaultSssrMostDetailedMip = 0;
     inline constexpr int kDefaultSssrSamplesPerQuad = 1;
     inline constexpr bool kDefaultSssrDenoiserEnabled = true;
+    inline constexpr SssrResolutionMode kDefaultSssrResolutionMode = SssrResolutionMode::Half;
+    inline constexpr SssrDenoiserMode kDefaultSssrDenoiserMode = SssrDenoiserMode::Fast;
     inline constexpr bool kDefaultSssrTemporalVarianceGuidedTracing = true;
 
     PostProcessVolumeState DefaultPostProcessVolumeState();
     void ClampPostProcessVolumeState(PostProcessVolumeState& state);
     void PackPostProcessVolumeGpu(const PostProcessVolumeState& state, PostProcessVolumeGpu& volume);
     const char* ReflectionMethodLabel(ReflectionMethod method);
+    const char* SssrResolutionModeLabel(SssrResolutionMode mode);
+    const char* SssrDenoiserModeLabel(SssrDenoiserMode mode);
     float PostProcessExposureScaleFromEv100(float ev100);
     const char* SmaaPresetLabel(SmaaPreset preset);
     const char* PostProcessVolumeLabel();

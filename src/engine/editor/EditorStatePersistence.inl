@@ -154,6 +154,8 @@
                 file << "scene." << i << ".postProcessSssrMostDetailedMip=" << node.postProcessVolume.sssrMostDetailedMip << '\n';
                 file << "scene." << i << ".postProcessSssrSamplesPerQuad=" << node.postProcessVolume.sssrSamplesPerQuad << '\n';
                 file << "scene." << i << ".postProcessSssrDenoiserEnabled=" << (node.postProcessVolume.sssrDenoiserEnabled ? 1 : 0) << '\n';
+                file << "scene." << i << ".postProcessSssrResolutionMode=" << static_cast<int>(node.postProcessVolume.sssrResolutionMode) << '\n';
+                file << "scene." << i << ".postProcessSssrDenoiserMode=" << static_cast<int>(node.postProcessVolume.sssrDenoiserMode) << '\n';
                 file << "scene." << i << ".postProcessSssrTemporalVarianceGuidedTracing=" << (node.postProcessVolume.sssrTemporalVarianceGuidedTracing ? 1 : 0) << '\n';
             }
 
@@ -692,6 +694,14 @@
                         else if (field == "postProcessSssrDenoiserEnabled")
                         {
                             node.postProcessVolume.sssrDenoiserEnabled = std::stoi(value) != 0;
+                        }
+                        else if (field == "postProcessSssrResolutionMode")
+                        {
+                            node.postProcessVolume.sssrResolutionMode = static_cast<SssrResolutionMode>(std::clamp(std::stoi(value), 0, 1));
+                        }
+                        else if (field == "postProcessSssrDenoiserMode")
+                        {
+                            node.postProcessVolume.sssrDenoiserMode = static_cast<SssrDenoiserMode>(std::clamp(std::stoi(value), 0, 1));
                         }
                         else if (field == "postProcessSssrTemporalVarianceGuidedTracing")
                         {
