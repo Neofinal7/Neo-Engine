@@ -17,6 +17,8 @@
             float invTargetSize[2]{};
             float params0[4]{};
             float params1[4]{};
+            float inverseViewProj[16]{};
+            float previousViewProj[16]{};
         };
 
         struct ResolvedSssrSettings
@@ -1237,6 +1239,9 @@
                 denoiseConstants.params0[0] = static_cast<float>(textureStreamingFrame_ % 1024u);
                 denoiseConstants.params0[1] = sceneSssrFastHistoryValid_ ? 1.0f : 0.0f;
                 denoiseConstants.params0[2] = useHalfResolution ? 0.5f : 1.0f;
+                denoiseConstants.params1[0] = std::clamp(settings.temporalStabilityFactor, 0.0f, 1.0f);
+                ToColumnMajorMatrix(cachedInverseViewProj_, denoiseConstants.inverseViewProj);
+                ToColumnMajorMatrix(previousViewProj, denoiseConstants.previousViewProj);
 
                 const D3D12_GPU_DESCRIPTOR_HANDLE historyReadSrv = sceneSssrFastHistoryWriteToA_
                     ? sceneSssrFastHistorySrvGpuB_
