@@ -269,23 +269,27 @@
                     IID_PPV_ARGS(&sceneSssrHalfMotionTexture_)),
                 "Failed to create SSSR half motion texture.");
 
-            D3D12_RESOURCE_DESC halfGBufferDesc = traceDesc;
-            halfGBufferDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-            halfGBufferDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+            D3D12_RESOURCE_DESC halfNormalDesc = traceDesc;
+            halfNormalDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            halfNormalDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
             ThrowIfFailed(
                 device_->CreateCommittedResource(
                     &heapProps,
                     D3D12_HEAP_FLAG_NONE,
-                    &halfGBufferDesc,
+                    &halfNormalDesc,
                     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                     nullptr,
                     IID_PPV_ARGS(&sceneSssrHalfNormalTexture_)),
                 "Failed to create SSSR half normal texture.");
+
+            D3D12_RESOURCE_DESC halfMaterialDesc = traceDesc;
+            halfMaterialDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            halfMaterialDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
             ThrowIfFailed(
                 device_->CreateCommittedResource(
                     &heapProps,
                     D3D12_HEAP_FLAG_NONE,
-                    &halfGBufferDesc,
+                    &halfMaterialDesc,
                     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                     nullptr,
                     IID_PPV_ARGS(&sceneSssrHalfMaterialTexture_)),
@@ -463,8 +467,8 @@
             createTextureUav(sceneSssrHalfDepthTexture_.Get(), DXGI_FORMAT_R32_FLOAT, sceneSssrHalfDepthUavCpu_, sceneSssrHalfDepthUavGpu_);
             createTextureSrv(sceneSssrHalfMotionTexture_.Get(), DXGI_FORMAT_R16G16_FLOAT, sceneSssrHalfMotionSrvCpu_, sceneSssrHalfMotionSrvGpu_);
             createTextureUav(sceneSssrHalfMotionTexture_.Get(), DXGI_FORMAT_R16G16_FLOAT, sceneSssrHalfMotionUavCpu_, sceneSssrHalfMotionUavGpu_);
-            createTextureSrv(sceneSssrHalfNormalTexture_.Get(), DXGI_FORMAT_R16G16B16A16_FLOAT, sceneSssrHalfNormalSrvCpu_, sceneSssrHalfNormalSrvGpu_);
-            createTextureUav(sceneSssrHalfNormalTexture_.Get(), DXGI_FORMAT_R16G16B16A16_FLOAT, sceneSssrHalfNormalUavCpu_, sceneSssrHalfNormalUavGpu_);
+            createTextureSrv(sceneSssrHalfNormalTexture_.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, sceneSssrHalfNormalSrvCpu_, sceneSssrHalfNormalSrvGpu_);
+            createTextureUav(sceneSssrHalfNormalTexture_.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, sceneSssrHalfNormalUavCpu_, sceneSssrHalfNormalUavGpu_);
             createTextureSrv(sceneSssrHalfMaterialTexture_.Get(), DXGI_FORMAT_R16G16B16A16_FLOAT, sceneSssrHalfMaterialSrvCpu_, sceneSssrHalfMaterialSrvGpu_);
             createTextureUav(sceneSssrHalfMaterialTexture_.Get(), DXGI_FORMAT_R16G16B16A16_FLOAT, sceneSssrHalfMaterialUavCpu_, sceneSssrHalfMaterialUavGpu_);
             createTextureSrv(sceneSssrFastHistoryTextureA_.Get(), kSceneColorFormat, sceneSssrFastHistorySrvCpuA_, sceneSssrFastHistorySrvGpuA_);
