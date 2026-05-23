@@ -23,6 +23,15 @@ RWTexture2D<float4> historyOutputTexture : register(u1);
 SamplerState linearSampler : register(s0);
 
 static const float3 kLumaWeights = float3(0.2126, 0.7152, 0.0722);
+static const uint kGroupSize = 8;
+static const uint kFilterRadius = 2;
+static const uint kSharedTileSize = kGroupSize + kFilterRadius * 2;
+static const uint kSharedTileTexelCount = kSharedTileSize * kSharedTileSize;
+
+groupshared float3 sharedRaw[kSharedTileTexelCount];
+groupshared float sharedDepth[kSharedTileTexelCount];
+groupshared float3 sharedNormal[kSharedTileTexelCount];
+groupshared float sharedRoughness[kSharedTileTexelCount];
 
 float Luma(float3 color)
 {
@@ -81,25 +90,9 @@ int2 ClampPixel(int2 pixel)
     return clamp(pixel, int2(0, 0), int2(targetSize) - 1);
 }
 
-float3 LoadRawClamped(int2 pixel)
+uint SharedIndex(uint2 sharedPixel)
 {
-    return max(rawRadianceTexture.Load(int3(ClampPixel(pixel), 0)).rgb, 0.0.xxx);
-}
-
-float LoadDepthClamped(int2 pixel)
-{
-    return depthTexture.Load(int3(ClampPixel(pixel), 0));
-}
-
-float3 LoadNormalClamped(int2 pixel)
-{
-    float3 encoded = normalTexture.Load(int3(ClampPixel(pixel), 0)).xyz;
-    return normalize(encoded * 2.0 - 1.0);
-}
-
-float LoadRoughnessClamped(int2 pixel)
-{
-    return saturate(materialTexture.Load(int3(ClampPixel(pixel), 0)).y);
+    return sharedPixel.y * kSharedTileSize + sharedPixel.x;
 }
 
 float3 ReconstructWorldPosition(float2 uv, float depth)
@@ -118,15 +111,37 @@ void ProjectPrevious(float3 worldPosition, out float2 previousUv, out float prev
 }
 
 [numthreads(8, 8, 1)]
-void main(uint3 dispatchThreadId : SV_DispatchThreadID)
+void main(
+    uint3 dispatchThreadId : SV_DispatchThreadID,
+    uint3 groupThreadId : SV_GroupThreadID,
+    uint3 groupId : SV_GroupID)
 {
+    uint localThreadIndex = groupThreadId.y * kGroupSize + groupThreadId.x;
+    int2 sharedBasePixel = int2(groupId.xy) * int(kGroupSize) - int(kFilterRadius);
+
+    for (uint sharedTexel = localThreadIndex; sharedTexel < kSharedTileTexelCount; sharedTexel += kGroupSize * kGroupSize)
+    {
+        uint2 sharedPixel = uint2(sharedTexel % kSharedTileSize, sharedTexel / kSharedTileSize);
+        int2 sourcePixel = ClampPixel(sharedBasePixel + int2(sharedPixel));
+        float3 encodedNormal = normalTexture.Load(int3(sourcePixel, 0)).xyz;
+
+        sharedRaw[sharedTexel] = max(rawRadianceTexture.Load(int3(sourcePixel, 0)).rgb, 0.0.xxx);
+        sharedDepth[sharedTexel] = depthTexture.Load(int3(sourcePixel, 0));
+        sharedNormal[sharedTexel] = normalize(encodedNormal * 2.0 - 1.0);
+        sharedRoughness[sharedTexel] = saturate(materialTexture.Load(int3(sourcePixel, 0)).y);
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
     if (dispatchThreadId.x >= targetSize.x || dispatchThreadId.y >= targetSize.y)
     {
         return;
     }
 
     int2 pixel = int2(dispatchThreadId.xy);
-    float depth = LoadDepthClamped(pixel);
+    uint2 centerSharedPixel = groupThreadId.xy + kFilterRadius;
+    uint centerSharedIndex = SharedIndex(centerSharedPixel);
+    float depth = sharedDepth[centerSharedIndex];
     if (depth <= 0.00001)
     {
         outputTexture[pixel] = float4(0.0, 0.0, 0.0, 0.0);
@@ -134,9 +149,9 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         return;
     }
 
-    float roughness = LoadRoughnessClamped(pixel);
-    float3 normal = LoadNormalClamped(pixel);
-    float3 raw = LoadRawClamped(pixel);
+    float roughness = sharedRoughness[centerSharedIndex];
+    float3 normal = sharedNormal[centerSharedIndex];
+    float3 raw = sharedRaw[centerSharedIndex];
     float rawEnergy = Luma(raw);
 
     float closestDepth = -1.0;
@@ -158,19 +173,19 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         [unroll]
         for (int x = -2; x <= 2; ++x)
         {
-            int2 samplePixel = ClampPixel(pixel + int2(x, y));
-            float sampleDepth = depthTexture.Load(int3(samplePixel, 0));
+            uint sampleIndex = SharedIndex(uint2(int2(centerSharedPixel) + int2(x, y)));
+            float sampleDepth = sharedDepth[sampleIndex];
             if (sampleDepth > closestDepth)
             {
                 closestDepth = sampleDepth;
                 closestDepthOffset = int2(x, y);
             }
 
-            float3 sampleRaw = max(rawRadianceTexture.Load(int3(samplePixel, 0)).rgb, 0.0.xxx);
+            float3 sampleRaw = sharedRaw[sampleIndex];
             float sampleEnergy = Luma(sampleRaw);
             float sampleValid = sampleEnergy > 0.00002 ? 1.0 : 0.0;
-            float3 sampleNormal = normalize(normalTexture.Load(int3(samplePixel, 0)).xyz * 2.0 - 1.0);
-            float sampleRoughness = saturate(materialTexture.Load(int3(samplePixel, 0)).y);
+            float3 sampleNormal = sharedNormal[sampleIndex];
+            float sampleRoughness = sharedRoughness[sampleIndex];
             float depthWeight = exp(-abs(sampleDepth - depth) * 72.0);
             float normalWeight = pow(saturate(dot(sampleNormal, normal)), 18.0);
             float roughnessWeight = exp(-abs(sampleRoughness - roughness) * 12.0);
