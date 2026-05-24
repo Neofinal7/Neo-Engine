@@ -26,20 +26,17 @@ SamplerState linearSampler : register(s0);
 
 static const float3 kLumaWeights = float3(0.2126, 0.7152, 0.0722);
 static const uint kGroupSize = 8;
-static const uint kFilterRadius = 2;
+static const uint kFilterRadius = 1;
 static const uint kSharedTileSize = kGroupSize + kFilterRadius * 2;
 static const uint kSharedTileTexelCount = kSharedTileSize * kSharedTileSize;
 static const float kSignalThreshold = 0.00002;
-static const uint kSpatialTapCount = 21;
+static const uint kSpatialTapCount = 9;
 
 static const int2 kSpatialOffsets[kSpatialTapCount] =
 {
     int2(0, 0),
     int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1),
-    int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1),
-    int2(2, 0), int2(-2, 0), int2(0, 2), int2(0, -2),
-    int2(2, 1), int2(-2, 1), int2(2, -1), int2(-2, -1),
-    int2(1, 2), int2(-1, 2), int2(1, -2), int2(-1, -2)
+    int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1)
 };
 
 groupshared float3 sharedRaw[kSharedTileTexelCount];
@@ -197,7 +194,7 @@ void AccumulateSpatialSample(
     float depthWeight = BilateralDepthWeight(sampleDepth, centerDepth);
     float normalWeight = BilateralNormalWeight(sampleNormal, centerNormal);
     float roughnessWeight = BilateralRoughnessWeight(sampleRoughness, centerRoughness);
-    float kernelWeight = (offset.x == 0 && offset.y == 0) ? 1.35 : SpatialDistanceWeight(offset);
+    float kernelWeight = (offset.x == 0 && offset.y == 0) ? 4.00 : SpatialDistanceWeight(offset);
     float geometryWeight = depthWeight * normalWeight * roughnessWeight * kernelWeight;
     float weight = geometryWeight;
 
@@ -342,10 +339,9 @@ void main(
     ResolveHistory(historyUv, insideHistory, predictedHistoryDepth, history, historyDepth, historyVariance, historySampleCount, historySampleWeight);
 
     float3 spatial = accum.weightSum > 0.0001 ? accum.sum / accum.weightSum : raw;
-    float sampleConfidence = saturate(accum.validSampleCount / 14.0);
+    float sampleConfidence = saturate(accum.validSampleCount / 8.0);
     float varianceWarmupWeight = smoothstep(0.10, 0.45, historyVariance);
-    float rawDetailConfidence = (sampleConfidence > 0.78 && accum.validSampleCount >= 11.0) ? 1.0 : 0.0;
-    float rawDetailWeight = rawDetailConfidence * (1.0 - varianceWarmupWeight) * lerp(0.015, 0.060, roughness);
+    float rawDetailWeight = sampleConfidence * (1.0 - varianceWarmupWeight) * lerp(0.20, 0.40, roughness);
     float3 current = accum.weightSum > 0.0001 ? lerp(spatial, raw, rawDetailWeight) : raw;
 
     bool hasMoments = accum.momentWeightSum > 0.0001;
@@ -425,11 +421,11 @@ void main(
     float velocityWeight = 1.0 - smoothstep(18.0, 96.0, velocityPixels);
     float noSignal = (currentEnergy <= kSignalThreshold || accum.validSampleCount < 1.0) ? 1.0 : 0.0;
     float historyEnergy = Luma(history);
-    float darkOutlier = (currentEnergy < historyEnergy * 0.72 && accum.validSampleCount < 9.0) ? 1.0 : 0.0;
-    float brightOutlier = (currentEnergy > historyEnergy * 2.00 && accum.validSampleCount < 9.0) ? 1.0 : 0.0;
+    float darkOutlier = (currentEnergy < historyEnergy * 0.72 && accum.validSampleCount < 5.0) ? 1.0 : 0.0;
+    float brightOutlier = (currentEnergy > historyEnergy * 2.00 && accum.validSampleCount < 5.0) ? 1.0 : 0.0;
     float lowConfidence = 1.0 - sampleConfidence;
     float stability = saturate(params1.x);
-    float maxHistoryWeight = lerp(0.94, 0.992, stability) * lerp(0.985, 1.0, roughness);
+    float maxHistoryWeight = lerp(0.80, 0.99, stability) * lerp(0.96, 1.0, roughness);
     float sampleCountWeight = saturate((historySampleCount + 1.0) / lerp(3.0, 8.0, roughness));
 
     float historyPresence = params0.y * insideHistory;
@@ -440,10 +436,10 @@ void main(
     historyWeight *= maxHistoryWeight;
 
     float stableHistory = historyPresence * predictedDepthWeight * velocityWeight;
-    historyWeight = max(historyWeight, noSignal * stableHistory * lerp(0.982, 0.995, stability));
+    historyWeight = max(historyWeight, noSignal * stableHistory * lerp(0.95, 0.995, stability));
     historyWeight = max(historyWeight, darkOutlier * stableHistory * 0.985);
     historyWeight = max(historyWeight, brightOutlier * stableHistory * 0.975);
-    historyWeight = max(historyWeight, lowConfidence * stableHistory * lerp(0.955, 0.990, stability));
+    historyWeight = max(historyWeight, lowConfidence * stableHistory * lerp(0.90, 0.99, stability));
     historyWeight = saturate(historyWeight);
 
     float3 denoised = BlendHdr(current, clippedHistory, historyWeight);
