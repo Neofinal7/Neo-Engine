@@ -5,7 +5,7 @@ cbuffer SssrComputeConstants : register(b0)
     float2 invSourceSize;
     float2 invTargetSize;
     float4 params0; // x: frame index, y: history valid, z: input scale, w: unused
-    float4 params1; // x: temporal stability, yzw: unused
+    float4 params1; // x: temporal stability, y: roughness threshold, zw: unused
     float4x4 currentToPreviousClip;
     float4x4 unusedMatrix;
 };
@@ -43,6 +43,7 @@ groupshared float3 sharedRaw[kSharedTileTexelCount];
 groupshared float sharedDepth[kSharedTileTexelCount];
 groupshared float3 sharedNormal[kSharedTileTexelCount];
 groupshared float sharedRoughness[kSharedTileTexelCount];
+groupshared uint sharedTileHasReflectiveSurface;
 
 struct SpatialAccum
 {
@@ -268,6 +269,11 @@ void main(
 {
     uint localThreadIndex = groupThreadId.y * kGroupSize + groupThreadId.x;
     int2 sharedBasePixel = int2(groupId.xy) * int(kGroupSize) - int(kFilterRadius);
+    if (localThreadIndex == 0)
+    {
+        sharedTileHasReflectiveSurface = 0;
+    }
+    GroupMemoryBarrierWithGroupSync();
 
     for (uint sharedTexel = localThreadIndex; sharedTexel < kSharedTileTexelCount; sharedTexel += kGroupSize * kGroupSize)
     {
@@ -292,7 +298,16 @@ void main(
     uint2 centerSharedPixel = groupThreadId.xy + kFilterRadius;
     uint centerSharedIndex = SharedIndex(centerSharedPixel);
     float depth = sharedDepth[centerSharedIndex];
-    if (depth <= 0.00001)
+    float roughness = sharedRoughness[centerSharedIndex];
+    float roughnessThreshold = saturate(params1.y);
+
+    if (depth > 0.00001 && roughness <= roughnessThreshold)
+    {
+        InterlockedOr(sharedTileHasReflectiveSurface, 1);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (sharedTileHasReflectiveSurface == 0)
     {
         outputTexture[pixel] = float4(0.0, 0.0, 0.0, 0.0);
         historyOutputTexture[pixel] = float4(0.0, 0.0, 0.0, depth);
@@ -300,7 +315,21 @@ void main(
         return;
     }
 
-    float roughness = sharedRoughness[centerSharedIndex];
+    if (depth <= 0.00001)
+    {
+        outputTexture[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        historyOutputTexture[pixel] = float4(0.0, 0.0, 0.0, depth);
+        historyMetadataOutputTexture[pixel] = float2(1.0, 0.0);
+        return;
+    }
+    if (roughness > roughnessThreshold)
+    {
+        outputTexture[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        historyOutputTexture[pixel] = float4(0.0, 0.0, 0.0, depth);
+        historyMetadataOutputTexture[pixel] = float2(1.0, 0.0);
+        return;
+    }
+
     float3 normal = sharedNormal[centerSharedIndex];
     float3 raw = sharedRaw[centerSharedIndex];
     float2 uv = (float2(dispatchThreadId.xy) + 0.5) * invTargetSize;

@@ -1313,6 +1313,7 @@
                 denoiseConstants.params0[1] = sceneSssrFastHistoryValid_ ? 1.0f : 0.0f;
                 denoiseConstants.params0[2] = useHalfResolution ? 0.5f : 1.0f;
                 denoiseConstants.params1[0] = fastTemporalStability;
+                denoiseConstants.params1[1] = std::clamp(settings.roughnessThreshold, 0.0f, 1.0f);
                 const Mat4f currentToPreviousClip = Multiply(*effectivePreviousViewProj, InverseMatrix(viewProj));
                 ToColumnMajorMatrix(currentToPreviousClip, denoiseConstants.currentToPreviousClip);
                 ToColumnMajorMatrix(Mat4f{}, denoiseConstants.unusedMatrix);
