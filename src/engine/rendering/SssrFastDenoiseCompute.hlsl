@@ -186,7 +186,13 @@ void AccumulateSpatialSample(
 
     float3 sampleRaw = sharedRaw[sampleIndex];
     float sampleEnergy = Luma(sampleRaw);
-    float sampleValid = sampleEnergy > kSignalThreshold ? 1.0 : 0.0;
+    [branch]
+    if (sampleEnergy <= kSignalThreshold)
+    {
+        return;
+    }
+
+    float sampleValid = 1.0;
     float3 sampleNormal = sharedNormal[sampleIndex];
     float sampleRoughness = sharedRoughness[sampleIndex];
     float depthWeight = BilateralDepthWeight(sampleDepth, centerDepth);
@@ -445,7 +451,8 @@ void main(
     float varianceHistoryBlend = saturate((newSampleCount - 1.0) / max(newSampleCount, 1.0));
     float newHistoryVariance = lerp(relativeTemporalVariance, historyVariance, varianceHistoryBlend);
 
-    outputTexture[pixel] = float4(max(denoised, 0.0.xxx), 0.0);
-    historyOutputTexture[pixel] = float4(max(denoised, 0.0.xxx), depth);
+    float3 denoisedNonNegative = max(denoised, 0.0.xxx);
+    outputTexture[pixel] = float4(denoisedNonNegative, 0.0);
+    historyOutputTexture[pixel] = float4(denoisedNonNegative, depth);
     historyMetadataOutputTexture[pixel] = float2(saturate(newHistoryVariance), newSampleCount);
 }
