@@ -6,8 +6,8 @@ cbuffer SssrComputeConstants : register(b0)
     float2 invTargetSize;
     float4 params0; // x: frame index, y: history valid, z: input scale, w: unused
     float4 params1; // x: temporal stability, yzw: unused
-    float4x4 inverseViewProj;
-    float4x4 previousViewProj;
+    float4x4 currentToPreviousClip;
+    float4x4 unusedMatrix;
 };
 
 Texture2D<float4> rawRadianceTexture : register(t0);
@@ -27,11 +27,37 @@ static const uint kGroupSize = 8;
 static const uint kFilterRadius = 2;
 static const uint kSharedTileSize = kGroupSize + kFilterRadius * 2;
 static const uint kSharedTileTexelCount = kSharedTileSize * kSharedTileSize;
+static const float kSignalThreshold = 0.00002;
+static const uint kSpatialTapCount = 21;
+
+static const int2 kSpatialOffsets[kSpatialTapCount] =
+{
+    int2(0, 0),
+    int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1),
+    int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1),
+    int2(2, 0), int2(-2, 0), int2(0, 2), int2(0, -2),
+    int2(2, 1), int2(-2, 1), int2(2, -1), int2(-2, -1),
+    int2(1, 2), int2(-1, 2), int2(1, -2), int2(-1, -2)
+};
 
 groupshared float3 sharedRaw[kSharedTileTexelCount];
 groupshared float sharedDepth[kSharedTileTexelCount];
 groupshared float3 sharedNormal[kSharedTileTexelCount];
 groupshared float sharedRoughness[kSharedTileTexelCount];
+
+struct SpatialAccum
+{
+    float3 sum;
+    float weightSum;
+    float3 moment1;
+    float3 moment2;
+    float momentWeightSum;
+    float3 neighborhoodMin;
+    float3 neighborhoodMax;
+    float validSampleCount;
+    float closestDepth;
+    int2 closestDepthOffset;
+};
 
 float Luma(float3 color)
 {
@@ -95,19 +121,132 @@ uint SharedIndex(uint2 sharedPixel)
     return sharedPixel.y * kSharedTileSize + sharedPixel.x;
 }
 
-float3 ReconstructWorldPosition(float2 uv, float depth)
+bool IsInsideUv(float2 uv)
 {
-    float2 ndc = float2(uv.x * 2.0 - 1.0, (1.0 - uv.y) * 2.0 - 1.0);
-    float4 world = mul(inverseViewProj, float4(ndc, depth, 1.0));
-    return world.xyz / max(world.w, 0.0001);
+    return all(uv > 0.0.xx) && all(uv < 1.0.xx);
 }
 
-void ProjectPrevious(float3 worldPosition, out float2 previousUv, out float previousDepth)
+float BilateralDepthWeight(float sampleDepth, float centerDepth)
 {
-    float4 previousClip = mul(previousViewProj, float4(worldPosition, 1.0));
-    float3 previousNdc = previousClip.xyz / max(previousClip.w, 0.0001);
+    return rcp(1.0 + abs(sampleDepth - centerDepth) * 96.0);
+}
+
+float BilateralNormalWeight(float3 sampleNormal, float3 centerNormal)
+{
+    float n = saturate(dot(sampleNormal, centerNormal));
+    float n2 = n * n;
+    float n4 = n2 * n2;
+    return n4 * n4 * n2;
+}
+
+float BilateralRoughnessWeight(float sampleRoughness, float centerRoughness)
+{
+    return rcp(1.0 + abs(sampleRoughness - centerRoughness) * 14.0);
+}
+
+float SpatialDistanceWeight(int2 offset)
+{
+    float distanceSq = dot(float2(offset), float2(offset));
+    return rcp(1.0 + distanceSq * 0.42);
+}
+
+float HistoryDistanceWeight(int2 offset)
+{
+    float distanceSq = dot(float2(offset), float2(offset));
+    return rcp(1.0 + distanceSq * 0.95);
+}
+
+void ProjectPreviousClip(float2 uv, float depth, out float2 previousUv, out float previousDepth)
+{
+    float2 ndc = float2(uv.x * 2.0 - 1.0, (1.0 - uv.y) * 2.0 - 1.0);
+    float4 previousClip = mul(currentToPreviousClip, float4(ndc, depth, 1.0));
+    float invW = rcp(max(abs(previousClip.w), 0.0001));
+    float3 previousNdc = previousClip.xyz * invW;
     previousUv = float2(previousNdc.x * 0.5 + 0.5, 0.5 - previousNdc.y * 0.5);
     previousDepth = previousNdc.z;
+}
+
+void AccumulateSpatialSample(
+    int2 offset,
+    uint2 centerSharedPixel,
+    float centerDepth,
+    float3 centerNormal,
+    float centerRoughness,
+    inout SpatialAccum accum)
+{
+    uint sampleIndex = SharedIndex(uint2(int2(centerSharedPixel) + offset));
+    float sampleDepth = sharedDepth[sampleIndex];
+    if (sampleDepth > accum.closestDepth)
+    {
+        accum.closestDepth = sampleDepth;
+        accum.closestDepthOffset = offset;
+    }
+
+    float3 sampleRaw = sharedRaw[sampleIndex];
+    float sampleEnergy = Luma(sampleRaw);
+    float sampleValid = sampleEnergy > kSignalThreshold ? 1.0 : 0.0;
+    float3 sampleNormal = sharedNormal[sampleIndex];
+    float sampleRoughness = sharedRoughness[sampleIndex];
+    float depthWeight = BilateralDepthWeight(sampleDepth, centerDepth);
+    float normalWeight = BilateralNormalWeight(sampleNormal, centerNormal);
+    float roughnessWeight = BilateralRoughnessWeight(sampleRoughness, centerRoughness);
+    float kernelWeight = (offset.x == 0 && offset.y == 0) ? 1.35 : SpatialDistanceWeight(offset);
+    float weight = sampleValid * depthWeight * normalWeight * roughnessWeight * kernelWeight;
+
+    accum.sum += sampleRaw * weight;
+    accum.weightSum += weight;
+    accum.validSampleCount += sampleValid * depthWeight * normalWeight;
+
+    if (sampleValid > 0.0)
+    {
+        float3 sampleYCoCg = RGBToYCoCg(sampleRaw);
+        accum.moment1 += sampleYCoCg * weight;
+        accum.moment2 += sampleYCoCg * sampleYCoCg * weight;
+        accum.momentWeightSum += weight;
+        accum.neighborhoodMin = min(accum.neighborhoodMin, sampleYCoCg);
+        accum.neighborhoodMax = max(accum.neighborhoodMax, sampleYCoCg);
+    }
+}
+
+void AccumulateHistorySample(
+    float2 sampleUv,
+    float predictedHistoryDepth,
+    int2 offset,
+    inout float3 historyAccum,
+    inout float historyDepthAccum,
+    inout float historyWeightSum)
+{
+    float4 sampleHistory = historyTexture.SampleLevel(linearSampler, sampleUv, 0);
+    float depthWeight = BilateralDepthWeight(sampleHistory.a, predictedHistoryDepth);
+    float weight = depthWeight * HistoryDistanceWeight(offset);
+    historyAccum += max(sampleHistory.rgb, 0.0.xxx) * weight;
+    historyDepthAccum += sampleHistory.a * weight;
+    historyWeightSum += weight;
+}
+
+void ResolveHistory(
+    float2 historyUv,
+    float predictedHistoryDepth,
+    out float3 history,
+    out float historyDepth,
+    out float historyWeightSum)
+{
+    float3 historyAccum = 0.0.xxx;
+    float historyDepthAccum = 0.0;
+    historyWeightSum = 0.0;
+
+    [branch]
+    if (params0.y > 0.0 && IsInsideUv(historyUv))
+    {
+        AccumulateHistorySample(historyUv, predictedHistoryDepth, int2(0, 0), historyAccum, historyDepthAccum, historyWeightSum);
+        AccumulateHistorySample(historyUv + float2(1.0, 0.0) * invTargetSize, predictedHistoryDepth, int2(1, 0), historyAccum, historyDepthAccum, historyWeightSum);
+        AccumulateHistorySample(historyUv + float2(-1.0, 0.0) * invTargetSize, predictedHistoryDepth, int2(-1, 0), historyAccum, historyDepthAccum, historyWeightSum);
+        AccumulateHistorySample(historyUv + float2(0.0, 1.0) * invTargetSize, predictedHistoryDepth, int2(0, 1), historyAccum, historyDepthAccum, historyWeightSum);
+        AccumulateHistorySample(historyUv + float2(0.0, -1.0) * invTargetSize, predictedHistoryDepth, int2(0, -1), historyAccum, historyDepthAccum, historyWeightSum);
+    }
+
+    history = historyWeightSum > 0.0001 ? historyAccum / historyWeightSum : 0.0.xxx;
+    historyDepth = historyWeightSum > 0.0001 ? historyDepthAccum / historyWeightSum : 0.0;
 }
 
 [numthreads(8, 8, 1)]
@@ -152,152 +291,108 @@ void main(
     float roughness = sharedRoughness[centerSharedIndex];
     float3 normal = sharedNormal[centerSharedIndex];
     float3 raw = sharedRaw[centerSharedIndex];
-    float rawEnergy = Luma(raw);
+    float2 uv = (float2(dispatchThreadId.xy) + 0.5) * invTargetSize;
 
-    float closestDepth = -1.0;
-    int2 closestDepthOffset = int2(0, 0);
-
-    float3 spatialSum = 0.0.xxx;
-    float spatialWeightSum = 0.0;
-    float3 moment1 = 0.0.xxx;
-    float3 moment2 = 0.0.xxx;
-    float momentWeightSum = 0.0;
-    float3 neighborhoodMin = 1e20.xxx;
-    float3 neighborhoodMax = -1e20.xxx;
-    float hitWeight = 0.0;
-    float validSampleCount = 0.0;
+    SpatialAccum accum;
+    accum.sum = 0.0.xxx;
+    accum.weightSum = 0.0;
+    accum.moment1 = 0.0.xxx;
+    accum.moment2 = 0.0.xxx;
+    accum.momentWeightSum = 0.0;
+    accum.neighborhoodMin = 1e20.xxx;
+    accum.neighborhoodMax = -1e20.xxx;
+    accum.validSampleCount = 0.0;
+    accum.closestDepth = -1.0;
+    accum.closestDepthOffset = int2(0, 0);
 
     [unroll]
-    for (int y = -2; y <= 2; ++y)
+    for (uint tap = 0; tap < kSpatialTapCount; ++tap)
     {
-        [unroll]
-        for (int x = -2; x <= 2; ++x)
-        {
-            uint sampleIndex = SharedIndex(uint2(int2(centerSharedPixel) + int2(x, y)));
-            float sampleDepth = sharedDepth[sampleIndex];
-            if (sampleDepth > closestDepth)
-            {
-                closestDepth = sampleDepth;
-                closestDepthOffset = int2(x, y);
-            }
-
-            float3 sampleRaw = sharedRaw[sampleIndex];
-            float sampleEnergy = Luma(sampleRaw);
-            float sampleValid = sampleEnergy > 0.00002 ? 1.0 : 0.0;
-            float3 sampleNormal = sharedNormal[sampleIndex];
-            float sampleRoughness = sharedRoughness[sampleIndex];
-            float depthWeight = exp(-abs(sampleDepth - depth) * 72.0);
-            float normalWeight = pow(saturate(dot(sampleNormal, normal)), 18.0);
-            float roughnessWeight = exp(-abs(sampleRoughness - roughness) * 12.0);
-            float distanceWeight = exp(-0.45 * float(x * x + y * y));
-            float kernelWeight = ((x == 0 && y == 0) ? 1.5 : 1.0) * distanceWeight;
-            float weight = sampleValid * depthWeight * normalWeight * roughnessWeight * kernelWeight;
-
-            spatialSum += sampleRaw * weight;
-            spatialWeightSum += weight;
-            hitWeight += sampleValid * depthWeight * normalWeight;
-            validSampleCount += sampleValid * depthWeight * normalWeight;
-
-            if (sampleValid > 0.0)
-            {
-                float3 sampleYCoCg = RGBToYCoCg(sampleRaw);
-                moment1 += sampleYCoCg * weight;
-                moment2 += sampleYCoCg * sampleYCoCg * weight;
-                momentWeightSum += weight;
-                neighborhoodMin = min(neighborhoodMin, sampleYCoCg);
-                neighborhoodMax = max(neighborhoodMax, sampleYCoCg);
-            }
-        }
+        AccumulateSpatialSample(kSpatialOffsets[tap], centerSharedPixel, depth, normal, roughness, accum);
     }
 
-    float3 spatial = spatialWeightSum > 0.0001 ? spatialSum / spatialWeightSum : raw;
-    float rawDetailWeight = (validSampleCount >= 8.0) ? lerp(0.025, 0.12, roughness) : 0.0;
-    float3 current = spatialWeightSum > 0.0001 ? lerp(spatial, raw, rawDetailWeight) : raw;
+    float3 spatial = accum.weightSum > 0.0001 ? accum.sum / accum.weightSum : raw;
+    float sampleConfidence = saturate(accum.validSampleCount / 14.0);
+    float rawDetailWeight = (sampleConfidence > 0.70 && accum.validSampleCount >= 9.0) ? lerp(0.015, 0.060, roughness) : 0.0;
+    float3 current = accum.weightSum > 0.0001 ? lerp(spatial, raw, rawDetailWeight) : raw;
     float currentEnergy = Luma(current);
-
-    float2 uv = (float2(dispatchThreadId.xy) + 0.5) * invTargetSize;
-    float2 motion = motionTexture.Load(int3(ClampPixel(pixel + closestDepthOffset), 0));
-    float2 historyUv = uv + motion;
-    float insideHistory = all(historyUv > 0.0.xx) && all(historyUv < 1.0.xx) ? 1.0 : 0.0;
 
     float2 predictedHistoryUv;
     float predictedHistoryDepth;
-    ProjectPrevious(ReconstructWorldPosition(uv, depth), predictedHistoryUv, predictedHistoryDepth);
+    ProjectPreviousClip(uv, depth, predictedHistoryUv, predictedHistoryDepth);
 
-    float3 historyAccum = 0.0.xxx;
-    float historyDepthAccum = 0.0;
-    float historyWeightSum = 0.0;
+    float2 motion = motionTexture.Load(int3(ClampPixel(pixel + accum.closestDepthOffset), 0));
+    float2 historyUv = uv + motion;
+    float insideHistory = IsInsideUv(historyUv) ? 1.0 : 0.0;
 
-    [unroll]
-    for (int historyY = -1; historyY <= 1; ++historyY)
-    {
-        [unroll]
-        for (int historyX = -1; historyX <= 1; ++historyX)
-        {
-            float2 sampleUv = historyUv + float2(historyX, historyY) * invTargetSize;
-            float4 sampleHistory = historyTexture.SampleLevel(linearSampler, sampleUv, 0);
-            float depthWeight = exp(-abs(sampleHistory.a - predictedHistoryDepth) * 96.0);
-            float distanceWeight = exp(-0.85 * float(historyX * historyX + historyY * historyY));
-            float weight = depthWeight * distanceWeight;
-            historyAccum += max(sampleHistory.rgb, 0.0.xxx) * weight;
-            historyDepthAccum += sampleHistory.a * weight;
-            historyWeightSum += weight;
-        }
-    }
-
-    float3 history = historyWeightSum > 0.0001 ? historyAccum / historyWeightSum : 0.0.xxx;
-    float historyDepth = historyWeightSum > 0.0001 ? historyDepthAccum / historyWeightSum : 0.0;
+    float3 history;
+    float historyDepth;
+    float historySampleWeight;
+    ResolveHistory(historyUv, predictedHistoryDepth, history, historyDepth, historySampleWeight);
 
     float historyUvErrorPixels = length((historyUv - predictedHistoryUv) * float2(targetSize));
-    float predictedDepthWeight = exp(-abs(historyDepth - predictedHistoryDepth) * 128.0);
-    float motionAgreementWeight = exp(-historyUvErrorPixels * 0.35);
+    float predictedDepthWeight = BilateralDepthWeight(historyDepth, predictedHistoryDepth);
+    float motionAgreementWeight = rcp(1.0 + historyUvErrorPixels * 0.45);
 
-    float3 reprojectionNormal = normalize(normalTexture.SampleLevel(linearSampler, historyUv, 0).xyz * 2.0 - 1.0);
-    float reprojectionRoughness = saturate(materialTexture.SampleLevel(linearSampler, historyUv, 0).y);
-    float normalRejectionWeight = lerp(0.65, 1.0, pow(saturate(dot(reprojectionNormal, normal)), 8.0));
-    float materialRejectionWeight = lerp(0.75, 1.0, exp(-abs(reprojectionRoughness - roughness) * 6.0));
+    float normalRejectionWeight = 1.0;
+    float materialRejectionWeight = 1.0;
+    [branch]
+    if (params0.y > 0.0 && insideHistory > 0.0 && historySampleWeight > 0.0001)
+    {
+        float3 reprojectionNormal = normalize(normalTexture.SampleLevel(linearSampler, historyUv, 0).xyz * 2.0 - 1.0);
+        float reprojectionRoughness = saturate(materialTexture.SampleLevel(linearSampler, historyUv, 0).y);
+        float reprojectionNormalDot = saturate(dot(reprojectionNormal, normal));
+        float normalDot2 = reprojectionNormalDot * reprojectionNormalDot;
+        float normalDot4 = normalDot2 * normalDot2;
+        normalRejectionWeight = lerp(0.58, 1.0, normalDot4 * normalDot4);
+        materialRejectionWeight = lerp(0.70, 1.0, rcp(1.0 + abs(reprojectionRoughness - roughness) * 7.0));
+    }
 
-    float3 mean = momentWeightSum > 0.0001 ? moment1 / momentWeightSum : RGBToYCoCg(current);
-    float3 variance = momentWeightSum > 0.0001 ? max(moment2 / momentWeightSum - mean * mean, 0.0.xxx) : 0.0.xxx;
+    float3 mean = accum.momentWeightSum > 0.0001 ? accum.moment1 / accum.momentWeightSum : RGBToYCoCg(current);
+    float3 variance = accum.momentWeightSum > 0.0001 ? max(accum.moment2 / accum.momentWeightSum - mean * mean, 0.0.xxx) : 0.0.xxx;
     float3 sigma = sqrt(variance);
     float3 currentYCoCg = RGBToYCoCg(current);
-    float gamma = lerp(0.85, 1.65, roughness);
+    float gamma = lerp(0.80, 1.55, roughness);
     float3 varianceMin = mean - gamma * sigma;
     float3 varianceMax = mean + gamma * sigma;
 
-    if (momentWeightSum <= 0.0001)
+    if (accum.momentWeightSum <= 0.0001)
     {
-        neighborhoodMin = currentYCoCg;
-        neighborhoodMax = currentYCoCg;
+        accum.neighborhoodMin = currentYCoCg;
+        accum.neighborhoodMax = currentYCoCg;
     }
 
-    float3 clipMin = min(max(neighborhoodMin, varianceMin), currentYCoCg);
-    float3 clipMax = max(min(neighborhoodMax, varianceMax), currentYCoCg);
+    float3 clipMin = min(max(accum.neighborhoodMin, varianceMin), currentYCoCg);
+    float3 clipMax = max(min(accum.neighborhoodMax, varianceMax), currentYCoCg);
     float3 historyYCoCg = RGBToYCoCg(history);
-    float enoughSamplesForClamp = validSampleCount >= 5.0 ? 1.0 : 0.0;
-    float3 clippedHistoryYCoCg = (momentWeightSum > 0.0001 && enoughSamplesForClamp > 0.0)
+    float enoughSamplesForClamp = accum.validSampleCount >= 5.0 ? 1.0 : 0.0;
+    float3 clippedHistoryYCoCg = (accum.momentWeightSum > 0.0001 && enoughSamplesForClamp > 0.0)
         ? ClipToBox(historyYCoCg, currentYCoCg, clipMin, clipMax)
         : historyYCoCg;
     float3 clippedHistory = max(YCoCgToRGB(clippedHistoryYCoCg), 0.0.xxx);
 
     float historyClipAmount = length(historyYCoCg - clippedHistoryYCoCg) / max(length(historyYCoCg), 0.001);
-    float clipWeight = 1.0 - saturate(historyClipAmount * 0.75);
+    float clipWeight = lerp(1.0, 1.0 - saturate(historyClipAmount * 0.70), sampleConfidence);
     float velocityPixels = length(motion * float2(targetSize));
-    float velocityWeight = 1.0 - smoothstep(16.0, 96.0, velocityPixels);
-    float noSignal = (currentEnergy <= 0.00002 || validSampleCount < 2.0) ? 1.0 : 0.0;
+    float velocityWeight = 1.0 - smoothstep(18.0, 96.0, velocityPixels);
+    float noSignal = (currentEnergy <= kSignalThreshold || accum.validSampleCount < 1.0) ? 1.0 : 0.0;
     float historyEnergy = Luma(history);
-    float darkOutlier = (currentEnergy < historyEnergy * 0.72 && validSampleCount < 8.0) ? 1.0 : 0.0;
-    float lowConfidence = 1.0 - saturate(validSampleCount / 12.0);
+    float darkOutlier = (currentEnergy < historyEnergy * 0.72 && accum.validSampleCount < 9.0) ? 1.0 : 0.0;
+    float brightOutlier = (currentEnergy > historyEnergy * 2.00 && accum.validSampleCount < 9.0) ? 1.0 : 0.0;
+    float lowConfidence = 1.0 - sampleConfidence;
     float stability = saturate(params1.x);
     float maxHistoryWeight = lerp(0.94, 0.992, stability) * lerp(0.985, 1.0, roughness);
+
     float historyWeight = params0.y * insideHistory;
     historyWeight *= predictedDepthWeight * lerp(motionAgreementWeight, 1.0, 0.35);
     historyWeight *= normalRejectionWeight * materialRejectionWeight * clipWeight * velocityWeight;
     historyWeight *= maxHistoryWeight;
+
     float stableHistory = params0.y * insideHistory * predictedDepthWeight * velocityWeight;
-    historyWeight = max(historyWeight, noSignal * stableHistory * 0.992);
+    historyWeight = max(historyWeight, noSignal * stableHistory * lerp(0.982, 0.995, stability));
     historyWeight = max(historyWeight, darkOutlier * stableHistory * 0.985);
-    historyWeight = max(historyWeight, lowConfidence * stableHistory * lerp(0.94, 0.985, stability));
+    historyWeight = max(historyWeight, brightOutlier * stableHistory * 0.975);
+    historyWeight = max(historyWeight, lowConfidence * stableHistory * lerp(0.955, 0.990, stability));
     historyWeight = saturate(historyWeight);
 
     float3 denoised = BlendHdr(current, clippedHistory, historyWeight);
