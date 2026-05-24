@@ -146,6 +146,7 @@
                 file << "scene." << i << ".postProcessSssrIntensity=" << node.postProcessVolume.sssrIntensity << '\n';
                 file << "scene." << i << ".postProcessSssrIblFactor=" << node.postProcessVolume.sssrIblFactor << '\n';
                 file << "scene." << i << ".postProcessSssrTemporalStabilityFactor=" << node.postProcessVolume.sssrTemporalStabilityFactor << '\n';
+                file << "scene." << i << ".postProcessSssrTargetFrameTimeMs=" << node.postProcessVolume.sssrTargetFrameTimeMs << '\n';
                 file << "scene." << i << ".postProcessSssrDepthBufferThickness=" << node.postProcessVolume.sssrDepthBufferThickness << '\n';
                 file << "scene." << i << ".postProcessSssrRoughnessThreshold=" << node.postProcessVolume.sssrRoughnessThreshold << '\n';
                 file << "scene." << i << ".postProcessSssrVarianceThreshold=" << node.postProcessVolume.sssrVarianceThreshold << '\n';
@@ -646,6 +647,10 @@
                         else if (field == "postProcessSssrTemporalStabilityFactor")
                         {
                             node.postProcessVolume.sssrTemporalStabilityFactor = std::stof(value);
+                        }
+                        else if (field == "postProcessSssrTargetFrameTimeMs")
+                        {
+                            node.postProcessVolume.sssrTargetFrameTimeMs = std::stof(value);
                         }
                         else if (field == "postProcessSssrDepthBufferThickness")
                         {

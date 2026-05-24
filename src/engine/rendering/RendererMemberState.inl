@@ -344,6 +344,9 @@
         Mat4f previousSceneViewProj_{};
         Mat4f previousSceneViewProjUnjittered_{};
         bool previousSceneViewProjValid_ = false;
+        Mat4f sceneSssrSimulatedPreviousViewProj_{};
+        bool sceneSssrSimulatedPreviousViewProjValid_ = false;
+        std::uint64_t sceneSssrSimulatedPreviousViewProjTickMs_ = 0;
         std::vector<Mat4f> previousSceneObjectModels_{};
         std::vector<bool> previousSceneObjectModelsValid_{};
 

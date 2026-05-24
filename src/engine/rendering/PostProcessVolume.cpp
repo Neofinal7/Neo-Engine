@@ -19,6 +19,7 @@ namespace Neo::Engine::Internal
         state.sssrIntensity = kDefaultSssrIntensity;
         state.sssrIblFactor = kDefaultSssrIblFactor;
         state.sssrTemporalStabilityFactor = kDefaultSssrTemporalStabilityFactor;
+        state.sssrTargetFrameTimeMs = kDefaultSssrTargetFrameTimeMs;
         state.sssrDepthBufferThickness = kDefaultSssrDepthBufferThickness;
         state.sssrRoughnessThreshold = kDefaultSssrRoughnessThreshold;
         state.sssrVarianceThreshold = kDefaultSssrVarianceThreshold;
@@ -45,6 +46,7 @@ namespace Neo::Engine::Internal
         state.sssrIntensity = std::clamp(state.sssrIntensity, 0.0f, 4.0f);
         state.sssrIblFactor = std::clamp(state.sssrIblFactor, 0.0f, 4.0f);
         state.sssrTemporalStabilityFactor = std::clamp(state.sssrTemporalStabilityFactor, 0.0f, 1.0f);
+        state.sssrTargetFrameTimeMs = std::clamp(state.sssrTargetFrameTimeMs, 0.0f, 1000.0f);
         state.sssrDepthBufferThickness = std::clamp(state.sssrDepthBufferThickness, 0.0f, 8.0f);
         state.sssrRoughnessThreshold = std::clamp(state.sssrRoughnessThreshold, 0.0f, 1.0f);
         state.sssrVarianceThreshold = std::clamp(state.sssrVarianceThreshold, 0.0f, 1.0f);

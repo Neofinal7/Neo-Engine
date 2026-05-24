@@ -26,6 +26,7 @@
             bool enabled = false;
             float iblFactor = kDefaultSssrIblFactor;
             float temporalStabilityFactor = kDefaultSssrTemporalStabilityFactor;
+            float targetFrameTimeMs = kDefaultSssrTargetFrameTimeMs;
             float depthBufferThickness = kDefaultSssrDepthBufferThickness;
             float roughnessThreshold = kDefaultSssrRoughnessThreshold;
             float varianceThreshold = kDefaultSssrVarianceThreshold;
@@ -82,6 +83,7 @@
                     settings.enabled = true;
                     settings.iblFactor = node.postProcessVolume.sssrIblFactor;
                     settings.temporalStabilityFactor = node.postProcessVolume.sssrTemporalStabilityFactor;
+                    settings.targetFrameTimeMs = node.postProcessVolume.sssrTargetFrameTimeMs;
                     settings.depthBufferThickness = node.postProcessVolume.sssrDepthBufferThickness;
                     settings.roughnessThreshold = node.postProcessVolume.sssrRoughnessThreshold;
                     settings.varianceThreshold = node.postProcessVolume.sssrVarianceThreshold;
@@ -1062,12 +1064,36 @@
                 || sceneSssrDownsamplePso_ == nullptr
                 || sceneSssrFastDenoisePso_ == nullptr)
             {
+                sceneSssrSimulatedPreviousViewProjValid_ = false;
+                sceneSssrSimulatedPreviousViewProjTickMs_ = 0;
                 return;
             }
 
             const bool useHalfResolution = settings.resolutionMode == SssrResolutionMode::Half;
             const bool useFastDenoiser = settings.denoiserEnabled && settings.denoiserMode == SssrDenoiserMode::Fast;
             const bool useFfxDenoiser = settings.denoiserEnabled && settings.denoiserMode == SssrDenoiserMode::FidelityFX;
+            const float simulatedTargetFrameTimeMs = std::max(0.0f, settings.targetFrameTimeMs);
+            const Mat4f* effectivePreviousViewProj = &previousViewProj;
+
+            if (simulatedTargetFrameTimeMs > 0.0f)
+            {
+                const std::uint64_t nowTickMs = static_cast<std::uint64_t>(::GetTickCount64());
+                const std::uint64_t targetIntervalMs = std::max<std::uint64_t>(1u, static_cast<std::uint64_t>(std::llround(simulatedTargetFrameTimeMs)));
+                if (!sceneSssrSimulatedPreviousViewProjValid_
+                    || nowTickMs <= sceneSssrSimulatedPreviousViewProjTickMs_
+                    || (nowTickMs - sceneSssrSimulatedPreviousViewProjTickMs_) >= targetIntervalMs)
+                {
+                    sceneSssrSimulatedPreviousViewProj_ = previousViewProj;
+                    sceneSssrSimulatedPreviousViewProjTickMs_ = nowTickMs;
+                    sceneSssrSimulatedPreviousViewProjValid_ = true;
+                }
+                effectivePreviousViewProj = &sceneSssrSimulatedPreviousViewProj_;
+            }
+            else
+            {
+                sceneSssrSimulatedPreviousViewProjValid_ = false;
+                sceneSssrSimulatedPreviousViewProjTickMs_ = 0;
+            }
             const UINT traceWidth = useHalfResolution ? std::max<UINT>((sceneWidth_ + 1u) / 2u, 1u) : sceneWidth_;
             const UINT traceHeight = useHalfResolution ? std::max<UINT>((sceneHeight_ + 1u) / 2u, 1u) : sceneHeight_;
             EnsureSssrResources(traceWidth, traceHeight, sceneWidth_, sceneHeight_);
@@ -1222,7 +1248,7 @@
             ToColumnMajorMatrix(invProjection, dispatchDescription.invProjection);
             ToColumnMajorMatrix(viewMatrix, dispatchDescription.view);
             ToColumnMajorMatrix(invView, dispatchDescription.invView);
-            ToColumnMajorMatrix(previousViewProj, dispatchDescription.prevViewProjection);
+            ToColumnMajorMatrix(*effectivePreviousViewProj, dispatchDescription.prevViewProjection);
             dispatchDescription.renderSize = { sceneSssrTextureWidth_, sceneSssrTextureHeight_ };
             dispatchDescription.motionVectorScale = { 1.0f, 1.0f };
             dispatchDescription.iblFactor = settings.iblFactor;
@@ -1284,7 +1310,7 @@
                 denoiseConstants.params0[1] = sceneSssrFastHistoryValid_ ? 1.0f : 0.0f;
                 denoiseConstants.params0[2] = useHalfResolution ? 0.5f : 1.0f;
                 denoiseConstants.params1[0] = fastTemporalStability;
-                const Mat4f currentToPreviousClip = Multiply(previousViewProj, InverseMatrix(viewProj));
+                const Mat4f currentToPreviousClip = Multiply(*effectivePreviousViewProj, InverseMatrix(viewProj));
                 ToColumnMajorMatrix(currentToPreviousClip, denoiseConstants.currentToPreviousClip);
                 ToColumnMajorMatrix(Mat4f{}, denoiseConstants.unusedMatrix);
 

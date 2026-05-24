@@ -3070,6 +3070,18 @@
                         ClampPostProcessVolumeState(node.postProcessVolume);
                         MarkProjectDirty();
                     }
+                    ImGui::TextUnformatted("Target Frame Time (ms)");
+                    resetNodeProperty(
+                        "PostProcessVolumeSssrTargetFrameTimeMs",
+                        InspectorFloatIsDefault(node.postProcessVolume.sssrTargetFrameTimeMs, defaultVolume.sssrTargetFrameTimeMs),
+                        [&] { node.postProcessVolume.sssrTargetFrameTimeMs = defaultVolume.sssrTargetFrameTimeMs; });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##PostProcessVolumeSssrTargetFrameTimeMs", &node.postProcessVolume.sssrTargetFrameTimeMs, 0.1f, 0.0f, 1000.0f, "%.2f"))
+                    {
+                        BeginSceneEditTransaction();
+                        ClampPostProcessVolumeState(node.postProcessVolume);
+                        MarkProjectDirty();
+                    }
                     ImGui::TextUnformatted("Depth Buffer Thickness");
                     resetNodeProperty(
                         "PostProcessVolumeSssrDepthBufferThickness",
@@ -3106,7 +3118,7 @@
                         ClampPostProcessVolumeState(node.postProcessVolume);
                         MarkProjectDirty();
                     }
-                    ImGui::TextUnformatted("Max Traversal Intersections");
+                    ImGui::TextUnformatted("Max Traversal Iterations");
                     resetNodeProperty(
                         "PostProcessVolumeSssrMaxTraversalIntersections",
                         node.postProcessVolume.sssrMaxTraversalIntersections == defaultVolume.sssrMaxTraversalIntersections,
