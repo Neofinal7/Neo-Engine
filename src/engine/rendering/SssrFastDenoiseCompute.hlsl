@@ -349,6 +349,8 @@ void main(
     float3 mean = hasMoments ? accum.moment1 * invMomentWeight : RGBToYCoCg(current);
     float3 variance = hasMoments ? max(accum.moment2 * invMomentWeight - mean * mean, 0.0.xxx) : 0.0.xxx;
     float3 sigma = sqrt(variance);
+    float stability = saturate(params1.x);
+    float stabilityClipScale = lerp(0.35, 1.0, stability);
 
     if (hasMoments)
     {
@@ -364,7 +366,7 @@ void main(
         current = lerp(current, supportAverage, averageBlend);
 
         float3 currentSupportYCoCg = RGBToYCoCg(current);
-        float3 colorStd = max(sigma * lerp(0.95, 1.30, roughness), 0.00008.xxx);
+        float3 colorStd = max(sigma * lerp(0.95, 1.30, roughness) * stabilityClipScale, 0.00008.xxx);
         float3 radianceMin = mean - colorStd * lerp(1.45, 2.35, roughness);
         float3 radianceMax = mean + colorStd * lerp(1.15, 1.70, roughness);
         float3 clippedCurrent = max(YCoCgToRGB(clamp(currentSupportYCoCg, radianceMin, radianceMax)), 0.0.xxx);
@@ -396,7 +398,7 @@ void main(
     }
 
     float3 currentYCoCg = RGBToYCoCg(current);
-    float gamma = lerp(1.05, 1.80, roughness);
+    float gamma = lerp(1.05, 1.80, roughness) * stabilityClipScale;
     float3 varianceMin = mean - gamma * sigma;
     float3 varianceMax = mean + gamma * sigma;
 
@@ -424,8 +426,7 @@ void main(
     float darkOutlier = (currentEnergy < historyEnergy * 0.72 && accum.validSampleCount < 5.0) ? 1.0 : 0.0;
     float brightOutlier = (currentEnergy > historyEnergy * 2.00 && accum.validSampleCount < 5.0) ? 1.0 : 0.0;
     float lowConfidence = 1.0 - sampleConfidence;
-    float stability = saturate(params1.x);
-    float maxHistoryWeight = lerp(0.80, 0.99, stability) * lerp(0.96, 1.0, roughness);
+    float maxHistoryWeight = lerp(0.18, 0.99, stability) * lerp(0.92, 1.0, roughness);
     float sampleCountWeight = saturate((historySampleCount + 1.0) / lerp(3.0, 8.0, roughness));
 
     float historyPresence = params0.y * insideHistory;
@@ -436,16 +437,16 @@ void main(
     historyWeight *= maxHistoryWeight;
 
     float stableHistory = historyPresence * predictedDepthWeight * velocityWeight;
-    historyWeight = max(historyWeight, noSignal * stableHistory * lerp(0.95, 0.995, stability));
-    historyWeight = max(historyWeight, darkOutlier * stableHistory * 0.985);
-    historyWeight = max(historyWeight, brightOutlier * stableHistory * 0.975);
-    historyWeight = max(historyWeight, lowConfidence * stableHistory * lerp(0.90, 0.99, stability));
+    historyWeight = max(historyWeight, noSignal * stableHistory * lerp(0.25, 0.995, stability));
+    historyWeight = max(historyWeight, darkOutlier * stableHistory * lerp(0.20, 0.985, stability));
+    historyWeight = max(historyWeight, brightOutlier * stableHistory * lerp(0.15, 0.975, stability));
+    historyWeight = max(historyWeight, lowConfidence * stableHistory * lerp(0.15, 0.99, stability));
     historyWeight = saturate(historyWeight);
 
     float3 denoised = BlendHdr(current, clippedHistory, historyWeight);
     float metadataHistoryWeight = historyPresence * predictedDepthWeight * normalRejectionWeight * materialRejectionWeight * velocityWeight;
     float relativeTemporalVariance = Luma(abs(current - clippedHistory)) / max(max(currentEnergy, Luma(clippedHistory)), 0.001);
-    float maxSampleCount = lerp(8.0, 24.0, stability) * lerp(0.75, 1.35, roughness);
+    float maxSampleCount = max(1.0, lerp(1.0, 24.0, stability) * lerp(0.75, 1.35, roughness));
     float newSampleCount = min(historySampleCount * saturate(metadataHistoryWeight) + 1.0, maxSampleCount);
     float varianceHistoryBlend = saturate((newSampleCount - 1.0) / newSampleCount);
     float newHistoryVariance = lerp(relativeTemporalVariance, historyVariance, varianceHistoryBlend);

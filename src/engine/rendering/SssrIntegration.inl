@@ -1255,6 +1255,13 @@
 
             if (useFastDenoiser)
             {
+                const float fastTemporalStability = std::clamp(settings.temporalStabilityFactor, 0.0f, 1.0f);
+                if (std::abs(sceneSssrFastHistoryTemporalStabilityFactor_ - fastTemporalStability) > 0.001f)
+                {
+                    sceneSssrFastHistoryValid_ = false;
+                    sceneSssrFastHistoryTemporalStabilityFactor_ = fastTemporalStability;
+                }
+
                 const D3D12_RESOURCE_BARRIER fastPrepareBarriers[] =
                 {
                     TransitionBarrier(sceneSssrRawTexture_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
@@ -1276,7 +1283,7 @@
                 denoiseConstants.params0[0] = static_cast<float>(textureStreamingFrame_ % 1024u);
                 denoiseConstants.params0[1] = sceneSssrFastHistoryValid_ ? 1.0f : 0.0f;
                 denoiseConstants.params0[2] = useHalfResolution ? 0.5f : 1.0f;
-                denoiseConstants.params1[0] = std::clamp(settings.temporalStabilityFactor, 0.0f, 1.0f);
+                denoiseConstants.params1[0] = fastTemporalStability;
                 const Mat4f currentToPreviousClip = Multiply(previousViewProj, InverseMatrix(viewProj));
                 ToColumnMajorMatrix(currentToPreviousClip, denoiseConstants.currentToPreviousClip);
                 ToColumnMajorMatrix(Mat4f{}, denoiseConstants.unusedMatrix);

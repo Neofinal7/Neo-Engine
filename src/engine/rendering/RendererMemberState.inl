@@ -265,6 +265,7 @@
         bool sceneFfxSssrContextCreated_ = false;
         bool sceneSssrFastHistoryWriteToA_ = true;
         bool sceneSssrFastHistoryValid_ = false;
+        float sceneSssrFastHistoryTemporalStabilityFactor_ = -1.0f;
         FfxSssrContext sceneFfxSssrContext_{};
         FfxInterface sceneFfxSssrBackendInterface_{};
         std::vector<std::uint8_t> sceneFfxSssrScratchBuffer_{};
