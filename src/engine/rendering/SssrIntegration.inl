@@ -1242,15 +1242,18 @@
                 FFX_RESOURCE_STATE_UNORDERED_ACCESS);
 
             const Mat4f invProjection = InverseMatrix(projectionMatrix);
+            const Mat4f invViewProjection = InverseMatrix(viewProj);
             const Mat4f invView = InverseMatrix(viewMatrix);
-            ToColumnMajorMatrix(cachedInverseViewProj_, dispatchDescription.invViewProjection);
+            ToColumnMajorMatrix(invViewProjection, dispatchDescription.invViewProjection);
             ToColumnMajorMatrix(projectionMatrix, dispatchDescription.projection);
             ToColumnMajorMatrix(invProjection, dispatchDescription.invProjection);
             ToColumnMajorMatrix(viewMatrix, dispatchDescription.view);
             ToColumnMajorMatrix(invView, dispatchDescription.invView);
             ToColumnMajorMatrix(*effectivePreviousViewProj, dispatchDescription.prevViewProjection);
             dispatchDescription.renderSize = { sceneSssrTextureWidth_, sceneSssrTextureHeight_ };
-            dispatchDescription.motionVectorScale = { 1.0f, 1.0f };
+            // Engine motion vectors are stored as (previousUv - currentUv).
+            // SSSR expects vectors that satisfy historyUv = uv - motion, so flip sign here.
+            dispatchDescription.motionVectorScale = { -1.0f, -1.0f };
             dispatchDescription.iblFactor = settings.iblFactor;
             dispatchDescription.normalUnPackMul = 2.0f;
             dispatchDescription.normalUnPackAdd = -1.0f;
