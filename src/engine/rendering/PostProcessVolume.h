@@ -44,7 +44,7 @@ namespace Neo::Engine::Internal
         ReflectionMethod reflectionMethod = ReflectionMethod::Sssr;
         float sssrIntensity = 1.0f;
         float sssrIblFactor = 1.0f;
-        float sssrTemporalStabilityFactor = 0.7f;
+        float sssrTemporalStabilityFactor = 1.0f;
         float sssrDepthBufferThickness = 0.35f;
         float sssrRoughnessThreshold = 0.2f;
         float sssrVarianceThreshold = 0.0f;
@@ -79,7 +79,7 @@ namespace Neo::Engine::Internal
     inline constexpr ReflectionMethod kDefaultReflectionMethod = ReflectionMethod::Sssr;
     inline constexpr float kDefaultSssrIntensity = 1.0f;
     inline constexpr float kDefaultSssrIblFactor = 1.0f;
-    inline constexpr float kDefaultSssrTemporalStabilityFactor = 0.7f;
+    inline constexpr float kDefaultSssrTemporalStabilityFactor = 1.0f;
     inline constexpr float kDefaultSssrDepthBufferThickness = 0.35f;
     inline constexpr float kDefaultSssrRoughnessThreshold = 0.2f;
     inline constexpr float kDefaultSssrVarianceThreshold = 0.0f;
