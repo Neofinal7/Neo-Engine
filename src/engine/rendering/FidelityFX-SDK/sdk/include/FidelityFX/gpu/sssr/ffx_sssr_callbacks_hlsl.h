@@ -482,12 +482,26 @@ FfxFloat32 FFX_SSSR_LoadVarianceHistory(FfxInt32x3 coordinate)
 }
 #endif // #if defined (SSSR_BIND_SRV_VARIANCE)
 
+#if defined (SSSR_BIND_SRV_RADIANCE_HISTORY)
+FfxFloat32x4 FFX_SSSR_LoadRadianceHistory(FfxUInt32x2 coordinate)
+{
+    return r_radiance_history.Load(FfxInt32x3(coordinate, 0));
+}
+#endif // #if defined (SSSR_BIND_SRV_RADIANCE_HISTORY)
+
 #if defined (SSSR_BIND_UAV_RADIANCE)
 void FFX_SSSR_StoreRadiance(FfxUInt32x2 coordinate, FfxFloat32x4 radiance)
 {
     rw_radiance[coordinate] = radiance;
 }
 #endif // #if defined (SSSR_BIND_UAV_RADIANCE)
+
+#if defined (SSSR_BIND_UAV_VARIANCE)
+void FFX_SSSR_StoreVariance(FfxUInt32x2 coordinate, FfxFloat32 variance)
+{
+    rw_variance[coordinate] = variance;
+}
+#endif // #if defined (SSSR_BIND_UAV_VARIANCE)
 
 #if defined (SSSR_BIND_SRV_SOBOL_BUFFER)
 FfxUInt32 FFX_SSSR_GetSobolSample(FfxUInt32x3 coordinate)

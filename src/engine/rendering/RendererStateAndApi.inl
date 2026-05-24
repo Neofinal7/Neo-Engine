@@ -839,6 +839,8 @@
             sceneSssrHalfMaterialTexture_.Reset();
             sceneSssrFastHistoryTextureA_.Reset();
             sceneSssrFastHistoryTextureB_.Reset();
+            sceneSssrFastHistoryMetadataTextureA_.Reset();
+            sceneSssrFastHistoryMetadataTextureB_.Reset();
             sceneSssrMotionTexture_.Reset();
             sceneSssrEnvironmentCubeTexture_.Reset();
             sceneSssrBrdfTexture_.Reset();
@@ -897,6 +899,10 @@
             releaseSceneDescriptor(sceneSssrFastHistorySrvCpuB_, sceneSssrFastHistorySrvGpuB_);
             releaseSceneDescriptor(sceneSssrFastHistoryUavCpuA_, sceneSssrFastHistoryUavGpuA_);
             releaseSceneDescriptor(sceneSssrFastHistoryUavCpuB_, sceneSssrFastHistoryUavGpuB_);
+            releaseSceneDescriptor(sceneSssrFastHistoryMetadataSrvCpuA_, sceneSssrFastHistoryMetadataSrvGpuA_);
+            releaseSceneDescriptor(sceneSssrFastHistoryMetadataSrvCpuB_, sceneSssrFastHistoryMetadataSrvGpuB_);
+            releaseSceneDescriptor(sceneSssrFastHistoryMetadataUavCpuA_, sceneSssrFastHistoryMetadataUavGpuA_);
+            releaseSceneDescriptor(sceneSssrFastHistoryMetadataUavCpuB_, sceneSssrFastHistoryMetadataUavGpuB_);
             if (sceneSssrMotionSrvCpu_.ptr != 0)
             {
                 sceneDescriptorAllocator_.Free(sceneSssrMotionSrvCpu_);

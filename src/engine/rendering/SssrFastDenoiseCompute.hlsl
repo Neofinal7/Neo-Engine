@@ -16,9 +16,11 @@ Texture2D<float4> normalTexture : register(t2);
 Texture2D<float4> materialTexture : register(t3);
 Texture2D<float> depthTexture : register(t4);
 Texture2D<float2> motionTexture : register(t5);
+Texture2D<float2> historyMetadataTexture : register(t6);
 
 RWTexture2D<float4> outputTexture : register(u0);
 RWTexture2D<float4> historyOutputTexture : register(u1);
+RWTexture2D<float2> historyMetadataOutputTexture : register(u2);
 
 SamplerState linearSampler : register(s0);
 
@@ -191,7 +193,8 @@ void AccumulateSpatialSample(
     float normalWeight = BilateralNormalWeight(sampleNormal, centerNormal);
     float roughnessWeight = BilateralRoughnessWeight(sampleRoughness, centerRoughness);
     float kernelWeight = (offset.x == 0 && offset.y == 0) ? 1.35 : SpatialDistanceWeight(offset);
-    float weight = sampleValid * depthWeight * normalWeight * roughnessWeight * kernelWeight;
+    float geometryWeight = depthWeight * normalWeight * roughnessWeight * kernelWeight;
+    float weight = sampleValid * geometryWeight;
 
     accum.sum += sampleRaw * weight;
     accum.weightSum += weight;
@@ -229,6 +232,8 @@ void ResolveHistory(
     float predictedHistoryDepth,
     out float3 history,
     out float historyDepth,
+    out float historyVariance,
+    out float historySampleCount,
     out float historyWeightSum)
 {
     float3 historyAccum = 0.0.xxx;
@@ -247,6 +252,9 @@ void ResolveHistory(
 
     history = historyWeightSum > 0.0001 ? historyAccum / historyWeightSum : 0.0.xxx;
     historyDepth = historyWeightSum > 0.0001 ? historyDepthAccum / historyWeightSum : 0.0;
+    float2 centerMetadata = (params0.y > 0.0 && IsInsideUv(historyUv)) ? historyMetadataTexture.SampleLevel(linearSampler, historyUv, 0) : float2(1.0, 0.0);
+    historyVariance = historyWeightSum > 0.0001 ? centerMetadata.x : 1.0;
+    historySampleCount = historyWeightSum > 0.0001 ? centerMetadata.y : 0.0;
 }
 
 [numthreads(8, 8, 1)]
@@ -285,6 +293,7 @@ void main(
     {
         outputTexture[pixel] = float4(0.0, 0.0, 0.0, 0.0);
         historyOutputTexture[pixel] = float4(0.0, 0.0, 0.0, depth);
+        historyMetadataOutputTexture[pixel] = float2(1.0, 0.0);
         return;
     }
 
@@ -311,12 +320,6 @@ void main(
         AccumulateSpatialSample(kSpatialOffsets[tap], centerSharedPixel, depth, normal, roughness, accum);
     }
 
-    float3 spatial = accum.weightSum > 0.0001 ? accum.sum / accum.weightSum : raw;
-    float sampleConfidence = saturate(accum.validSampleCount / 14.0);
-    float rawDetailWeight = (sampleConfidence > 0.70 && accum.validSampleCount >= 9.0) ? lerp(0.015, 0.060, roughness) : 0.0;
-    float3 current = accum.weightSum > 0.0001 ? lerp(spatial, raw, rawDetailWeight) : raw;
-    float currentEnergy = Luma(current);
-
     float2 predictedHistoryUv;
     float predictedHistoryDepth;
     ProjectPreviousClip(uv, depth, predictedHistoryUv, predictedHistoryDepth);
@@ -327,8 +330,48 @@ void main(
 
     float3 history;
     float historyDepth;
+    float historyVariance;
+    float historySampleCount;
     float historySampleWeight;
-    ResolveHistory(historyUv, predictedHistoryDepth, history, historyDepth, historySampleWeight);
+    ResolveHistory(historyUv, predictedHistoryDepth, history, historyDepth, historyVariance, historySampleCount, historySampleWeight);
+
+    float3 spatial = accum.weightSum > 0.0001 ? accum.sum / accum.weightSum : raw;
+    float sampleConfidence = saturate(accum.validSampleCount / 14.0);
+    float varianceWarmupWeight = smoothstep(0.10, 0.45, historyVariance);
+    float rawDetailConfidence = (sampleConfidence > 0.78 && accum.validSampleCount >= 11.0) ? 1.0 : 0.0;
+    float rawDetailWeight = rawDetailConfidence * (1.0 - varianceWarmupWeight) * lerp(0.015, 0.060, roughness);
+    float3 current = accum.weightSum > 0.0001 ? lerp(spatial, raw, rawDetailWeight) : raw;
+
+    float hasMoments = accum.momentWeightSum > 0.0001 ? 1.0 : 0.0;
+    float3 mean = hasMoments > 0.0 ? accum.moment1 / accum.momentWeightSum : RGBToYCoCg(current);
+    float3 variance = hasMoments > 0.0 ? max(accum.moment2 / accum.momentWeightSum - mean * mean, 0.0.xxx) : 0.0.xxx;
+    float3 sigma = sqrt(variance);
+
+    if (hasMoments > 0.0)
+    {
+        float3 supportAverage = max(YCoCgToRGB(mean), 0.0.xxx);
+        float supportEnergy = Luma(supportAverage);
+        float supportSigmaEnergy = max(sigma.x * 2.0, 0.0001);
+        float glossyWeight = smoothstep(0.01, 0.18, roughness);
+        float spatialSparseWeight = saturate((6.0 - accum.validSampleCount) / 6.0);
+        float temporalWarmupWeight = 1.0 - saturate(historySampleCount / lerp(4.0, 10.0, roughness));
+        float sparseWeight = max(spatialSparseWeight, max(temporalWarmupWeight, varianceWarmupWeight));
+        float averageBlend = saturate(glossyWeight * max(sparseWeight * rcp(max(historySampleCount + 1.0, 1.0)) * 1.00, varianceWarmupWeight * 0.06));
+
+        current = lerp(current, supportAverage, averageBlend);
+
+        float3 currentSupportYCoCg = RGBToYCoCg(current);
+        float3 colorStd = max(sigma * lerp(0.95, 1.30, roughness), 0.00008.xxx);
+        float3 radianceMin = mean - colorStd * lerp(1.45, 2.35, roughness);
+        float3 radianceMax = mean + colorStd * lerp(1.15, 1.70, roughness);
+        float3 clippedCurrent = max(YCoCgToRGB(clamp(currentSupportYCoCg, radianceMin, radianceMax)), 0.0.xxx);
+        float outlierEnergy = smoothstep(
+            supportEnergy + supportSigmaEnergy * lerp(0.90, 1.35, roughness) + 0.0001,
+            supportEnergy + supportSigmaEnergy * lerp(1.45, 2.20, roughness) + 0.0001,
+            Luma(current));
+        current = lerp(current, clippedCurrent, glossyWeight * max(sparseWeight * 0.60, varianceWarmupWeight * 0.45) * outlierEnergy);
+    }
+    float currentEnergy = Luma(current);
 
     float historyUvErrorPixels = length((historyUv - predictedHistoryUv) * float2(targetSize));
     float predictedDepthWeight = BilateralDepthWeight(historyDepth, predictedHistoryDepth);
@@ -348,11 +391,8 @@ void main(
         materialRejectionWeight = lerp(0.70, 1.0, rcp(1.0 + abs(reprojectionRoughness - roughness) * 7.0));
     }
 
-    float3 mean = accum.momentWeightSum > 0.0001 ? accum.moment1 / accum.momentWeightSum : RGBToYCoCg(current);
-    float3 variance = accum.momentWeightSum > 0.0001 ? max(accum.moment2 / accum.momentWeightSum - mean * mean, 0.0.xxx) : 0.0.xxx;
-    float3 sigma = sqrt(variance);
     float3 currentYCoCg = RGBToYCoCg(current);
-    float gamma = lerp(0.80, 1.55, roughness);
+    float gamma = lerp(1.05, 1.80, roughness);
     float3 varianceMin = mean - gamma * sigma;
     float3 varianceMax = mean + gamma * sigma;
 
@@ -382,10 +422,12 @@ void main(
     float lowConfidence = 1.0 - sampleConfidence;
     float stability = saturate(params1.x);
     float maxHistoryWeight = lerp(0.94, 0.992, stability) * lerp(0.985, 1.0, roughness);
+    float sampleCountWeight = saturate((historySampleCount + 1.0) / lerp(3.0, 8.0, roughness));
 
     float historyWeight = params0.y * insideHistory;
     historyWeight *= predictedDepthWeight * lerp(motionAgreementWeight, 1.0, 0.35);
     historyWeight *= normalRejectionWeight * materialRejectionWeight * clipWeight * velocityWeight;
+    historyWeight *= lerp(0.90, 1.0, sampleCountWeight);
     historyWeight *= maxHistoryWeight;
 
     float stableHistory = params0.y * insideHistory * predictedDepthWeight * velocityWeight;
@@ -396,7 +438,14 @@ void main(
     historyWeight = saturate(historyWeight);
 
     float3 denoised = BlendHdr(current, clippedHistory, historyWeight);
+    float metadataHistoryWeight = params0.y * insideHistory * predictedDepthWeight * normalRejectionWeight * materialRejectionWeight * velocityWeight;
+    float relativeTemporalVariance = Luma(abs(current - clippedHistory)) / max(max(currentEnergy, Luma(clippedHistory)), 0.001);
+    float maxSampleCount = lerp(8.0, 24.0, stability) * lerp(0.75, 1.35, roughness);
+    float newSampleCount = min(historySampleCount * saturate(metadataHistoryWeight) + 1.0, maxSampleCount);
+    float varianceHistoryBlend = saturate((newSampleCount - 1.0) / max(newSampleCount, 1.0));
+    float newHistoryVariance = lerp(relativeTemporalVariance, historyVariance, varianceHistoryBlend);
 
     outputTexture[pixel] = float4(max(denoised, 0.0.xxx), 0.0);
     historyOutputTexture[pixel] = float4(max(denoised, 0.0.xxx), depth);
+    historyMetadataOutputTexture[pixel] = float2(saturate(newHistoryVariance), newSampleCount);
 }

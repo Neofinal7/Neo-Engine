@@ -263,6 +263,33 @@ FfxFloat32 FFX_SSSR_ValidateHit(FfxFloat32x3 hit, FfxFloat32x2 uv, FfxFloat32x3 
     return vignette * confidence;
 }
 
+FfxFloat32 FFX_SSSR_ComputeTraceVariance(FfxUInt32x2 coords, FfxFloat32x4 new_sample)
+{
+#if defined(SSSR_BIND_SRV_RADIANCE_HISTORY)
+    if (FrameIndex() == 0)
+    {
+        return 0.0f;
+    }
+
+    const FfxFloat32x3 luma_weights = FfxFloat32x3(0.2126f, 0.7152f, 0.0722f);
+    FfxFloat32x4 previous_sample = FFX_SSSR_LoadRadianceHistory(coords);
+    FfxFloat32 current_luma = dot(new_sample.xyz, luma_weights);
+    FfxFloat32 previous_luma = dot(previous_sample.xyz, luma_weights);
+    FfxFloat32 color_delta = dot(abs(new_sample.xyz - previous_sample.xyz), luma_weights) / max(max(current_luma, previous_luma), 1.0e-3f);
+    FfxFloat32 length_delta = abs(new_sample.w - previous_sample.w) / max(max(new_sample.w, previous_sample.w), 1.0e-3f);
+    return clamp(color_delta + length_delta * 0.25f, 0.0f, 1.0f);
+#else
+    return 0.0f;
+#endif
+}
+
+void FFX_SSSR_StoreTraceVariance(FfxUInt32x2 coords, FfxFloat32 variance)
+{
+#if defined(SSSR_BIND_UAV_VARIANCE)
+    FFX_SSSR_StoreVariance(coords, variance);
+#endif
+}
+
 void Intersect(FfxUInt32 group_index, FfxUInt32 group_id)
 {
     FfxUInt32 ray_index = group_id * 64 + group_index;
@@ -322,20 +349,25 @@ void Intersect(FfxUInt32 group_index, FfxUInt32 group_id)
     reflection_radiance = ffxLerp(environment_lookup, reflection_radiance, confidence);
 
     FfxFloat32x4 new_sample = FfxFloat32x4(reflection_radiance, world_ray_length);
+    FfxFloat32 trace_variance = FFX_SSSR_ComputeTraceVariance(coords, new_sample);
 
     FFX_SSSR_StoreRadiance(coords, new_sample);
+    FFX_SSSR_StoreTraceVariance(coords, trace_variance);
 
     FfxUInt32x2 copy_target = coords ^ 1; // Flip last bit to find the mirrored coords along the x and y axis within a quad.
     if (copy_horizontal) {
         FfxUInt32x2 copy_coords = FfxUInt32x2(copy_target.x, coords.y);
         FFX_SSSR_StoreRadiance(copy_coords, new_sample);
+        FFX_SSSR_StoreTraceVariance(copy_coords, trace_variance);
     }
     if (copy_vertical) {
         FfxUInt32x2 copy_coords = FfxUInt32x2(coords.x, copy_target.y);
         FFX_SSSR_StoreRadiance(copy_coords, new_sample);
+        FFX_SSSR_StoreTraceVariance(copy_coords, trace_variance);
     }
     if (copy_diagonal) {
         FfxUInt32x2 copy_coords = copy_target;
         FFX_SSSR_StoreRadiance(copy_coords, new_sample);
+        FFX_SSSR_StoreTraceVariance(copy_coords, trace_variance);
     }
 }

@@ -119,6 +119,8 @@
                 && sceneSssrHalfMaterialTexture_ != nullptr
                 && sceneSssrFastHistoryTextureA_ != nullptr
                 && sceneSssrFastHistoryTextureB_ != nullptr
+                && sceneSssrFastHistoryMetadataTextureA_ != nullptr
+                && sceneSssrFastHistoryMetadataTextureB_ != nullptr
                 && sceneSssrEnvironmentCubeTexture_ != nullptr
                 && sceneSssrBrdfTexture_ != nullptr
                 && sceneSssrTextureWidth_ == traceWidth
@@ -173,6 +175,10 @@
             releaseSceneDescriptor(sceneSssrFastHistorySrvCpuB_, sceneSssrFastHistorySrvGpuB_);
             releaseSceneDescriptor(sceneSssrFastHistoryUavCpuA_, sceneSssrFastHistoryUavGpuA_);
             releaseSceneDescriptor(sceneSssrFastHistoryUavCpuB_, sceneSssrFastHistoryUavGpuB_);
+            releaseSceneDescriptor(sceneSssrFastHistoryMetadataSrvCpuA_, sceneSssrFastHistoryMetadataSrvGpuA_);
+            releaseSceneDescriptor(sceneSssrFastHistoryMetadataSrvCpuB_, sceneSssrFastHistoryMetadataSrvGpuB_);
+            releaseSceneDescriptor(sceneSssrFastHistoryMetadataUavCpuA_, sceneSssrFastHistoryMetadataUavGpuA_);
+            releaseSceneDescriptor(sceneSssrFastHistoryMetadataUavCpuB_, sceneSssrFastHistoryMetadataUavGpuB_);
             releaseSceneDescriptor(sceneSssrEnvironmentCubeSrvCpu_, sceneSssrEnvironmentCubeSrvGpu_);
             releaseSceneDescriptor(sceneSssrBrdfSrvCpu_, sceneSssrBrdfSrvGpu_);
 
@@ -185,6 +191,8 @@
             sceneSssrHalfMaterialTexture_.Reset();
             sceneSssrFastHistoryTextureA_.Reset();
             sceneSssrFastHistoryTextureB_.Reset();
+            sceneSssrFastHistoryMetadataTextureA_.Reset();
+            sceneSssrFastHistoryMetadataTextureB_.Reset();
             sceneSssrEnvironmentCubeTexture_.Reset();
             sceneSssrBrdfTexture_.Reset();
             sceneSssrTextureWidth_ = traceWidth;
@@ -315,6 +323,28 @@
                     &clearValue,
                     IID_PPV_ARGS(&sceneSssrFastHistoryTextureB_)),
                 "Failed to create SSSR fast history texture B.");
+
+            D3D12_RESOURCE_DESC fastHistoryMetadataDesc = traceDesc;
+            fastHistoryMetadataDesc.Format = DXGI_FORMAT_R16G16_FLOAT;
+            fastHistoryMetadataDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &fastHistoryMetadataDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    nullptr,
+                    IID_PPV_ARGS(&sceneSssrFastHistoryMetadataTextureA_)),
+                "Failed to create SSSR fast history metadata texture A.");
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &fastHistoryMetadataDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    nullptr,
+                    IID_PPV_ARGS(&sceneSssrFastHistoryMetadataTextureB_)),
+                "Failed to create SSSR fast history metadata texture B.");
 
             D3D12_RESOURCE_DESC brdfDesc = traceDesc;
             brdfDesc.Width = 1;
@@ -477,6 +507,10 @@
             createTextureSrv(sceneSssrFastHistoryTextureB_.Get(), kSceneColorFormat, sceneSssrFastHistorySrvCpuB_, sceneSssrFastHistorySrvGpuB_);
             createTextureUav(sceneSssrFastHistoryTextureA_.Get(), kSceneColorFormat, sceneSssrFastHistoryUavCpuA_, sceneSssrFastHistoryUavGpuA_);
             createTextureUav(sceneSssrFastHistoryTextureB_.Get(), kSceneColorFormat, sceneSssrFastHistoryUavCpuB_, sceneSssrFastHistoryUavGpuB_);
+            createTextureSrv(sceneSssrFastHistoryMetadataTextureA_.Get(), DXGI_FORMAT_R16G16_FLOAT, sceneSssrFastHistoryMetadataSrvCpuA_, sceneSssrFastHistoryMetadataSrvGpuA_);
+            createTextureSrv(sceneSssrFastHistoryMetadataTextureB_.Get(), DXGI_FORMAT_R16G16_FLOAT, sceneSssrFastHistoryMetadataSrvCpuB_, sceneSssrFastHistoryMetadataSrvGpuB_);
+            createTextureUav(sceneSssrFastHistoryMetadataTextureA_.Get(), DXGI_FORMAT_R16G16_FLOAT, sceneSssrFastHistoryMetadataUavCpuA_, sceneSssrFastHistoryMetadataUavGpuA_);
+            createTextureUav(sceneSssrFastHistoryMetadataTextureB_.Get(), DXGI_FORMAT_R16G16_FLOAT, sceneSssrFastHistoryMetadataUavCpuB_, sceneSssrFastHistoryMetadataUavGpuB_);
 
             D3D12_SHADER_RESOURCE_VIEW_DESC brdfSrvDesc{};
             brdfSrvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -1223,7 +1257,9 @@
                     TransitionBarrier(sceneSssrRawTexture_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
                     TransitionBarrier(sceneSssrDenoisedTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
                     TransitionBarrier(sceneSssrFastHistoryWriteToA_ ? sceneSssrFastHistoryTextureB_.Get() : sceneSssrFastHistoryTextureA_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
-                    TransitionBarrier(sceneSssrFastHistoryWriteToA_ ? sceneSssrFastHistoryTextureA_.Get() : sceneSssrFastHistoryTextureB_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+                    TransitionBarrier(sceneSssrFastHistoryWriteToA_ ? sceneSssrFastHistoryTextureA_.Get() : sceneSssrFastHistoryTextureB_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+                    TransitionBarrier(sceneSssrFastHistoryWriteToA_ ? sceneSssrFastHistoryMetadataTextureB_.Get() : sceneSssrFastHistoryMetadataTextureA_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                    TransitionBarrier(sceneSssrFastHistoryWriteToA_ ? sceneSssrFastHistoryMetadataTextureA_.Get() : sceneSssrFastHistoryMetadataTextureB_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
                 };
                 commandList_->ResourceBarrier(static_cast<UINT>(std::size(fastPrepareBarriers)), fastPrepareBarriers);
 
@@ -1250,6 +1286,12 @@
                 const D3D12_GPU_DESCRIPTOR_HANDLE historyWriteUav = sceneSssrFastHistoryWriteToA_
                     ? sceneSssrFastHistoryUavGpuA_
                     : sceneSssrFastHistoryUavGpuB_;
+                const D3D12_GPU_DESCRIPTOR_HANDLE historyMetadataReadSrv = sceneSssrFastHistoryWriteToA_
+                    ? sceneSssrFastHistoryMetadataSrvGpuB_
+                    : sceneSssrFastHistoryMetadataSrvGpuA_;
+                const D3D12_GPU_DESCRIPTOR_HANDLE historyMetadataWriteUav = sceneSssrFastHistoryWriteToA_
+                    ? sceneSssrFastHistoryMetadataUavGpuA_
+                    : sceneSssrFastHistoryMetadataUavGpuB_;
                 const D3D12_GPU_DESCRIPTOR_HANDLE normalSrv = useHalfResolution ? sceneSssrHalfNormalSrvGpu_ : sceneGBufferNormalSrvGpu_;
                 const D3D12_GPU_DESCRIPTOR_HANDLE materialSrv = useHalfResolution ? sceneSssrHalfMaterialSrvGpu_ : sceneGBufferMaterialSrvGpu_;
                 const D3D12_GPU_DESCRIPTOR_HANDLE depthSrv = useHalfResolution ? sceneSssrHalfDepthSrvGpu_ : sceneDepthSrvGpu_;
@@ -1265,8 +1307,10 @@
                 commandList_->SetComputeRootDescriptorTable(4, materialSrv);
                 commandList_->SetComputeRootDescriptorTable(5, depthSrv);
                 commandList_->SetComputeRootDescriptorTable(6, motionSrv);
+                commandList_->SetComputeRootDescriptorTable(7, historyMetadataReadSrv);
                 commandList_->SetComputeRootDescriptorTable(8, sceneSssrDenoisedUavGpu_);
                 commandList_->SetComputeRootDescriptorTable(9, historyWriteUav);
+                commandList_->SetComputeRootDescriptorTable(10, historyMetadataWriteUav);
                 commandList_->SetPipelineState(sceneSssrFastDenoisePso_.Get());
 
                 {
@@ -1279,7 +1323,9 @@
                     TransitionBarrier(sceneSssrRawTexture_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                     TransitionBarrier(sceneSssrDenoisedTexture_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                     TransitionBarrier(sceneSssrFastHistoryWriteToA_ ? sceneSssrFastHistoryTextureB_.Get() : sceneSssrFastHistoryTextureA_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                    TransitionBarrier(sceneSssrFastHistoryWriteToA_ ? sceneSssrFastHistoryTextureA_.Get() : sceneSssrFastHistoryTextureB_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+                    TransitionBarrier(sceneSssrFastHistoryWriteToA_ ? sceneSssrFastHistoryTextureA_.Get() : sceneSssrFastHistoryTextureB_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                    TransitionBarrier(sceneSssrFastHistoryWriteToA_ ? sceneSssrFastHistoryMetadataTextureB_.Get() : sceneSssrFastHistoryMetadataTextureA_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                    TransitionBarrier(sceneSssrFastHistoryWriteToA_ ? sceneSssrFastHistoryMetadataTextureA_.Get() : sceneSssrFastHistoryMetadataTextureB_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
                 };
                 commandList_->ResourceBarrier(static_cast<UINT>(std::size(fastReadyBarriers)), fastReadyBarriers);
                 sceneSssrFastHistoryWriteToA_ = !sceneSssrFastHistoryWriteToA_;

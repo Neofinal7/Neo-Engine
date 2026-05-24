@@ -112,6 +112,8 @@
         ComPtr<ID3D12Resource> sceneSssrHalfMaterialTexture_;
         ComPtr<ID3D12Resource> sceneSssrFastHistoryTextureA_;
         ComPtr<ID3D12Resource> sceneSssrFastHistoryTextureB_;
+        ComPtr<ID3D12Resource> sceneSssrFastHistoryMetadataTextureA_;
+        ComPtr<ID3D12Resource> sceneSssrFastHistoryMetadataTextureB_;
         ComPtr<ID3D12Resource> sceneSssrMotionTexture_;
         ComPtr<ID3D12Resource> sceneSssrEnvironmentCubeTexture_;
         ComPtr<ID3D12Resource> sceneSssrBrdfTexture_;
@@ -196,6 +198,10 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrFastHistorySrvCpuB_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrFastHistoryUavCpuA_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrFastHistoryUavCpuB_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrFastHistoryMetadataSrvCpuA_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrFastHistoryMetadataSrvCpuB_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrFastHistoryMetadataUavCpuA_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrFastHistoryMetadataUavCpuB_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrMotionSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrEnvironmentCubeSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrBrdfSrvCpu_{};
@@ -232,6 +238,10 @@
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrFastHistorySrvGpuB_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrFastHistoryUavGpuA_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrFastHistoryUavGpuB_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrFastHistoryMetadataSrvGpuA_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrFastHistoryMetadataSrvGpuB_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrFastHistoryMetadataUavGpuA_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrFastHistoryMetadataUavGpuB_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrMotionSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrEnvironmentCubeSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrBrdfSrvGpu_{};
