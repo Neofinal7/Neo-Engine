@@ -1242,7 +1242,10 @@
             dispatchDescription.temporalVarianceGuidedTracingEnabled = settings.temporalVarianceGuidedTracingEnabled ? 1 : 0;
 
             {
-                GpuTimingScope traceScope(*this, "FidelityFX SSSR");
+                const char* const sssrPassName = useFfxDenoiser
+                    ? "FidelityFX SSSR + AMD Denoise"
+                    : "FidelityFX SSSR (No AMD Denoise)";
+                GpuTimingScope traceScope(*this, sssrPassName);
                 const FfxErrorCode ffxError = ffxSssrContextDispatch(&sceneFfxSssrContext_, &dispatchDescription);
                 if (ffxError != FFX_OK)
                 {

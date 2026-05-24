@@ -3504,13 +3504,13 @@
                         }
                         return nullptr;
                     };
-                auto sumGpuTimings = [&](const std::array<std::string_view, 4>& passNames, std::size_t passCount) -> std::pair<bool, double>
+                auto sumGpuTimings = [&](std::initializer_list<std::string_view> passNames) -> std::pair<bool, double>
                     {
                         double totalMilliseconds = 0.0;
                         bool foundAny = false;
-                        for (std::size_t index = 0; index < passCount; ++index)
+                        for (const std::string_view passName : passNames)
                         {
-                            const Dx12Renderer::GpuPassTiming* timing = findGpuTiming(passNames[index]);
+                            const Dx12Renderer::GpuPassTiming* timing = findGpuTiming(passName);
                             if (timing == nullptr)
                             {
                                 continue;
@@ -3522,9 +3522,9 @@
 
                         return { foundAny, totalMilliseconds };
                     };
-                auto drawGpuTimingLine = [&](const char* label, const std::array<std::string_view, 4>& passNames, std::size_t passCount)
+                auto drawGpuTimingLine = [&](const char* label, std::initializer_list<std::string_view> passNames)
                     {
-                        const auto [foundAny, totalMilliseconds] = sumGpuTimings(passNames, passCount);
+                        const auto [foundAny, totalMilliseconds] = sumGpuTimings(passNames);
                         if (foundAny)
                         {
                             ImGui::BulletText("%s: %.2f ms", label, totalMilliseconds);
@@ -3576,21 +3576,29 @@
                             ImGui::TextDisabled("Query buffer overflowed; some passes were skipped.");
                         }
                         ImGui::Spacing();
-                        drawGpuTimingLine("Geometry", std::array<std::string_view, 4>{ "Geometry", "Scene Lines", "Overlay Lines", {} }, 3);
-                        drawGpuTimingLine("Lighting", std::array<std::string_view, 4>{ "Lighting", {}, {}, {} }, 1);
-                        drawGpuTimingLine("Anti-Aliasing", std::array<std::string_view, 4>{ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend", "TAA Resolve" }, 4);
-                        drawGpuTimingLine("Post Processing", std::array<std::string_view, 4>{ "TAA Resolve", "Tonemap", {}, {} }, 2);
+                        drawGpuTimingLine("Geometry", { "Geometry", "Scene Lines", "Overlay Lines" });
+                        drawGpuTimingLine("Lighting", { "Lighting" });
+                        drawGpuTimingLine("SSSR (total)", { "SSSR Input Downsample", "FidelityFX SSSR + AMD Denoise", "FidelityFX SSSR (No AMD Denoise)", "SSSR Fast Denoise", "SSSR Composite" });
+                        drawGpuTimingLine("SSSR AMD Denoise (FidelityFX)", { "FidelityFX SSSR + AMD Denoise" });
+                        drawGpuTimingLine("SSSR Fast Denoise", { "SSSR Fast Denoise" });
+                        drawGpuTimingLine("Anti-Aliasing", { "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend", "TAA Resolve" });
+                        drawGpuTimingLine("Post Processing", { "TAA Resolve", "Tonemap" });
 
                         if (ImGui::TreeNode("Details"))
                         {
-                            drawGpuTimingLine("Geometry pass", std::array<std::string_view, 4>{ "Geometry", {}, {}, {} }, 1);
-                            drawGpuTimingLine("Scene lines", std::array<std::string_view, 4>{ "Scene Lines", {}, {}, {} }, 1);
-                            drawGpuTimingLine("Overlay lines", std::array<std::string_view, 4>{ "Overlay Lines", {}, {}, {} }, 1);
-                            drawGpuTimingLine("SMAA edge detection", std::array<std::string_view, 4>{ "SMAA Edge Detection", {}, {}, {} }, 1);
-                            drawGpuTimingLine("SMAA blend weights", std::array<std::string_view, 4>{ "SMAA Blend Weights", {}, {}, {} }, 1);
-                            drawGpuTimingLine("SMAA neighborhood blend", std::array<std::string_view, 4>{ "SMAA Neighborhood Blend", {}, {}, {} }, 1);
-                            drawGpuTimingLine("TAA resolve", std::array<std::string_view, 4>{ "TAA Resolve", {}, {}, {} }, 1);
-                            drawGpuTimingLine("Tonemap", std::array<std::string_view, 4>{ "Tonemap", {}, {}, {} }, 1);
+                            drawGpuTimingLine("Geometry pass", { "Geometry" });
+                            drawGpuTimingLine("Scene lines", { "Scene Lines" });
+                            drawGpuTimingLine("Overlay lines", { "Overlay Lines" });
+                            drawGpuTimingLine("SMAA edge detection", { "SMAA Edge Detection" });
+                            drawGpuTimingLine("SMAA blend weights", { "SMAA Blend Weights" });
+                            drawGpuTimingLine("SMAA neighborhood blend", { "SMAA Neighborhood Blend" });
+                            drawGpuTimingLine("TAA resolve", { "TAA Resolve" });
+                            drawGpuTimingLine("Tonemap", { "Tonemap" });
+                            drawGpuTimingLine("SSSR input downsample", { "SSSR Input Downsample" });
+                            drawGpuTimingLine("FidelityFX SSSR + AMD Denoise", { "FidelityFX SSSR + AMD Denoise" });
+                            drawGpuTimingLine("FidelityFX SSSR (No AMD Denoise)", { "FidelityFX SSSR (No AMD Denoise)" });
+                            drawGpuTimingLine("SSSR fast denoise", { "SSSR Fast Denoise" });
+                            drawGpuTimingLine("SSSR composite", { "SSSR Composite" });
                             ImGui::TreePop();
                         }
                     }
