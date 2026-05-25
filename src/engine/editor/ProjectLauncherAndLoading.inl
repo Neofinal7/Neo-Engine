@@ -150,6 +150,8 @@
             }
             sceneNodes_[1].mobility = NodeMobility::Movable;
             sceneNodes_[1].physics.simulate = true;
+            nextGameObjectId_ = 1;
+            EnsureGameObjectIds();
             selectedSceneNodes_.assign(sceneNodes_.size(), false);
             selectedSceneNode_ = -1;
             selectionPivotSceneNode_ = -1;

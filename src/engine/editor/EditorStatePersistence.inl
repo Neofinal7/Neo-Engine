@@ -53,6 +53,7 @@
 
             std::error_code ec;
             std::filesystem::create_directories(currentProject_.SavedPath(), ec);
+            EnsureGameObjectIds();
 
             std::ofstream file(currentProject_.EditorStatePath(), std::ios::trunc);
             if (!file)
@@ -97,6 +98,7 @@
             {
                 const SceneNodeState& node = sceneNodes_[i];
                 file << "scene." << i << ".kind=" << static_cast<int>(node.kind) << '\n';
+                file << "scene." << i << ".gameObjectId=" << node.gameObjectId << '\n';
                 file << "scene." << i << ".name=" << node.name << '\n';
                 file << "scene." << i << ".pos=" << node.transform.position[0] << ',' << node.transform.position[1] << ',' << node.transform.position[2] << '\n';
                 file << "scene." << i << ".rot=" << node.transform.rotation[0] << ',' << node.transform.rotation[1] << ',' << node.transform.rotation[2] << '\n';
@@ -380,6 +382,10 @@
                                     node.postProcessVolume = DefaultPostProcessVolumeState();
                                 }
                             }
+                        }
+                        else if (field == "gameObjectId")
+                        {
+                            node.gameObjectId = static_cast<GameObjectId>(std::stoull(value));
                         }
                         else if (field == "name")
                         {
@@ -743,6 +749,7 @@
             }
             sceneNodes_[0].kind = SceneNodeKind::EditorCamera;
             sceneNodes_[0].name = "Editor Camera";
+            EnsureGameObjectIds();
         }
 
 

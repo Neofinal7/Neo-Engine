@@ -51,6 +51,98 @@
             return std::string(baseName) + " " + std::to_string(suffix);
         }
 
+        GameObjectId AllocateGameObjectId()
+        {
+            return nextGameObjectId_++;
+        }
+
+
+        void EnsureGameObjectIds()
+        {
+            std::unordered_set<GameObjectId> usedIds;
+            GameObjectId nextId = std::max<GameObjectId>(nextGameObjectId_, 1);
+            for (SceneNodeState& node : sceneNodes_)
+            {
+                if (node.gameObjectId == kInvalidGameObjectId || usedIds.find(node.gameObjectId) != usedIds.end())
+                {
+                    node.gameObjectId = nextId++;
+                }
+                else
+                {
+                    usedIds.insert(node.gameObjectId);
+                    nextId = std::max(nextId, node.gameObjectId + 1);
+                }
+
+                usedIds.insert(node.gameObjectId);
+            }
+
+            nextGameObjectId_ = nextId;
+        }
+
+
+        void BeginRenameSceneNode(int index)
+        {
+            if (!IsUserFacingSceneNodeIndex(index))
+            {
+                return;
+            }
+
+            renamingSceneNode_ = index;
+            renameSceneNodeFocusRequested_ = true;
+            renameSceneNodeNameBuffer_.fill('\0');
+            std::snprintf(
+                renameSceneNodeNameBuffer_.data(),
+                renameSceneNodeNameBuffer_.size(),
+                "%s",
+                sceneNodes_[static_cast<std::size_t>(index)].name.c_str());
+        }
+
+
+        void BeginRenameSelectedGameObject()
+        {
+            BeginRenameSceneNode(PrimarySelectedSceneNodeIndex());
+        }
+
+
+        void CancelSceneNodeRename()
+        {
+            renamingSceneNode_ = -1;
+            renameSceneNodeFocusRequested_ = false;
+            renameSceneNodeNameBuffer_.fill('\0');
+        }
+
+
+        void CommitSceneNodeRename()
+        {
+            if (!IsUserFacingSceneNodeIndex(renamingSceneNode_))
+            {
+                CancelSceneNodeRename();
+                return;
+            }
+
+            std::string newName = renameSceneNodeNameBuffer_.data();
+            const auto first = newName.find_first_not_of(" \t\r\n");
+            const auto last = newName.find_last_not_of(" \t\r\n");
+            if (first == std::string::npos)
+            {
+                newName = NextSceneNodeName(sceneNodes_[static_cast<std::size_t>(renamingSceneNode_)].kind);
+            }
+            else
+            {
+                newName = newName.substr(first, last - first + 1);
+            }
+
+            SceneNodeState& node = sceneNodes_[static_cast<std::size_t>(renamingSceneNode_)];
+            if (node.name != newName)
+            {
+                PushUndoSnapshot();
+                node.name = std::move(newName);
+                MarkProjectDirty();
+            }
+
+            CancelSceneNodeRename();
+        }
+
         std::filesystem::path DefaultShaderAbsolutePath() const
         {
             return currentProject_.ContentPath() / "Materials" / "DefaultPbr.hlsl";
@@ -967,6 +1059,14 @@
 
             switch (message)
             {
+            case WM_KEYDOWN:
+                if (wParam == VK_F2 && mode_ != AppMode::Launcher)
+                {
+                    BeginRenameSelectedGameObject();
+                    return 0;
+                }
+                return DefWindowProc(hwnd, message, wParam, lParam);
+
             case WM_SIZE:
                 if (wParam != SIZE_MINIMIZED)
                 {
@@ -1217,6 +1317,14 @@
             SceneNodeState{ SceneNodeKind::EditorCamera, "Editor Camera", TransformState{ { 0.0f, 2.5f, -8.0f }, { -2.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } },
             SceneNodeState{ SceneNodeKind::DynamicBox, "Cube", TransformState{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } }
         };
+
+        GameObjectId nextGameObjectId_ = 1;
+
+        int renamingSceneNode_ = -1;
+
+        bool renameSceneNodeFocusRequested_ = false;
+
+        std::array<char, 128> renameSceneNodeNameBuffer_{};
 
         std::vector<EditorUndoState> undoStack_{};
 

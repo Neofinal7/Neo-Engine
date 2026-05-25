@@ -2332,7 +2332,7 @@
             ImGui::Begin("Inspector");
             if (ImGui::BeginChild("##InspectorScroll", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_AlwaysVerticalScrollbar))
             {
-                ImGui::TextDisabled("Selection Details");
+                ImGui::TextDisabled("GameObject Details");
                 ImGui::Separator();
 
                 SceneNodeState* selectedNode = PrimarySelectedSceneNode();
@@ -2340,7 +2340,7 @@
                 {
                     ImGui::TextDisabled("Nothing is selected.");
                     ImGui::Spacing();
-                    ImGui::TextWrapped("Click an object in the viewport or outliner to inspect it.");
+                    ImGui::TextWrapped("Click a GameObject in the viewport or outliner to inspect it.");
                     ImGui::TextWrapped("Hold Ctrl to toggle selection. Hold Shift to add more objects.");
                     ImGui::EndChild();
                     ImGui::End();
@@ -2389,6 +2389,7 @@
                         }
                     };
                 ImGui::Text("Name: %s", node.name.c_str());
+                ImGui::Text("GameObject ID: %llu", static_cast<unsigned long long>(node.gameObjectId));
                 ImGui::Text("Kind: %s", SceneNodeKindLabel(node.kind));
                 ImGui::Text("Session: %s", SimulationStatusLabel());
                 ImGui::Text("Tool: %s", GizmoModeLabel(gizmoMode_));
@@ -3767,7 +3768,12 @@
         void DrawOutlinerWindow()
         {
             ImGui::Begin("Outliner");
-            ImGui::TextDisabled("Scene Hierarchy");
+            if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
+            {
+                BeginRenameSelectedGameObject();
+            }
+
+            ImGui::TextDisabled("GameObjects");
             ImGui::SameLine();
             ImGui::TextDisabled("| %zu selected", SelectedSceneNodeCount());
             ImGui::SameLine();
@@ -3823,8 +3829,45 @@
                     ImGui::PushID(static_cast<int>(i));
                     const int nodeIndex = static_cast<int>(i);
                     const bool selected = IsSceneNodeSelected(nodeIndex);
-                    if (ImGui::Selectable(sceneNodes_[i].name.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick))
+                    const bool renaming = renamingSceneNode_ == nodeIndex;
+                    if (renaming)
                     {
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (renameSceneNodeFocusRequested_)
+                        {
+                            ImGui::SetKeyboardFocusHere();
+                            renameSceneNodeFocusRequested_ = false;
+                        }
+
+                        const bool committed = ImGui::InputText(
+                            "##RenameGameObject",
+                            renameSceneNodeNameBuffer_.data(),
+                            renameSceneNodeNameBuffer_.size(),
+                            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+                        if (committed)
+                        {
+                            CommitSceneNodeRename();
+                        }
+                        else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+                        {
+                            CancelSceneNodeRename();
+                        }
+                        else if (ImGui::IsItemDeactivatedAfterEdit())
+                        {
+                            CommitSceneNodeRename();
+                        }
+                    }
+                    else if (ImGui::Selectable(sceneNodes_[i].name.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick))
+                    {
+                        if (IsSceneNodeSelected(nodeIndex) && PrimarySelectedSceneNodeIndex() == nodeIndex && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                        {
+                            BeginRenameSceneNode(nodeIndex);
+                        }
+                        else if (renamingSceneNode_ >= 0)
+                        {
+                            CommitSceneNodeRename();
+                        }
+
                         ApplySceneSelectionClick(nodeIndex, IsCtrlModifierDown(), IsShiftModifierDown());
                     }
                     if (selected && PrimarySelectedSceneNodeIndex() == nodeIndex)
@@ -3846,6 +3889,7 @@
                 else
                 {
                     ImGui::Text("Primary: %s", node->name.c_str());
+                    ImGui::Text("ID: %llu", static_cast<unsigned long long>(node->gameObjectId));
                     ImGui::Text("Kind: %s", SceneNodeKindLabel(node->kind));
                     ImGui::Text("Session: %s", SimulationStatusLabel());
                     ImGui::Text("Tool: %s", GizmoModeLabel(gizmoMode_));

@@ -142,6 +142,7 @@
             node.postProcessVolume = DefaultPostProcessVolumeState();
             node.mobility = DefaultMobility(kind);
             node.physics = DefaultPhysicsState(kind);
+            node.gameObjectId = AllocateGameObjectId();
             sceneNodes_.push_back(std::move(node));
             selectedSceneNodes_.push_back(false);
             SetSingleSceneSelection(static_cast<int>(sceneNodes_.size()) - 1, false);

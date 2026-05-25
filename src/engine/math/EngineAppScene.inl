@@ -529,6 +529,9 @@
         std::string error{};
     };
 
+    using GameObjectId = std::uint64_t;
+    inline constexpr GameObjectId kInvalidGameObjectId = 0;
+
     struct SceneNodeState
     {
         SceneNodeKind kind = SceneNodeKind::EditorCamera;
@@ -543,6 +546,7 @@
         PostProcessVolumeState postProcessVolume{};
         NodeMobility mobility = NodeMobility::Static;
         PhysicsState physics{};
+        GameObjectId gameObjectId = kInvalidGameObjectId;
     };
 
     struct CameraState
