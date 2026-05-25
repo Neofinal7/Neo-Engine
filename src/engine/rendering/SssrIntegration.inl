@@ -597,8 +597,8 @@
             const CompiledShader downsampleComputeShader = compileShader(kSssrDownsampleComputeShaderSource, sssrDownsampleComputeShaderPath, "main", "cs_6_6");
             const CompiledShader fastDenoiseComputeShader = compileShader(kSssrFastDenoiseComputeShaderSource, sssrFastDenoiseComputeShaderPath, "main", "cs_6_6");
 
-            D3D12_DESCRIPTOR_RANGE sssrRanges[7]{};
-            for (UINT index = 0; index < 7; ++index)
+            D3D12_DESCRIPTOR_RANGE sssrRanges[5]{};
+            for (UINT index = 0; index < 5; ++index)
             {
                 sssrRanges[index].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
                 sssrRanges[index].NumDescriptors = 1;
@@ -606,14 +606,14 @@
                 sssrRanges[index].OffsetInDescriptorsFromTableStart = 0;
             }
 
-            D3D12_ROOT_PARAMETER sssrRootParameters[9]{};
+            D3D12_ROOT_PARAMETER sssrRootParameters[7]{};
             sssrRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
             sssrRootParameters[0].Descriptor.ShaderRegister = 0;
             sssrRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
             sssrRootParameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
             sssrRootParameters[1].Descriptor.ShaderRegister = 1;
             sssrRootParameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-            for (UINT index = 0; index < 7; ++index)
+            for (UINT index = 0; index < 5; ++index)
             {
                 sssrRootParameters[index + 2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
                 sssrRootParameters[index + 2].DescriptorTable.NumDescriptorRanges = 1;
@@ -1063,7 +1063,6 @@
                 || sceneGBufferMaterialTexture_ == nullptr
                 || sceneSssrMotionTexture_ == nullptr
                 || sceneDepthTexture_ == nullptr
-                || scenePostProcessVolumeSrvGpu_.ptr == 0
                 || sceneSssrComputeRootSignature_ == nullptr
                 || sceneSssrDownsamplePso_ == nullptr
                 || sceneSssrFastDenoisePso_ == nullptr)
@@ -1402,13 +1401,11 @@
             commandList_->SetGraphicsRootDescriptorTable(3, sceneGBufferNormalSrvGpu_);
             commandList_->SetGraphicsRootDescriptorTable(4, sceneGBufferMaterialSrvGpu_);
             commandList_->SetGraphicsRootDescriptorTable(5, sceneDepthSrvGpu_);
-            commandList_->SetGraphicsRootDescriptorTable(6, defaultBlackTextureSrv_);
-            commandList_->SetGraphicsRootDescriptorTable(7, scenePostProcessVolumeSrvGpu_);
             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
             {
                 GpuTimingScope compositeScope(*this, "SSSR Composite");
-                commandList_->SetGraphicsRootDescriptorTable(8, sceneSssrDenoisedSrvGpu_);
+                commandList_->SetGraphicsRootDescriptorTable(6, sceneSssrDenoisedSrvGpu_);
                 commandList_->RSSetViewports(1, &fullViewport);
                 commandList_->RSSetScissorRects(1, &fullScissor);
                 commandList_->OMSetRenderTargets(1, &sceneColorRtv_, FALSE, nullptr);
