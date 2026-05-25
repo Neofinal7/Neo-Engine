@@ -836,7 +836,7 @@
             sceneSssrHalfDepthTexture_.Reset();
             sceneSssrHalfMotionTexture_.Reset();
             sceneSssrHalfNormalTexture_.Reset();
-            sceneSssrHalfMaterialTexture_.Reset();
+            sceneSssrHalfRoughnessTexture_.Reset();
             sceneSssrFastHistoryTextureA_.Reset();
             sceneSssrFastHistoryTextureB_.Reset();
             sceneSssrFastHistoryMetadataTextureA_.Reset();
@@ -889,12 +889,12 @@
             releaseSceneDescriptor(sceneSssrHalfDepthSrvCpu_, sceneSssrHalfDepthSrvGpu_);
             releaseSceneDescriptor(sceneSssrHalfMotionSrvCpu_, sceneSssrHalfMotionSrvGpu_);
             releaseSceneDescriptor(sceneSssrHalfNormalSrvCpu_, sceneSssrHalfNormalSrvGpu_);
-            releaseSceneDescriptor(sceneSssrHalfMaterialSrvCpu_, sceneSssrHalfMaterialSrvGpu_);
+            releaseSceneDescriptor(sceneSssrHalfRoughnessSrvCpu_, sceneSssrHalfRoughnessSrvGpu_);
             releaseSceneDescriptor(sceneSssrHalfColorUavCpu_, sceneSssrHalfColorUavGpu_);
             releaseSceneDescriptor(sceneSssrHalfDepthUavCpu_, sceneSssrHalfDepthUavGpu_);
             releaseSceneDescriptor(sceneSssrHalfMotionUavCpu_, sceneSssrHalfMotionUavGpu_);
             releaseSceneDescriptor(sceneSssrHalfNormalUavCpu_, sceneSssrHalfNormalUavGpu_);
-            releaseSceneDescriptor(sceneSssrHalfMaterialUavCpu_, sceneSssrHalfMaterialUavGpu_);
+            releaseSceneDescriptor(sceneSssrHalfRoughnessUavCpu_, sceneSssrHalfRoughnessUavGpu_);
             releaseSceneDescriptor(sceneSssrFastHistorySrvCpuA_, sceneSssrFastHistorySrvGpuA_);
             releaseSceneDescriptor(sceneSssrFastHistorySrvCpuB_, sceneSssrFastHistorySrvGpuB_);
             releaseSceneDescriptor(sceneSssrFastHistoryUavCpuA_, sceneSssrFastHistoryUavGpuA_);

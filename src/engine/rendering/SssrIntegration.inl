@@ -118,7 +118,7 @@
                 && sceneSssrHalfDepthTexture_ != nullptr
                 && sceneSssrHalfMotionTexture_ != nullptr
                 && sceneSssrHalfNormalTexture_ != nullptr
-                && sceneSssrHalfMaterialTexture_ != nullptr
+                && sceneSssrHalfRoughnessTexture_ != nullptr
                 && sceneSssrFastHistoryTextureA_ != nullptr
                 && sceneSssrFastHistoryTextureB_ != nullptr
                 && sceneSssrFastHistoryMetadataTextureA_ != nullptr
@@ -167,12 +167,12 @@
             releaseSceneDescriptor(sceneSssrHalfDepthSrvCpu_, sceneSssrHalfDepthSrvGpu_);
             releaseSceneDescriptor(sceneSssrHalfMotionSrvCpu_, sceneSssrHalfMotionSrvGpu_);
             releaseSceneDescriptor(sceneSssrHalfNormalSrvCpu_, sceneSssrHalfNormalSrvGpu_);
-            releaseSceneDescriptor(sceneSssrHalfMaterialSrvCpu_, sceneSssrHalfMaterialSrvGpu_);
+            releaseSceneDescriptor(sceneSssrHalfRoughnessSrvCpu_, sceneSssrHalfRoughnessSrvGpu_);
             releaseSceneDescriptor(sceneSssrHalfColorUavCpu_, sceneSssrHalfColorUavGpu_);
             releaseSceneDescriptor(sceneSssrHalfDepthUavCpu_, sceneSssrHalfDepthUavGpu_);
             releaseSceneDescriptor(sceneSssrHalfMotionUavCpu_, sceneSssrHalfMotionUavGpu_);
             releaseSceneDescriptor(sceneSssrHalfNormalUavCpu_, sceneSssrHalfNormalUavGpu_);
-            releaseSceneDescriptor(sceneSssrHalfMaterialUavCpu_, sceneSssrHalfMaterialUavGpu_);
+            releaseSceneDescriptor(sceneSssrHalfRoughnessUavCpu_, sceneSssrHalfRoughnessUavGpu_);
             releaseSceneDescriptor(sceneSssrFastHistorySrvCpuA_, sceneSssrFastHistorySrvGpuA_);
             releaseSceneDescriptor(sceneSssrFastHistorySrvCpuB_, sceneSssrFastHistorySrvGpuB_);
             releaseSceneDescriptor(sceneSssrFastHistoryUavCpuA_, sceneSssrFastHistoryUavGpuA_);
@@ -190,7 +190,7 @@
             sceneSssrHalfDepthTexture_.Reset();
             sceneSssrHalfMotionTexture_.Reset();
             sceneSssrHalfNormalTexture_.Reset();
-            sceneSssrHalfMaterialTexture_.Reset();
+            sceneSssrHalfRoughnessTexture_.Reset();
             sceneSssrFastHistoryTextureA_.Reset();
             sceneSssrFastHistoryTextureB_.Reset();
             sceneSssrFastHistoryMetadataTextureA_.Reset();
@@ -294,18 +294,18 @@
                     IID_PPV_ARGS(&sceneSssrHalfNormalTexture_)),
                 "Failed to create SSSR half normal texture.");
 
-            D3D12_RESOURCE_DESC halfMaterialDesc = traceDesc;
-            halfMaterialDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-            halfMaterialDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+            D3D12_RESOURCE_DESC halfRoughnessDesc = traceDesc;
+            halfRoughnessDesc.Format = DXGI_FORMAT_R16_FLOAT;
+            halfRoughnessDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
             ThrowIfFailed(
                 device_->CreateCommittedResource(
                     &heapProps,
                     D3D12_HEAP_FLAG_NONE,
-                    &halfMaterialDesc,
+                    &halfRoughnessDesc,
                     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                     nullptr,
-                    IID_PPV_ARGS(&sceneSssrHalfMaterialTexture_)),
-                "Failed to create SSSR half material texture.");
+                    IID_PPV_ARGS(&sceneSssrHalfRoughnessTexture_)),
+                "Failed to create SSSR half roughness texture.");
 
             ThrowIfFailed(
                 device_->CreateCommittedResource(
@@ -503,8 +503,8 @@
             createTextureUav(sceneSssrHalfMotionTexture_.Get(), DXGI_FORMAT_R16G16_FLOAT, sceneSssrHalfMotionUavCpu_, sceneSssrHalfMotionUavGpu_);
             createTextureSrv(sceneSssrHalfNormalTexture_.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, sceneSssrHalfNormalSrvCpu_, sceneSssrHalfNormalSrvGpu_);
             createTextureUav(sceneSssrHalfNormalTexture_.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, sceneSssrHalfNormalUavCpu_, sceneSssrHalfNormalUavGpu_);
-            createTextureSrv(sceneSssrHalfMaterialTexture_.Get(), DXGI_FORMAT_R16G16B16A16_FLOAT, sceneSssrHalfMaterialSrvCpu_, sceneSssrHalfMaterialSrvGpu_);
-            createTextureUav(sceneSssrHalfMaterialTexture_.Get(), DXGI_FORMAT_R16G16B16A16_FLOAT, sceneSssrHalfMaterialUavCpu_, sceneSssrHalfMaterialUavGpu_);
+            createTextureSrv(sceneSssrHalfRoughnessTexture_.Get(), DXGI_FORMAT_R16_FLOAT, sceneSssrHalfRoughnessSrvCpu_, sceneSssrHalfRoughnessSrvGpu_);
+            createTextureUav(sceneSssrHalfRoughnessTexture_.Get(), DXGI_FORMAT_R16_FLOAT, sceneSssrHalfRoughnessUavCpu_, sceneSssrHalfRoughnessUavGpu_);
             createTextureSrv(sceneSssrFastHistoryTextureA_.Get(), kSceneColorFormat, sceneSssrFastHistorySrvCpuA_, sceneSssrFastHistorySrvGpuA_);
             createTextureSrv(sceneSssrFastHistoryTextureB_.Get(), kSceneColorFormat, sceneSssrFastHistorySrvCpuB_, sceneSssrFastHistorySrvGpuB_);
             createTextureUav(sceneSssrFastHistoryTextureA_.Get(), kSceneColorFormat, sceneSssrFastHistoryUavCpuA_, sceneSssrFastHistoryUavGpuA_);
@@ -1133,7 +1133,7 @@
             ID3D12Resource* ffxDepthTexture = useHalfResolution ? sceneSssrHalfDepthTexture_.Get() : sceneDepthTexture_.Get();
             ID3D12Resource* ffxMotionTexture = useHalfResolution ? sceneSssrHalfMotionTexture_.Get() : sceneSssrMotionTexture_.Get();
             ID3D12Resource* ffxNormalTexture = useHalfResolution ? sceneSssrHalfNormalTexture_.Get() : sceneGBufferNormalTexture_.Get();
-            ID3D12Resource* ffxMaterialTexture = useHalfResolution ? sceneSssrHalfMaterialTexture_.Get() : sceneGBufferMaterialTexture_.Get();
+            ID3D12Resource* ffxMaterialTexture = useHalfResolution ? sceneSssrHalfRoughnessTexture_.Get() : sceneGBufferMaterialTexture_.Get();
             ID3D12Resource* ffxOutputTexture = useFastDenoiser ? sceneSssrRawTexture_.Get() : sceneSssrDenoisedTexture_.Get();
 
             std::vector<D3D12_RESOURCE_BARRIER> ffxPrepareBarriers;
@@ -1150,7 +1150,7 @@
                 ffxPrepareBarriers.push_back(TransitionBarrier(sceneSssrHalfDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
                 ffxPrepareBarriers.push_back(TransitionBarrier(sceneSssrHalfMotionTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
                 ffxPrepareBarriers.push_back(TransitionBarrier(sceneSssrHalfNormalTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
-                ffxPrepareBarriers.push_back(TransitionBarrier(sceneSssrHalfMaterialTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
+                ffxPrepareBarriers.push_back(TransitionBarrier(sceneSssrHalfRoughnessTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
             }
             commandList_->ResourceBarrier(static_cast<UINT>(ffxPrepareBarriers.size()), ffxPrepareBarriers.data());
 
@@ -1179,7 +1179,7 @@
                 commandList_->SetComputeRootDescriptorTable(9, sceneSssrHalfDepthUavGpu_);
                 commandList_->SetComputeRootDescriptorTable(10, sceneSssrHalfMotionUavGpu_);
                 commandList_->SetComputeRootDescriptorTable(11, sceneSssrHalfNormalUavGpu_);
-                commandList_->SetComputeRootDescriptorTable(12, sceneSssrHalfMaterialUavGpu_);
+                commandList_->SetComputeRootDescriptorTable(12, sceneSssrHalfRoughnessUavGpu_);
                 commandList_->SetPipelineState(sceneSssrDownsamplePso_.Get());
 
                 {
@@ -1193,7 +1193,7 @@
                     TransitionBarrier(sceneSssrHalfDepthTexture_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
                     TransitionBarrier(sceneSssrHalfMotionTexture_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
                     TransitionBarrier(sceneSssrHalfNormalTexture_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
-                    TransitionBarrier(sceneSssrHalfMaterialTexture_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
+                    TransitionBarrier(sceneSssrHalfRoughnessTexture_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
                 };
                 commandList_->ResourceBarrier(static_cast<UINT>(std::size(halfReadyBarriers)), halfReadyBarriers);
             }
@@ -1257,7 +1257,7 @@
             dispatchDescription.iblFactor = settings.iblFactor;
             dispatchDescription.normalUnPackMul = 2.0f;
             dispatchDescription.normalUnPackAdd = -1.0f;
-            dispatchDescription.roughnessChannel = 1;
+            dispatchDescription.roughnessChannel = useHalfResolution ? 0 : 1;
             dispatchDescription.isRoughnessPerceptual = false;
             dispatchDescription.temporalStabilityFactor = settings.temporalStabilityFactor;
             dispatchDescription.depthBufferThickness = settings.depthBufferThickness;
@@ -1331,7 +1331,7 @@
                     ? sceneSssrFastHistoryMetadataUavGpuA_
                     : sceneSssrFastHistoryMetadataUavGpuB_;
                 const D3D12_GPU_DESCRIPTOR_HANDLE normalSrv = useHalfResolution ? sceneSssrHalfNormalSrvGpu_ : sceneGBufferNormalSrvGpu_;
-                const D3D12_GPU_DESCRIPTOR_HANDLE materialSrv = useHalfResolution ? sceneSssrHalfMaterialSrvGpu_ : sceneGBufferMaterialSrvGpu_;
+                const D3D12_GPU_DESCRIPTOR_HANDLE materialSrv = useHalfResolution ? sceneSssrHalfRoughnessSrvGpu_ : sceneGBufferMaterialSrvGpu_;
                 const D3D12_GPU_DESCRIPTOR_HANDLE depthSrv = useHalfResolution ? sceneSssrHalfDepthSrvGpu_ : sceneDepthSrvGpu_;
                 const D3D12_GPU_DESCRIPTOR_HANDLE motionSrv = useHalfResolution ? sceneSssrHalfMotionSrvGpu_ : sceneSssrMotionSrvGpu_;
 
@@ -1385,7 +1385,7 @@
                 compositeBarriers.push_back(TransitionBarrier(sceneSssrHalfDepthTexture_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
                 compositeBarriers.push_back(TransitionBarrier(sceneSssrHalfMotionTexture_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
                 compositeBarriers.push_back(TransitionBarrier(sceneSssrHalfNormalTexture_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
-                compositeBarriers.push_back(TransitionBarrier(sceneSssrHalfMaterialTexture_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
+                compositeBarriers.push_back(TransitionBarrier(sceneSssrHalfRoughnessTexture_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
             }
             commandList_->ResourceBarrier(static_cast<UINT>(compositeBarriers.size()), compositeBarriers.data());
 

@@ -109,7 +109,7 @@
         ComPtr<ID3D12Resource> sceneSssrHalfDepthTexture_;
         ComPtr<ID3D12Resource> sceneSssrHalfMotionTexture_;
         ComPtr<ID3D12Resource> sceneSssrHalfNormalTexture_;
-        ComPtr<ID3D12Resource> sceneSssrHalfMaterialTexture_;
+        ComPtr<ID3D12Resource> sceneSssrHalfRoughnessTexture_;
         ComPtr<ID3D12Resource> sceneSssrFastHistoryTextureA_;
         ComPtr<ID3D12Resource> sceneSssrFastHistoryTextureB_;
         ComPtr<ID3D12Resource> sceneSssrFastHistoryMetadataTextureA_;
@@ -188,12 +188,12 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrHalfDepthSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrHalfMotionSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrHalfNormalSrvCpu_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrHalfMaterialSrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrHalfRoughnessSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrHalfColorUavCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrHalfDepthUavCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrHalfMotionUavCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrHalfNormalUavCpu_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrHalfMaterialUavCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrHalfRoughnessUavCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrFastHistorySrvCpuA_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrFastHistorySrvCpuB_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrFastHistoryUavCpuA_{};
@@ -228,12 +228,12 @@
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrHalfDepthSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrHalfMotionSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrHalfNormalSrvGpu_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrHalfMaterialSrvGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrHalfRoughnessSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrHalfColorUavGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrHalfDepthUavGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrHalfMotionUavGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrHalfNormalUavGpu_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrHalfMaterialUavGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrHalfRoughnessUavGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrFastHistorySrvGpuA_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrFastHistorySrvGpuB_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrFastHistoryUavGpuA_{};

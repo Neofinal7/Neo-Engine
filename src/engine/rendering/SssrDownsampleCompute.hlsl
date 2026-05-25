@@ -18,7 +18,7 @@ RWTexture2D<float4> outputColor : register(u0);
 RWTexture2D<float> outputDepth : register(u1);
 RWTexture2D<float2> outputMotion : register(u2);
 RWTexture2D<float4> outputNormal : register(u3);
-RWTexture2D<float4> outputMaterial : register(u4);
+RWTexture2D<float> outputRoughness : register(u4);
 
 [numthreads(8, 8, 1)]
 void main(uint3 dispatchThreadId : SV_DispatchThreadID)
@@ -54,7 +54,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         outputDepth[dispatchThreadId.xy] = 0.0;
         outputMotion[dispatchThreadId.xy] = float2(0.0, 0.0);
         outputNormal[dispatchThreadId.xy] = float4(0.5, 0.5, 1.0, 1.0);
-        outputMaterial[dispatchThreadId.xy] = float4(0.0, 1.0, 0.0, 1.0);
+        outputRoughness[dispatchThreadId.xy] = 1.0;
         return;
     }
 
@@ -62,5 +62,5 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     outputDepth[dispatchThreadId.xy] = bestDepth;
     outputMotion[dispatchThreadId.xy] = inputMotion.Load(int3(bestPixel, 0));
     outputNormal[dispatchThreadId.xy] = inputNormal.Load(int3(bestPixel, 0));
-    outputMaterial[dispatchThreadId.xy] = inputMaterial.Load(int3(bestPixel, 0));
+    outputRoughness[dispatchThreadId.xy] = inputMaterial.Load(int3(bestPixel, 0)).y;
 }

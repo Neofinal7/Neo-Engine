@@ -13,7 +13,7 @@ cbuffer SssrComputeConstants : register(b0)
 Texture2D<float4> rawRadianceTexture : register(t0);
 Texture2D<float4> historyTexture : register(t1);
 Texture2D<float4> normalTexture : register(t2);
-Texture2D<float4> materialTexture : register(t3);
+Texture2D<float> roughnessTexture : register(t3);
 Texture2D<float> depthTexture : register(t4);
 Texture2D<float2> motionTexture : register(t5);
 Texture2D<float2> historyMetadataTexture : register(t6);
@@ -284,7 +284,7 @@ void main(
         sharedRaw[sharedTexel] = max(rawRadianceTexture.Load(int3(sourcePixel, 0)).rgb, 0.0.xxx);
         sharedDepth[sharedTexel] = depthTexture.Load(int3(sourcePixel, 0));
         sharedNormal[sharedTexel] = normalize(encodedNormal * 2.0 - 1.0);
-        sharedRoughness[sharedTexel] = saturate(materialTexture.Load(int3(sourcePixel, 0)).y);
+        sharedRoughness[sharedTexel] = saturate(roughnessTexture.Load(int3(sourcePixel, 0)));
     }
 
     GroupMemoryBarrierWithGroupSync();
@@ -418,7 +418,7 @@ void main(
     if (params0.y > 0.0 && insideHistory > 0.0 && historySampleWeight > 0.0001)
     {
         float3 reprojectionNormal = normalize(normalTexture.SampleLevel(linearSampler, historyUv, 0).xyz * 2.0 - 1.0);
-        float reprojectionRoughness = saturate(materialTexture.SampleLevel(linearSampler, historyUv, 0).y);
+        float reprojectionRoughness = saturate(roughnessTexture.SampleLevel(linearSampler, historyUv, 0));
         float reprojectionNormalDot = saturate(dot(reprojectionNormal, normal));
         float normalDot2 = reprojectionNormalDot * reprojectionNormalDot;
         float normalDot4 = normalDot2 * normalDot2;
