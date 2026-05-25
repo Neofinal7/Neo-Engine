@@ -8,6 +8,12 @@ struct PSInput
 
 float4 main(PSInput input) : SV_Target
 {
+    float intensity = frameParams.y;
+    if (frameParams.z < 0.5 || intensity <= 0.0001)
+    {
+        return float4(0.0.xxx, 0.0);
+    }
+
     float2 uv = input.uv;
     float depth = depthTexture.SampleLevel(sceneSampler, uv, 0).r;
     if (depth <= 0.00001)
@@ -16,32 +22,6 @@ float4 main(PSInput input) : SV_Target
     }
 
     float3 worldPos = ReconstructWorldPosition(uv, depth);
-    float reflectionMethod;
-    float intensity;
-    float maxTraceDistance;
-    float thickness;
-    float roughnessThreshold;
-    float stepStride;
-    float maxStepsFloat;
-    float screenFade;
-    float specularFade;
-    ResolveSssrVolume(
-        worldPos,
-        reflectionMethod,
-        intensity,
-        maxTraceDistance,
-        thickness,
-        roughnessThreshold,
-        stepStride,
-        maxStepsFloat,
-        screenFade,
-        specularFade);
-
-    if (reflectionMethod < 0.5 || intensity <= 0.0001)
-    {
-        return float4(0.0.xxx, 0.0);
-    }
-
     float3 radiance = max(sssrSourceTexture.SampleLevel(sceneSampler, uv, 0).rgb, 0.0.xxx);
     float4 materialData = gbufferMaterial.SampleLevel(sceneSampler, uv, 0);
     float metallic = saturate(materialData.x);

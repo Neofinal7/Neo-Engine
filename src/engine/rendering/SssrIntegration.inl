@@ -24,6 +24,7 @@
         struct ResolvedSssrSettings
         {
             bool enabled = false;
+            float intensity = kDefaultSssrIntensity;
             float iblFactor = kDefaultSssrIblFactor;
             float temporalStabilityFactor = kDefaultSssrTemporalStabilityFactor;
             float targetFrameTimeMs = kDefaultSssrTargetFrameTimeMs;
@@ -81,6 +82,7 @@
                 if (node.postProcessVolume.reflectionMethod == ReflectionMethod::Sssr)
                 {
                     settings.enabled = true;
+                    settings.intensity = node.postProcessVolume.sssrIntensity;
                     settings.iblFactor = node.postProcessVolume.sssrIblFactor;
                     settings.temporalStabilityFactor = node.postProcessVolume.sssrTemporalStabilityFactor;
                     settings.targetFrameTimeMs = node.postProcessVolume.sssrTargetFrameTimeMs;
@@ -99,6 +101,7 @@
                 else if (node.postProcessVolume.reflectionMethod == ReflectionMethod::None)
                 {
                     settings.enabled = false;
+                    settings.intensity = 0.0f;
                 }
             }
 
@@ -1052,6 +1055,7 @@
             const ResolvedSssrSettings& settings)
         {
             if (!settings.enabled
+                || settings.intensity <= 0.0001f
                 || sceneSssrRootSignature_ == nullptr
                 || sceneSssrCompositePso_ == nullptr
                 || sceneColorTexture_ == nullptr
@@ -1110,8 +1114,8 @@
             passConstants.traceSize[2] = sceneSssrTextureWidth_ > 0 ? 1.0f / static_cast<float>(sceneSssrTextureWidth_) : 0.0f;
             passConstants.traceSize[3] = sceneSssrTextureHeight_ > 0 ? 1.0f / static_cast<float>(sceneSssrTextureHeight_) : 0.0f;
             passConstants.frameParams[0] = static_cast<float>(textureStreamingFrame_ % 1024u);
-            passConstants.frameParams[1] = 0.0f;
-            passConstants.frameParams[2] = 1.0f;
+            passConstants.frameParams[1] = settings.intensity;
+            passConstants.frameParams[2] = settings.enabled ? 1.0f : 0.0f;
             passConstants.frameParams[3] = 0.0f;
             std::memcpy(sceneSssrConstantBufferMapped_, &passConstants, sizeof(SssrPassConstants));
 
