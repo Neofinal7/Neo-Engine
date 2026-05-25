@@ -185,7 +185,7 @@
             swapChainDesc.BufferCount = kFrameCount;
             swapChainDesc.Width = width_;
             swapChainDesc.Height = height_;
-            swapChainDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            swapChainDesc.Format = kScenePresentationFormat;
             swapChainDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
             swapChainDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
             swapChainDesc.SampleDesc.Count = 1;
@@ -260,7 +260,7 @@
             initInfo.Device = device_.Get();
             initInfo.CommandQueue = commandQueue_.Get();
             initInfo.NumFramesInFlight = static_cast<int>(kFrameCount);
-            initInfo.RTVFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+            initInfo.RTVFormat = kScenePresentationFormat;
             initInfo.DSVFormat = DXGI_FORMAT_UNKNOWN;
             initInfo.UserData = &descriptorAllocator_;
             initInfo.SrvDescriptorHeap = srvHeap_.Get();

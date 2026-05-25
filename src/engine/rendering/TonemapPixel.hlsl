@@ -66,6 +66,13 @@ struct PSInput
 
 static const float3 kLuminanceWeights = float3(0.2126, 0.7152, 0.0722);
 
+float InterleavedGradientNoise(float2 pixelCoord)
+{
+    // Stable screen-space noise helps hide banding when we quantize the final
+    // display-referred color into the swap chain's 8-bit UNORM back buffer.
+    return frac(52.9829189 * frac(dot(pixelCoord, float2(0.06711056, 0.00583715))));
+}
+
 float3 ReconstructWorldPosition(float2 uv, float depth)
 {
     float2 ndc = float2(uv.x * 2.0 - 1.0, (1.0 - uv.y) * 2.0 - 1.0);
@@ -301,6 +308,8 @@ float4 main(PSInput input) : SV_Target
     graded = ApplyContrast(graded, contrast);
     graded = ApplySaturation(graded, saturation);
 
-    float3 display = saturate(pow(max(graded, 0.0.xxx), 1.0 / max(outputGamma, 0.001)));
+    float3 display = pow(max(graded, 0.0.xxx), 1.0 / max(outputGamma, 0.001));
+    float dither = InterleavedGradientNoise(input.position.xy) - 0.5;
+    display = saturate(display + dither / 255.0);
     return float4(display, 1.0);
 }

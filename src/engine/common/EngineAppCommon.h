@@ -22,7 +22,7 @@ namespace Neo::Engine::Internal
     inline constexpr UINT kBindlessTextureDescriptorCount = kSceneSrvDescriptorCount;
     inline constexpr UINT kSceneRtvDescriptorCount = 11;
     inline constexpr DXGI_FORMAT kSceneColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
-    inline constexpr DXGI_FORMAT kScenePresentationFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+    inline constexpr DXGI_FORMAT kScenePresentationFormat = DXGI_FORMAT_R10G10B10A2_UNORM;
     inline constexpr DXGI_FORMAT kSceneLinearDepthFormat = DXGI_FORMAT_R16_UNORM;
     inline constexpr UINT kSceneVertexCapacity = 8192;
     inline constexpr std::size_t kMaxSelectionMeshOutlinePoints = 96;
