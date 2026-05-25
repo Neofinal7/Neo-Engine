@@ -48,6 +48,8 @@ Texture2D depthTexture : register(t3);
 StructuredBuffer<PostProcessVolumeData> postProcessVolumes : register(t4);
 SamplerState sceneSampler : register(s0);
 
+static const float kPi = 3.14159265;
+
 struct PSInput
 {
     float4 position : SV_Position;
@@ -173,31 +175,45 @@ float3 EvaluateSunDisk(float3 viewDirection, float3 skyColor)
     return diskOverSky;
 }
 
-float DistributionGGX(float3 n, float3 h, float roughness)
+float PerceptualRoughnessToAlpha(float roughness)
 {
-    float a = roughness * roughness;
-    float a2 = a * a;
+    float perceptualRoughness = max(roughness, 0.02);
+    return max(perceptualRoughness * perceptualRoughness, 0.0004);
+}
+
+float DistributionGGX(float3 n, float3 h, float alpha)
+{
+    float a2 = alpha * alpha;
     float ndoth = saturate(dot(n, h));
     float ndoth2 = ndoth * ndoth;
     float denom = ndoth2 * (a2 - 1.0) + 1.0;
-    return a2 / max(3.14159265 * denom * denom, 1e-10);
+    return a2 / max(kPi * denom * denom, 1e-10);
 }
 
-float GeometrySchlickGGX(float ndotv, float roughness)
+float VisibilitySmithGGXCorrelated(float ndotv, float ndotl, float alpha)
 {
-    float r = roughness + 1.0;
-    float k = (r * r) / 8.0;
-    return ndotv / max(ndotv * (1.0 - k) + k, 0.0001);
-}
-
-float GeometrySmith(float3 n, float3 v, float3 l, float roughness)
-{
-    return GeometrySchlickGGX(saturate(dot(n, v)), roughness) * GeometrySchlickGGX(saturate(dot(n, l)), roughness);
+    float a2 = alpha * alpha;
+    float ggxV = ndotl * sqrt(max(ndotv * ndotv * (1.0 - a2) + a2, 0.0));
+    float ggxL = ndotv * sqrt(max(ndotl * ndotl * (1.0 - a2) + a2, 0.0));
+    return 0.5 / max(ggxV + ggxL, 0.0001);
 }
 
 float3 FresnelSchlick(float cosTheta, float3 f0)
 {
     return f0 + (1.0 - f0) * pow(1.0 - cosTheta, 5.0);
+}
+
+float3 EvaluateSpecularGGX(float3 n, float3 v, float3 l, float3 f0, float roughness)
+{
+    float3 h = normalize(v + l);
+    float ndotv = max(saturate(dot(n, v)), 0.0001);
+    float ndotl = saturate(dot(n, l));
+    float vdoth = saturate(dot(v, h));
+    float alpha = PerceptualRoughnessToAlpha(roughness);
+    float d = DistributionGGX(n, h, alpha);
+    float vis = VisibilitySmithGGXCorrelated(ndotv, ndotl, alpha);
+    float3 f = FresnelSchlick(vdoth, f0);
+    return d * vis * f;
 }
 
 float3 FresnelSchlickRoughness(float cosTheta, float3 f0, float roughness)
@@ -219,9 +235,9 @@ float2 EnvBrdfApprox(float roughness, float ndotv)
     return float2(-1.04, 1.04) * a004 + r.zw;
 }
 
-float3 ComputeSpecularIblWeight(float3 fresnel, float2 envBrdf)
+float3 ComputeSpecularIblWeightFromF0(float3 f0, float2 envBrdf)
 {
-    return max(fresnel * envBrdf.x + envBrdf.y, 0.0.xxx);
+    return max(f0 * envBrdf.x + envBrdf.y, 0.0.xxx);
 }
 
 bool SssrReplacesSkySpecular(float3 worldPosition, float alphaRoughness)
@@ -249,23 +265,19 @@ bool SssrReplacesSkySpecular(float3 worldPosition, float alphaRoughness)
 float3 EvaluatePbrLight(float3 albedo, float3 n, float3 v, float roughness, float metallic, float specular, float3 lightDirection, float3 lightColor, float intensity, float diffuseStrength, float specularStrength, float roughnessBoost)
 {
     float3 l = normalize(lightDirection);
-    float3 h = normalize(v + l);
     float ndotl = saturate(dot(n, l));
     if (ndotl <= 0.0)
     {
         return float3(0.0, 0.0, 0.0);
     }
 
-    float tunedRoughness = saturate(roughness + roughnessBoost);
+    float tunedRoughness = clamp(roughness + roughnessBoost, 0.02, 1.0);
     float3 f0 = lerp((0.08 * max(specular, 0.01)).xxx, albedo, metallic);
+    float3 h = normalize(v + l);
     float3 f = FresnelSchlick(saturate(dot(h, v)), f0);
-    float ndf = DistributionGGX(n, h, tunedRoughness);
-    float g = GeometrySmith(n, v, l, tunedRoughness);
-    float3 numerator = ndf * g * f;
-    float denominator = max(4.0 * saturate(dot(n, v)) * ndotl, 0.0001);
-    float3 specularTerm = (numerator / denominator) * specularStrength;
+    float3 specularTerm = EvaluateSpecularGGX(n, v, l, f0, tunedRoughness) * specularStrength;
     float3 kd = (1.0 - f) * (1.0 - metallic);
-    float3 diffuse = kd * albedo * diffuseStrength / 3.14159265;
+    float3 diffuse = kd * albedo * diffuseStrength / kPi;
     return (diffuse + specularTerm) * lightColor * intensity * ndotl;
 }
 
@@ -289,14 +301,14 @@ float3 EvaluateSkyRadiance(float3 viewDirection)
     return max(skyBase + EvaluateSunDisk(viewDirection, skyBase), 0.0.xxx);
 }
 
-float3 ComputeSpecularSkyIbl(float3 n, float3 v, float roughness, float3 fresnel)
+float3 ComputeSpecularSkyIbl(float3 n, float3 v, float roughness, float3 f0)
 {
     float ndotv = max(saturate(dot(n, v)), 0.001);
     float3 reflection = reflect(-v, n);
     float3 dominantDirection = normalize(lerp(reflection, n, roughness * roughness));
     float3 prefilteredColor = EvaluateSkyRadiance(dominantDirection) * skyLight.w * SkyHdrScale();
     float2 envBrdf = EnvBrdfApprox(roughness, ndotv);
-    float3 specularWeight = ComputeSpecularIblWeight(fresnel, envBrdf);
+    float3 specularWeight = ComputeSpecularIblWeightFromF0(f0, envBrdf);
     return prefilteredColor * specularWeight;
 }
 
@@ -394,7 +406,7 @@ float4 main(PSInput input) : SV_Target
         ambientDiffuse = kD * albedo * skyAmbient * skyLight.w * SkyAmbientHdrScale();
         if (!SssrReplacesSkySpecular(worldPos, alphaRoughness))
         {
-            ambientSpecular = ComputeSpecularSkyIbl(n, v, roughness, kS);
+            ambientSpecular = ComputeSpecularSkyIbl(n, v, roughness, f0);
         }
     }
 
