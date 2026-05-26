@@ -199,6 +199,7 @@
                 framePacingTargetTime_ = now;
             }
 
+            int yieldCount = 0;
             while (true)
             {
                 const auto current = std::chrono::steady_clock::now();
@@ -211,10 +212,17 @@
                 if (remaining > std::chrono::milliseconds(2))
                 {
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    yieldCount = 0;
+                }
+                else if (yieldCount < 64)
+                {
+                    Neo::Core::Platform::YieldThread();
+                    ++yieldCount;
                 }
                 else
                 {
-                    Neo::Core::Platform::YieldThread();
+                    std::this_thread::sleep_for(std::chrono::microseconds(50));
+                    yieldCount = 0;
                 }
             }
 

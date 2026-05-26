@@ -235,7 +235,7 @@
                 {
                     bodyInterface.SetLinearAndAngularVelocity(bodyId, Vec3::sZero(), Vec3::sZero());
                 }
-                sceneBodies_.push_back(RuntimeSceneBody{ static_cast<int>(index), bodyId });
+                sceneBodies_.emplace(static_cast<int>(index), bodyId);
             }
 
             physicsSystem_.OptimizeBroadPhase();
@@ -252,10 +252,10 @@
             }
 
             BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
-            for (const RuntimeSceneBody& body : sceneBodies_)
+            for (const auto& pair : sceneBodies_)
             {
-                bodyInterface.RemoveBody(body.bodyId);
-                bodyInterface.DestroyBody(body.bodyId);
+                bodyInterface.RemoveBody(pair.second);
+                bodyInterface.DestroyBody(pair.second);
             }
             sceneBodies_.clear();
             accumulator_ = 0.0f;
@@ -269,15 +269,15 @@
                 return false;
             }
 
-            const RuntimeSceneBody* body = FindSceneBody(sceneNodeIndex);
-            if (body == nullptr)
+            const BodyID* bodyId = FindBodyId(sceneNodeIndex);
+            if (bodyId == nullptr)
             {
                 return false;
             }
 
             const BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
-            const RVec3 position = bodyInterface.GetPosition(body->bodyId);
-            const Vec3 rotationRadians = bodyInterface.GetRotation(body->bodyId).GetEulerAngles();
+            const RVec3 position = bodyInterface.GetPosition(*bodyId);
+            const Vec3 rotationRadians = bodyInterface.GetRotation(*bodyId).GetEulerAngles();
             outTransform.position =
             {
                 static_cast<float>(position.GetX()),
@@ -300,8 +300,8 @@
                 return Vec3::sZero();
             }
 
-            const RuntimeSceneBody* body = FindSceneBody(sceneNodeIndex);
-            return body != nullptr ? physicsSystem_.GetBodyInterface().GetLinearVelocity(body->bodyId) : Vec3::sZero();
+            const BodyID* bodyId = FindBodyId(sceneNodeIndex);
+            return bodyId != nullptr ? physicsSystem_.GetBodyInterface().GetLinearVelocity(*bodyId) : Vec3::sZero();
         }
 
         void SetSceneBodyTransform(int sceneNodeIndex, const TransformState& transform)
@@ -311,19 +311,19 @@
                 return;
             }
 
-            const RuntimeSceneBody* body = FindSceneBody(sceneNodeIndex);
-            if (body == nullptr)
+            const BodyID* bodyId = FindBodyId(sceneNodeIndex);
+            if (bodyId == nullptr)
             {
                 return;
             }
 
             BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
             bodyInterface.SetPositionAndRotation(
-                body->bodyId,
+                *bodyId,
                 RVec3(transform.position[0], transform.position[1], transform.position[2]),
                 ToPhysicsRotation(transform.rotation),
                 EActivation::Activate);
-            bodyInterface.SetLinearAndAngularVelocity(body->bodyId, Vec3::sZero(), Vec3::sZero());
+            bodyInterface.SetLinearAndAngularVelocity(*bodyId, Vec3::sZero(), Vec3::sZero());
         }
 
         void ApplySceneBodyPhysics(int sceneNodeIndex, const PhysicsState& physics)
@@ -333,17 +333,17 @@
                 return;
             }
 
-            const RuntimeSceneBody* body = FindSceneBody(sceneNodeIndex);
-            if (body == nullptr)
+            const BodyID* bodyId = FindBodyId(sceneNodeIndex);
+            if (bodyId == nullptr)
             {
                 return;
             }
 
             BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
-            bodyInterface.SetFriction(body->bodyId, physics.friction);
-            bodyInterface.SetRestitution(body->bodyId, physics.restitution);
+            bodyInterface.SetFriction(*bodyId, physics.friction);
+            bodyInterface.SetRestitution(*bodyId, physics.restitution);
 
-            BodyLockWrite lock(physicsSystem_.GetBodyLockInterface(), body->bodyId);
+            BodyLockWrite lock(physicsSystem_.GetBodyLockInterface(), *bodyId);
             if (lock.Succeeded())
             {
                 Body& lockedBody = lock.GetBody();
@@ -356,7 +356,7 @@
                 }
             }
 
-            bodyInterface.ActivateBody(body->bodyId);
+            bodyInterface.ActivateBody(*bodyId);
         }
 
         RVec3 GetDynamicBoxPosition() const
@@ -394,12 +394,6 @@
         }
 
     private:
-        struct RuntimeSceneBody
-        {
-            int sceneNodeIndex = -1;
-            BodyID bodyId{};
-        };
-
         static float DegreesToRadians(float degrees)
         {
             return degrees * kPhysicsPi / 180.0f;
@@ -418,14 +412,10 @@
                 DegreesToRadians(rotationDegrees[2])));
         }
 
-        const RuntimeSceneBody* FindSceneBody(int sceneNodeIndex) const
+        const BodyID* FindBodyId(int sceneNodeIndex) const
         {
-            const auto it = std::find_if(sceneBodies_.begin(), sceneBodies_.end(),
-                [sceneNodeIndex](const RuntimeSceneBody& body)
-                {
-                    return body.sceneNodeIndex == sceneNodeIndex;
-                });
-            return it != sceneBodies_.end() ? &(*it) : nullptr;
+            const auto it = sceneBodies_.find(sceneNodeIndex);
+            return it != sceneBodies_.end() ? &it->second : nullptr;
         }
 
         static std::string MeshCollisionKey(const std::string& assetPath)
@@ -676,7 +666,7 @@
         bool initialized_ = false;
         bool factoryCreated_ = false;
         bool typesRegistered_ = false;
-        std::vector<RuntimeSceneBody> sceneBodies_{};
+        std::unordered_map<int, BodyID> sceneBodies_{};
         float accumulator_ = 0.0f;
         int substepsThisFrame_ = 0;
     };

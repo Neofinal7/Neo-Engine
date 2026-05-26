@@ -103,33 +103,6 @@ namespace Neo::Core
 
     void* ConcurrentLinearArena::Allocate(std::size_t size, std::size_t alignment)
     {
-        // First check if allocation fits without resizing (fast path)
-        {
-            std::lock_guard<SpinLock> lock(lock_);
-            if (arena_.WouldAllocationFit(size, alignment))
-            {
-                return arena_.Allocate(size, alignment);
-            }
-        }
-
-        // Allocation doesn't fit - need to resize (slow path, done outside lock)
-        // Estimate required capacity with alignment overhead
-        std::size_t currentUsed = 0;
-        std::size_t currentCapacity = 0;
-        {
-            std::lock_guard<SpinLock> lock(lock_);
-            currentUsed = arena_.Used();
-            currentCapacity = arena_.Capacity();
-        }
-
-        // Calculate required capacity with alignment padding
-        const std::size_t requiredCapacity = currentUsed + size + alignment;
-        const std::size_t newCapacity = std::max(currentCapacity * 2, requiredCapacity);
-
-        // Reserve with exponential growth (this may trigger resize, done outside lock)
-        Reserve(newCapacity);
-
-        // Now allocate with lock held
         std::lock_guard<SpinLock> lock(lock_);
         return arena_.Allocate(size, alignment);
     }
