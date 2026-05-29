@@ -1195,6 +1195,35 @@
         }
 
 
+        bool CanAssignShaderToSceneNode(int nodeIndex) const
+        {
+            return IsUserFacingSceneNodeIndex(nodeIndex)
+                && IsMaterialMeshNodeKind(sceneNodes_[static_cast<std::size_t>(nodeIndex)].kind);
+        }
+
+
+        bool AssignShaderToSceneNode(int nodeIndex, const std::string& shaderPath)
+        {
+            if (!CanAssignShaderToSceneNode(nodeIndex) || shaderPath.empty())
+            {
+                return false;
+            }
+
+            SceneNodeState& node = sceneNodes_[static_cast<std::size_t>(nodeIndex)];
+            if (node.material.shaderPath == shaderPath)
+            {
+                return false;
+            }
+
+            BeginSceneEditTransaction();
+            node.material.shaderPath = shaderPath;
+            ApplySceneNodeEdits(node);
+            SetSingleSceneSelection(nodeIndex, false);
+            MarkProjectDirty();
+            return true;
+        }
+
+
         bool DrawMaterialShaderSelector(SceneNodeState& node)
         {
             return DrawShaderPathSelector(node.material.shaderPath, "Material", "##MaterialShader", true);
@@ -3970,6 +3999,20 @@
                         }
                     }
                 }
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("NEO_SHADER_ASSET"))
+                {
+                    const char* droppedPath = static_cast<const char*>(payload->Data);
+                    if (droppedPath != nullptr && payload->DataSize > 1)
+                    {
+                        const int hoveredNodeIndex = PickSceneNodeFromViewportClick(canvasPos, canvasSize, ImGui::GetIO().MousePos);
+                        if (CanAssignShaderToSceneNode(hoveredNodeIndex))
+                        {
+                            AssignShaderToSceneNode(
+                                hoveredNodeIndex,
+                                std::string(droppedPath, static_cast<std::size_t>(payload->DataSize) - 1));
+                        }
+                    }
+                }
                 ImGui::EndDragDropTarget();
             }
 
@@ -4177,6 +4220,20 @@
                         }
 
                         ApplySceneSelectionClick(nodeIndex, IsCtrlModifierDown(), IsShiftModifierDown());
+                    }
+                    if (CanAssignShaderToSceneNode(nodeIndex) && ImGui::BeginDragDropTarget())
+                    {
+                        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("NEO_SHADER_ASSET"))
+                        {
+                            const char* droppedPath = static_cast<const char*>(payload->Data);
+                            if (droppedPath != nullptr && payload->DataSize > 1)
+                            {
+                                AssignShaderToSceneNode(
+                                    nodeIndex,
+                                    std::string(droppedPath, static_cast<std::size_t>(payload->DataSize) - 1));
+                            }
+                        }
+                        ImGui::EndDragDropTarget();
                     }
                     if (selected && PrimarySelectedSceneNodeIndex() == nodeIndex)
                     {
@@ -5230,6 +5287,13 @@
                             {
                                 ImGui::SetDragDropPayload("NEO_MESH_ASSET", asset.relativePath.c_str(), asset.relativePath.size() + 1);
                                 ImGui::Text("Add %s", asset.fileName.c_str());
+                                ImGui::TextDisabled("%s", asset.relativePath.c_str());
+                                ImGui::EndDragDropSource();
+                            }
+                            if ((asset.type == "Material" || asset.type == "Shader") && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID))
+                            {
+                                ImGui::SetDragDropPayload("NEO_SHADER_ASSET", asset.relativePath.c_str(), asset.relativePath.size() + 1);
+                                ImGui::Text("Apply %s", asset.fileName.c_str());
                                 ImGui::TextDisabled("%s", asset.relativePath.c_str());
                                 ImGui::EndDragDropSource();
                             }
