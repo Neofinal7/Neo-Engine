@@ -182,6 +182,138 @@
         }
 
 
+        Bounds3f SceneNodeLocalBounds(int index, const SceneNodeState& node) const
+        {
+            (void)index;
+
+            Bounds3f bounds{};
+            auto addUnitCubeBounds = [&]()
+                {
+                    for (const Vec3f& corner : kUnitCubeCorners)
+                    {
+                        ExpandBounds(bounds, corner);
+                    }
+                };
+
+            switch (node.kind)
+            {
+            case SceneNodeKind::DynamicBox:
+            case SceneNodeKind::StaticBox:
+            case SceneNodeKind::PostProcessVolume:
+                addUnitCubeBounds();
+                break;
+            case SceneNodeKind::StaticMesh:
+                if (!node.assetPath.empty())
+                {
+                    Bounds3f meshBounds{};
+                    if (renderer_.TryGetMeshLocalBounds(currentProject_.ContentPath(), node.assetPath, meshBounds) && meshBounds.valid)
+                    {
+                        return meshBounds;
+                    }
+                }
+                addUnitCubeBounds();
+                break;
+            case SceneNodeKind::SceneCamera:
+                for (const Vec3f& point : kCameraGlyphLocalPoints)
+                {
+                    ExpandBounds(bounds, point);
+                }
+                break;
+            case SceneNodeKind::DirectionalLight:
+                ExpandBounds(bounds, Vec3f{ -0.24f, -0.18f, 0.0f });
+                ExpandBounds(bounds, Vec3f{ 0.24f, 0.18f, 1.8f });
+                break;
+            case SceneNodeKind::PointLight:
+            {
+                const float radius = std::clamp(node.light.range * 0.08f, 0.25f, 1.4f);
+                ExpandBounds(bounds, Vec3f{ -radius, -radius, -radius });
+                ExpandBounds(bounds, Vec3f{ radius, radius, radius });
+                break;
+            }
+            case SceneNodeKind::SkyAtmosphere:
+            case SceneNodeKind::SkyLight:
+                ExpandBounds(bounds, Vec3f{ -0.8f, -0.8f, -0.8f });
+                ExpandBounds(bounds, Vec3f{ 0.8f, 0.8f, 0.8f });
+                break;
+            default:
+                break;
+            }
+
+            return bounds;
+        }
+
+
+        bool TryGetSceneNodeFocusTarget(int index, Vec3f& outCenter, float& outRadius) const
+        {
+            if (!IsValidSceneNodeIndex(index))
+            {
+                return false;
+            }
+
+            const SceneNodeState& node = sceneNodes_[static_cast<std::size_t>(index)];
+            const TransformState transform = SceneNodeDisplayTransform(index, node);
+            const Bounds3f localBounds = SceneNodeLocalBounds(index, node);
+            if (localBounds.valid)
+            {
+                const Mat4f model = ComposeTransform(transform);
+                Bounds3f worldBounds{};
+                for (const Vec3f& corner : BoundsCorners(localBounds))
+                {
+                    ExpandBounds(worldBounds, ExtractPoint3(TransformPoint(corner, model)));
+                }
+
+                if (worldBounds.valid)
+                {
+                    outCenter =
+                    {
+                        (worldBounds.min.x + worldBounds.max.x) * 0.5f,
+                        (worldBounds.min.y + worldBounds.max.y) * 0.5f,
+                        (worldBounds.min.z + worldBounds.max.z) * 0.5f
+                    };
+                    outRadius = 0.0f;
+                    for (const Vec3f& corner : BoundsCorners(worldBounds))
+                    {
+                        outRadius = std::max(outRadius, std::sqrt(LengthSquared(corner - outCenter)));
+                    }
+                    outRadius = std::max(outRadius, 0.75f);
+                    return true;
+                }
+            }
+
+            outCenter = SceneNodeWorldPosition(index, node);
+            outRadius = 1.25f;
+            return true;
+        }
+
+
+        void FocusEditorCameraOnSceneNode(int index)
+        {
+            if (!IsUserFacingSceneNodeIndex(index))
+            {
+                return;
+            }
+
+            Vec3f targetCenter{};
+            float targetRadius = 1.25f;
+            if (!TryGetSceneNodeFocusTarget(index, targetCenter, targetRadius))
+            {
+                return;
+            }
+
+            constexpr float kPi = 3.14159265358979323846f;
+            const float verticalFovRadians = 65.0f * kPi / 180.0f;
+            const float fitDistance = targetRadius / std::tan(verticalFovRadians * 0.5f);
+            const float distance = std::max(2.5f, fitDistance * 1.15f);
+            const Vec3f forward = GetCameraForward(camera_.yawDegrees, camera_.pitchDegrees);
+
+            camera_.position[0] = targetCenter.x - forward.x * distance;
+            camera_.position[1] = targetCenter.y - forward.y * distance;
+            camera_.position[2] = targetCenter.z - forward.z * distance;
+            SyncCameraNodeFromCameraState();
+            MarkProjectDirty();
+        }
+
+
         void SetViewportMode(ViewportMode mode)
         {
             if (viewportMode_ == mode)

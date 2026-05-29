@@ -265,6 +265,192 @@
         }
 
 
+        float* ActiveTransformSnapStep()
+        {
+            switch (gizmoMode_)
+            {
+            case GizmoMode::Translate:
+                return &transformSnapSettings_.translationStep;
+            case GizmoMode::Rotate:
+                return &transformSnapSettings_.rotationStepDegrees;
+            case GizmoMode::Scale:
+                return &transformSnapSettings_.scaleStep;
+            default:
+                return &transformSnapSettings_.translationStep;
+            }
+        }
+
+
+        const char* ActiveTransformSnapLabel() const
+        {
+            switch (gizmoMode_)
+            {
+            case GizmoMode::Translate:
+                return "Move Snap";
+            case GizmoMode::Rotate:
+                return "Rotate Snap";
+            case GizmoMode::Scale:
+                return "Scale Snap";
+            default:
+                return "Snap";
+            }
+        }
+
+
+        bool TryBuildViewportRay(const ImVec2& canvasPos, const ImVec2& canvasSize, const ImVec2& screenPosition, Vec3f& outOriginWorld, Vec3f& outDirectionWorld)
+        {
+            if (canvasSize.x <= 1.0f || canvasSize.y <= 1.0f
+                || screenPosition.x < canvasPos.x || screenPosition.y < canvasPos.y
+                || screenPosition.x > canvasPos.x + canvasSize.x || screenPosition.y > canvasPos.y + canvasSize.y)
+            {
+                return false;
+            }
+
+            const Vec3f cameraPosition{ camera_.position[0], camera_.position[1], camera_.position[2] };
+            const Vec3f cameraForward = GetCameraForward(camera_.yawDegrees, camera_.pitchDegrees);
+            const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraPosition + cameraForward, Vec3f{ 0.0f, 1.0f, 0.0f });
+            const Mat4f projectionMatrix = PerspectiveFovLH(65.0f, std::max(0.001f, canvasSize.x) / std::max(0.001f, canvasSize.y), 0.1f, 500.0f);
+            const Mat4f inverseViewProj = InverseMatrix(Multiply(projectionMatrix, viewMatrix));
+
+            const float ndcX = ((screenPosition.x - canvasPos.x) / canvasSize.x) * 2.0f - 1.0f;
+            const float ndcY = (1.0f - ((screenPosition.y - canvasPos.y) / canvasSize.y)) * 2.0f - 1.0f;
+
+            Vec3f nearPoint{};
+            Vec3f farPoint{};
+            if (!TryExtractHomogeneousPoint3(TransformPoint(Vec3f{ ndcX, ndcY, 0.0f }, inverseViewProj), nearPoint)
+                || !TryExtractHomogeneousPoint3(TransformPoint(Vec3f{ ndcX, ndcY, 1.0f }, inverseViewProj), farPoint))
+            {
+                return false;
+            }
+
+            outOriginWorld = cameraPosition;
+            outDirectionWorld = Normalize(farPoint - nearPoint);
+            return LengthSquared(outDirectionWorld) > 0.000001f;
+        }
+
+
+        bool TryFindViewportPlacementPosition(const ImVec2& canvasPos, const ImVec2& canvasSize, const ImVec2& screenPosition, Vec3f& outWorldPosition)
+        {
+            Vec3f rayOriginWorld{};
+            Vec3f rayDirectionWorld{};
+            if (!TryBuildViewportRay(canvasPos, canvasSize, screenPosition, rayOriginWorld, rayDirectionWorld))
+            {
+                return false;
+            }
+
+            Bounds3f unitCubeBounds{};
+            for (const Vec3f& corner : kUnitCubeCorners)
+            {
+                ExpandBounds(unitCubeBounds, corner);
+            }
+
+            bool foundHit = false;
+            float bestDistanceSquared = FLT_MAX;
+            auto considerWorldHit = [&](const Vec3f& worldHit)
+                {
+                    const float distanceSquared = LengthSquared(worldHit - rayOriginWorld);
+                    if (distanceSquared < bestDistanceSquared)
+                    {
+                        bestDistanceSquared = distanceSquared;
+                        outWorldPosition = worldHit;
+                        foundHit = true;
+                    }
+                };
+
+            auto makeLocalRay = [&](const Mat4f& inverseModel, Vec3f& outOrigin, Vec3f& outDirection) -> bool
+                {
+                    if (!TryExtractHomogeneousPoint3(TransformPoint(rayOriginWorld, inverseModel), outOrigin))
+                    {
+                        return false;
+                    }
+
+                    outDirection = Normalize(TransformVector(rayDirectionWorld, inverseModel));
+                    return LengthSquared(outDirection) > 0.000001f;
+                };
+
+            for (std::size_t i = 0; i < sceneNodes_.size(); ++i)
+            {
+                if (!IsUserFacingSceneNodeIndex(static_cast<int>(i)))
+                {
+                    continue;
+                }
+
+                const SceneNodeState& node = sceneNodes_[i];
+                if (node.kind == SceneNodeKind::PostProcessVolume)
+                {
+                    continue;
+                }
+
+                const TransformState transform = SceneNodeDisplayTransform(static_cast<int>(i), node);
+                const Mat4f modelMatrix = ComposeTransform(transform);
+
+                if (node.kind == SceneNodeKind::StaticMesh && !node.assetPath.empty())
+                {
+                    const Mat4f inverseModel = InverseMatrix(modelMatrix);
+                    Vec3f rayOriginLocal{};
+                    Vec3f rayDirectionLocal{};
+                    if (!makeLocalRay(inverseModel, rayOriginLocal, rayDirectionLocal))
+                    {
+                        continue;
+                    }
+
+                    Bounds3f meshBounds{};
+                    float localBoundsDistance = 0.0f;
+                    if (renderer_.TryGetMeshLocalBounds(currentProject_.ContentPath(), node.assetPath, meshBounds)
+                        && meshBounds.valid
+                        && !RayIntersectsBounds(rayOriginLocal, rayDirectionLocal, meshBounds, localBoundsDistance))
+                    {
+                        continue;
+                    }
+
+                    Vec3f hitLocal{};
+                    if (renderer_.TryRaycastMesh(currentProject_.ContentPath(), node.assetPath, rayOriginLocal, rayDirectionLocal, hitLocal))
+                    {
+                        considerWorldHit(ExtractPoint3(TransformPoint(hitLocal, modelMatrix)));
+                    }
+                    continue;
+                }
+
+                if (node.kind == SceneNodeKind::PhysicsFloor
+                    || node.kind == SceneNodeKind::DynamicBox
+                    || node.kind == SceneNodeKind::StaticBox)
+                {
+                    const Mat4f inverseModel = InverseMatrix(modelMatrix);
+                    Vec3f rayOriginLocal{};
+                    Vec3f rayDirectionLocal{};
+                    if (!makeLocalRay(inverseModel, rayOriginLocal, rayDirectionLocal))
+                    {
+                        continue;
+                    }
+
+                    float localDistance = 0.0f;
+                    if (RayIntersectsBounds(rayOriginLocal, rayDirectionLocal, unitCubeBounds, localDistance))
+                    {
+                        considerWorldHit(ExtractPoint3(TransformPoint(rayOriginLocal + rayDirectionLocal * localDistance, modelMatrix)));
+                    }
+                }
+            }
+
+            if (foundHit)
+            {
+                return true;
+            }
+
+            if (std::fabs(rayDirectionWorld.y) > 0.0001f)
+            {
+                const float planeDistance = -rayOriginWorld.y / rayDirectionWorld.y;
+                if (planeDistance > 0.0f)
+                {
+                    outWorldPosition = rayOriginWorld + rayDirectionWorld * planeDistance;
+                    return true;
+                }
+            }
+
+            outWorldPosition = rayOriginWorld + rayDirectionWorld * 6.0f;
+            return true;
+        }
+
+
         void UpdateViewportGizmoHotkeys(bool viewportHovered)
         {
             if (!viewportHovered || viewportCameraActive_ || viewportMode_ == ViewportMode::Play)
@@ -369,6 +555,8 @@
 
             int bestIndex = -1;
             float bestDistanceSquared = FLT_MAX;
+            int bestVolumeIndex = -1;
+            float bestVolumeScreenDistanceSquared = FLT_MAX;
 
             auto considerWorldHit = [&](int nodeIndex, const Vec3f& worldHit)
                 {
@@ -446,9 +634,11 @@
                             continue;
                         }
 
-                        if (DistanceToSegmentSquared(clickPosition, projectedCorners[startIndex], projectedCorners[endIndex]) <= thresholdSquared)
+                        const float edgeDistanceSquared = DistanceToSegmentSquared(clickPosition, projectedCorners[startIndex], projectedCorners[endIndex]);
+                        if (edgeDistanceSquared <= thresholdSquared && edgeDistanceSquared < bestVolumeScreenDistanceSquared)
                         {
-                            bestIndex = nodeIndex;
+                            bestVolumeScreenDistanceSquared = edgeDistanceSquared;
+                            bestVolumeIndex = nodeIndex;
                             return true;
                         }
                     }
@@ -467,10 +657,32 @@
                 const TransformState transform = SceneNodeDisplayTransform(static_cast<int>(i), node);
                 const Mat4f modelMatrix = ComposeTransform(transform);
 
+                if (node.kind == SceneNodeKind::PostProcessVolume)
+                {
+                    tryPickWireframeBounds(static_cast<int>(i), modelMatrix, unitCubeBounds, 9.0f);
+                    ImVec2 volumeCenter{};
+                    if (ProjectToViewport(
+                        Vec3f{ transform.position[0], transform.position[1], transform.position[2] },
+                        viewProj,
+                        canvasPos,
+                        canvasSize,
+                        volumeCenter))
+                    {
+                        const float dx = clickPosition.x - volumeCenter.x;
+                        const float dy = clickPosition.y - volumeCenter.y;
+                        const float centerDistanceSquared = dx * dx + dy * dy;
+                        if (centerDistanceSquared <= (28.0f * 28.0f) && centerDistanceSquared < bestVolumeScreenDistanceSquared)
+                        {
+                            bestVolumeScreenDistanceSquared = centerDistanceSquared;
+                            bestVolumeIndex = static_cast<int>(i);
+                        }
+                    }
+                    continue;
+                }
+
                 if (node.kind == SceneNodeKind::PhysicsFloor
                     || node.kind == SceneNodeKind::DynamicBox
-                    || node.kind == SceneNodeKind::StaticBox
-                    || node.kind == SceneNodeKind::PostProcessVolume)
+                    || node.kind == SceneNodeKind::StaticBox)
                 {
                     tryRaycastLocalBounds(static_cast<int>(i), modelMatrix, unitCubeBounds);
                     continue;
@@ -554,11 +766,6 @@
                 {
                     threshold = 34.0f;
                 }
-                else if (node.kind == SceneNodeKind::PostProcessVolume)
-                {
-                    threshold = 40.0f;
-                }
-
                 const float dx = clickPosition.x - screenCenter.x;
                 const float dy = clickPosition.y - screenCenter.y;
                 const float distance = std::sqrt(dx * dx + dy * dy);
@@ -568,7 +775,7 @@
                 }
             }
 
-            return bestIndex;
+            return bestIndex >= 0 ? bestIndex : bestVolumeIndex;
         }
 
 
@@ -674,8 +881,34 @@
             ImGuizmo::Enable(true);
             ImGuizmo::AllowAxisFlip(false);
 
+            float snapValues[3]
+            {
+                std::max(0.01f, transformSnapSettings_.translationStep),
+                std::max(0.01f, transformSnapSettings_.translationStep),
+                std::max(0.01f, transformSnapSettings_.translationStep)
+            };
+            if (operation == ImGuizmo::ROTATE)
+            {
+                snapValues[0] = std::clamp(transformSnapSettings_.rotationStepDegrees, 0.1f, 180.0f);
+                snapValues[1] = snapValues[0];
+                snapValues[2] = snapValues[0];
+            }
+            else if (operation == ImGuizmo::SCALE)
+            {
+                snapValues[0] = std::max(0.01f, transformSnapSettings_.scaleStep);
+                snapValues[1] = snapValues[0];
+                snapValues[2] = snapValues[0];
+            }
+
             ImGuizmo::PushID("ViewportGizmo");
-            ImGuizmo::Manipulate(view, projection, operation, ImGuizmo::LOCAL, model, delta);
+            ImGuizmo::Manipulate(
+                view,
+                projection,
+                operation,
+                ImGuizmo::LOCAL,
+                model,
+                delta,
+                transformSnapSettings_.enabled ? snapValues : nullptr);
             if (ImGuizmo::IsUsing())
             {
                 BeginSceneEditTransaction();
@@ -1431,6 +1664,11 @@
             if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_G, false))
             {
                 showEditorOverlays_ = !showEditorOverlays_;
+            }
+
+            if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F, false))
+            {
+                FocusEditorCameraOnSceneNode(PrimarySelectedSceneNodeIndex());
             }
 
             if (ImGui::IsKeyPressed(ImGuiKey_F11, false))
@@ -3500,6 +3738,28 @@
                     MarkProjectDirty();
                 }
                 ImGui::SameLine(0.0f, 18.0f);
+                if (drawToolbarButton(transformSnapSettings_.enabled ? "Snap On" : "Snap Off", transformSnapSettings_.enabled, true, ImVec2(92.0f, 0.0f)))
+                {
+                    transformSnapSettings_.enabled = !transformSnapSettings_.enabled;
+                    MarkProjectDirty();
+                }
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(gizmoMode_ == GizmoMode::Rotate ? 86.0f : 96.0f);
+                float* activeSnapStep = ActiveTransformSnapStep();
+                const float snapSpeed = gizmoMode_ == GizmoMode::Rotate ? 1.0f : 0.05f;
+                const float snapMin = gizmoMode_ == GizmoMode::Rotate ? 0.1f : 0.01f;
+                const float snapMax = gizmoMode_ == GizmoMode::Rotate ? 180.0f : 1024.0f;
+                const char* snapFormat = gizmoMode_ == GizmoMode::Rotate ? "%.1f deg" : "%.2f";
+                if (ImGui::DragFloat("##TransformSnapStep", activeSnapStep, snapSpeed, snapMin, snapMax, snapFormat))
+                {
+                    *activeSnapStep = std::clamp(*activeSnapStep, snapMin, snapMax);
+                    MarkProjectDirty();
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                {
+                    ImGui::SetTooltip("%s", ActiveTransformSnapLabel());
+                }
+                ImGui::SameLine(0.0f, 18.0f);
                 if (ImGui::Button("Save", ImVec2(64.0f, 0.0f)))
                 {
                     SaveAll();
@@ -3691,6 +3951,23 @@
                     if (droppedPath != nullptr && payload->DataSize > 1)
                     {
                         AddStaticMeshNode(std::string(droppedPath, static_cast<std::size_t>(payload->DataSize) - 1));
+                        SceneNodeState* droppedNode = PrimarySelectedSceneNode();
+                        if (droppedNode != nullptr && droppedNode->kind == SceneNodeKind::StaticMesh)
+                        {
+                            Vec3f placementPosition{};
+                            if (TryFindViewportPlacementPosition(canvasPos, canvasSize, ImGui::GetIO().MousePos, placementPosition))
+                            {
+                                if (transformSnapSettings_.enabled)
+                                {
+                                    const float snapStep = std::max(0.01f, transformSnapSettings_.translationStep);
+                                    placementPosition.x = std::round(placementPosition.x / snapStep) * snapStep;
+                                    placementPosition.y = std::round(placementPosition.y / snapStep) * snapStep;
+                                    placementPosition.z = std::round(placementPosition.z / snapStep) * snapStep;
+                                }
+                                droppedNode->transform.position = { placementPosition.x, placementPosition.y, placementPosition.z };
+                                ApplySceneNodeEdits(*droppedNode);
+                            }
+                        }
                     }
                 }
                 ImGui::EndDragDropTarget();
@@ -3706,7 +3983,16 @@
 
             if (showEditorOverlays_)
             {
-                const std::string footerText = std::string(SimulationStatusLabel()) + " | " + GizmoModeLabel(gizmoMode_);
+                std::string footerText = std::string(SimulationStatusLabel()) + " | " + GizmoModeLabel(gizmoMode_);
+                if (transformSnapSettings_.enabled)
+                {
+                    char snapText[96];
+                    const float activeSnapValue =
+                        gizmoMode_ == GizmoMode::Rotate ? transformSnapSettings_.rotationStepDegrees
+                        : (gizmoMode_ == GizmoMode::Scale ? transformSnapSettings_.scaleStep : transformSnapSettings_.translationStep);
+                    std::snprintf(snapText, sizeof(snapText), " | Snap %.2f", activeSnapValue);
+                    footerText += snapText;
+                }
                 drawList->AddText(ImVec2(canvasPos.x + 16.0f, canvasMax.y - 24.0f), subtle, footerText.c_str());
             }
 
@@ -3816,6 +4102,15 @@
                 ImGui::EndPopup();
             }
             ImGui::Separator();
+            ImGui::PushItemWidth(-1.0f);
+            if (ImGui::InputTextWithHint("##OutlinerSearch", "Search game objects", outlinerSearch_.data(), outlinerSearch_.size()))
+            {
+                MarkProjectDirty();
+            }
+            ImGui::PopItemWidth();
+            ImGui::Separator();
+
+            const std::string outlinerQuery = ToLowerAsciiCopy(outlinerSearch_.data());
 
             if (ImGui::BeginChild("##OutlinerList", ImVec2(0.0f, 0.0f), false))
             {
@@ -3824,6 +4119,19 @@
                     if (!IsUserFacingSceneNodeIndex(static_cast<int>(i)))
                     {
                         continue;
+                    }
+
+                    if (!outlinerQuery.empty())
+                    {
+                        const SceneNodeState& searchNode = sceneNodes_[i];
+                        const std::string searchKey = ToLowerAsciiCopy(
+                            searchNode.name + "\n"
+                            + SceneNodeKindLabel(searchNode.kind) + "\n"
+                            + searchNode.assetPath);
+                        if (searchKey.find(outlinerQuery) == std::string::npos)
+                        {
+                            continue;
+                        }
                     }
 
                     ImGui::PushID(static_cast<int>(i));

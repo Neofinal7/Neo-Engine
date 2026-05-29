@@ -12,6 +12,8 @@
             contentDrawerOpen_ = false;
             contentDrawerAnimation_ = 0.0f;
             contentCategory_ = ContentCategory::All;
+            outlinerSearch_[0] = '\0';
+            transformSnapSettings_ = TransformSnapSettings{};
             projectDirty_ = false;
             saveStatusTimer_ = 0.0f;
             saveStatusMessage_.clear();
@@ -175,10 +177,12 @@
             saveStatusMessage_ = "Loaded project";
             contentDrawerOpen_ = false;
             contentSearch_[0] = '\0';
+            outlinerSearch_[0] = '\0';
             projectSettingsSearch_[0] = '\0';
             contentFolder_.clear();
             selectedContentItem_ = 0;
             contentCategory_ = ContentCategory::All;
+            transformSnapSettings_ = TransformSnapSettings{};
             staticMeshEditorOpen_ = false;
             staticMeshEditorAssetPath_.clear();
             projectSettingsWindowOpen_ = false;

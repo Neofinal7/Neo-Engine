@@ -65,6 +65,7 @@
             file << "selectedContent=" << selectedContentItem_ << '\n';
             file << "contentDrawer=" << (contentDrawerOpen_ ? 1 : 0) << '\n';
             file << "contentSearch=" << contentSearch_.data() << '\n';
+            file << "outlinerSearch=" << outlinerSearch_.data() << '\n';
             file << "contentFolder=" << contentFolder_ << '\n';
             file << "cameraPos=" << camera_.position[0] << ',' << camera_.position[1] << ',' << camera_.position[2] << '\n';
             file << "cameraYaw=" << camera_.yawDegrees << '\n';
@@ -73,6 +74,10 @@
             file << "statsDisplayMode=" << static_cast<int>(statsDisplayMode_) << '\n';
             file << "viewportMode=" << static_cast<int>(viewportMode_) << '\n';
             file << "gizmoMode=" << static_cast<int>(gizmoMode_) << '\n';
+            file << "snapEnabled=" << (transformSnapSettings_.enabled ? 1 : 0) << '\n';
+            file << "snapTranslate=" << transformSnapSettings_.translationStep << '\n';
+            file << "snapRotate=" << transformSnapSettings_.rotationStepDegrees << '\n';
+            file << "snapScale=" << transformSnapSettings_.scaleStep << '\n';
             file << "projectVsyncEnabled=" << (projectSettings_.vsyncEnabled ? 1 : 0) << '\n';
             file << "projectFrameLimitMode=" << static_cast<int>(projectSettings_.frameLimit) << '\n';
             file << "projectAntiAliasingMode=" << static_cast<int>(projectSettings_.antiAliasingMode) << '\n';
@@ -216,6 +221,10 @@
                     {
                         std::snprintf(contentSearch_.data(), contentSearch_.size(), "%s", value.c_str());
                     }
+                    else if (key == "outlinerSearch")
+                    {
+                        std::snprintf(outlinerSearch_.data(), outlinerSearch_.size(), "%s", value.c_str());
+                    }
                     else if (key == "contentFolder")
                     {
                         std::filesystem::path savedContentFolder = std::filesystem::path(value).lexically_normal();
@@ -256,6 +265,22 @@
                     else if (key == "gizmoMode")
                     {
                         gizmoMode_ = static_cast<GizmoMode>(std::clamp(std::stoi(value), 0, 2));
+                    }
+                    else if (key == "snapEnabled")
+                    {
+                        transformSnapSettings_.enabled = std::stoi(value) != 0;
+                    }
+                    else if (key == "snapTranslate")
+                    {
+                        transformSnapSettings_.translationStep = std::max(0.01f, std::stof(value));
+                    }
+                    else if (key == "snapRotate")
+                    {
+                        transformSnapSettings_.rotationStepDegrees = std::clamp(std::stof(value), 0.1f, 180.0f);
+                    }
+                    else if (key == "snapScale")
+                    {
+                        transformSnapSettings_.scaleStep = std::max(0.01f, std::stof(value));
                     }
                     else if (key == "projectVsyncEnabled")
                     {

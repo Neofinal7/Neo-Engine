@@ -1235,7 +1235,11 @@
 
         std::array<char, 128> contentSearch_{};
 
+        std::array<char, 128> outlinerSearch_{};
+
         std::string contentFolder_{};
+
+        TransformSnapSettings transformSnapSettings_{};
 
         bool staticMeshEditorOpen_ = false;
         bool projectSettingsWindowOpen_ = false;

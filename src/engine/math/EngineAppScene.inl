@@ -558,6 +558,14 @@
         float lookSensitivity = 0.12f;
     };
 
+    struct TransformSnapSettings
+    {
+        bool enabled = false;
+        float translationStep = 0.5f;
+        float rotationStepDegrees = 15.0f;
+        float scaleStep = 0.1f;
+    };
+
     struct EditorUndoState
     {
         std::uint64_t sequence = 0;
