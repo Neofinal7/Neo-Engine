@@ -1904,17 +1904,17 @@
             drawList->AddRectFilled(
                 viewport->WorkPos,
                 ImVec2(viewport->WorkPos.x + viewport->WorkSize.x, viewport->WorkPos.y + viewport->WorkSize.y),
-                IM_COL32(43, 40, 37, 255));
+                IM_COL32(45, 42, 40, 255));
 
-            drawList->AddRectFilled(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(50, 46, 43, 245), 14.0f);
-            drawList->AddRect(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(104, 97, 89, 180), 14.0f, 0, 1.25f);
+            drawList->AddRectFilled(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(53, 49, 45, 245), 14.0f);
+            drawList->AddRect(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(110, 103, 94, 180), 14.0f, 0, 1.25f);
 
             drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 18.0f), IM_COL32(255, 255, 255, 255), "Loading Project");
-            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 46.0f), IM_COL32(225, 218, 211, 255), projectLoadMessage_.c_str());
+            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 46.0f), IM_COL32(235, 231, 224, 255), projectLoadMessage_.c_str());
 
             char percentText[32];
             std::snprintf(percentText, sizeof(percentText), "%.0f%%", projectLoadProgress_ * 100.0f);
-            drawList->AddText(ImVec2(panelPos.x + panelSize.x - 84.0f, panelPos.y + 18.0f), IM_COL32(255, 255, 255, 255), percentText);
+            drawList->AddText(ImVec2(panelPos.x + panelSize.x - 84.0f, panelPos.y + 18.0f), IM_COL32(235, 231, 224, 255), percentText);
 
             ImGui::SetCursorScreenPos(ImVec2(panelPos.x + 24.0f, panelPos.y + 88.0f));
             ImGui::ProgressBar(projectLoadProgress_, ImVec2(panelSize.x - 48.0f, 24.0f));
@@ -1958,7 +1958,7 @@
                 ImGuiWindowFlags_NoNavFocus |
                 ImGuiWindowFlags_NoDocking;
 
-            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.075325f, 0.072392f, 0.068482f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.079695f, 0.076591f, 0.072654f, 0.92f));
             ImGui::Begin("##TextureCompressionOverlay", nullptr, overlayFlags);
             ImGui::PopStyleColor();
 
@@ -1970,10 +1970,10 @@
                 origin.y + (available.y - panelSize.y) * 0.45f);
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
-            drawList->AddRectFilled(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(50, 46, 43, 245), 14.0f);
-            drawList->AddRect(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(104, 97, 89, 180), 14.0f, 0, 1.25f);
-            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 18.0f), IM_COL32(255, 255, 255, 255), "Compressing Textures");
-            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 46.0f), IM_COL32(225, 218, 211, 255), "Building GPU-native DXT assets for lower VRAM and faster sampling.");
+            drawList->AddRectFilled(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(53, 49, 45, 245), 14.0f);
+            drawList->AddRect(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(110, 103, 94, 180), 14.0f, 0, 1.25f);
+            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 18.0f), IM_COL32(235, 235, 235, 255), "Compressing Textures");
+            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 46.0f), IM_COL32(235, 231, 224, 255), "Building GPU-native DXT assets for lower VRAM and faster sampling.");
 
             const float progress = textureCompressionTotal_ > 0
                 ? std::clamp(static_cast<float>(textureCompressionCompleted_) / static_cast<float>(textureCompressionTotal_), 0.0f, 1.0f)
@@ -2014,7 +2014,7 @@
                 ImGuiWindowFlags_NoNavFocus |
                 ImGuiWindowFlags_NoDocking;
 
-            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.075325f, 0.072392f, 0.068482f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.079695f, 0.076591f, 0.072654f, 0.92f));
             ImGui::Begin("##MeshConversionOverlay", nullptr, overlayFlags);
             ImGui::PopStyleColor();
 
@@ -2026,10 +2026,10 @@
                 origin.y + (available.y - panelSize.y) * 0.45f);
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
-            drawList->AddRectFilled(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(50, 46, 43, 245), 14.0f);
-            drawList->AddRect(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(104, 97, 89, 180), 14.0f, 0, 1.25f);
-            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 18.0f), IM_COL32(255, 255, 255, 255), "Converting Meshes");
-            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 46.0f), IM_COL32(225, 218, 211, 255), "Building native .neo-mesh assets for faster editor, collision, and physics use.");
+            drawList->AddRectFilled(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(53, 49, 45, 245), 14.0f);
+            drawList->AddRect(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(110, 103, 94, 180), 14.0f, 0, 1.25f);
+            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 18.0f), IM_COL32(235, 235, 235, 255), "Converting Meshes");
+            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 46.0f), IM_COL32(235, 231, 224, 255), "Building native .neo-mesh assets for faster editor, collision, and physics use.");
 
             const float progress = meshConversionTotal_ > 0
                 ? std::clamp(static_cast<float>(meshConversionCompleted_) / static_cast<float>(meshConversionTotal_), 0.0f, 1.0f)
@@ -3590,8 +3590,8 @@
                 }
 
                 constexpr ImU32 shadowColor = IM_COL32(0, 0, 0, 230);
-                constexpr ImU32 outerColor = IM_COL32(255, 255, 255, 235);
-                constexpr ImU32 outlineColor = IM_COL32(206, 206, 210, 255);
+                constexpr ImU32 outerColor = IM_COL32(235, 235, 235, 235);
+                constexpr ImU32 outlineColor = IM_COL32(218, 218, 223, 255);
                 const std::vector<ImVec2>& hull = cachedOutline.hull;
                 for (std::size_t pointIndex = 0; pointIndex < hull.size(); ++pointIndex)
                 {
@@ -3661,7 +3661,7 @@
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-                ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.089010f, 0.085100f, 0.081190f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.094173f, 0.090036f, 0.085899f, 1.0f));
             }
 
             const ImGuiWindowFlags viewportFlags = viewportFullscreen_ ? fullscreenFlags : ImGuiWindowFlags_MenuBar;
@@ -3691,9 +3691,9 @@
                     }
                     if (active)
                     {
-                        ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(59, 55, 51, 255));
-                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(78, 73, 68, 255));
-                        ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(100, 93, 86, 255));
+                        ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(63, 58, 54, 255));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(83, 77, 72, 255));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(106, 99, 91, 255));
                     }
                     pressed = ImGui::Button(label, size);
                     if (active)
@@ -3948,9 +3948,9 @@
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
             const ImVec2 canvasMax(canvasPos.x + canvasSize.x, canvasPos.y + canvasSize.y);
-            const ImU32 accent = IM_COL32(255, 255, 255, 255);
-            const ImU32 subtle = IM_COL32(200, 192, 184, 255);
-            const ImU32 panelBg = IM_COL32(43, 40, 37, 255);
+            const ImU32 accent = IM_COL32(235, 235, 235, 255);
+            const ImU32 subtle = IM_COL32(195, 188, 179, 255);
+            const ImU32 panelBg = IM_COL32(41, 39, 37, 255);
 
             if (editorPreviewOpen && renderer_.ViewportTextureId() != 0)
             {
@@ -4075,12 +4075,12 @@
                 drawList->AddRectFilled(
                     statsBadgePos,
                     ImVec2(statsBadgePos.x + statsBadgeSize.x, statsBadgePos.y + statsBadgeSize.y),
-                    IM_COL32(47, 43, 40, 220),
+                    IM_COL32(46, 41, 39, 220),
                     8.0f);
                 drawList->AddRect(
                     statsBadgePos,
                     ImVec2(statsBadgePos.x + statsBadgeSize.x, statsBadgePos.y + statsBadgeSize.y),
-                    IM_COL32(103, 94, 87, 180),
+                    IM_COL32(100, 92, 85, 180),
                     8.0f,
                     0,
                     1.0f);
@@ -4823,7 +4823,7 @@
                 const ImVec2 previewMax(previewPos.x + previewSize.x, previewPos.y + previewSize.y);
 
                 UpdateMaterialPreviewCamera(deltaSeconds, ImGui::IsMouseHoveringRect(previewPos, previewMax, true));
-                drawList->AddRectFilled(previewPos, previewMax, IM_COL32(45, 41, 39, 255), 8.0f);
+                drawList->AddRectFilled(previewPos, previewMax, IM_COL32(44, 40, 38, 255), 8.0f);
                 const bool materialPreviewHovered = ImGui::IsMouseHoveringRect(previewPos, previewMax, true);
                 materialEditorPreviewRenderTimer_ = std::max(0.0f, materialEditorPreviewRenderTimer_ - deltaSeconds);
                 const bool materialPreviewInteractive =
@@ -4917,11 +4917,11 @@
                 }
                 else
                 {
-                    drawList->AddText(ImVec2(previewPos.x + 16.0f, previewPos.y + 16.0f), IM_COL32(219, 210, 202, 255), "Material preview unavailable.");
+                    drawList->AddText(ImVec2(previewPos.x + 16.0f, previewPos.y + 16.0f), IM_COL32(214, 205, 197, 255), "Material preview unavailable.");
                 }
-                drawList->AddRect(previewPos, previewMax, IM_COL32(100, 92, 84, 255), 8.0f, 0, 1.0f);
+                drawList->AddRect(previewPos, previewMax, IM_COL32(98, 90, 82, 255), 8.0f, 0, 1.0f);
 
-                drawList->AddText(ImVec2(previewPos.x + 12.0f, previewMax.y - 22.0f), IM_COL32(249, 241, 234, 255), materialPath.filename().generic_string().c_str());
+                drawList->AddText(ImVec2(previewPos.x + 12.0f, previewMax.y - 22.0f), IM_COL32(216, 216, 216, 255), materialPath.filename().generic_string().c_str());
             }
             ImGui::EndChild();
 
@@ -5198,13 +5198,13 @@
                     else
                     {
                         ImDrawList* drawList = ImGui::GetWindowDrawList();
-                        const ImU32 cardFill = IM_COL32(47, 43, 40, 255);
-                        const ImU32 cardHover = IM_COL32(57, 53, 49, 255);
-                        const ImU32 cardSelected = IM_COL32(72, 67, 62, 255);
-                        const ImU32 cardBorder = IM_COL32(104, 97, 89, 255);
-                        const ImU32 accent = IM_COL32(255, 255, 255, 255);
-                        const ImU32 text = IM_COL32(255, 255, 255, 255);
-                        const ImU32 subtle = IM_COL32(200, 192, 184, 255);
+                        const ImU32 cardFill = IM_COL32(46, 41, 39, 255);
+                        const ImU32 cardHover = IM_COL32(56, 52, 48, 255);
+                        const ImU32 cardSelected = IM_COL32(70, 65, 60, 255);
+                        const ImU32 cardBorder = IM_COL32(100, 92, 85, 255);
+                        const ImU32 accent = IM_COL32(216, 216, 216, 255);
+                        const ImU32 text = IM_COL32(216, 216, 216, 255);
+                        const ImU32 subtle = IM_COL32(195, 188, 179, 255);
 
                         for (std::size_t i = 0; i < visibleContentFolders_.size(); ++i)
                         {
