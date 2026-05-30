@@ -1741,15 +1741,66 @@
             ImGui::Begin("##LauncherRoot", nullptr, launcherFlags);
             const ImVec2 launcherSize = ImGui::GetContentRegionAvail();
             const float sidebarWidth = 240.0f;
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const ImVec4 accent = ImVec4(1.0f, 0.88f, 0.0f, 1.0f);
+            const ImVec4 accentHot = ImVec4(1.0f, 0.93f, 0.12f, 1.0f);
+            const ImVec4 accentHeld = ImVec4(1.0f, 0.82f, 0.0f, 1.0f);
+            const ImVec4 darkText = ImVec4(0.05f, 0.05f, 0.05f, 1.0f);
+
+            auto drawLauncherButton = [&](const char* label, const ImVec2& size, bool emphasize) -> bool
+            {
+                ImGuiWindow* window = ImGui::GetCurrentWindow();
+                if (window->SkipItems)
+                {
+                    return false;
+                }
+
+                const ImGuiID id = window->GetID(label);
+                const ImVec2 labelSize = ImGui::CalcTextSize(label, nullptr, true);
+                const ImVec2 itemSize = ImGui::CalcItemSize(size, labelSize.x + style.FramePadding.x * 2.0f, labelSize.y + style.FramePadding.y * 2.0f);
+                const ImRect bb(window->DC.CursorPos, window->DC.CursorPos + itemSize);
+                ImGui::ItemSize(itemSize, style.FramePadding.y);
+                if (!ImGui::ItemAdd(bb, id))
+                {
+                    return false;
+                }
+
+                bool hovered = false;
+                bool held = false;
+                const bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held, ImGuiButtonFlags_None);
+                const bool selected = emphasize || (held && hovered);
+                const ImU32 backgroundColor = emphasize
+                    ? ImGui::GetColorU32(held && hovered ? accentHeld : hovered ? accentHot : accent)
+                    : ImGui::GetColorU32(held && hovered ? ImGuiCol_ButtonActive : hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
+
+                ImGui::RenderNavCursor(bb, id);
+                ImGui::RenderFrame(bb.Min, bb.Max, backgroundColor, true, style.FrameRounding);
+                if (selected)
+                {
+                    ImGui::PushStyleColor(ImGuiCol_Text, darkText);
+                }
+                ImGui::RenderTextClipped(bb.Min, bb.Max, label, nullptr, &labelSize, style.ButtonTextAlign, &bb);
+                if (selected)
+                {
+                    ImGui::PopStyleColor();
+                }
+                return pressed;
+            };
+
+            auto drawSidebarEntry = [&](const char* label, LauncherSection section) -> bool
+            {
+                const bool active = launcherSection_ == section;
+                return drawLauncherButton(label, ImVec2(-FLT_MIN, 34.0f), active);
+            };
 
             ImGui::BeginChild("##LauncherSidebar", ImVec2(sidebarWidth, 0.0f), true);
             ImGui::TextDisabled("Neo Engine");
             ImGui::Separator();
-            if (ImGui::Selectable("Projects", launcherSection_ == LauncherSection::Projects))
+            if (drawSidebarEntry("Projects", LauncherSection::Projects))
             {
                 launcherSection_ = LauncherSection::Projects;
             }
-            if (ImGui::Selectable("Create Project", launcherSection_ == LauncherSection::CreateProject))
+            if (drawSidebarEntry("Create Project", LauncherSection::CreateProject))
             {
                 launcherSection_ = LauncherSection::CreateProject;
             }
@@ -1773,7 +1824,7 @@
                 ImGui::TextWrapped("Open a project from the recent list or browse to a project folder on disk.");
                 ImGui::Spacing();
 
-                if (ImGui::Button("Browse Project Folder"))
+                if (drawLauncherButton("Browse Project Folder", ImVec2(220.0f, 34.0f), false))
                 {
                     std::filesystem::path picked;
                     if (BrowseForFolderDialog(picked))
@@ -1791,43 +1842,44 @@
                 }
                 else
                 {
-                    if (ImGui::BeginTable("##RecentProjectsTable", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp))
+                    for (const std::filesystem::path& projectPath : recentProjects_)
                     {
-                        ImGui::TableSetupColumn("Project");
-                        ImGui::TableSetupColumn("Open", ImGuiTableColumnFlags_WidthFixed, 90.0f);
-                        ImGui::TableSetupColumn("Delete", ImGuiTableColumnFlags_WidthFixed, 90.0f);
-                        ImGui::TableHeadersRow();
-
-                        for (const std::filesystem::path& projectPath : recentProjects_)
+                        const std::string label = projectPath.generic_string();
+                        ImGui::PushID(label.c_str());
+                        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+                        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+                        const float cardHeight = 96.0f;
+                        if (ImGui::BeginChild("##LauncherProjectCard", ImVec2(-FLT_MIN, cardHeight), true))
                         {
-                            const std::string label = projectPath.generic_string();
-                            ImGui::PushID(label.c_str());
-                            ImGui::TableNextRow();
-                            ImGui::TableSetColumnIndex(0);
-                            if (ImGui::Selectable(label.c_str(), false))
+                            const std::string projectName = projectPath.filename().empty() ? label : projectPath.filename().string();
+                            if (ImGui::BeginTable("##LauncherProjectCardLayout", 2, ImGuiTableFlags_SizingStretchProp))
                             {
-                                OpenProjectFromLauncher(projectPath);
-                            }
-                            if (ImGui::IsItemHovered())
-                            {
-                                ImGui::SetTooltip("%s", label.c_str());
-                            }
+                                ImGui::TableSetupColumn("##ProjectDetails", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                                ImGui::TableSetupColumn("##ProjectActions", ImGuiTableColumnFlags_WidthFixed, 168.0f);
+                                ImGui::TableNextRow();
 
-                            ImGui::TableSetColumnIndex(1);
-                            if (ImGui::SmallButton("Open"))
-                            {
-                                OpenProjectFromLauncher(projectPath);
-                            }
+                                ImGui::TableSetColumnIndex(0);
+                                ImGui::TextUnformatted(projectName.c_str());
+                                ImGui::TextDisabled("Project path");
+                                ImGui::TextWrapped("%s", label.c_str());
 
-                            ImGui::TableSetColumnIndex(2);
-                            if (ImGui::SmallButton("Delete"))
-                            {
-                                DeleteProjectFromLauncher(projectPath);
+                                ImGui::TableSetColumnIndex(1);
+                                ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                                if (drawLauncherButton("Open Project", ImVec2(-FLT_MIN, 32.0f), true))
+                                {
+                                    OpenProjectFromLauncher(projectPath);
+                                }
+                                if (drawLauncherButton("Delete Project", ImVec2(-FLT_MIN, 28.0f), false))
+                                {
+                                    DeleteProjectFromLauncher(projectPath);
+                                }
+                                ImGui::EndTable();
                             }
-                            ImGui::PopID();
                         }
-
-                        ImGui::EndTable();
+                        ImGui::EndChild();
+                        ImGui::PopStyleVar(2);
+                        ImGui::PopID();
+                        ImGui::Spacing();
                     }
                 }
             }
@@ -1836,9 +1888,33 @@
                 ImGui::TextDisabled("Create Project");
                 ImGui::TextWrapped("Choose a project name and a folder. The project will be created inside that folder.");
                 ImGui::Spacing();
-                ImGui::InputText("Project Name", launcherProjectName_.data(), launcherProjectName_.size());
-                ImGui::InputText("Project Folder", launcherProjectLocation_.data(), launcherProjectLocation_.size());
-                if (ImGui::Button("Browse Location"))
+
+                auto drawLauncherField = [&](const char* label, const char* hint, char* buffer, size_t bufferSize)
+                {
+                    ImGui::TextDisabled("%s", label);
+                    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.166810f, 0.160605f, 0.154400f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.207813f, 0.199538f, 0.191266f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, accent);
+                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 10.0f));
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    ImGui::InputTextWithHint(("##" + std::string(label)).c_str(), hint, buffer, bufferSize);
+                    ImGui::PopStyleVar();
+                    ImGui::PopStyleColor(3);
+                };
+
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+                if (ImGui::BeginChild("##CreateProjectFields", ImVec2(-FLT_MIN, 148.0f), true))
+                {
+                    drawLauncherField("Project Name", "MyProject", launcherProjectName_.data(), launcherProjectName_.size());
+                    ImGui::Spacing();
+                    drawLauncherField("Project Folder", "Choose where the new project folder will be created", launcherProjectLocation_.data(), launcherProjectLocation_.size());
+                }
+                ImGui::EndChild();
+                ImGui::PopStyleVar(2);
+
+                ImGui::Spacing();
+                if (drawLauncherButton("Browse Location", ImVec2(180.0f, 34.0f), false))
                 {
                     std::filesystem::path picked;
                     if (BrowseForFolderDialog(picked))
@@ -1849,7 +1925,7 @@
                 }
 
                 ImGui::Spacing();
-                if (ImGui::Button("Create Project", ImVec2(-FLT_MIN, 36.0f)))
+                if (drawLauncherButton("Create Project", ImVec2(-FLT_MIN, 36.0f), true))
                 {
                     CreateProjectFromLauncher();
                 }
