@@ -19,10 +19,10 @@ namespace Neo::Core
         {
             if (projectName.empty())
             {
-                return rootPath / "NeoEngine.neo-project";
+                return rootPath / "NeoEngine.project";
             }
 
-            return rootPath / (projectName + ".neo-project");
+            return rootPath / (projectName + ".project");
         }
 
         std::map<std::string, std::string> ReadKeyValueFile(const std::filesystem::path& filePath)
@@ -335,6 +335,53 @@ namespace Neo::Core
 
             return true;
         }
+
+        bool CopyFileIfStale(const std::filesystem::path& sourcePath, const std::filesystem::path& destinationPath, std::string* errorMessage)
+        {
+            std::error_code ec;
+            if (!std::filesystem::exists(sourcePath, ec) || ec)
+            {
+                if (errorMessage != nullptr)
+                {
+                    *errorMessage = "Project host executable not found: " + sourcePath.generic_string();
+                }
+                return false;
+            }
+
+            bool shouldCopy = true;
+            ec.clear();
+            if (std::filesystem::exists(destinationPath, ec) && !ec)
+            {
+                const auto sourceTime = std::filesystem::last_write_time(sourcePath, ec);
+                if (!ec)
+                {
+                    ec.clear();
+                    const auto destinationTime = std::filesystem::last_write_time(destinationPath, ec);
+                    if (!ec)
+                    {
+                        shouldCopy = sourceTime > destinationTime;
+                    }
+                }
+            }
+
+            if (!shouldCopy)
+            {
+                return true;
+            }
+
+            ec.clear();
+            std::filesystem::copy_file(sourcePath, destinationPath, std::filesystem::copy_options::overwrite_existing, ec);
+            if (ec)
+            {
+                if (errorMessage != nullptr)
+                {
+                    *errorMessage = "Failed to copy project executable to: " + destinationPath.generic_string();
+                }
+                return false;
+            }
+
+            return true;
+        }
     }
 
     std::string Project::SanitizeProjectName(std::string_view name)
@@ -385,6 +432,7 @@ namespace Neo::Core
         stream << "version=1\n";
         stream << "name=" << info.name << "\n";
         stream << "root=" << info.rootPath.generic_string() << "\n";
+        stream << "engine_root=" << info.engineRootPath.generic_string() << "\n";
         stream << "content=" << info.contentPath.filename().generic_string() << "\n";
         stream << "scenes=" << info.scenesPath.filename().generic_string() << "\n";
         stream << "saved=" << info.savedPath.filename().generic_string() << "\n";
@@ -408,6 +456,11 @@ namespace Neo::Core
         info.rootPath = rootIt != values.end() ? std::filesystem::path(rootIt->second) : manifestPath.parent_path();
         const auto nameIt = values.find("name");
         info.name = nameIt != values.end() ? nameIt->second : info.rootPath.filename().generic_string();
+        const auto engineRootIt = values.find("engine_root");
+        if (engineRootIt != values.end())
+        {
+            info.engineRootPath = std::filesystem::path(engineRootIt->second);
+        }
         UpdateDerivedPaths(info);
         return true;
     }
@@ -531,7 +584,8 @@ namespace Neo::Core
                             break;
                         }
 
-                        if (entry.is_regular_file() && entry.path().extension() == ".neo-project")
+                        if (entry.is_regular_file()
+                            && (entry.path().extension() == ".project" || entry.path().extension() == ".neo-project"))
                         {
                             manifestPath = entry.path();
                             break;
@@ -552,6 +606,11 @@ namespace Neo::Core
         {
             info_.rootPath = manifestPath.parent_path();
             UpdateDerivedPaths(info_);
+        }
+
+        if (info_.projectFilePath.extension() == ".neo-project")
+        {
+            info_.projectFilePath = MakeDefaultManifestPath(info_.rootPath, info_.name);
         }
 
         std::string scaffoldError;
@@ -577,6 +636,20 @@ namespace Neo::Core
         return WriteManifest(info_, errorMessage);
     }
 
+    bool Project::SyncProjectExecutable(const std::filesystem::path& projectHostTemplatePath, std::string* errorMessage) const
+    {
+        if (!IsValid())
+        {
+            if (errorMessage != nullptr)
+            {
+                *errorMessage = "No project is currently loaded.";
+            }
+            return false;
+        }
+
+        return CopyFileIfStale(projectHostTemplatePath, ProjectExecutablePath(), errorMessage);
+    }
+
     bool Project::IsValid() const noexcept
     {
         return !info_.rootPath.empty() && !info_.name.empty();
@@ -597,6 +670,11 @@ namespace Neo::Core
         return info_.projectFilePath;
     }
 
+    const std::filesystem::path& Project::EngineRootPath() const noexcept
+    {
+        return info_.engineRootPath;
+    }
+
     const std::filesystem::path& Project::ContentPath() const noexcept
     {
         return info_.contentPath;
@@ -610,6 +688,21 @@ namespace Neo::Core
     const std::filesystem::path& Project::SavedPath() const noexcept
     {
         return info_.savedPath;
+    }
+
+    void Project::SetEngineRootPath(const std::filesystem::path& engineRootPath)
+    {
+        info_.engineRootPath = engineRootPath;
+    }
+
+    std::filesystem::path Project::EditorExecutablePath() const
+    {
+        return info_.engineRootPath / "NeoEngine.exe";
+    }
+
+    std::filesystem::path Project::ProjectExecutablePath() const
+    {
+        return info_.rootPath / (info_.name + ".exe");
     }
 
     std::filesystem::path Project::EditorStatePath() const

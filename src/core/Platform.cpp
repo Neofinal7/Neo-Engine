@@ -26,6 +26,36 @@ namespace Neo::Core
         OutputDebugStringA(message.c_str());
     }
 
+    std::filesystem::path Platform::ExecutablePath()
+    {
+        std::vector<wchar_t> buffer(MAX_PATH, L'\0');
+        DWORD length = 0;
+
+        while (true)
+        {
+            length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+            if (length == 0)
+            {
+                return {};
+            }
+
+            if (length < buffer.size() - 1)
+            {
+                break;
+            }
+
+            buffer.resize(buffer.size() * 2, L'\0');
+        }
+
+        return std::filesystem::path(std::wstring(buffer.data(), length));
+    }
+
+    std::filesystem::path Platform::ExecutableDirectory()
+    {
+        const std::filesystem::path executablePath = ExecutablePath();
+        return executablePath.empty() ? std::filesystem::current_path() : executablePath.parent_path();
+    }
+
     void Platform::YieldThread()
     {
         SwitchToThread();

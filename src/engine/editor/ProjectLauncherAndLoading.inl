@@ -4,9 +4,8 @@
 // This file is included from EngineAppImplPart1.inl. Do not compile it separately.
 
 
-        void InitializeLauncherState()
+        void InitializeSharedStartupState()
         {
-            mode_ = AppMode::Launcher;
             showDemoWindow_ = false;
             viewportFullscreen_ = false;
             contentDrawerOpen_ = false;
@@ -18,18 +17,52 @@
             saveStatusTimer_ = 0.0f;
             saveStatusMessage_.clear();
             launcherSection_ = LauncherSection::Projects;
-            currentProject_ = Neo::Core::Project{};
             projectSettings_ = DefaultProjectSettingsState();
+            currentProject_ = Neo::Core::Project{};
             ResetFramePacing();
 
-            const std::string currentLocation = std::filesystem::current_path().generic_string();
-            recentProjectsFile_ = std::filesystem::current_path() / "NeoEngine.recent";
+            const std::string currentLocation = Neo::Core::Platform::ExecutableDirectory().generic_string();
+            recentProjectsFile_ = Neo::Core::Platform::ExecutableDirectory() / "NeoEngine.recent";
             std::snprintf(launcherProjectName_.data(), launcherProjectName_.size(), "%s", "NewProject");
             launcherProjectLocation_[0] = '\0';
             std::snprintf(openProjectPath_.data(), openProjectPath_.size(), "%s", currentLocation.c_str());
 
             LoadRecentProjects();
+        }
+
+
+        void InitializeLauncherState()
+        {
+            InitializeSharedStartupState();
+            mode_ = AppMode::Launcher;
             UpdateWindowTitle();
+        }
+
+
+        bool InitializeEditorState()
+        {
+            InitializeSharedStartupState();
+
+            if (launchOptions_.startupProjectPath.empty())
+            {
+                MessageBoxA(
+                    nullptr,
+                    "Launch a project from NeoLauncher.exe or double-click a project's .exe file.",
+                    "Neo Engine Editor",
+                    MB_OK | MB_ICONINFORMATION);
+                return false;
+            }
+
+            std::string errorMessage;
+            if (!currentProject_.Open(launchOptions_.startupProjectPath, &errorMessage))
+            {
+                MessageBoxA(nullptr, errorMessage.c_str(), "Open Project Failed", MB_OK | MB_ICONERROR);
+                return false;
+            }
+
+            AddRecentProject(currentProject_.ProjectFilePath());
+            BeginProjectLoading();
+            return true;
         }
 
 
@@ -86,6 +119,47 @@
         }
 
 
+        std::filesystem::path ProjectRootFromEntry(const std::filesystem::path& projectEntry) const
+        {
+            return projectEntry.has_extension() ? projectEntry.parent_path() : projectEntry;
+        }
+
+
+        bool PrepareProjectLaunchArtifacts()
+        {
+            currentProject_.SetEngineRootPath(Neo::Core::Platform::ExecutableDirectory());
+
+            std::string errorMessage;
+            if (!currentProject_.SaveManifest(&errorMessage))
+            {
+                MessageBoxA(hwnd_, errorMessage.c_str(), "Project Setup Failed", MB_OK | MB_ICONERROR);
+                return false;
+            }
+
+            const std::filesystem::path projectHostPath = Neo::Core::Platform::ExecutableDirectory() / "NeoProjectHost.exe";
+            if (!currentProject_.SyncProjectExecutable(projectHostPath, &errorMessage))
+            {
+                MessageBoxA(hwnd_, errorMessage.c_str(), "Project Setup Failed", MB_OK | MB_ICONERROR);
+                return false;
+            }
+
+            return true;
+        }
+
+
+        bool LaunchPreparedProject()
+        {
+            std::string errorMessage;
+            if (!Neo::Core::Platform::LaunchProcess(currentProject_.ProjectExecutablePath(), L"", &errorMessage))
+            {
+                MessageBoxA(hwnd_, errorMessage.c_str(), "Launch Project Failed", MB_OK | MB_ICONERROR);
+                return false;
+            }
+
+            return true;
+        }
+
+
         bool CreateProjectFromLauncher()
         {
             std::string errorMessage;
@@ -111,11 +185,16 @@
                 return false;
             }
 
-            AddRecentProject(currentProject_.RootPath());
-            BeginProjectLoading();
-            const std::string createdProjectRoot = currentProject_.RootPath().generic_string();
+            AddRecentProject(currentProject_.ProjectFilePath());
+            const std::string createdProjectRoot = currentProject_.ProjectFilePath().generic_string();
             std::snprintf(openProjectPath_.data(), openProjectPath_.size(), "%s", createdProjectRoot.c_str());
-            return true;
+
+            if (!PrepareProjectLaunchArtifacts())
+            {
+                return false;
+            }
+
+            return LaunchPreparedProject();
         }
 
 
@@ -128,11 +207,16 @@
                 return false;
             }
 
-            AddRecentProject(currentProject_.RootPath());
-            BeginProjectLoading();
-            const std::string projectRoot = currentProject_.RootPath().generic_string();
+            AddRecentProject(currentProject_.ProjectFilePath());
+            const std::string projectRoot = currentProject_.ProjectFilePath().generic_string();
             std::snprintf(openProjectPath_.data(), openProjectPath_.size(), "%s", projectRoot.c_str());
-            return true;
+
+            if (!PrepareProjectLaunchArtifacts())
+            {
+                return false;
+            }
+
+            return LaunchPreparedProject();
         }
 
 
@@ -298,16 +382,6 @@
         }
 
 
-        void ReturnToLauncher()
-        {
-            SaveAll();
-            mode_ = AppMode::Launcher;
-            viewportFullscreen_ = false;
-            launcherSection_ = LauncherSection::Projects;
-            UpdateWindowTitle();
-        }
-
-
         bool ImportFilesIntoProject()
         {
             if (!currentProject_.IsValid())
@@ -394,7 +468,8 @@
                 return false;
             }
 
-            const std::string projectLabel = projectPath.filename().generic_string();
+            const std::filesystem::path projectRoot = ProjectRootFromEntry(projectPath);
+            const std::string projectLabel = projectRoot.filename().generic_string();
             const std::string message = "Delete project " + projectLabel + "?\n\nThis will remove the project folder from disk.";
 
             const int response = MessageBoxA(hwnd_, message.c_str(), "Delete Project", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
@@ -404,10 +479,10 @@
             }
 
             std::error_code ec;
-            const std::uintmax_t removedCount = std::filesystem::remove_all(projectPath, ec);
+            const std::uintmax_t removedCount = std::filesystem::remove_all(projectRoot, ec);
             if (ec)
             {
-                const std::string errorText = "Failed to delete project folder:\n" + projectPath.generic_string();
+                const std::string errorText = "Failed to delete project folder:\n" + projectRoot.generic_string();
                 MessageBoxA(hwnd_, errorText.c_str(), "Delete Project Failed", MB_OK | MB_ICONERROR);
                 return false;
             }
@@ -415,7 +490,7 @@
             recentProjects_.erase(std::remove(recentProjects_.begin(), recentProjects_.end(), projectPath), recentProjects_.end());
             SaveRecentProjects();
 
-            if (currentProject_.IsValid() && currentProject_.RootPath() == projectPath)
+            if (currentProject_.IsValid() && currentProject_.RootPath() == projectRoot)
             {
                 currentProject_ = Neo::Core::Project{};
                 projectDirty_ = false;

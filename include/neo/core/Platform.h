@@ -20,6 +20,8 @@ namespace Neo::Core
     public:
         static SystemInfo QuerySystemInfo();
         static void DebugPrint(std::string_view text);
+        static std::filesystem::path ExecutablePath();
+        static std::filesystem::path ExecutableDirectory();
         static void YieldThread();
         static void SleepFor(std::chrono::milliseconds duration);
         static bool EnableHighDpiAwareness();

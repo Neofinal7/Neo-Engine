@@ -107,9 +107,9 @@ namespace
 
 namespace Neo
 {
-    int EngineApp::Run(HINSTANCE instance, int showCommand)
+    int EngineApp::Run(HINSTANCE instance, int showCommand, const EngineAppLaunchOptions& options)
     {
-        EngineAppImpl app;
+        EngineAppImpl app(options);
         return app.Run(instance, showCommand);
     }
 }

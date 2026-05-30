@@ -186,9 +186,8 @@ endif()
 
 add_subdirectory("${NEO_FIDELITYFX_SDK_DIR}" _EXCLUDE_FROM_ALL_FidelityFX)
 
-add_executable(NeoEngine WIN32
+set(NEO_ENGINE_FRONTEND_SOURCES
     src/EngineApp.cpp
-    src/main.cpp
     src/assets/MeshImporter.cpp
     src/engine/common/EngineAppAssets.cpp
     src/engine/common/EngineAppCommon.cpp
@@ -208,26 +207,99 @@ add_executable(NeoEngine WIN32
     third_party/ImGuizmo/ImGuizmo.cpp
 )
 
-target_sources(NeoEngine PRIVATE
-    "third_party/imgui/misc/cpp/imgui_stdlib.cpp"
+function(neo_configure_frontend target_name entry_source)
+    add_executable(${target_name} WIN32
+        ${entry_source}
+        ${NEO_ENGINE_FRONTEND_SOURCES}
+    )
+
+    target_sources(${target_name} PRIVATE
+        "third_party/imgui/misc/cpp/imgui_stdlib.cpp"
+    )
+
+    target_include_directories(${target_name} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ImGuizmo"
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui/misc/cpp"
+    )
+
+    target_compile_definitions(${target_name} PRIVATE
+        UNICODE
+        _UNICODE
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+        IMGUI_DEFINE_MATH_OPERATORS
+    )
+
+    if (MSVC)
+        target_compile_options(${target_name} PRIVATE
+            /MP
+            /W4
+            /permissive-
+            /EHsc
+            /utf-8
+        )
+    endif()
+
+    target_precompile_headers(${target_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/NeoEnginePch.h")
+
+    target_link_libraries(${target_name} PRIVATE
+        imgui
+        Jolt
+        assimp
+        ffx_sssr_x64
+        ffx_denoiser_x64
+        ffx_backend_dx12_x64
+        d3d12
+        dxgi
+        dxcompiler
+        dxguid
+        user32
+        gdi32
+        shell32
+        ole32
+        winmm
+        windowscodecs
+    )
+
+    add_custom_command(TARGET ${target_name} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${NEO_DXC_BIN_DIR}/dxcompiler.dll"
+            "${NEO_DXC_BIN_DIR}/dxil.dll"
+            "$<TARGET_FILE_DIR:${target_name}>"
+        COMMENT "Copying DXC runtime and DXIL signing DLLs"
+    )
+
+    add_custom_command(TARGET ${target_name} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${NEO_FIDELITYFX_SDK_DIR}/libs/pix/bin/x64/WinPixEventRuntime.dll"
+            "$<TARGET_FILE_DIR:${target_name}>"
+        COMMENT "Copying FidelityFX PIX runtime dependency"
+    )
+endfunction()
+
+neo_configure_frontend(NeoEngine src/editor_main.cpp)
+neo_configure_frontend(NeoLauncher src/launcher_main.cpp)
+
+add_executable(NeoProjectHost WIN32
+    src/project_main.cpp
+    src/core/Platform.cpp
+    src/core/Project.cpp
 )
 
-target_include_directories(NeoEngine PRIVATE
+target_include_directories(NeoProjectHost PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ImGuizmo"
-    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui/misc/cpp"
 )
 
-target_compile_definitions(NeoEngine PRIVATE
+target_compile_definitions(NeoProjectHost PRIVATE
     UNICODE
     _UNICODE
     NOMINMAX
     WIN32_LEAN_AND_MEAN
-    IMGUI_DEFINE_MATH_OPERATORS
 )
 
 if (MSVC)
-    target_compile_options(NeoEngine PRIVATE
+    target_compile_options(NeoProjectHost PRIVATE
         /MP
         /W4
         /permissive-
@@ -236,10 +308,18 @@ if (MSVC)
     )
 endif()
 
-target_precompile_headers(NeoEngine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/NeoEnginePch.h")
+target_link_libraries(NeoProjectHost PRIVATE
+    user32
+    shell32
+)
+
+add_dependencies(NeoEngine NeoLauncher NeoProjectHost)
+add_dependencies(NeoLauncher NeoProjectHost)
 
 set_source_files_properties(
-    src/main.cpp
+    src/editor_main.cpp
+    src/launcher_main.cpp
+    src/project_main.cpp
     src/assets/MeshImporter.cpp
     src/core/Platform.cpp
     src/core/Memory.cpp
@@ -255,38 +335,4 @@ set_source_files_properties(
         SKIP_PRECOMPILE_HEADERS ON
 )
 
-target_link_libraries(NeoEngine PRIVATE
-    imgui
-    Jolt
-    assimp
-    ffx_sssr_x64
-    ffx_denoiser_x64
-    ffx_backend_dx12_x64
-    d3d12
-    dxgi
-    dxcompiler
-    dxguid
-    user32
-    gdi32
-    shell32
-    ole32
-    winmm
-    windowscodecs
-)
-
-add_custom_command(TARGET NeoEngine POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${NEO_DXC_BIN_DIR}/dxcompiler.dll"
-        "${NEO_DXC_BIN_DIR}/dxil.dll"
-        "$<TARGET_FILE_DIR:NeoEngine>"
-    COMMENT "Copying DXC runtime and DXIL signing DLLs"
-)
-
-add_custom_command(TARGET NeoEngine POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${NEO_FIDELITYFX_SDK_DIR}/libs/pix/bin/x64/WinPixEventRuntime.dll"
-        "$<TARGET_FILE_DIR:NeoEngine>"
-    COMMENT "Copying FidelityFX PIX runtime dependency"
-)
-
-set(CMAKE_VS_STARTUP_PROJECT NeoEngine)
+set(CMAKE_VS_STARTUP_PROJECT NeoLauncher)

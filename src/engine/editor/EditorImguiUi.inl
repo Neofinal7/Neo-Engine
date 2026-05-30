@@ -1845,13 +1845,14 @@
                     for (const std::filesystem::path& projectPath : recentProjects_)
                     {
                         const std::string label = projectPath.generic_string();
+                        const std::filesystem::path projectRoot = ProjectRootFromEntry(projectPath);
                         ImGui::PushID(label.c_str());
                         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
                         ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
                         const float cardHeight = 96.0f;
                         if (ImGui::BeginChild("##LauncherProjectCard", ImVec2(-FLT_MIN, cardHeight), true))
                         {
-                            const std::string projectName = projectPath.filename().empty() ? label : projectPath.filename().string();
+                            const std::string projectName = projectRoot.filename().empty() ? label : projectRoot.filename().string();
                             if (ImGui::BeginTable("##LauncherProjectCardLayout", 2, ImGuiTableFlags_SizingStretchProp))
                             {
                                 ImGui::TableSetupColumn("##ProjectDetails", ImGuiTableColumnFlags_WidthStretch, 1.0f);
@@ -1939,11 +1940,14 @@
                 else
                 {
                     const std::filesystem::path projectRoot = std::filesystem::path(launcherProjectLocation_.data()) / launcherProjectName_.data();
-                    const std::filesystem::path projectFile = projectRoot / (std::string(launcherProjectName_.data()) + ".neo-project");
+                    const std::filesystem::path projectFile = projectRoot / (std::string(launcherProjectName_.data()) + ".project");
+                    const std::filesystem::path projectExecutable = projectRoot / (std::string(launcherProjectName_.data()) + ".exe");
                     ImGui::TextDisabled("Project root:");
                     ImGui::TextWrapped("%s", projectRoot.generic_string().c_str());
                     ImGui::TextDisabled("Project file:");
                     ImGui::TextWrapped("%s", projectFile.generic_string().c_str());
+                    ImGui::TextDisabled("Project executable:");
+                    ImGui::TextWrapped("%s", projectExecutable.generic_string().c_str());
                 }
             }
 
@@ -3736,7 +3740,6 @@
                 smoothedFrameFps_ += (instantFrameFps - smoothedFrameFps_) * statsSmoothing;
             }
 
-            bool requestLauncher = false;
             constexpr ImGuiWindowFlags fullscreenFlags =
                 ImGuiWindowFlags_NoTitleBar |
                 ImGuiWindowFlags_NoCollapse |
@@ -4039,11 +4042,6 @@
                 }
                 ImGui::SameLine();
                 ImGui::TextDisabled("%s", StatsDisplayModeLabel(statsDisplayMode_));
-                ImGui::SameLine();
-                if (ImGui::Button("Launcher", ImVec2(78.0f, 0.0f)))
-                {
-                    requestLauncher = true;
-                }
                 ImGui::Separator();
             }
 
@@ -4214,10 +4212,6 @@
                 drawList->AddText(ImVec2(statsBadgePos.x + 12.0f, statsBadgePos.y + 6.0f), accent, statsText.c_str());
             }
             ImGui::End();
-            if (requestLauncher)
-            {
-                ReturnToLauncher();
-            }
         }
 
 

@@ -11,6 +11,7 @@ namespace Neo::Core
         std::string name;
         std::filesystem::path rootPath;
         std::filesystem::path projectFilePath;
+        std::filesystem::path engineRootPath;
         std::filesystem::path contentPath;
         std::filesystem::path scenesPath;
         std::filesystem::path savedPath;
@@ -22,16 +23,21 @@ namespace Neo::Core
         bool Create(const std::filesystem::path& projectRoot, std::string_view name, std::string* errorMessage = nullptr);
         bool Open(const std::filesystem::path& projectPath, std::string* errorMessage = nullptr);
         bool SaveManifest(std::string* errorMessage = nullptr) const;
+        bool SyncProjectExecutable(const std::filesystem::path& projectHostTemplatePath, std::string* errorMessage = nullptr) const;
 
         bool IsValid() const noexcept;
         const ProjectInfo& Info() const noexcept;
 
         const std::filesystem::path& RootPath() const noexcept;
         const std::filesystem::path& ProjectFilePath() const noexcept;
+        const std::filesystem::path& EngineRootPath() const noexcept;
         const std::filesystem::path& ContentPath() const noexcept;
         const std::filesystem::path& ScenesPath() const noexcept;
         const std::filesystem::path& SavedPath() const noexcept;
 
+        void SetEngineRootPath(const std::filesystem::path& engineRootPath);
+        std::filesystem::path EditorExecutablePath() const;
+        std::filesystem::path ProjectExecutablePath() const;
         std::filesystem::path EditorStatePath() const;
 
     private:

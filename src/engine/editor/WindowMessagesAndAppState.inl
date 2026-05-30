@@ -1140,6 +1140,8 @@
 
         bool shutDown_ = false;
 
+        Neo::EngineAppLaunchOptions launchOptions_{};
+
         AppMode mode_ = AppMode::Launcher;
 
         bool projectLoadActive_ = false;
