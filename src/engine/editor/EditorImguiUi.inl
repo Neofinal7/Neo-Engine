@@ -1724,6 +1724,7 @@
         void DrawLauncherWindow(float deltaSeconds)
         {
             (void)deltaSeconds;
+            ReconcileRecentProjects();
 
             const ImGuiViewport* viewport = ImGui::GetMainViewport();
             ImGui::SetNextWindowPos(viewport->WorkPos);

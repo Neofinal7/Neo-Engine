@@ -4,6 +4,141 @@
 // This file is included from EngineAppImplPart1.inl. Do not compile it separately.
 
 
+        std::filesystem::path ResolveProjectEntry(const std::filesystem::path& projectEntry) const
+        {
+            if (projectEntry.empty())
+            {
+                return {};
+            }
+
+            auto tryFindManifestInDirectory = [](const std::filesystem::path& directoryPath) -> std::filesystem::path
+                {
+                    std::error_code ec;
+                    if (!std::filesystem::exists(directoryPath, ec) || ec || !std::filesystem::is_directory(directoryPath, ec))
+                    {
+                        return {};
+                    }
+
+                    const std::string directoryName = directoryPath.filename().generic_string();
+                    const std::array<std::filesystem::path, 2> preferredPaths =
+                    {
+                        directoryPath / (directoryName + ".project"),
+                        directoryPath / (directoryName + ".neo-project")
+                    };
+
+                    for (const std::filesystem::path& preferredPath : preferredPaths)
+                    {
+                        ec.clear();
+                        if (std::filesystem::exists(preferredPath, ec) && !ec)
+                        {
+                            return preferredPath.lexically_normal();
+                        }
+                    }
+
+                    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(directoryPath, ec))
+                    {
+                        if (ec)
+                        {
+                            break;
+                        }
+
+                        if (!entry.is_regular_file())
+                        {
+                            continue;
+                        }
+
+                        const std::filesystem::path extension = entry.path().extension();
+                        if (extension == ".project" || extension == ".neo-project")
+                        {
+                            return entry.path().lexically_normal();
+                        }
+                    }
+
+                    return {};
+                };
+
+            std::error_code ec;
+            const std::filesystem::path normalizedEntry = projectEntry.lexically_normal();
+            if (std::filesystem::exists(normalizedEntry, ec) && !ec)
+            {
+                ec.clear();
+                if (std::filesystem::is_directory(normalizedEntry, ec) && !ec)
+                {
+                    return tryFindManifestInDirectory(normalizedEntry);
+                }
+
+                const std::filesystem::path extension = normalizedEntry.extension();
+                if (extension == ".project" || extension == ".neo-project")
+                {
+                    return normalizedEntry;
+                }
+
+                if (extension == ".exe")
+                {
+                    return tryFindManifestInDirectory(normalizedEntry.parent_path());
+                }
+            }
+
+            if (normalizedEntry.has_extension())
+            {
+                const std::filesystem::path extension = normalizedEntry.extension();
+                if (extension == ".neo-project")
+                {
+                    const std::filesystem::path upgradedPath = normalizedEntry.parent_path() / (normalizedEntry.stem().generic_string() + ".project");
+                    ec.clear();
+                    if (std::filesystem::exists(upgradedPath, ec) && !ec)
+                    {
+                        return upgradedPath.lexically_normal();
+                    }
+                }
+
+                return tryFindManifestInDirectory(normalizedEntry.parent_path());
+            }
+
+            return tryFindManifestInDirectory(normalizedEntry);
+        }
+
+
+        void ReconcileRecentProjects()
+        {
+            std::vector<std::filesystem::path> resolvedProjects;
+            resolvedProjects.reserve(recentProjects_.size());
+
+            for (const std::filesystem::path& projectEntry : recentProjects_)
+            {
+                const std::filesystem::path resolvedEntry = ResolveProjectEntry(projectEntry);
+                if (resolvedEntry.empty())
+                {
+                    continue;
+                }
+
+                if (std::find(resolvedProjects.begin(), resolvedProjects.end(), resolvedEntry) == resolvedProjects.end())
+                {
+                    resolvedProjects.push_back(resolvedEntry);
+                }
+            }
+
+            const bool changed = resolvedProjects != recentProjects_;
+            recentProjects_ = std::move(resolvedProjects);
+
+            if (!recentProjects_.empty())
+            {
+                const std::string mostRecent = recentProjects_.front().generic_string();
+                std::snprintf(openProjectPath_.data(), openProjectPath_.size(), "%s", mostRecent.c_str());
+            }
+            else
+            {
+                const std::string currentLocation = Neo::Core::Platform::ExecutableDirectory().generic_string();
+                std::snprintf(openProjectPath_.data(), openProjectPath_.size(), "%s", currentLocation.c_str());
+            }
+
+            if (changed)
+            {
+                SaveRecentProjects();
+            }
+        }
+
+
         void InitializeSharedStartupState()
         {
             showDemoWindow_ = false;
@@ -84,11 +219,7 @@
                 }
             }
 
-            if (!recentProjects_.empty())
-            {
-                const std::string mostRecent = recentProjects_.front().generic_string();
-                std::snprintf(openProjectPath_.data(), openProjectPath_.size(), "%s", mostRecent.c_str());
-            }
+            ReconcileRecentProjects();
         }
 
 
@@ -109,12 +240,15 @@
 
         void AddRecentProject(const std::filesystem::path& projectPath)
         {
-            recentProjects_.erase(std::remove(recentProjects_.begin(), recentProjects_.end(), projectPath), recentProjects_.end());
-            recentProjects_.insert(recentProjects_.begin(), projectPath);
+            const std::filesystem::path normalizedProjectPath = ResolveProjectEntry(projectPath);
+            const std::filesystem::path storedProjectPath = normalizedProjectPath.empty() ? projectPath.lexically_normal() : normalizedProjectPath;
+            recentProjects_.erase(std::remove(recentProjects_.begin(), recentProjects_.end(), storedProjectPath), recentProjects_.end());
+            recentProjects_.insert(recentProjects_.begin(), storedProjectPath);
             if (recentProjects_.size() > 8)
             {
                 recentProjects_.resize(8);
             }
+            ReconcileRecentProjects();
             SaveRecentProjects();
         }
 
@@ -200,8 +334,17 @@
 
         bool OpenProjectFromLauncher(const std::filesystem::path& projectPath)
         {
+            const std::filesystem::path resolvedProjectPath = ResolveProjectEntry(projectPath);
+            if (resolvedProjectPath.empty())
+            {
+                recentProjects_.erase(std::remove(recentProjects_.begin(), recentProjects_.end(), projectPath), recentProjects_.end());
+                SaveRecentProjects();
+                MessageBoxA(hwnd_, "That project no longer exists on disk.", "Open Project Failed", MB_OK | MB_ICONWARNING);
+                return false;
+            }
+
             std::string errorMessage;
-            if (!currentProject_.Open(projectPath, &errorMessage))
+            if (!currentProject_.Open(resolvedProjectPath, &errorMessage))
             {
                 MessageBoxA(hwnd_, errorMessage.c_str(), "Open Project Failed", MB_OK | MB_ICONERROR);
                 return false;
@@ -468,7 +611,8 @@
                 return false;
             }
 
-            const std::filesystem::path projectRoot = ProjectRootFromEntry(projectPath);
+            const std::filesystem::path resolvedProjectPath = ResolveProjectEntry(projectPath);
+            const std::filesystem::path projectRoot = ProjectRootFromEntry(resolvedProjectPath.empty() ? projectPath : resolvedProjectPath);
             const std::string projectLabel = projectRoot.filename().generic_string();
             const std::string message = "Delete project " + projectLabel + "?\n\nThis will remove the project folder from disk.";
 
@@ -498,6 +642,7 @@
                 mode_ = AppMode::Launcher;
             }
 
+            ReconcileRecentProjects();
             UpdateWindowTitle();
             (void)removedCount;
             return true;
