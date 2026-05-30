@@ -720,14 +720,14 @@
             UpdateStaticMeshPreviewCamera(deltaSeconds, previewHovered && (!showEditorOverlays_ || (!ImGuizmo::IsUsing() && !ImGuizmo::IsOver())));
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
-            drawList->AddRectFilled(previewPos, previewMax, IM_COL32(7, 10, 14, 255), 6.0f);
-            drawList->AddRect(previewPos, previewMax, IM_COL32(58, 76, 94, 255), 6.0f);
+            drawList->AddRectFilled(previewPos, previewMax, IM_COL32(38, 35, 32, 255), 6.0f);
+            drawList->AddRect(previewPos, previewMax, IM_COL32(88, 80, 72, 255), 6.0f);
 
             const StaticMeshPreviewData& preview = StaticMeshPreviewForAsset(relativePath);
             if (!preview.loaded || !preview.bounds.valid)
             {
                 const char* message = preview.error.empty() ? "No preview geometry loaded." : preview.error.c_str();
-                drawList->AddText(ImVec2(previewPos.x + 16.0f, previewPos.y + 16.0f), IM_COL32(180, 192, 202, 255), message);
+                drawList->AddText(ImVec2(previewPos.x + 16.0f, previewPos.y + 16.0f), IM_COL32(192, 183, 174, 255), message);
                 return;
             }
 
@@ -829,7 +829,7 @@
             }
             else
             {
-                drawList->AddRectFilled(previewPos, previewMax, IM_COL32(28, 36, 46, 255));
+                drawList->AddRectFilled(previewPos, previewMax, IM_COL32(40, 36, 33, 255));
             }
 
             auto project = [&](const Vec3f& point, ImVec2& out) -> bool
@@ -847,7 +847,7 @@
                     ImVec2 p1{};
                     if (project(edge.first, p0) && project(edge.second, p1))
                     {
-                        drawList->AddLine(p0, p1, IM_COL32(97, 205, 236, 210), 1.35f);
+                        drawList->AddLine(p0, p1, IM_COL32(212, 202, 192, 210), 1.35f);
                     }
                 }
                 drawList->Flags = wireDrawFlagsBackup;
@@ -942,7 +942,7 @@
                     drawSphere(TransformState{ { bottomCenter.x, bottomCenter.y, bottomCenter.z }, settings.customShapeRotation, { radius * 2.0f, radius * 2.0f, radius * 2.0f } }, color, thickness);
                 };
 
-            ImU32 collisionTextColor = IM_COL32(154, 168, 180, 255);
+            ImU32 collisionTextColor = IM_COL32(171, 163, 154, 255);
             if (collisionSettings.mode == MeshCollisionMode::SimpleBox)
             {
                 const Bounds3f& meshBounds = statsReady && stats.localBounds.valid ? stats.localBounds : preview.bounds;
@@ -959,23 +959,23 @@
                     std::max(0.05f, meshBounds.max.y - meshBounds.min.y),
                     std::max(0.05f, meshBounds.max.z - meshBounds.min.z)
                 };
-                drawBox(boundsTransform, IM_COL32(86, 235, 158, 245), 2.5f);
-                collisionTextColor = IM_COL32(130, 245, 182, 255);
+                drawBox(boundsTransform, IM_COL32(24, 212, 87, 245), 2.5f);
+                collisionTextColor = IM_COL32(57, 233, 119, 255);
             }
             else if (collisionSettings.mode == MeshCollisionMode::CustomBox)
             {
-                drawBox(CustomCollisionTransform(collisionSettings), IM_COL32(255, 146, 74, 245), 2.5f);
-                collisionTextColor = IM_COL32(255, 176, 112, 255);
+                drawBox(CustomCollisionTransform(collisionSettings), IM_COL32(255, 73, 17, 245), 2.5f);
+                collisionTextColor = IM_COL32(255, 111, 41, 255);
             }
             else if (collisionSettings.mode == MeshCollisionMode::CustomSphere)
             {
-                drawSphere(CustomCollisionTransform(collisionSettings), IM_COL32(255, 146, 74, 245), 2.5f);
-                collisionTextColor = IM_COL32(255, 176, 112, 255);
+                drawSphere(CustomCollisionTransform(collisionSettings), IM_COL32(255, 73, 17, 245), 2.5f);
+                collisionTextColor = IM_COL32(255, 111, 41, 255);
             }
             else if (collisionSettings.mode == MeshCollisionMode::CustomCapsule)
             {
-                drawCapsule(collisionSettings, IM_COL32(255, 146, 74, 245), 2.5f);
-                collisionTextColor = IM_COL32(255, 176, 112, 255);
+                drawCapsule(collisionSettings, IM_COL32(255, 73, 17, 245), 2.5f);
+                collisionTextColor = IM_COL32(255, 111, 41, 255);
             }
             else if (collisionSettings.mode == MeshCollisionMode::ComplexMesh
                 && staticMeshPreviewMode_ == StaticMeshPreviewMode::Wireframe)
@@ -986,10 +986,10 @@
                     ImVec2 p1{};
                     if (project(edge.first, p0) && project(edge.second, p1))
                     {
-                        drawList->AddLine(p0, p1, IM_COL32(82, 240, 146, 210), 1.8f);
+                        drawList->AddLine(p0, p1, IM_COL32(22, 222, 73, 210), 1.8f);
                     }
                 }
-                collisionTextColor = IM_COL32(130, 245, 182, 255);
+                collisionTextColor = IM_COL32(57, 233, 119, 255);
             }
 
             bool collisionChanged = false;
@@ -1042,7 +1042,7 @@
             std::snprintf(label, sizeof(label), "%llu tris  |  %llu verts",
                 static_cast<unsigned long long>(stats.triangleCount),
                 static_cast<unsigned long long>(stats.vertexCount));
-            drawList->AddText(ImVec2(previewPos.x + 14.0f, previewPos.y + 12.0f), IM_COL32(224, 232, 238, 255), label);
+            drawList->AddText(ImVec2(previewPos.x + 14.0f, previewPos.y + 12.0f), IM_COL32(222, 214, 206, 255), label);
 
             char collisionLabel[160];
             std::snprintf(collisionLabel, sizeof(collisionLabel), "Collision: %s", MeshCollisionModeLabel(collisionSettings.mode));
