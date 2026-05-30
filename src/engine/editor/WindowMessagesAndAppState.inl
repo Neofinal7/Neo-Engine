@@ -720,14 +720,14 @@
             UpdateStaticMeshPreviewCamera(deltaSeconds, previewHovered && (!showEditorOverlays_ || (!ImGuizmo::IsUsing() && !ImGuizmo::IsOver())));
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
-            drawList->AddRectFilled(previewPos, previewMax, IM_COL32(38, 35, 32, 255), 6.0f);
-            drawList->AddRect(previewPos, previewMax, IM_COL32(88, 80, 72, 255), 6.0f);
+            drawList->AddRectFilled(previewPos, previewMax, IM_COL32(43, 40, 37, 255), 6.0f);
+            drawList->AddRect(previewPos, previewMax, IM_COL32(100, 92, 84, 255), 6.0f);
 
             const StaticMeshPreviewData& preview = StaticMeshPreviewForAsset(relativePath);
             if (!preview.loaded || !preview.bounds.valid)
             {
                 const char* message = preview.error.empty() ? "No preview geometry loaded." : preview.error.c_str();
-                drawList->AddText(ImVec2(previewPos.x + 16.0f, previewPos.y + 16.0f), IM_COL32(192, 183, 174, 255), message);
+                drawList->AddText(ImVec2(previewPos.x + 16.0f, previewPos.y + 16.0f), IM_COL32(219, 210, 202, 255), message);
                 return;
             }
 
@@ -829,7 +829,7 @@
             }
             else
             {
-                drawList->AddRectFilled(previewPos, previewMax, IM_COL32(40, 36, 33, 255));
+                drawList->AddRectFilled(previewPos, previewMax, IM_COL32(45, 41, 39, 255));
             }
 
             auto project = [&](const Vec3f& point, ImVec2& out) -> bool
@@ -942,7 +942,7 @@
                     drawSphere(TransformState{ { bottomCenter.x, bottomCenter.y, bottomCenter.z }, settings.customShapeRotation, { radius * 2.0f, radius * 2.0f, radius * 2.0f } }, color, thickness);
                 };
 
-            ImU32 collisionTextColor = IM_COL32(171, 163, 154, 255);
+            ImU32 collisionTextColor = IM_COL32(195, 187, 179, 255);
             if (collisionSettings.mode == MeshCollisionMode::SimpleBox)
             {
                 const Bounds3f& meshBounds = statsReady && stats.localBounds.valid ? stats.localBounds : preview.bounds;
@@ -1042,7 +1042,7 @@
             std::snprintf(label, sizeof(label), "%llu tris  |  %llu verts",
                 static_cast<unsigned long long>(stats.triangleCount),
                 static_cast<unsigned long long>(stats.vertexCount));
-            drawList->AddText(ImVec2(previewPos.x + 14.0f, previewPos.y + 12.0f), IM_COL32(222, 214, 206, 255), label);
+            drawList->AddText(ImVec2(previewPos.x + 14.0f, previewPos.y + 12.0f), IM_COL32(254, 246, 238, 255), label);
 
             char collisionLabel[160];
             std::snprintf(collisionLabel, sizeof(collisionLabel), "Collision: %s", MeshCollisionModeLabel(collisionSettings.mode));
