@@ -231,13 +231,19 @@
             ImGuizmo::SetImGuiContext(ImGui::GetCurrentContext());
 
             ImGuiIO& io = ImGui::GetIO();
+            ImGuiStyle& style = ImGui::GetStyle();
             io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
             io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-            io.FontGlobalScale = 1.0f;
+            io.ConfigDpiScaleFonts = true;
+            io.ConfigDpiScaleViewports = true;
+            style.FontScaleMain = 1.0f;
 
             ImFontConfig fontConfig{};
-            fontConfig.OversampleH = 3;
-            fontConfig.OversampleV = 3;
+            // Let modern ImGui pick the right rasterization density and
+            // oversampling for the current monitor DPI. Forcing 3x oversample
+            // on Segoe UI makes the editor text look softer than necessary.
+            fontConfig.OversampleH = 0;
+            fontConfig.OversampleV = 0;
             fontConfig.PixelSnapH = true;
 
             ImFont* editorFont = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 20.0f, &fontConfig);
