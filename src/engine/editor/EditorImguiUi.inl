@@ -1882,6 +1882,13 @@
             ImGui::SetNextWindowPos(viewport->WorkPos);
             ImGui::SetNextWindowSize(viewport->WorkSize);
 
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const ImVec4 windowBg = style.Colors[ImGuiCol_WindowBg];
+            const ImVec4 panelBg = style.Colors[ImGuiCol_ChildBg];
+            const ImVec4 panelBorder = style.Colors[ImGuiCol_Border];
+            const ImVec4 titleColor = style.Colors[ImGuiCol_Text];
+            const ImVec4 bodyColor = style.Colors[ImGuiCol_TextDisabled];
+
             constexpr ImGuiWindowFlags loadingFlags =
                 ImGuiWindowFlags_NoTitleBar |
                 ImGuiWindowFlags_NoResize |
@@ -1891,7 +1898,9 @@
                 ImGuiWindowFlags_NoBringToFrontOnFocus |
                 ImGuiWindowFlags_NoNavFocus;
 
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, windowBg);
             ImGui::Begin("##ProjectLoadingScreen", nullptr, loadingFlags);
+            ImGui::PopStyleColor();
 
             const ImVec2 available = ImGui::GetContentRegionAvail();
             const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -1901,20 +1910,17 @@
                 origin.y + (available.y - panelSize.y) * 0.42f);
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
-            drawList->AddRectFilled(
-                viewport->WorkPos,
-                ImVec2(viewport->WorkPos.x + viewport->WorkSize.x, viewport->WorkPos.y + viewport->WorkSize.y),
-                IM_COL32(45, 42, 40, 255));
+            drawList->AddRectFilled(viewport->WorkPos, ImVec2(viewport->WorkPos.x + viewport->WorkSize.x, viewport->WorkPos.y + viewport->WorkSize.y), ImGui::GetColorU32(windowBg));
 
-            drawList->AddRectFilled(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(53, 49, 45, 245), 14.0f);
-            drawList->AddRect(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(110, 103, 94, 180), 14.0f, 0, 1.25f);
+            drawList->AddRectFilled(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), ImGui::GetColorU32(panelBg), 14.0f);
+            drawList->AddRect(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), ImGui::GetColorU32(panelBorder), 14.0f, 0, 1.25f);
 
-            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 18.0f), IM_COL32(255, 255, 255, 255), "Loading Project");
-            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 46.0f), IM_COL32(235, 231, 224, 255), projectLoadMessage_.c_str());
+            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 18.0f), ImGui::GetColorU32(titleColor), "Loading Project");
+            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 46.0f), ImGui::GetColorU32(bodyColor), projectLoadMessage_.c_str());
 
             char percentText[32];
             std::snprintf(percentText, sizeof(percentText), "%.0f%%", projectLoadProgress_ * 100.0f);
-            drawList->AddText(ImVec2(panelPos.x + panelSize.x - 84.0f, panelPos.y + 18.0f), IM_COL32(235, 231, 224, 255), percentText);
+            drawList->AddText(ImVec2(panelPos.x + panelSize.x - 84.0f, panelPos.y + 18.0f), ImGui::GetColorU32(bodyColor), percentText);
 
             ImGui::SetCursorScreenPos(ImVec2(panelPos.x + 24.0f, panelPos.y + 88.0f));
             ImGui::ProgressBar(projectLoadProgress_, ImVec2(panelSize.x - 48.0f, 24.0f));
@@ -1948,6 +1954,13 @@
             ImGui::SetNextWindowPos(viewport->WorkPos);
             ImGui::SetNextWindowSize(viewport->WorkSize);
 
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const ImVec4 windowBg = style.Colors[ImGuiCol_WindowBg];
+            const ImVec4 panelBg = style.Colors[ImGuiCol_ChildBg];
+            const ImVec4 panelBorder = style.Colors[ImGuiCol_Border];
+            const ImVec4 titleColor = style.Colors[ImGuiCol_Text];
+            const ImVec4 bodyColor = style.Colors[ImGuiCol_TextDisabled];
+
             constexpr ImGuiWindowFlags overlayFlags =
                 ImGuiWindowFlags_NoTitleBar |
                 ImGuiWindowFlags_NoResize |
@@ -1958,7 +1971,7 @@
                 ImGuiWindowFlags_NoNavFocus |
                 ImGuiWindowFlags_NoDocking;
 
-            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.079695f, 0.076591f, 0.072654f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, windowBg);
             ImGui::Begin("##TextureCompressionOverlay", nullptr, overlayFlags);
             ImGui::PopStyleColor();
 
@@ -1970,10 +1983,10 @@
                 origin.y + (available.y - panelSize.y) * 0.45f);
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
-            drawList->AddRectFilled(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(53, 49, 45, 245), 14.0f);
-            drawList->AddRect(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(110, 103, 94, 180), 14.0f, 0, 1.25f);
-            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 18.0f), IM_COL32(235, 235, 235, 255), "Compressing Textures");
-            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 46.0f), IM_COL32(235, 231, 224, 255), "Building GPU-native DXT assets for lower VRAM and faster sampling.");
+            drawList->AddRectFilled(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), ImGui::GetColorU32(panelBg), 14.0f);
+            drawList->AddRect(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), ImGui::GetColorU32(panelBorder), 14.0f, 0, 1.25f);
+            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 18.0f), ImGui::GetColorU32(titleColor), "Compressing Textures");
+            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 46.0f), ImGui::GetColorU32(bodyColor), "Building GPU-native DXT assets for lower VRAM and faster sampling.");
 
             const float progress = textureCompressionTotal_ > 0
                 ? std::clamp(static_cast<float>(textureCompressionCompleted_) / static_cast<float>(textureCompressionTotal_), 0.0f, 1.0f)
@@ -2004,6 +2017,13 @@
             ImGui::SetNextWindowPos(viewport->WorkPos);
             ImGui::SetNextWindowSize(viewport->WorkSize);
 
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const ImVec4 windowBg = style.Colors[ImGuiCol_WindowBg];
+            const ImVec4 panelBg = style.Colors[ImGuiCol_ChildBg];
+            const ImVec4 panelBorder = style.Colors[ImGuiCol_Border];
+            const ImVec4 titleColor = style.Colors[ImGuiCol_Text];
+            const ImVec4 bodyColor = style.Colors[ImGuiCol_TextDisabled];
+
             constexpr ImGuiWindowFlags overlayFlags =
                 ImGuiWindowFlags_NoTitleBar |
                 ImGuiWindowFlags_NoResize |
@@ -2014,7 +2034,7 @@
                 ImGuiWindowFlags_NoNavFocus |
                 ImGuiWindowFlags_NoDocking;
 
-            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.079695f, 0.076591f, 0.072654f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, windowBg);
             ImGui::Begin("##MeshConversionOverlay", nullptr, overlayFlags);
             ImGui::PopStyleColor();
 
@@ -2026,10 +2046,10 @@
                 origin.y + (available.y - panelSize.y) * 0.45f);
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
-            drawList->AddRectFilled(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(53, 49, 45, 245), 14.0f);
-            drawList->AddRect(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), IM_COL32(110, 103, 94, 180), 14.0f, 0, 1.25f);
-            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 18.0f), IM_COL32(235, 235, 235, 255), "Converting Meshes");
-            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 46.0f), IM_COL32(235, 231, 224, 255), "Building native .neo-mesh assets for faster editor, collision, and physics use.");
+            drawList->AddRectFilled(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), ImGui::GetColorU32(panelBg), 14.0f);
+            drawList->AddRect(panelPos, ImVec2(panelPos.x + panelSize.x, panelPos.y + panelSize.y), ImGui::GetColorU32(panelBorder), 14.0f, 0, 1.25f);
+            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 18.0f), ImGui::GetColorU32(titleColor), "Converting Meshes");
+            drawList->AddText(ImVec2(panelPos.x + 24.0f, panelPos.y + 46.0f), ImGui::GetColorU32(bodyColor), "Building native .neo-mesh assets for faster editor, collision, and physics use.");
 
             const float progress = meshConversionTotal_ > 0
                 ? std::clamp(static_cast<float>(meshConversionCompleted_) / static_cast<float>(meshConversionTotal_), 0.0f, 1.0f)
