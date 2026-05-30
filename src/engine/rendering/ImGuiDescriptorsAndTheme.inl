@@ -35,8 +35,12 @@
             const ImVec4 bg = ImVec4(0.079695f, 0.076591f, 0.072654f, 1.0f);
             const ImVec4 panel = ImVec4(0.127857f, 0.122887f, 0.117716f, 1.0f);
             const ImVec4 panelHover = ImVec4(0.166810f, 0.160605f, 0.154400f, 1.0f);
-            const ImVec4 accent = ImVec4(0.207813f, 0.199538f, 0.191266f, 1.0f);
-            const ImVec4 accentHot = ImVec4(0.263233f, 0.252057f, 0.240480f, 1.0f);
+            // Linear-space yellow accents for active/selected toolbar states.
+            const ImVec4 accent = ImVec4(1.0f, 0.88f, 0.0f, 1.0f);
+            const ImVec4 accentHot = ImVec4(1.0f, 0.95f, 0.18f, 1.0f);
+            // Linear-space red accents for docked window tabs.
+            const ImVec4 dockRed = ImVec4(1.0f, 0.14f, 0.14f, 1.0f);
+            const ImVec4 dockRedHot = ImVec4(1.0f, 0.28f, 0.28f, 1.0f);
             const ImVec4 textMuted = ImVec4(0.654463f, 0.639985f, 0.625505f, 1.0f);
 
             style.Colors[ImGuiCol_Text] = ImVec4(0.920000f, 0.920000f, 0.920000f, 1.0f);
@@ -59,11 +63,16 @@
             style.Colors[ImGuiCol_Button] = panel;
             style.Colors[ImGuiCol_ButtonHovered] = panelHover;
             style.Colors[ImGuiCol_ButtonActive] = accent;
-            style.Colors[ImGuiCol_Tab] = ImVec4(0.101473f, 0.097336f, 0.093198f, 1.0f);
-            style.Colors[ImGuiCol_TabHovered] = accentHot;
-            style.Colors[ImGuiCol_TabActive] = accent;
-            style.Colors[ImGuiCol_TabUnfocused] = ImVec4(0.089305f, 0.085169f, 0.081033f, 1.0f);
-            style.Colors[ImGuiCol_TabUnfocusedActive] = ImVec4(0.127857f, 0.122887f, 0.117716f, 1.0f);
+            style.Colors[ImGuiCol_Tab] = ImVec4(0.150000f, 0.050000f, 0.050000f, 1.0f);
+            style.Colors[ImGuiCol_TabHovered] = dockRedHot;
+            style.Colors[ImGuiCol_TabActive] = dockRed;
+            style.Colors[ImGuiCol_TabUnfocused] = ImVec4(0.120000f, 0.040000f, 0.040000f, 1.0f);
+            style.Colors[ImGuiCol_TabUnfocusedActive] = dockRed;
+            style.Colors[ImGuiCol_TabSelected] = dockRed;
+            style.Colors[ImGuiCol_TabSelectedOverline] = ImVec4(1.0f, 1.0f, 1.0f, 0.0f);
+            style.Colors[ImGuiCol_TabDimmed] = ImVec4(0.120000f, 0.040000f, 0.040000f, 1.0f);
+            style.Colors[ImGuiCol_TabDimmedSelected] = dockRed;
+            style.Colors[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(1.0f, 1.0f, 1.0f, 0.0f);
             style.Colors[ImGuiCol_Separator] = ImVec4(0.166810f, 0.160605f, 0.154400f, 1.0f);
             style.Colors[ImGuiCol_SeparatorHovered] = accentHot;
             style.Colors[ImGuiCol_SeparatorActive] = accent;
@@ -81,9 +90,9 @@
             style.Colors[ImGuiCol_PlotLinesHovered] = accentHot;
             style.Colors[ImGuiCol_PlotHistogram] = ImVec4(0.387154f, 0.374744f, 0.362325f, 1.0f);
             style.Colors[ImGuiCol_PlotHistogramHovered] = accentHot;
-            style.Colors[ImGuiCol_TextSelectedBg] = ImVec4(0.144910f, 0.138704f, 0.132498f, 0.85f);
+            style.Colors[ImGuiCol_TextSelectedBg] = ImVec4(1.0f, 0.88f, 0.0f, 0.35f);
             style.Colors[ImGuiCol_DragDropTarget] = accentHot;
-            style.Colors[ImGuiCol_DockingPreview] = accent;
+            style.Colors[ImGuiCol_DockingPreview] = dockRed;
             style.Colors[ImGuiCol_NavHighlight] = accent;
             style.Colors[ImGuiCol_NavWindowingHighlight] = ImVec4(0.314396f, 0.303853f, 0.291723f, 0.70f);
             style.Colors[ImGuiCol_NavWindowingDimBg] = ImVec4(0.079695f, 0.076591f, 0.072654f, 0.20f);

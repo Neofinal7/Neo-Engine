@@ -3709,16 +3709,47 @@
                     {
                         ImGui::BeginDisabled();
                     }
-                    if (active)
+                    ImGuiWindow* window = ImGui::GetCurrentWindow();
+                    if (window->SkipItems)
                     {
-                        ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(63, 58, 54, 255));
-                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(83, 77, 72, 255));
-                        ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(106, 99, 91, 255));
+                        if (!enabled)
+                        {
+                            ImGui::EndDisabled();
+                        }
+                        return false;
                     }
-                    pressed = ImGui::Button(label, size);
-                    if (active)
+                    ImGuiContext& g = *GImGui;
+                    ImGuiStyle& style = g.Style;
+                    const ImGuiID id = window->GetID(label);
+                    const ImVec2 labelSize = ImGui::CalcTextSize(label, NULL, true);
+                    const ImVec2 itemSize = ImGui::CalcItemSize(size, labelSize.x + style.FramePadding.x * 2.0f, labelSize.y + style.FramePadding.y * 2.0f);
+                    const ImRect bb(window->DC.CursorPos, window->DC.CursorPos + itemSize);
+                    ImGui::ItemSize(itemSize, style.FramePadding.y);
+                    if (!ImGui::ItemAdd(bb, id))
                     {
-                        ImGui::PopStyleColor(3);
+                        if (!enabled)
+                        {
+                            ImGui::EndDisabled();
+                        }
+                        return false;
+                    }
+                    bool hovered = false;
+                    bool held = false;
+                    pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held, ImGuiButtonFlags_None);
+                    const bool selected = active || held;
+                    const ImU32 backgroundColor = selected
+                        ? ImGui::GetColorU32(held && hovered ? ImVec4(1.0f, 0.82f, 0.0f, 1.0f) : hovered ? ImVec4(1.0f, 0.93f, 0.12f, 1.0f) : ImVec4(1.0f, 0.88f, 0.0f, 1.0f))
+                        : ImGui::GetColorU32(held && hovered ? ImGuiCol_ButtonActive : hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
+                    ImGui::RenderNavCursor(bb, id);
+                    ImGui::RenderFrame(bb.Min, bb.Max, backgroundColor, true, style.FrameRounding);
+                    if (selected)
+                    {
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.05f, 0.05f, 0.05f, 1.0f));
+                    }
+                    ImGui::RenderTextClipped(bb.Min, bb.Max, label, NULL, &labelSize, style.ButtonTextAlign, &bb);
+                    if (selected)
+                    {
+                        ImGui::PopStyleColor();
                     }
                     if (!enabled)
                     {

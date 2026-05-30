@@ -7488,9 +7488,17 @@ bool ImGui::Selectable(const char* label, bool selected, ImGuiSelectableFlags fl
         const bool highlighted = hovered || (flags & ImGuiSelectableFlags_Highlight);
         if (highlighted || selected)
         {
-            // Between 1.91.0 and 1.91.4 we made selected Selectable use an arbitrary lerp between _Header and _HeaderHovered. Removed that now. (#8106)
-            ImU32 col = GetColorU32((held && highlighted) ? ImGuiCol_HeaderActive : highlighted ? ImGuiCol_HeaderHovered : ImGuiCol_Header);
-            RenderFrame(bb.Min, bb.Max, col, false, 0.0f);
+            if (selected || held)
+            {
+                const ImVec4 selectColor = highlighted ? ImVec4(1.0f, 0.93f, 0.12f, 1.0f) : ImVec4(1.0f, 0.88f, 0.0f, 1.0f);
+                RenderFrame(bb.Min, bb.Max, GetColorU32(selectColor), false, 0.0f);
+            }
+            else
+            {
+                // Between 1.91.0 and 1.91.4 we made selected Selectable use an arbitrary lerp between _Header and _HeaderHovered. Removed that now. (#8106)
+                ImU32 col = GetColorU32(hovered ? ImGuiCol_HeaderHovered : ImGuiCol_Header);
+                RenderFrame(bb.Min, bb.Max, col, false, 0.0f);
+            }
         }
         if (g.NavId == id)
         {
@@ -7511,7 +7519,13 @@ bool ImGui::Selectable(const char* label, bool selected, ImGuiSelectableFlags fl
 
     // Text stays at the submission position. Alignment/clipping extents ignore SpanAllColumns.
     if (is_visible)
+    {
+        if (selected || held)
+            PushStyleColor(ImGuiCol_Text, ImVec4(0.05f, 0.05f, 0.05f, 1.0f));
         RenderTextClipped(pos, ImVec2(ImMin(pos.x + size.x, window->WorkRect.Max.x), pos.y + size.y), label, label_end, &label_size, style.SelectableTextAlign, &bb);
+        if (selected || held)
+            PopStyleColor();
+    }
 
 #ifdef IMGUI_DEBUG_BOXSELECT
     if (g.BoxSelectState.UnclipMode)
@@ -11004,7 +11018,9 @@ void ImGui::TabItemLabelAndCloseButton(ImDrawList* draw_list, const ImRect& bb, 
         }
     }
     LogSetNextTextDecoration("/", "\\");
+    PushStyleColor(ImGuiCol_Text, ImVec4(0.97f, 0.97f, 0.97f, 1.0f));
     RenderTextEllipsis(draw_list, text_ellipsis_clip_bb.Min, text_ellipsis_clip_bb.Max, ellipsis_max_x, label, label_end, &label_size);
+    PopStyleColor();
 
 #if 0
     if (!is_contents_visible)
