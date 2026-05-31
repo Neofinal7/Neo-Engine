@@ -5130,13 +5130,6 @@
             ImGui::TextDisabled("Ctrl+Space");
             ImGui::SameLine();
             ImGui::TextDisabled(contentDrawerOpen_ ? "Open" : "Closed");
-            ImGui::SameLine();
-            ImGui::TextDisabled("|");
-            ImGui::SameLine();
-            const std::string rootLabel = assetDatabase_.Root().empty()
-                ? std::string("<unset>")
-                : assetDatabase_.Root().generic_string();
-            ImGui::TextDisabled("Root: %s", rootLabel.c_str());
             ImGui::Separator();
 
             if (contentDrawerAnimation_ > 0.35f)
@@ -5157,14 +5150,6 @@
 
                 if (ImGui::BeginChild("##ContentBrowser", ImVec2(0.0f, 0.0f), false))
                 {
-                    const std::string drawerRootLabel = assetDatabase_.Root().empty()
-                        ? std::string("<unset>")
-                        : assetDatabase_.Root().generic_string();
-                    ImGui::TextDisabled("Asset Browser");
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("|");
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("Root: %s", drawerRootLabel.c_str());
                     ImGui::Separator();
 
                     const std::filesystem::path contentRoot = currentProject_.ContentPath();
@@ -5221,7 +5206,6 @@
                         }
                         ImGui::SameLine();
                     }
-                    ImGui::TextDisabled("Folder: /%s", contentFolder_.empty() ? "" : contentFolder_.c_str());
                     ImGui::Spacing();
 
                     RefreshVisibleContentEntriesIfNeeded(contentRoot, currentFolderPath);
