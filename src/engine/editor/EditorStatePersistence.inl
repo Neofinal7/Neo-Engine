@@ -64,6 +64,7 @@
             file << "selected=" << PrimarySelectedSceneNodeIndex() << '\n';
             file << "selectedContent=" << selectedContentItem_ << '\n';
             file << "contentDrawer=" << (contentDrawerOpen_ ? 1 : 0) << '\n';
+            file << "contentDrawerHeight=" << contentDrawerHeight_ << '\n';
             file << "contentSearch=" << contentSearch_.data() << '\n';
             file << "outlinerSearch=" << outlinerSearch_.data() << '\n';
             file << "contentFolder=" << contentFolder_ << '\n';
@@ -216,6 +217,10 @@
                     else if (key == "contentDrawer")
                     {
                         contentDrawerOpen_ = std::stoi(value) != 0;
+                    }
+                    else if (key == "contentDrawerHeight")
+                    {
+                        contentDrawerHeight_ = std::max(100.0f, std::stof(value));
                     }
                     else if (key == "contentSearch")
                     {

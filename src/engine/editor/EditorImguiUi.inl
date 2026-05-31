@@ -1640,7 +1640,7 @@
             }
             else
             {
-                const float drawerHeight = 28.0f + (320.0f - 28.0f) * contentDrawerAnimation_;
+                const float drawerHeight = 28.0f + (contentDrawerHeight_ - 28.0f) * contentDrawerAnimation_;
                 const float contentHeight = std::max(rootSize.y - drawerHeight, 200.0f);
 
                 BeginEditorDockHost(rootPos, ImVec2(rootSize.x, contentHeight), viewport->ID);
@@ -5087,6 +5087,24 @@
             ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
             ImGui::Begin("##ContentDrawer", nullptr, drawerFlags);
             ImGui::PopStyleVar(2);
+
+            const float splitterThickness = 4.0f;
+            const ImVec2 splitterMin = ImGui::GetCursorScreenPos();
+            ImGui::InvisibleButton("##drawerSplitter", ImVec2(-1.0f, splitterThickness));
+            if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+            {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+            }
+            if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f))
+            {
+                contentDrawerHeight_ -= ImGui::GetIO().MouseDelta.y;
+                const float maxHeight = ImGui::GetMainViewport()->WorkSize.y * 0.8f;
+                contentDrawerHeight_ = std::clamp(contentDrawerHeight_, 100.0f, maxHeight);
+            }
+            ImGui::GetWindowDrawList()->AddRectFilled(
+                splitterMin,
+                ImVec2(splitterMin.x + ImGui::GetWindowWidth(), splitterMin.y + splitterThickness),
+                ImGui::IsItemActive() ? IM_COL32(180, 180, 180, 255) : IM_COL32(80, 80, 80, 200));
 
             ImGui::TextUnformatted("Content Drawer");
             ImGui::SameLine();
