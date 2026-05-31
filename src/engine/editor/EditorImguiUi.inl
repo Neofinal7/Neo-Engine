@@ -3996,45 +3996,68 @@
                 ImGui::TextDisabled("| %s", projectDirty_ ? "Unsaved changes" : "Saved");
                 ImGui::Separator();
 
-                if (drawToolbarIconButton("Play", ToolbarIconKind::Play, "Play", viewportMode_ == ViewportMode::Play && !simulationPaused_, true, ImVec2(34.0f, 34.0f)))
+                const ImVec2 toolbarButtonSize(34.0f, 34.0f);
+                const float toolbarInnerSpacing = 4.0f;
+                const float toolbarGroupSpacing = 20.0f;
+                auto drawToolbarGroupFrame = []
+                    {
+                        const ImVec2 padding(5.0f, 4.0f);
+                        const ImVec2 min = ImVec2(ImGui::GetItemRectMin().x - padding.x, ImGui::GetItemRectMin().y - padding.y);
+                        const ImVec2 max = ImVec2(ImGui::GetItemRectMax().x + padding.x, ImGui::GetItemRectMax().y + padding.y);
+                        const ImU32 borderColor = ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 0.16f));
+                        ImGui::GetWindowDrawList()->AddRect(min, max, borderColor, 7.0f, 0, 1.0f);
+                    };
+                auto finishToolbarGroup = [&]
+                    {
+                        ImGui::EndGroup();
+                        drawToolbarGroupFrame();
+                        ImGui::SameLine(0.0f, toolbarGroupSpacing);
+                    };
+
+                ImGui::BeginGroup();
+                if (drawToolbarIconButton("Play", ToolbarIconKind::Play, "Play", viewportMode_ == ViewportMode::Play && !simulationPaused_, true, toolbarButtonSize))
                 {
                     StartSimulation();
                 }
-                ImGui::SameLine();
-                if (drawToolbarIconButton("Pause", ToolbarIconKind::Pause, "Pause", IsSimulationPaused(), viewportMode_ == ViewportMode::Play, ImVec2(34.0f, 34.0f)))
+                ImGui::SameLine(0.0f, toolbarInnerSpacing);
+                if (drawToolbarIconButton("Pause", ToolbarIconKind::Pause, "Pause", IsSimulationPaused(), viewportMode_ == ViewportMode::Play, toolbarButtonSize))
                 {
                     PauseSimulation();
                 }
-                ImGui::SameLine();
-                if (drawToolbarIconButton("Stop", ToolbarIconKind::Stop, "Stop", viewportMode_ == ViewportMode::Edit, viewportMode_ == ViewportMode::Play, ImVec2(34.0f, 34.0f)))
+                ImGui::SameLine(0.0f, toolbarInnerSpacing);
+                if (drawToolbarIconButton("Stop", ToolbarIconKind::Stop, "Stop", viewportMode_ == ViewportMode::Edit, viewportMode_ == ViewportMode::Play, toolbarButtonSize))
                 {
                     StopSimulation();
                 }
-                ImGui::SameLine(0.0f, 12.0f);
-                if (drawToolbarIconButton("Translate", ToolbarIconKind::Translate, "Translate (W)", gizmoMode_ == GizmoMode::Translate, true, ImVec2(34.0f, 34.0f)))
+                finishToolbarGroup();
+
+                ImGui::BeginGroup();
+                if (drawToolbarIconButton("Translate", ToolbarIconKind::Translate, "Translate (W)", gizmoMode_ == GizmoMode::Translate, true, toolbarButtonSize))
                 {
                     gizmoMode_ = GizmoMode::Translate;
                     MarkProjectDirty();
                 }
-                ImGui::SameLine();
-                if (drawToolbarIconButton("Rotate", ToolbarIconKind::Rotate, "Rotate (R)", gizmoMode_ == GizmoMode::Rotate, true, ImVec2(34.0f, 34.0f)))
+                ImGui::SameLine(0.0f, toolbarInnerSpacing);
+                if (drawToolbarIconButton("Rotate", ToolbarIconKind::Rotate, "Rotate (R)", gizmoMode_ == GizmoMode::Rotate, true, toolbarButtonSize))
                 {
                     gizmoMode_ = GizmoMode::Rotate;
                     MarkProjectDirty();
                 }
-                ImGui::SameLine();
-                if (drawToolbarIconButton("Scale", ToolbarIconKind::Scale, "Scale (S)", gizmoMode_ == GizmoMode::Scale, true, ImVec2(34.0f, 34.0f)))
+                ImGui::SameLine(0.0f, toolbarInnerSpacing);
+                if (drawToolbarIconButton("Scale", ToolbarIconKind::Scale, "Scale (S)", gizmoMode_ == GizmoMode::Scale, true, toolbarButtonSize))
                 {
                     gizmoMode_ = GizmoMode::Scale;
                     MarkProjectDirty();
                 }
-                ImGui::SameLine(0.0f, 12.0f);
-                if (drawToolbarIconButton("Snap", ToolbarIconKind::Snap, transformSnapSettings_.enabled ? "Snap On" : "Snap Off", transformSnapSettings_.enabled, true, ImVec2(34.0f, 34.0f)))
+                finishToolbarGroup();
+
+                ImGui::BeginGroup();
+                if (drawToolbarIconButton("Snap", ToolbarIconKind::Snap, transformSnapSettings_.enabled ? "Snap On" : "Snap Off", transformSnapSettings_.enabled, true, toolbarButtonSize))
                 {
                     transformSnapSettings_.enabled = !transformSnapSettings_.enabled;
                     MarkProjectDirty();
                 }
-                ImGui::SameLine();
+                ImGui::SameLine(0.0f, toolbarInnerSpacing);
                 ImGui::SetNextItemWidth(gizmoMode_ == GizmoMode::Rotate ? 86.0f : 96.0f);
                 float* activeSnapStep = ActiveTransformSnapStep();
                 const float snapSpeed = gizmoMode_ == GizmoMode::Rotate ? 1.0f : 0.05f;
@@ -4050,12 +4073,14 @@
                 {
                     ImGui::SetTooltip("%s", ActiveTransformSnapLabel());
                 }
-                ImGui::SameLine(0.0f, 12.0f);
-                if (drawToolbarIconButton("Save", ToolbarIconKind::Save, "Save (Ctrl+S)", projectDirty_, true, ImVec2(34.0f, 34.0f)))
+                finishToolbarGroup();
+
+                ImGui::BeginGroup();
+                if (drawToolbarIconButton("Save", ToolbarIconKind::Save, "Save (Ctrl+S)", projectDirty_, true, toolbarButtonSize))
                 {
                     SaveAll();
                 }
-                ImGui::SameLine();
+                ImGui::SameLine(0.0f, toolbarInnerSpacing);
                 const auto& gpuTimings = renderer_.GpuTimings();
                 auto findGpuTiming = [&](std::string_view passName) -> const Dx12Renderer::GpuPassTiming*
                     {
@@ -4165,8 +4190,10 @@
                     }
                     ImGui::EndPopup();
                 }
-                ImGui::SameLine();
+                ImGui::SameLine(0.0f, toolbarInnerSpacing);
                 ImGui::TextDisabled("%s", StatsDisplayModeLabel(statsDisplayMode_));
+                ImGui::EndGroup();
+                drawToolbarGroupFrame();
                 ImGui::Separator();
             }
 
