@@ -100,10 +100,32 @@ float3 SampleCatmullRom5Tap(Texture2D tex, float2 uv)
     return sum;
 }
 
+float ReconstructionWeight(float2 sampleOffsetPixels)
+{
+    // Karis temporal supersampling uses a Gaussian fit to Blackman-Harris 3.3.
+    return exp(-2.29 * dot(sampleOffsetPixels, sampleOffsetPixels));
+}
+
 float3 SampleCurrentReconstructed(float2 uv)
 {
-    const float2 jitteredUv = uv + currentJitterPixels * invRenderSize;
-    return max(SampleCatmullRom5Tap(currentColorTex, jitteredUv), 0.0.xxx);
+    float3 colorSum = 0.0.xxx;
+    float weightSum = 0.0;
+
+    [unroll]
+    for (int y = -1; y <= 1; ++y)
+    {
+        [unroll]
+        for (int x = -1; x <= 1; ++x)
+        {
+            const int2 offset = int2(x, y);
+            const float2 sampleOffset = float2(offset) + currentJitterPixels;
+            const float weight = ReconstructionWeight(sampleOffset);
+            colorSum += max(SampleCurrentPoint(uv, offset), 0.0.xxx) * weight;
+            weightSum += weight;
+        }
+    }
+
+    return colorSum / max(weightSum, 1e-5);
 }
 
 float SampleDepthPoint(float2 uv, int2 offsetPixels)
@@ -188,6 +210,10 @@ ResolveOutput main(VSOutput input)
     float3 moment2 = 0.0.xxx;
     float3 neighborhoodMin = 1e20.xxx;
     float3 neighborhoodMax = -1e20.xxx;
+    float3 crossNeighborhoodMin = 1e20.xxx;
+    float3 crossNeighborhoodMax = -1e20.xxx;
+    float3 diagonalNeighborhoodMin = 1e20.xxx;
+    float3 diagonalNeighborhoodMax = -1e20.xxx;
 
     [unroll]
     for (int y = -1; y <= 1; ++y)
@@ -201,6 +227,16 @@ ResolveOutput main(VSOutput input)
             moment2 += neighborhoodColor * neighborhoodColor;
             neighborhoodMin = min(neighborhoodMin, neighborhoodColor);
             neighborhoodMax = max(neighborhoodMax, neighborhoodColor);
+            if (abs(x) + abs(y) <= 1)
+            {
+                crossNeighborhoodMin = min(crossNeighborhoodMin, neighborhoodColor);
+                crossNeighborhoodMax = max(crossNeighborhoodMax, neighborhoodColor);
+            }
+            if (abs(x) == abs(y))
+            {
+                diagonalNeighborhoodMin = min(diagonalNeighborhoodMin, neighborhoodColor);
+                diagonalNeighborhoodMax = max(diagonalNeighborhoodMax, neighborhoodColor);
+            }
 
             const float depth = SampleDepthPoint(uv, offset);
             depthMin = min(depthMin, depth);
@@ -212,6 +248,8 @@ ResolveOutput main(VSOutput input)
             }
         }
     }
+    neighborhoodMin = 0.5 * (crossNeighborhoodMin + diagonalNeighborhoodMin);
+    neighborhoodMax = 0.5 * (crossNeighborhoodMax + diagonalNeighborhoodMax);
 
     const float2 motion = closestDepth <= 0.00001
         ? ComputeSkyMotion(uv)
