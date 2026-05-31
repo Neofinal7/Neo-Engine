@@ -19,9 +19,9 @@ struct PostProcessVolumeData
     float4 extentUnbound;
     float4 gradingPrimary;
     float4 gradingSecondary;
-    float4 sssrParams;
-    float4 sssrTuning;
-    float4 sssrDispatch;
+    float4 reserved0;
+    float4 reserved1;
+    float4 reserved2;
 };
 
 cbuffer LightingConstants : register(b0)
@@ -240,28 +240,6 @@ float3 ComputeSpecularIblWeightFromF0(float3 f0, float2 envBrdf)
     return max(f0 * envBrdf.x + envBrdf.y, 0.0.xxx);
 }
 
-bool SssrReplacesSkySpecular(float3 worldPosition, float alphaRoughness)
-{
-    [loop]
-    for (int i = 0; i < (int)postProcessParams.x; ++i)
-    {
-        float3 center = postProcessVolumes[i].centerExposure.xyz;
-        float3 extent = max(postProcessVolumes[i].extentUnbound.xyz, float3(0.0, 0.0, 0.0));
-        bool unbound = postProcessVolumes[i].extentUnbound.w > 0.5;
-        if (unbound || all(abs(worldPosition - center) <= extent))
-        {
-            bool reflectionMethodSssr = postProcessVolumes[i].gradingSecondary.z > 0.5;
-            float roughnessThreshold = max(postProcessVolumes[i].sssrParams.w, 0.0);
-            if (reflectionMethodSssr && alphaRoughness <= roughnessThreshold)
-            {
-                return true;
-            }
-        }
-    }
-
-    return false;
-}
-
 float3 EvaluatePbrLight(float3 albedo, float3 n, float3 v, float roughness, float metallic, float specular, float3 lightDirection, float3 lightColor, float intensity, float diffuseStrength, float specularStrength, float roughnessBoost)
 {
     float3 l = normalize(lightDirection);
@@ -404,10 +382,7 @@ float4 main(PSInput input) : SV_Target
         float hemisphere = saturate(n.y * 0.5 + 0.5);
         float3 skyAmbient = lerp(skyLightGround.rgb, skyLight.rgb, hemisphere);
         ambientDiffuse = kD * albedo * skyAmbient * skyLight.w * SkyAmbientHdrScale();
-        if (!SssrReplacesSkySpecular(worldPos, alphaRoughness))
-        {
-            ambientSpecular = ComputeSpecularSkyIbl(n, v, roughness, f0);
-        }
+        ambientSpecular = ComputeSpecularSkyIbl(n, v, roughness, f0);
     }
 
     float3 color = ambientDiffuse + ambientSpecular + lighting;

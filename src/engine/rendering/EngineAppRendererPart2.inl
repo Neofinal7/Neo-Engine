@@ -6,7 +6,6 @@
 #include "SceneTargets.inl"
 #include "smaa implementation/SmaaIntegration.inl"
 #include "TaaIntegration.inl"
-#include "SssrIntegration.inl"
 #include "UploadAndConstants.inl"
 #include "TextureArrayStreaming.inl"
 #include "AssetPathsAndCache.inl"

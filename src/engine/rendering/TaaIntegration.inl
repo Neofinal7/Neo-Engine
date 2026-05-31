@@ -18,7 +18,7 @@
                 && sceneHeight_ > 0
                 && sceneColorTexture_ != nullptr
                 && sceneDepthTexture_ != nullptr
-                && sceneSssrMotionTexture_ != nullptr
+                && sceneMotionTexture_ != nullptr
                 && sceneTaaHistoryTextureA_ != nullptr
                 && sceneTaaHistoryTextureB_ != nullptr
                 && sceneTaaMetadataTextureA_ != nullptr
@@ -27,7 +27,7 @@
                 && sceneTaaResolvePso_ != nullptr
                 && sceneColorSceneSrvGpu_.ptr != 0
                 && sceneDepthSrvGpu_.ptr != 0
-                && sceneSssrMotionSrvGpu_.ptr != 0
+                && sceneMotionSrvGpu_.ptr != 0
                 && sceneTaaHistorySrvGpuA_.ptr != 0
                 && sceneTaaHistorySrvGpuB_.ptr != 0
                 && sceneTaaMetadataSrvGpuA_.ptr != 0
@@ -108,7 +108,7 @@
             commandList_->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(taaConstants.size()), taaConstants.data(), 0);
             commandList_->SetGraphicsRootDescriptorTable(1, sceneColorSceneSrvGpu_);
             commandList_->SetGraphicsRootDescriptorTable(2, historyReadSrv);
-            commandList_->SetGraphicsRootDescriptorTable(3, sceneSssrMotionSrvGpu_);
+            commandList_->SetGraphicsRootDescriptorTable(3, sceneMotionSrvGpu_);
             commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
             commandList_->SetGraphicsRootDescriptorTable(5, metadataReadSrv);
             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

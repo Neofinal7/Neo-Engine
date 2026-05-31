@@ -37,8 +37,6 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 
-#include <FidelityFX/host/backends/dx12/ffx_dx12.h>
-#include <FidelityFX/host/ffx_sssr.h>
 
 #include <imgui.h>
 #include <imgui_impl_dx12.h>

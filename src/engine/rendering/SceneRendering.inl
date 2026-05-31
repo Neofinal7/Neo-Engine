@@ -60,7 +60,7 @@
                 || sceneGBufferAlbedoTexture_ == nullptr
                 || sceneGBufferNormalTexture_ == nullptr
                 || sceneGBufferMaterialTexture_ == nullptr
-                || sceneSssrMotionTexture_ == nullptr)
+                || sceneMotionTexture_ == nullptr)
             {
                 return;
             }
@@ -915,7 +915,7 @@
                 TransitionBarrier(sceneGBufferAlbedoTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneGBufferNormalTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneGBufferMaterialTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
-                TransitionBarrier(sceneSssrMotionTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                TransitionBarrier(sceneMotionTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
                 TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE)
             };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(geometryBarriers)), geometryBarriers);
@@ -925,14 +925,14 @@
                 sceneGBufferAlbedoRtv_,
                 sceneGBufferNormalRtv_,
                 sceneGBufferMaterialRtv_,
-                sceneSssrMotionRtv_
+                sceneMotionRtv_
 };
             commandList_->OMSetRenderTargets(static_cast<UINT>(std::size(geometryRtvs)), geometryRtvs, FALSE, &sceneDsvHandle_);
             commandList_->ClearRenderTargetView(sceneGBufferAlbedoRtv_, clearColor_.data(), 0, nullptr);
             commandList_->ClearRenderTargetView(sceneGBufferNormalRtv_, kClearNormal_.data(), 0, nullptr);
             commandList_->ClearRenderTargetView(sceneGBufferMaterialRtv_, kClearMaterial_.data(), 0, nullptr);
             constexpr float kClearMotion[4]{ 0.0f, 0.0f, 0.0f, 0.0f };
-            commandList_->ClearRenderTargetView(sceneSssrMotionRtv_, kClearMotion, 0, nullptr);
+            commandList_->ClearRenderTargetView(sceneMotionRtv_, kClearMotion, 0, nullptr);
             commandList_->ClearDepthStencilView(sceneDsvHandle_, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, nullptr);
 
             ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
@@ -978,7 +978,7 @@
                 TransitionBarrier(sceneGBufferAlbedoTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneGBufferNormalTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneGBufferMaterialTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                TransitionBarrier(sceneSssrMotionTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                TransitionBarrier(sceneMotionTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)
             };
@@ -1002,23 +1002,6 @@
                 const D3D12_RESOURCE_BARRIER restoreDepthBarrier =
                     TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
                 commandList_->ResourceBarrier(1, &restoreDepthBarrier);
-            }
-
-            const ResolvedSssrSettings sssrSettings = ResolveSssrSettings(
-                sceneNodes,
-                resolveNodeDisplayTransforms(),
-                camera.position);
-            if (sssrSettings.enabled)
-            {
-                ExecuteSssrPasses(
-                    viewMatrix,
-                    projectionMatrixJittered,
-                    viewProj,
-                    previousViewProj,
-                    viewProjUnjittered,
-                    previousViewProjUnjittered,
-                    lightingConstants,
-                    sssrSettings);
             }
 
             ExecuteAntiAliasingPasses(projectSettings, viewProjUnjittered, previousViewProjUnjittered, cameraPosition);

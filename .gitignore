@@ -28,7 +28,3 @@ dxil.dll
 WinPixEventRuntime.dll
 NeoEngine.recent
 imgui.ini
-!src/engine/rendering/FidelityFX-SDK/sdk/libs/pix/bin/
-!src/engine/rendering/FidelityFX-SDK/sdk/libs/pix/bin/x64/
-!src/engine/rendering/FidelityFX-SDK/sdk/libs/pix/bin/x64/WinPixEventRuntime.dll
-!src/engine/rendering/FidelityFX-SDK/sdk/libs/pix/bin/x64/WinPixEventRuntime.lib

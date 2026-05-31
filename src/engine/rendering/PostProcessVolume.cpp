@@ -15,22 +15,6 @@ namespace Neo::Engine::Internal
         state.highlight = kDefaultPostProcessHighlight;
         state.shadows = kDefaultPostProcessShadows;
         state.contrast = kDefaultPostProcessContrast;
-        state.reflectionMethod = kDefaultReflectionMethod;
-        state.sssrIntensity = kDefaultSssrIntensity;
-        state.sssrIblFactor = kDefaultSssrIblFactor;
-        state.sssrTemporalStabilityFactor = kDefaultSssrTemporalStabilityFactor;
-        state.sssrTargetFrameTimeMs = kDefaultSssrTargetFrameTimeMs;
-        state.sssrDepthBufferThickness = kDefaultSssrDepthBufferThickness;
-        state.sssrRoughnessThreshold = kDefaultSssrRoughnessThreshold;
-        state.sssrVarianceThreshold = kDefaultSssrVarianceThreshold;
-        state.sssrMaxTraversalIntersections = kDefaultSssrMaxTraversalIntersections;
-        state.sssrMinTraversalOccupancy = kDefaultSssrMinTraversalOccupancy;
-        state.sssrMostDetailedMip = kDefaultSssrMostDetailedMip;
-        state.sssrSamplesPerQuad = kDefaultSssrSamplesPerQuad;
-        state.sssrDenoiserEnabled = kDefaultSssrDenoiserEnabled;
-        state.sssrResolutionMode = kDefaultSssrResolutionMode;
-        state.sssrDenoiserMode = kDefaultSssrDenoiserMode;
-        state.sssrTemporalVarianceGuidedTracing = kDefaultSssrTemporalVarianceGuidedTracing;
         return state;
     }
 
@@ -43,78 +27,24 @@ namespace Neo::Engine::Internal
         state.highlight = std::clamp(state.highlight, -32.0f, 32.0f);
         state.shadows = std::clamp(state.shadows, -32.0f, 32.0f);
         state.contrast = std::clamp(state.contrast, -32.0f, 32.0f);
-        state.sssrIntensity = std::clamp(state.sssrIntensity, 0.0f, 4.0f);
-        state.sssrIblFactor = std::clamp(state.sssrIblFactor, 0.0f, 4.0f);
-        state.sssrTemporalStabilityFactor = std::clamp(state.sssrTemporalStabilityFactor, 0.0f, 1.0f);
-        state.sssrTargetFrameTimeMs = std::clamp(state.sssrTargetFrameTimeMs, 0.0f, 1000.0f);
-        state.sssrDepthBufferThickness = std::clamp(state.sssrDepthBufferThickness, 0.0f, 8.0f);
-        state.sssrRoughnessThreshold = std::clamp(state.sssrRoughnessThreshold, 0.0f, 1.0f);
-        state.sssrVarianceThreshold = std::clamp(state.sssrVarianceThreshold, 0.0f, 1.0f);
-        state.sssrMaxTraversalIntersections = std::clamp(state.sssrMaxTraversalIntersections, 1, 512);
-        state.sssrMinTraversalOccupancy = std::clamp(state.sssrMinTraversalOccupancy, 1, 64);
-        state.sssrMostDetailedMip = std::clamp(state.sssrMostDetailedMip, 0, 12);
-        state.sssrSamplesPerQuad = std::clamp(state.sssrSamplesPerQuad, 1, 4);
-        state.sssrResolutionMode = static_cast<SssrResolutionMode>(
-            std::clamp(static_cast<int>(state.sssrResolutionMode), 0, 1));
-        state.sssrDenoiserMode = static_cast<SssrDenoiserMode>(
-            std::clamp(static_cast<int>(state.sssrDenoiserMode), 0, 1));
     }
 
     void PackPostProcessVolumeGpu(const PostProcessVolumeState& state, PostProcessVolumeGpu& volume)
     {
-        volume.gradingSecondary[2] = static_cast<float>(static_cast<std::uint8_t>(state.reflectionMethod));
-        volume.gradingSecondary[3] = state.sssrTemporalVarianceGuidedTracing ? 1.0f : 0.0f;
-        volume.sssrParams[0] = state.sssrIntensity;
-        volume.sssrParams[1] = state.sssrIblFactor;
-        volume.sssrParams[2] = state.sssrDepthBufferThickness;
-        volume.sssrParams[3] = state.sssrRoughnessThreshold;
-        volume.sssrTuning[0] = state.sssrTemporalStabilityFactor;
-        volume.sssrTuning[1] = state.sssrVarianceThreshold;
-        volume.sssrTuning[2] = static_cast<float>(state.sssrMaxTraversalIntersections);
-        volume.sssrTuning[3] = static_cast<float>(state.sssrMinTraversalOccupancy);
-        volume.sssrDispatch[0] = static_cast<float>(state.sssrMostDetailedMip);
-        volume.sssrDispatch[1] = static_cast<float>(state.sssrSamplesPerQuad);
-        volume.sssrDispatch[2] = state.sssrTemporalVarianceGuidedTracing ? 1.0f : 0.0f;
-        volume.sssrDispatch[3] = state.sssrDenoiserEnabled ? 1.0f : 0.0f;
-    }
-
-    const char* ReflectionMethodLabel(ReflectionMethod method)
-    {
-        switch (method)
-        {
-        case ReflectionMethod::None:
-            return "None";
-        case ReflectionMethod::Sssr:
-            return "SSSR";
-        default:
-            return "SSSR";
-        }
-    }
-
-    const char* SssrResolutionModeLabel(SssrResolutionMode mode)
-    {
-        switch (mode)
-        {
-        case SssrResolutionMode::Full:
-            return "Full";
-        case SssrResolutionMode::Half:
-            return "Half";
-        default:
-            return "Half";
-        }
-    }
-
-    const char* SssrDenoiserModeLabel(SssrDenoiserMode mode)
-    {
-        switch (mode)
-        {
-        case SssrDenoiserMode::FidelityFX:
-            return "FidelityFX";
-        case SssrDenoiserMode::Fast:
-            return "Fast";
-        default:
-            return "Fast";
-        }
+        volume.gradingSecondary[2] = 0.0f;
+        volume.gradingSecondary[3] = 0.0f;
+        volume.reserved0[0] = 0.0f;
+        volume.reserved0[1] = 0.0f;
+        volume.reserved0[2] = 0.0f;
+        volume.reserved0[3] = 0.0f;
+        volume.reserved1[0] = 0.0f;
+        volume.reserved1[1] = 0.0f;
+        volume.reserved1[2] = 0.0f;
+        volume.reserved1[3] = 0.0f;
+        volume.reserved2[0] = 0.0f;
+        volume.reserved2[1] = 0.0f;
+        volume.reserved2[2] = 0.0f;
+        volume.reserved2[3] = 0.0f;
     }
 
     float PostProcessExposureScaleFromEv100(float ev100)

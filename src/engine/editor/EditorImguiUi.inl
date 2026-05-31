@@ -3307,7 +3307,7 @@
                             node.transform.scale = defaultTransform.scale;
                             node.postProcessVolume = defaultVolume;
                         });
-                    ImGui::TextWrapped("Controls exposure, color grading, and screen-space reflections for pixels inside this volume. Enable Unbound to apply settings everywhere.");
+                    ImGui::TextWrapped("Controls exposure and color grading for pixels inside this volume. Enable Unbound to apply settings everywhere.");
                     ImGui::BeginDisabled(viewportMode_ == ViewportMode::Play);
                     ImGui::TextDisabled("Transform");
                     ImGui::TextUnformatted("Position");
@@ -3401,208 +3401,8 @@
                         ClampPostProcessVolumeState(node.postProcessVolume);
                         MarkProjectDirty();
                     }
+                    ImGui::EndDisabled();
                     ImGui::Spacing();
-                    ImGui::TextDisabled("Screen Space Reflections");
-                    int reflectionMethodIndex = static_cast<int>(node.postProcessVolume.reflectionMethod);
-                    ImGui::TextUnformatted("Reflection Method");
-                    resetNodeProperty(
-                        "PostProcessVolumeReflectionMethod",
-                        node.postProcessVolume.reflectionMethod == defaultVolume.reflectionMethod,
-                        [&] { node.postProcessVolume.reflectionMethod = defaultVolume.reflectionMethod; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::Combo(
-                            "##PostProcessVolumeReflectionMethod",
-                            &reflectionMethodIndex,
-                            "None\0SSSR\0\0"))
-                    {
-                        BeginSceneEditTransaction();
-                        node.postProcessVolume.reflectionMethod = static_cast<ReflectionMethod>(std::clamp(reflectionMethodIndex, 0, 1));
-                        MarkProjectDirty();
-                    }
-                    const bool sssrEnabled = node.postProcessVolume.reflectionMethod == ReflectionMethod::Sssr;
-                    ImGui::BeginDisabled(!sssrEnabled);
-                    ImGui::TextUnformatted("SSSR Intensity");
-                    resetNodeProperty(
-                        "PostProcessVolumeSssrIntensity",
-                        InspectorFloatIsDefault(node.postProcessVolume.sssrIntensity, defaultVolume.sssrIntensity),
-                        [&] { node.postProcessVolume.sssrIntensity = defaultVolume.sssrIntensity; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeSssrIntensity", &node.postProcessVolume.sssrIntensity, 0.01f, 0.0f, 4.0f, "%.3f"))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampPostProcessVolumeState(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-                    ImGui::TextUnformatted("IBL Factor");
-                    resetNodeProperty(
-                        "PostProcessVolumeSssrIblFactor",
-                        InspectorFloatIsDefault(node.postProcessVolume.sssrIblFactor, defaultVolume.sssrIblFactor),
-                        [&] { node.postProcessVolume.sssrIblFactor = defaultVolume.sssrIblFactor; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeSssrIblFactor", &node.postProcessVolume.sssrIblFactor, 0.01f, 0.0f, 4.0f, "%.3f"))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampPostProcessVolumeState(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-                    ImGui::TextUnformatted("Temporal Stability");
-                    resetNodeProperty(
-                        "PostProcessVolumeSssrTemporalStabilityFactor",
-                        InspectorFloatIsDefault(node.postProcessVolume.sssrTemporalStabilityFactor, defaultVolume.sssrTemporalStabilityFactor),
-                        [&] { node.postProcessVolume.sssrTemporalStabilityFactor = defaultVolume.sssrTemporalStabilityFactor; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeSssrTemporalStabilityFactor", &node.postProcessVolume.sssrTemporalStabilityFactor, 0.01f, 0.0f, 1.0f, "%.3f"))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampPostProcessVolumeState(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-                    ImGui::TextUnformatted("Target Frame Time (ms)");
-                    resetNodeProperty(
-                        "PostProcessVolumeSssrTargetFrameTimeMs",
-                        InspectorFloatIsDefault(node.postProcessVolume.sssrTargetFrameTimeMs, defaultVolume.sssrTargetFrameTimeMs),
-                        [&] { node.postProcessVolume.sssrTargetFrameTimeMs = defaultVolume.sssrTargetFrameTimeMs; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeSssrTargetFrameTimeMs", &node.postProcessVolume.sssrTargetFrameTimeMs, 0.1f, 0.0f, 1000.0f, "%.2f"))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampPostProcessVolumeState(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-                    ImGui::TextUnformatted("Depth Buffer Thickness");
-                    resetNodeProperty(
-                        "PostProcessVolumeSssrDepthBufferThickness",
-                        InspectorFloatIsDefault(node.postProcessVolume.sssrDepthBufferThickness, defaultVolume.sssrDepthBufferThickness),
-                        [&] { node.postProcessVolume.sssrDepthBufferThickness = defaultVolume.sssrDepthBufferThickness; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeSssrDepthBufferThickness", &node.postProcessVolume.sssrDepthBufferThickness, 0.01f, 0.0f, 8.0f, "%.3f"))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampPostProcessVolumeState(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-                    ImGui::TextUnformatted("Roughness Threshold");
-                    resetNodeProperty(
-                        "PostProcessVolumeSssrRoughnessThreshold",
-                        InspectorFloatIsDefault(node.postProcessVolume.sssrRoughnessThreshold, defaultVolume.sssrRoughnessThreshold),
-                        [&] { node.postProcessVolume.sssrRoughnessThreshold = defaultVolume.sssrRoughnessThreshold; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeSssrRoughnessThreshold", &node.postProcessVolume.sssrRoughnessThreshold, 0.01f, 0.0f, 1.0f, "%.3f"))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampPostProcessVolumeState(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-                    ImGui::TextUnformatted("Variance Threshold");
-                    resetNodeProperty(
-                        "PostProcessVolumeSssrVarianceThreshold",
-                        InspectorFloatIsDefault(node.postProcessVolume.sssrVarianceThreshold, defaultVolume.sssrVarianceThreshold),
-                        [&] { node.postProcessVolume.sssrVarianceThreshold = defaultVolume.sssrVarianceThreshold; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeSssrVarianceThreshold", &node.postProcessVolume.sssrVarianceThreshold, 0.01f, 0.0f, 1.0f, "%.3f"))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampPostProcessVolumeState(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-                    ImGui::TextUnformatted("Max Traversal Iterations");
-                    resetNodeProperty(
-                        "PostProcessVolumeSssrMaxTraversalIntersections",
-                        node.postProcessVolume.sssrMaxTraversalIntersections == defaultVolume.sssrMaxTraversalIntersections,
-                        [&] { node.postProcessVolume.sssrMaxTraversalIntersections = defaultVolume.sssrMaxTraversalIntersections; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragInt("##PostProcessVolumeSssrMaxTraversalIntersections", &node.postProcessVolume.sssrMaxTraversalIntersections, 1, 1, 512))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampPostProcessVolumeState(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-                    ImGui::TextUnformatted("Min Traversal Occupancy");
-                    resetNodeProperty(
-                        "PostProcessVolumeSssrMinTraversalOccupancy",
-                        node.postProcessVolume.sssrMinTraversalOccupancy == defaultVolume.sssrMinTraversalOccupancy,
-                        [&] { node.postProcessVolume.sssrMinTraversalOccupancy = defaultVolume.sssrMinTraversalOccupancy; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragInt("##PostProcessVolumeSssrMinTraversalOccupancy", &node.postProcessVolume.sssrMinTraversalOccupancy, 1, 1, 64))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampPostProcessVolumeState(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-                    ImGui::TextUnformatted("Most Detailed Mip");
-                    resetNodeProperty(
-                        "PostProcessVolumeSssrMostDetailedMip",
-                        node.postProcessVolume.sssrMostDetailedMip == defaultVolume.sssrMostDetailedMip,
-                        [&] { node.postProcessVolume.sssrMostDetailedMip = defaultVolume.sssrMostDetailedMip; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragInt("##PostProcessVolumeSssrMostDetailedMip", &node.postProcessVolume.sssrMostDetailedMip, 1, 0, 12))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampPostProcessVolumeState(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-                    ImGui::TextUnformatted("Samples Per Quad");
-                    resetNodeProperty(
-                        "PostProcessVolumeSssrSamplesPerQuad",
-                        node.postProcessVolume.sssrSamplesPerQuad == defaultVolume.sssrSamplesPerQuad,
-                        [&] { node.postProcessVolume.sssrSamplesPerQuad = defaultVolume.sssrSamplesPerQuad; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragInt("##PostProcessVolumeSssrSamplesPerQuad", &node.postProcessVolume.sssrSamplesPerQuad, 1, 1, 4))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampPostProcessVolumeState(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-                    int sssrResolutionModeIndex = static_cast<int>(node.postProcessVolume.sssrResolutionMode);
-                    ImGui::TextUnformatted("SSSR Resolution");
-                    resetNodeProperty(
-                        "PostProcessVolumeSssrResolutionMode",
-                        node.postProcessVolume.sssrResolutionMode == defaultVolume.sssrResolutionMode,
-                        [&] { node.postProcessVolume.sssrResolutionMode = defaultVolume.sssrResolutionMode; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::Combo("##PostProcessVolumeSssrResolutionMode", &sssrResolutionModeIndex, "Full\0Half\0\0"))
-                    {
-                        BeginSceneEditTransaction();
-                        node.postProcessVolume.sssrResolutionMode = static_cast<SssrResolutionMode>(std::clamp(sssrResolutionModeIndex, 0, 1));
-                        ClampPostProcessVolumeState(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-                    int sssrDenoiserModeIndex = static_cast<int>(node.postProcessVolume.sssrDenoiserMode);
-                    ImGui::TextUnformatted("SSSR Denoiser Mode");
-                    resetNodeProperty(
-                        "PostProcessVolumeSssrDenoiserMode",
-                        node.postProcessVolume.sssrDenoiserMode == defaultVolume.sssrDenoiserMode,
-                        [&] { node.postProcessVolume.sssrDenoiserMode = defaultVolume.sssrDenoiserMode; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::Combo("##PostProcessVolumeSssrDenoiserMode", &sssrDenoiserModeIndex, "FidelityFX\0Fast\0\0"))
-                    {
-                        BeginSceneEditTransaction();
-                        node.postProcessVolume.sssrDenoiserMode = static_cast<SssrDenoiserMode>(std::clamp(sssrDenoiserModeIndex, 0, 1));
-                        ClampPostProcessVolumeState(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-                    resetNodeProperty(
-                        "PostProcessVolumeSssrDenoiserEnabled",
-                        node.postProcessVolume.sssrDenoiserEnabled == defaultVolume.sssrDenoiserEnabled,
-                        [&] { node.postProcessVolume.sssrDenoiserEnabled = defaultVolume.sssrDenoiserEnabled; });
-                    if (ImGui::Checkbox("Denoiser", &node.postProcessVolume.sssrDenoiserEnabled))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampPostProcessVolumeState(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-                    resetNodeProperty(
-                        "PostProcessVolumeSssrTemporalVarianceGuidedTracing",
-                        node.postProcessVolume.sssrTemporalVarianceGuidedTracing == defaultVolume.sssrTemporalVarianceGuidedTracing,
-                        [&] { node.postProcessVolume.sssrTemporalVarianceGuidedTracing = defaultVolume.sssrTemporalVarianceGuidedTracing; });
-                    if (ImGui::Checkbox("Temporal Variance Guided Tracing", &node.postProcessVolume.sssrTemporalVarianceGuidedTracing))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampPostProcessVolumeState(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-                    ImGui::EndDisabled();
-                    ImGui::EndDisabled();
                     break;
                 }
                 }
@@ -4035,9 +3835,6 @@
                         ImGui::Spacing();
                         drawGpuTimingLine("Geometry", { "Geometry", "Scene Lines", "Overlay Lines" });
                         drawGpuTimingLine("Lighting", { "Lighting" });
-                        drawGpuTimingLine("SSSR (total)", { "SSSR Input Downsample", "FidelityFX SSSR + AMD Denoise", "FidelityFX SSSR (No AMD Denoise)", "SSSR Fast Denoise", "SSSR Composite" });
-                        drawGpuTimingLine("SSSR AMD Denoise (FidelityFX)", { "FidelityFX SSSR + AMD Denoise" });
-                        drawGpuTimingLine("SSSR Fast Denoise", { "SSSR Fast Denoise" });
                         drawGpuTimingLine("Anti-Aliasing", { "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend", "TAA Resolve" });
                         drawGpuTimingLine("Post Processing", { "TAA Resolve", "Tonemap" });
 
@@ -4051,11 +3848,6 @@
                             drawGpuTimingLine("SMAA neighborhood blend", { "SMAA Neighborhood Blend" });
                             drawGpuTimingLine("TAA resolve", { "TAA Resolve" });
                             drawGpuTimingLine("Tonemap", { "Tonemap" });
-                            drawGpuTimingLine("SSSR input downsample", { "SSSR Input Downsample" });
-                            drawGpuTimingLine("FidelityFX SSSR + AMD Denoise", { "FidelityFX SSSR + AMD Denoise" });
-                            drawGpuTimingLine("FidelityFX SSSR (No AMD Denoise)", { "FidelityFX SSSR (No AMD Denoise)" });
-                            drawGpuTimingLine("SSSR fast denoise", { "SSSR Fast Denoise" });
-                            drawGpuTimingLine("SSSR composite", { "SSSR Composite" });
                             ImGui::TreePop();
                         }
                     }
