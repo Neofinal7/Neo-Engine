@@ -417,12 +417,37 @@ namespace Neo::Core
 
     void Project::UpdateDerivedPaths(ProjectInfo& info)
     {
-        info.contentPath = info.rootPath / "Content";
-        info.scenesPath = info.rootPath / "Scenes";
-        info.savedPath = info.rootPath / "Saved";
+        auto normalizeProjectPath = [&](std::filesystem::path& path, const std::filesystem::path& defaultRelativePath)
+        {
+            if (path.empty())
+            {
+                path = info.rootPath / defaultRelativePath;
+                return;
+            }
+
+            if (path.is_relative())
+            {
+                path = info.rootPath / path;
+            }
+
+            path = path.lexically_normal();
+        };
+
+        normalizeProjectPath(info.contentPath, std::filesystem::path("Content"));
+        normalizeProjectPath(info.scenesPath, std::filesystem::path("Scenes"));
+        normalizeProjectPath(info.savedPath, std::filesystem::path("Saved"));
         if (info.projectFilePath.empty())
         {
             info.projectFilePath = MakeDefaultManifestPath(info.rootPath, info.name);
+        }
+        else
+        {
+            info.projectFilePath = info.projectFilePath.lexically_normal();
+        }
+
+        if (!info.engineRootPath.empty())
+        {
+            info.engineRootPath = info.engineRootPath.lexically_normal();
         }
     }
 
@@ -433,9 +458,15 @@ namespace Neo::Core
         stream << "name=" << info.name << "\n";
         stream << "root=" << info.rootPath.generic_string() << "\n";
         stream << "engine_root=" << info.engineRootPath.generic_string() << "\n";
-        stream << "content=" << info.contentPath.filename().generic_string() << "\n";
-        stream << "scenes=" << info.scenesPath.filename().generic_string() << "\n";
-        stream << "saved=" << info.savedPath.filename().generic_string() << "\n";
+        const auto makeRelativeToRoot = [&](const std::filesystem::path& path) -> std::filesystem::path
+        {
+            const std::filesystem::path relativePath = path.lexically_relative(info.rootPath);
+            return relativePath.empty() ? path : relativePath;
+        };
+
+        stream << "content=" << makeRelativeToRoot(info.contentPath).generic_string() << "\n";
+        stream << "scenes=" << makeRelativeToRoot(info.scenesPath).generic_string() << "\n";
+        stream << "saved=" << makeRelativeToRoot(info.savedPath).generic_string() << "\n";
         return WriteTextFile(info.projectFilePath, stream.str(), errorMessage);
     }
 
@@ -456,6 +487,21 @@ namespace Neo::Core
         info.rootPath = rootIt != values.end() ? std::filesystem::path(rootIt->second) : manifestPath.parent_path();
         const auto nameIt = values.find("name");
         info.name = nameIt != values.end() ? nameIt->second : info.rootPath.filename().generic_string();
+        const auto contentIt = values.find("content");
+        if (contentIt != values.end())
+        {
+            info.contentPath = std::filesystem::path(contentIt->second);
+        }
+        const auto scenesIt = values.find("scenes");
+        if (scenesIt != values.end())
+        {
+            info.scenesPath = std::filesystem::path(scenesIt->second);
+        }
+        const auto savedIt = values.find("saved");
+        if (savedIt != values.end())
+        {
+            info.savedPath = std::filesystem::path(savedIt->second);
+        }
         const auto engineRootIt = values.find("engine_root");
         if (engineRootIt != values.end())
         {
