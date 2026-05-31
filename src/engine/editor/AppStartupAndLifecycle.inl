@@ -156,7 +156,7 @@
                 return;
             }
 
-            if (currentProject_.IsValid())
+            if (launchOptions_.hostMode == Neo::EngineAppHostMode::Editor && currentProject_.IsValid())
             {
                 SaveAll();
             }

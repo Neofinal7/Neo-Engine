@@ -290,6 +290,12 @@
                 return false;
             }
 
+            currentProject_ = Neo::Core::Project{};
+            projectDirty_ = false;
+            saveStatusMessage_.clear();
+            saveStatusTimer_ = 0.0f;
+            mode_ = AppMode::Launcher;
+            UpdateWindowTitle();
             return true;
         }
 
