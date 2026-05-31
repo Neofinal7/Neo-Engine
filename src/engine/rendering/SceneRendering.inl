@@ -75,39 +75,16 @@
             const Mat4f projectionMatrix = PerspectiveFovLHReverseZ(65.0f, static_cast<float>(sceneWidth_) / static_cast<float>(sceneHeight_), 0.1f, 500.0f);
             const Mat4f viewProjUnjittered = Multiply(projectionMatrix, viewMatrix);
 
-            auto hash32 = [](std::uint32_t value) -> std::uint32_t
-                {
-                    value ^= value >> 16;
-                    value *= 0x7feb352du;
-                    value ^= value >> 15;
-                    value *= 0x846ca68bu;
-                    value ^= value >> 16;
-                    return value;
-                };
-
-            auto uintToUnitFloat = [](std::uint32_t value) -> float
-                {
-                    return static_cast<float>(value >> 8) * (1.0f / 16777216.0f);
-                };
-
-            auto wrapUnit = [](float value) -> float
-                {
-                    return value - std::floor(value);
-                };
-
-            auto radicalInverseScrambled = [&](std::uint32_t index, std::uint32_t base, std::uint32_t scramble) -> float
+            auto radicalInverse = [](std::uint32_t index, std::uint32_t base) -> float
                 {
                     float result = 0.0f;
                     float fraction = 1.0f / static_cast<float>(base);
                     std::uint32_t remaining = index;
-                    std::uint32_t scrambleDigits = scramble;
                     while (remaining > 0)
                     {
                         const std::uint32_t digit = remaining % base;
-                        const std::uint32_t scrambledDigit = (digit + (scrambleDigits % base)) % base;
-                        result += fraction * static_cast<float>(scrambledDigit);
+                        result += fraction * static_cast<float>(digit);
                         remaining /= base;
-                        scrambleDigits /= base;
                         fraction /= static_cast<float>(base);
                     }
                     return result;
@@ -116,24 +93,9 @@
             const bool taaEnabled = projectSettings.antiAliasingMode == AntiAliasingMode::Taa;
             const int taaPhaseCount = std::max(2, projectSettings.taaJitterPhaseCount);
             const std::uint64_t jitterFrame = sceneTaaFrameIndex_ % static_cast<std::uint64_t>(taaPhaseCount);
-            const std::uint64_t jitterCycle = sceneTaaFrameIndex_ / static_cast<std::uint64_t>(taaPhaseCount);
             const float jitterScale = taaEnabled ? std::clamp(projectSettings.taaJitterScale, 0.0f, 2.0f) : 0.0f;
-            const std::uint32_t sequenceSeed = hash32(
-                static_cast<std::uint32_t>(sceneWidth_)
-                ^ (static_cast<std::uint32_t>(sceneHeight_) * 0x9e3779b9u)
-                ^ (static_cast<std::uint32_t>(taaPhaseCount) * 0x85ebca6bu));
-            const float jitterBaseX = radicalInverseScrambled(
-                static_cast<std::uint32_t>(jitterFrame + 1u),
-                2u,
-                hash32(sequenceSeed ^ 0xa511e9b3u));
-            const float jitterBaseY = radicalInverseScrambled(
-                static_cast<std::uint32_t>(jitterFrame + 1u),
-                3u,
-                hash32(sequenceSeed ^ 0x63d83595u));
-            const float cycleRotationX = uintToUnitFloat(hash32(static_cast<std::uint32_t>(jitterCycle) ^ sequenceSeed ^ 0x68bc21ebu));
-            const float cycleRotationY = uintToUnitFloat(hash32(static_cast<std::uint32_t>(jitterCycle) ^ sequenceSeed ^ 0x02e5be93u));
-            const float jitterX = (wrapUnit(jitterBaseX + cycleRotationX) - 0.5f) * jitterScale;
-            const float jitterY = (wrapUnit(jitterBaseY + cycleRotationY) - 0.5f) * jitterScale;
+            const float jitterX = (radicalInverse(static_cast<std::uint32_t>(jitterFrame + 1u), 2u) - 0.5f) * jitterScale;
+            const float jitterY = (radicalInverse(static_cast<std::uint32_t>(jitterFrame + 1u), 3u) - 0.5f) * jitterScale;
 
             Mat4f projectionMatrixJittered = projectionMatrix;
             if (taaEnabled && sceneWidth_ > 0 && sceneHeight_ > 0)

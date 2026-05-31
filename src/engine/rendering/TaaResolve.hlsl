@@ -66,7 +66,7 @@ float Luma(float3 color)
 
 float3 SampleCurrentPoint(float2 uv, int2 offsetPixels)
 {
-    float2 offsetUv = uv + float2(offsetPixels) * invRenderSize;
+    float2 offsetUv = uv + (currentJitterPixels + float2(offsetPixels)) * invRenderSize;
     return currentColorTex.SampleLevel(pointClampSampler, saturate(offsetUv), 0.0).rgb;
 }
 
@@ -102,19 +102,19 @@ float3 SampleCatmullRom5Tap(Texture2D tex, float2 uv)
 
 float3 SampleCurrentReconstructed(float2 uv)
 {
-    const float2 unjitteredUv = uv - currentJitterPixels * invRenderSize;
-    return max(SampleCatmullRom5Tap(currentColorTex, unjitteredUv), 0.0.xxx);
+    const float2 jitteredUv = uv + currentJitterPixels * invRenderSize;
+    return max(SampleCatmullRom5Tap(currentColorTex, jitteredUv), 0.0.xxx);
 }
 
 float SampleDepthPoint(float2 uv, int2 offsetPixels)
 {
-    float2 offsetUv = uv + float2(offsetPixels) * invRenderSize;
+    float2 offsetUv = uv + (currentJitterPixels + float2(offsetPixels)) * invRenderSize;
     return currentDepthTex.SampleLevel(pointClampSampler, saturate(offsetUv), 0.0).r;
 }
 
 float2 SampleMotionPoint(float2 uv, int2 offsetPixels)
 {
-    float2 offsetUv = uv + float2(offsetPixels) * invRenderSize;
+    float2 offsetUv = uv + (currentJitterPixels + float2(offsetPixels)) * invRenderSize;
     return motionTex.SampleLevel(pointClampSampler, saturate(offsetUv), 0.0).rg;
 }
 
@@ -252,7 +252,7 @@ ResolveOutput main(VSOutput input)
 
     const float depthDiscontinuity = depthMax - depthMin;
     const float velocityPixels = length(motion * renderSize);
-    const float depthReject = saturate(depthDiscontinuity / max(depthRejection * 4.0, 1e-6));
+    const float depthEdge = saturate(depthDiscontinuity / max(depthRejection, 1e-6));
     const float motionReject = saturate(velocityPixels / max(motionRejectionPixels, 1.0));
     const float clipReject = saturate(historyClipAmount);
 
@@ -260,14 +260,14 @@ ResolveOutput main(VSOutput input)
     const float chromaDifference = length(currentYCoCg.yz - clippedHistoryYCoCg.yz);
     const float shadingReject = saturate(max(lumaDifference * 1.5, chromaDifference * 0.5));
     const float disocclusion = hasHistory
-        ? saturate(max(max(depthReject, clipReject), prevDisocclusion * 0.5))
+        ? saturate(max(clipReject, prevDisocclusion * 0.5))
         : 1.0;
 
     const float agreement = hasHistory
         ? saturate(1.0 - max(shadingReject, clipReject))
         : 0.0;
     const float stability = hasHistory
-        ? saturate(1.0 - max(max(depthReject, motionReject), shadingReject))
+        ? saturate(1.0 - max(max(motionReject, shadingReject), depthEdge * clipReject))
         : 0.0;
     const float carriedHistory = prevConfidence * lerp(0.25, 1.0, prevHistoryLength);
     const float lockPreservation = prevLock * stability * agreement;
