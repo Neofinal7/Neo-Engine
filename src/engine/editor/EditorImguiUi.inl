@@ -3858,14 +3858,20 @@
 
             if (!viewportFullscreen_ && ImGui::BeginMenuBar())
             {
-                if (ImGui::BeginMenu("File"))
+                const bool fileMenuOpen = ImGui::IsPopupOpen("File", ImGuiPopupFlags_None);
+                if (drawToolbarButton("File", fileMenuOpen, true, ImVec2(0.0f, 0.0f)))
+                {
+                    ImGui::OpenPopup("File");
+                }
+
+                if (ImGui::BeginPopup("File"))
                 {
                     if (ImGui::MenuItem("Project Settings"))
                     {
                         projectSettingsWindowOpen_ = true;
                         ImGui::SetWindowFocus("Project Settings");
                     }
-                    ImGui::EndMenu();
+                    ImGui::EndPopup();
                 }
                 ImGui::EndMenuBar();
             }
