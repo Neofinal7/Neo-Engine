@@ -21,13 +21,17 @@
                 && sceneSssrMotionTexture_ != nullptr
                 && sceneTaaHistoryTextureA_ != nullptr
                 && sceneTaaHistoryTextureB_ != nullptr
+                && sceneTaaMetadataTextureA_ != nullptr
+                && sceneTaaMetadataTextureB_ != nullptr
                 && sceneTaaRootSignature_ != nullptr
                 && sceneTaaResolvePso_ != nullptr
                 && sceneColorSceneSrvGpu_.ptr != 0
                 && sceneDepthSrvGpu_.ptr != 0
                 && sceneSssrMotionSrvGpu_.ptr != 0
                 && sceneTaaHistorySrvGpuA_.ptr != 0
-                && sceneTaaHistorySrvGpuB_.ptr != 0;
+                && sceneTaaHistorySrvGpuB_.ptr != 0
+                && sceneTaaMetadataSrvGpuA_.ptr != 0
+                && sceneTaaMetadataSrvGpuB_.ptr != 0;
             if (!taaReady)
             {
                 return;
@@ -35,18 +39,22 @@
 
             const bool writeHistoryA = sceneTaaHistoryWriteToA_;
             ID3D12Resource* historyWriteTexture = writeHistoryA ? sceneTaaHistoryTextureA_.Get() : sceneTaaHistoryTextureB_.Get();
-            ID3D12Resource* historyReadTexture = writeHistoryA ? sceneTaaHistoryTextureB_.Get() : sceneTaaHistoryTextureA_.Get();
-            const D3D12_CPU_DESCRIPTOR_HANDLE historyWriteRtv = writeHistoryA ? sceneTaaHistoryRtvA_ : sceneTaaHistoryRtvB_;
+            ID3D12Resource* metadataWriteTexture = writeHistoryA ? sceneTaaMetadataTextureA_.Get() : sceneTaaMetadataTextureB_.Get();
+            const D3D12_CPU_DESCRIPTOR_HANDLE historyWriteRtvs[] =
+            {
+                writeHistoryA ? sceneTaaHistoryRtvA_ : sceneTaaHistoryRtvB_,
+                writeHistoryA ? sceneTaaMetadataRtvA_ : sceneTaaMetadataRtvB_
+            };
             const D3D12_GPU_DESCRIPTOR_HANDLE historyWriteSrv = writeHistoryA ? sceneTaaHistorySrvGpuA_ : sceneTaaHistorySrvGpuB_;
             const D3D12_GPU_DESCRIPTOR_HANDLE historyReadSrv = writeHistoryA ? sceneTaaHistorySrvGpuB_ : sceneTaaHistorySrvGpuA_;
-
-            (void)historyReadTexture;
+            const D3D12_GPU_DESCRIPTOR_HANDLE metadataReadSrv = writeHistoryA ? sceneTaaMetadataSrvGpuB_ : sceneTaaMetadataSrvGpuA_;
 
             const D3D12_RESOURCE_BARRIER beginBarriers[] =
             {
                 TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                TransitionBarrier(historyWriteTexture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)
+                TransitionBarrier(historyWriteTexture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                TransitionBarrier(metadataWriteTexture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)
             };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(beginBarriers)), beginBarriers);
 
@@ -68,7 +76,7 @@
 
             ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
             commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
-            commandList_->OMSetRenderTargets(1, &historyWriteRtv, FALSE, nullptr);
+            commandList_->OMSetRenderTargets(static_cast<UINT>(std::size(historyWriteRtvs)), historyWriteRtvs, FALSE, nullptr);
             commandList_->SetGraphicsRootSignature(sceneTaaRootSignature_.Get());
             commandList_->SetPipelineState(sceneTaaResolvePso_.Get());
 
@@ -102,6 +110,7 @@
             commandList_->SetGraphicsRootDescriptorTable(2, historyReadSrv);
             commandList_->SetGraphicsRootDescriptorTable(3, sceneSssrMotionSrvGpu_);
             commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
+            commandList_->SetGraphicsRootDescriptorTable(5, metadataReadSrv);
             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
             {
@@ -112,6 +121,7 @@
             const D3D12_RESOURCE_BARRIER finishBarriers[] =
             {
                 TransitionBarrier(historyWriteTexture, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                TransitionBarrier(metadataWriteTexture, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
                 TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE)
             };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(finishBarriers)), finishBarriers);

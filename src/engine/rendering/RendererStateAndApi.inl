@@ -933,6 +933,18 @@
                 sceneTaaHistorySrvCpuB_ = {};
                 sceneTaaHistorySrvGpuB_ = {};
             }
+            if (sceneTaaMetadataSrvCpuA_.ptr != 0)
+            {
+                sceneDescriptorAllocator_.Free(sceneTaaMetadataSrvCpuA_);
+                sceneTaaMetadataSrvCpuA_ = {};
+                sceneTaaMetadataSrvGpuA_ = {};
+            }
+            if (sceneTaaMetadataSrvCpuB_.ptr != 0)
+            {
+                sceneDescriptorAllocator_.Free(sceneTaaMetadataSrvCpuB_);
+                sceneTaaMetadataSrvCpuB_ = {};
+                sceneTaaMetadataSrvGpuB_ = {};
+            }
             scenePresentationTextureId_ = 0;
             sceneColorDisplaySrvAllocated_ = false;
             scenePresentationDisplaySrvAllocated_ = false;

@@ -25,7 +25,9 @@
                 && sceneSmaaAreaTexture_ != nullptr
                 && sceneSmaaSearchTexture_ != nullptr
                 && sceneTaaHistoryTextureA_ != nullptr
-                && sceneTaaHistoryTextureB_ != nullptr;
+                && sceneTaaHistoryTextureB_ != nullptr
+                && sceneTaaMetadataTextureA_ != nullptr
+                && sceneTaaMetadataTextureB_ != nullptr;
 
             if (hasSceneResources
                 && ((allowShrink && sceneWidth_ == width && sceneHeight_ == height)
@@ -137,6 +139,8 @@
             releaseSceneDescriptor(sceneSmaaOutputSrvCpu_, sceneSmaaOutputSrvGpu_);
             releaseSceneDescriptor(sceneTaaHistorySrvCpuA_, sceneTaaHistorySrvGpuA_);
             releaseSceneDescriptor(sceneTaaHistorySrvCpuB_, sceneTaaHistorySrvGpuB_);
+            releaseSceneDescriptor(sceneTaaMetadataSrvCpuA_, sceneTaaMetadataSrvGpuA_);
+            releaseSceneDescriptor(sceneTaaMetadataSrvCpuB_, sceneTaaMetadataSrvGpuB_);
 
             scenePresentationTextureId_ = 0;
             sceneSmaaResolvedThisFrame_ = false;
@@ -161,6 +165,8 @@
             sceneSmaaOutputTexture_.Reset();
             sceneTaaHistoryTextureA_.Reset();
             sceneTaaHistoryTextureB_.Reset();
+            sceneTaaMetadataTextureA_.Reset();
+            sceneTaaMetadataTextureB_.Reset();
 
             if (sceneDsvHeap_ == nullptr)
             {
@@ -228,6 +234,10 @@
             sceneTaaHistoryRtvA_ = sceneRtvHandle;
             sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
             sceneTaaHistoryRtvB_ = sceneRtvHandle;
+            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
+            sceneTaaMetadataRtvA_ = sceneRtvHandle;
+            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
+            sceneTaaMetadataRtvB_ = sceneRtvHandle;
 
             D3D12_RESOURCE_DESC presentationDesc = colorDesc;
             presentationDesc.Format = kScenePresentationFormat;
@@ -360,6 +370,32 @@
                 "Failed to create TAA history texture B.");
             device_->CreateRenderTargetView(sceneTaaHistoryTextureB_.Get(), nullptr, sceneTaaHistoryRtvB_);
 
+            D3D12_RESOURCE_DESC taaMetadataDesc = colorDesc;
+            taaMetadataDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            D3D12_CLEAR_VALUE taaMetadataClear{};
+            taaMetadataClear.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &taaMetadataDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &taaMetadataClear,
+                    IID_PPV_ARGS(&sceneTaaMetadataTextureA_)),
+                "Failed to create TAA metadata texture A.");
+            device_->CreateRenderTargetView(sceneTaaMetadataTextureA_.Get(), nullptr, sceneTaaMetadataRtvA_);
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &taaMetadataDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &taaMetadataClear,
+                    IID_PPV_ARGS(&sceneTaaMetadataTextureB_)),
+                "Failed to create TAA metadata texture B.");
+            device_->CreateRenderTargetView(sceneTaaMetadataTextureB_.Get(), nullptr, sceneTaaMetadataRtvB_);
+
             D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
             dsvDesc.Format = DXGI_FORMAT_D32_FLOAT;
             dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
@@ -472,6 +508,18 @@
 
             sceneDescriptorAllocator_.Allocate(&sceneTaaHistorySrvCpuB_, &sceneTaaHistorySrvGpuB_);
             device_->CreateShaderResourceView(sceneTaaHistoryTextureB_.Get(), &sceneColorSrvDesc, sceneTaaHistorySrvCpuB_);
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC taaMetadataSrvDesc{};
+            taaMetadataSrvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            taaMetadataSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            taaMetadataSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            taaMetadataSrvDesc.Texture2D.MipLevels = 1;
+
+            sceneDescriptorAllocator_.Allocate(&sceneTaaMetadataSrvCpuA_, &sceneTaaMetadataSrvGpuA_);
+            device_->CreateShaderResourceView(sceneTaaMetadataTextureA_.Get(), &taaMetadataSrvDesc, sceneTaaMetadataSrvCpuA_);
+
+            sceneDescriptorAllocator_.Allocate(&sceneTaaMetadataSrvCpuB_, &sceneTaaMetadataSrvGpuB_);
+            device_->CreateShaderResourceView(sceneTaaMetadataTextureB_.Get(), &taaMetadataSrvDesc, sceneTaaMetadataSrvCpuB_);
 
             // Pre-allocate post-process volume buffer descriptor
             if (!scenePostProcessVolumeDisplaySrvAllocated_)

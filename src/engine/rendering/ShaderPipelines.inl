@@ -56,6 +56,9 @@
             const std::string kTonemapPixelShaderSource =
                 loadRendererShaderSource("TonemapPixel.hlsl");
 
+            const std::string kCopyColorPixelShaderSource =
+                loadRendererShaderSource("CopyColorPixel.hlsl");
+
             const std::string kTaaResolvePixelShaderSource =
                 loadRendererShaderSource("TaaResolve.hlsl");
 
@@ -82,6 +85,7 @@
             const CompiledShader lightingVertexShader = compileShader(kLightingVertexShaderSource, "EmbeddedLightingVS", "main", "vs_6_6");
             const CompiledShader lightingPixelShader = compileShader(kLightingPixelShaderSource, "EmbeddedLightingPS", "main", "ps_6_6");
             const CompiledShader tonemapPixelShader = compileShader(kTonemapPixelShaderSource, "EmbeddedTonemapPS", "main", "ps_6_6");
+            const CompiledShader copyColorPixelShader = compileShader(kCopyColorPixelShaderSource, "EmbeddedCopyColorPS", "main", "ps_6_6");
             const CompiledShader taaResolvePixelShader = compileShader(kTaaResolvePixelShaderSource, "EmbeddedTaaResolvePS", "main", "ps_6_6");
 
             D3D12_DESCRIPTOR_RANGE geometryTextureRange{};
@@ -234,8 +238,8 @@
             tonemapRootSignatureDesc.pStaticSamplers = &tonemapSampler;
             tonemapRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 
-            D3D12_DESCRIPTOR_RANGE taaRanges[4]{};
-            for (UINT index = 0; index < 4; ++index)
+            D3D12_DESCRIPTOR_RANGE taaRanges[5]{};
+            for (UINT index = 0; index < 5; ++index)
             {
                 taaRanges[index].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
                 taaRanges[index].NumDescriptors = 1;
@@ -243,13 +247,13 @@
                 taaRanges[index].OffsetInDescriptorsFromTableStart = 0;
             }
 
-            D3D12_ROOT_PARAMETER taaRootParameters[5]{};
+            D3D12_ROOT_PARAMETER taaRootParameters[6]{};
             taaRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
             taaRootParameters[0].Constants.Num32BitValues = 52;
             taaRootParameters[0].Constants.ShaderRegister = 0;
             taaRootParameters[0].Constants.RegisterSpace = 0;
             taaRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-            for (UINT index = 0; index < 4; ++index)
+            for (UINT index = 0; index < 5; ++index)
             {
                 taaRootParameters[index + 1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
                 taaRootParameters[index + 1].DescriptorTable.NumDescriptorRanges = 1;
@@ -295,6 +299,7 @@
             ValidateShaderRootSignature(lightingPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, lightingRootSignatureDesc, "lighting pixel root signature");
             ValidateShaderRootSignature(lightingVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, tonemapRootSignatureDesc, "tonemap vertex root signature");
             ValidateShaderRootSignature(tonemapPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, tonemapRootSignatureDesc, "tonemap pixel root signature");
+            ValidateShaderRootSignature(copyColorPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, tonemapRootSignatureDesc, "copy color pixel root signature");
             ValidateShaderRootSignature(lightingVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, taaRootSignatureDesc, "taa vertex root signature");
             ValidateShaderRootSignature(taaResolvePixelShader, D3D12_SHADER_VISIBILITY_PIXEL, taaRootSignatureDesc, "taa pixel root signature");
 
@@ -384,12 +389,38 @@
             }
 
             {
+                D3D12_GRAPHICS_PIPELINE_STATE_DESC copyColorPsoDesc{};
+                copyColorPsoDesc.pRootSignature = sceneTonemapRootSignature_.Get();
+                copyColorPsoDesc.VS = { lightingVertexShader.bytecode->GetBufferPointer(), lightingVertexShader.bytecode->GetBufferSize() };
+                copyColorPsoDesc.PS = { copyColorPixelShader.bytecode->GetBufferPointer(), copyColorPixelShader.bytecode->GetBufferSize() };
+                copyColorPsoDesc.BlendState = {};
+                copyColorPsoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+                copyColorPsoDesc.SampleMask = UINT_MAX;
+                copyColorPsoDesc.RasterizerState = {};
+                copyColorPsoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+                copyColorPsoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+                copyColorPsoDesc.RasterizerState.DepthClipEnable = TRUE;
+                copyColorPsoDesc.DepthStencilState = {};
+                copyColorPsoDesc.DepthStencilState.DepthEnable = FALSE;
+                copyColorPsoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+                copyColorPsoDesc.DepthStencilState.StencilEnable = FALSE;
+                copyColorPsoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+                copyColorPsoDesc.NumRenderTargets = 1;
+                copyColorPsoDesc.RTVFormats[0] = kScenePresentationFormat;
+                copyColorPsoDesc.SampleDesc.Count = 1;
+                ThrowIfFailed(
+                    device_->CreateGraphicsPipelineState(&copyColorPsoDesc, IID_PPV_ARGS(&sceneCopyColorPso_)),
+                    "Failed to create copy color pipeline state.");
+            }
+
+            {
                 D3D12_GRAPHICS_PIPELINE_STATE_DESC taaPsoDesc{};
                 taaPsoDesc.pRootSignature = sceneTaaRootSignature_.Get();
                 taaPsoDesc.VS = { lightingVertexShader.bytecode->GetBufferPointer(), lightingVertexShader.bytecode->GetBufferSize() };
                 taaPsoDesc.PS = { taaResolvePixelShader.bytecode->GetBufferPointer(), taaResolvePixelShader.bytecode->GetBufferSize() };
                 taaPsoDesc.BlendState = {};
                 taaPsoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+                taaPsoDesc.BlendState.RenderTarget[1].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
                 taaPsoDesc.SampleMask = UINT_MAX;
                 taaPsoDesc.RasterizerState = {};
                 taaPsoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
@@ -400,8 +431,9 @@
                 taaPsoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
                 taaPsoDesc.DepthStencilState.StencilEnable = FALSE;
                 taaPsoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-                taaPsoDesc.NumRenderTargets = 1;
+                taaPsoDesc.NumRenderTargets = 2;
                 taaPsoDesc.RTVFormats[0] = kSceneColorFormat;
+                taaPsoDesc.RTVFormats[1] = DXGI_FORMAT_R16G16B16A16_FLOAT;
                 taaPsoDesc.SampleDesc.Count = 1;
                 ThrowIfFailed(
                     device_->CreateGraphicsPipelineState(&taaPsoDesc, IID_PPV_ARGS(&sceneTaaResolvePso_)),
@@ -423,12 +455,12 @@
                     psoDesc.RasterizerState.DepthClipEnable = TRUE;
                     psoDesc.DepthStencilState = {};
                     psoDesc.DepthStencilState.DepthEnable = enableDepth ? TRUE : FALSE;
-                    psoDesc.DepthStencilState.DepthWriteMask = enableDepth ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
+                    psoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
                     psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
                     psoDesc.InputLayout = { lineInputLayout, static_cast<UINT>(std::size(lineInputLayout)) };
                     psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
                     psoDesc.NumRenderTargets = 1;
-                    psoDesc.RTVFormats[0] = kSceneColorFormat;
+                    psoDesc.RTVFormats[0] = kScenePresentationFormat;
                     psoDesc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
                     psoDesc.SampleDesc.Count = 1;
                     ThrowIfFailed(device_->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&outPso)),

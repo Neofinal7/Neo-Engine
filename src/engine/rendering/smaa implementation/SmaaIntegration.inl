@@ -489,20 +489,21 @@
             sceneSmaaResolvedThisFrame_ = true;
         }
 
-        void ExecuteTonemapPass(const ProjectSettingsState& projectSettings)
+        void ExecuteTonemapPass(const ProjectSettingsState& projectSettings, UINT lineVertexCount, UINT overlayLineVertexCount)
         {
             const bool tonemapEnabled = projectSettings.tonemapOperator != ProjectSettingsState::TonemapOperator::None;
-            const bool tonemapReady = sceneWidth_ > 0
+            const bool presentationReady = sceneWidth_ > 0
                 && sceneHeight_ > 0
                 && sceneDepthTexture_ != nullptr
                 && scenePresentationTexture_ != nullptr
                 && sceneTonemapRootSignature_ != nullptr
                 && sceneTonemapPso_ != nullptr
+                && sceneCopyColorPso_ != nullptr
                 && sceneColorTexture_ != nullptr
                 && sceneColorSceneSrvGpu_.ptr != 0
                 && sceneDepthSrvGpu_.ptr != 0
                 && scenePostProcessVolumeSrvGpu_.ptr != 0;
-            if (!tonemapReady)
+            if (!presentationReady)
             {
                 scenePresentationTextureId_ = static_cast<ImTextureID>(sceneSrvGpu_.ptr);
                 return;
@@ -510,41 +511,22 @@
 
             const bool useAaSource = sceneAaResolvedThisFrame_
                 && sceneAaResolvedSrvGpu_.ptr != 0;
-
-            if (!tonemapEnabled)
-            {
-                if (useAaSource)
-                {
-                    scenePresentationTextureId_ = static_cast<ImTextureID>(sceneAaResolvedSrvGpu_.ptr);
-                    return;
-                }
-
-                const D3D12_RESOURCE_BARRIER sourceToShader =
-                    TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-                commandList_->ResourceBarrier(1, &sourceToShader);
-                scenePresentationTextureId_ = static_cast<ImTextureID>(sceneColorSceneSrvGpu_.ptr);
-                return;
-            }
-
-            GpuTimingScope tonemapScope(*this, "Tonemap");
-
             const D3D12_GPU_DESCRIPTOR_HANDLE sourceSrv = useAaSource ? sceneAaResolvedSrvGpu_ : sceneColorSceneSrvGpu_;
-            const D3D12_RESOURCE_BARRIER tonemapBarriers[] =
-            {
-                useAaSource
-                    ? TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
-                    : TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                useAaSource
-                    ? TransitionBarrier(scenePresentationTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)
-                    : TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
-            };
-            commandList_->ResourceBarrier(static_cast<UINT>(std::size(tonemapBarriers)), tonemapBarriers);
+            std::array<D3D12_RESOURCE_BARRIER, 3> presentationBeginBarriers{};
+            UINT presentationBeginBarrierCount = 0;
             if (!useAaSource)
             {
-                const D3D12_RESOURCE_BARRIER toPresentationRt =
-                    TransitionBarrier(scenePresentationTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
-                commandList_->ResourceBarrier(1, &toPresentationRt);
+                presentationBeginBarriers[presentationBeginBarrierCount++] =
+                    TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             }
+            if (tonemapEnabled)
+            {
+                presentationBeginBarriers[presentationBeginBarrierCount++] =
+                    TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            }
+            presentationBeginBarriers[presentationBeginBarrierCount++] =
+                TransitionBarrier(scenePresentationTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            commandList_->ResourceBarrier(presentationBeginBarrierCount, presentationBeginBarriers.data());
 
             D3D12_VIEWPORT viewport{};
             viewport.TopLeftX = 0.0f;
@@ -566,30 +548,72 @@
             commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
             commandList_->OMSetRenderTargets(1, &scenePresentationRtv_, FALSE, nullptr);
             commandList_->SetGraphicsRootSignature(sceneTonemapRootSignature_.Get());
-            commandList_->SetPipelineState(sceneTonemapPso_.Get());
-            commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBuffer_->GetGPUVirtualAddress());
-
-            std::array<std::uint32_t, 8> tonemapConstants{};
-            tonemapConstants[0] = static_cast<std::uint32_t>(projectSettings.tonemapOperator);
-            float exposureBias = 1.0f;
-            std::memcpy(&tonemapConstants[1], &exposureBias, sizeof(float));
-            float outputGamma = 2.2f;
-            std::memcpy(&tonemapConstants[2], &outputGamma, sizeof(float));
-            float reinhardWhitePoint = std::clamp(projectSettings.tonemapReinhardWhitePoint, 0.001f, 256.0f);
-            std::memcpy(&tonemapConstants[3], &reinhardWhitePoint, sizeof(float));
-            float acesStrength = std::clamp(projectSettings.tonemapAcesStrength, 0.0f, 4.0f);
-            std::memcpy(&tonemapConstants[4], &acesStrength, sizeof(float));
-            float acesShoulder = std::clamp(projectSettings.tonemapAcesShoulder, 0.05f, 8.0f);
-            std::memcpy(&tonemapConstants[5], &acesShoulder, sizeof(float));
-            tonemapConstants[6] = 0u;
-            tonemapConstants[7] = 0u;
-            commandList_->SetGraphicsRoot32BitConstants(1, static_cast<UINT>(tonemapConstants.size()), tonemapConstants.data(), 0);
-
-            commandList_->SetGraphicsRootDescriptorTable(2, sourceSrv);
-            commandList_->SetGraphicsRootDescriptorTable(3, sceneDepthSrvGpu_);
-            commandList_->SetGraphicsRootDescriptorTable(4, scenePostProcessVolumeSrvGpu_);
             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            commandList_->DrawInstanced(3, 1, 0, 0);
+
+            if (tonemapEnabled)
+            {
+                GpuTimingScope tonemapScope(*this, "Tonemap");
+                commandList_->SetPipelineState(sceneTonemapPso_.Get());
+                commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBuffer_->GetGPUVirtualAddress());
+
+                std::array<std::uint32_t, 8> tonemapConstants{};
+                tonemapConstants[0] = static_cast<std::uint32_t>(projectSettings.tonemapOperator);
+                float exposureBias = 1.0f;
+                std::memcpy(&tonemapConstants[1], &exposureBias, sizeof(float));
+                float outputGamma = 2.2f;
+                std::memcpy(&tonemapConstants[2], &outputGamma, sizeof(float));
+                float reinhardWhitePoint = std::clamp(projectSettings.tonemapReinhardWhitePoint, 0.001f, 256.0f);
+                std::memcpy(&tonemapConstants[3], &reinhardWhitePoint, sizeof(float));
+                float acesStrength = std::clamp(projectSettings.tonemapAcesStrength, 0.0f, 4.0f);
+                std::memcpy(&tonemapConstants[4], &acesStrength, sizeof(float));
+                float acesShoulder = std::clamp(projectSettings.tonemapAcesShoulder, 0.05f, 8.0f);
+                std::memcpy(&tonemapConstants[5], &acesShoulder, sizeof(float));
+                tonemapConstants[6] = 0u;
+                tonemapConstants[7] = 0u;
+                commandList_->SetGraphicsRoot32BitConstants(1, static_cast<UINT>(tonemapConstants.size()), tonemapConstants.data(), 0);
+                commandList_->SetGraphicsRootDescriptorTable(2, sourceSrv);
+                commandList_->SetGraphicsRootDescriptorTable(3, sceneDepthSrvGpu_);
+                commandList_->SetGraphicsRootDescriptorTable(4, scenePostProcessVolumeSrvGpu_);
+                commandList_->DrawInstanced(3, 1, 0, 0);
+            }
+            else
+            {
+                GpuTimingScope copyScope(*this, "Presentation Copy");
+                commandList_->SetPipelineState(sceneCopyColorPso_.Get());
+                commandList_->SetGraphicsRootDescriptorTable(2, sourceSrv);
+                commandList_->DrawInstanced(3, 1, 0, 0);
+            }
+
+            if (tonemapEnabled)
+            {
+                const D3D12_RESOURCE_BARRIER restoreDepthBarrier =
+                    TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                commandList_->ResourceBarrier(1, &restoreDepthBarrier);
+            }
+
+            if (lineVertexCount > 0 || overlayLineVertexCount > 0)
+            {
+                commandList_->OMSetRenderTargets(1, &scenePresentationRtv_, FALSE, &sceneDsvHandle_);
+                commandList_->SetGraphicsRootSignature(sceneLineRootSignature_.Get());
+                commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
+                if (lineVertexCount > 0)
+                {
+                    GpuTimingScope lineScope(*this, "Scene Lines");
+                    commandList_->SetPipelineState(sceneLinePso_.Get());
+                    commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
+                    commandList_->IASetVertexBuffers(0, 1, &sceneLineVbv_);
+                    commandList_->DrawInstanced(lineVertexCount, 1, 0, 0);
+                }
+
+                if (overlayLineVertexCount > 0)
+                {
+                    GpuTimingScope overlayLineScope(*this, "Overlay Lines");
+                    commandList_->SetPipelineState(sceneOverlayLinePso_.Get());
+                    commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
+                    commandList_->IASetVertexBuffers(0, 1, &sceneOverlayLineVbv_);
+                    commandList_->DrawInstanced(overlayLineVertexCount, 1, 0, 0);
+                }
+            }
 
             const D3D12_RESOURCE_BARRIER presentationToShader =
                 TransitionBarrier(scenePresentationTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);

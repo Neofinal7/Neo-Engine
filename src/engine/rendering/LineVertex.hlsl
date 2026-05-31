@@ -27,7 +27,7 @@ struct VSOutput
 VSOutput main(VSInput input)
 {
     VSOutput output;
-    output.position = mul(viewProj, float4(input.position.xyz, 1.0));
+    output.position = mul(viewProjUnjittered, float4(input.position.xyz, 1.0));
     output.color = input.color;
     return output;
 }

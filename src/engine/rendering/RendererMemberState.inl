@@ -82,6 +82,7 @@
         ComPtr<ID3D12PipelineState> sceneSmaaBlendWeightsPso_;
         ComPtr<ID3D12PipelineState> sceneSmaaNeighborhoodBlendPso_;
         ComPtr<ID3D12PipelineState> sceneTaaResolvePso_;
+        ComPtr<ID3D12PipelineState> sceneCopyColorPso_;
         ComPtr<ID3D12PipelineState> sceneTonemapPso_;
         ComPtr<ID3D12PipelineState> sceneSssrCompositePso_;
         ComPtr<ID3D12PipelineState> sceneSssrDownsamplePso_;
@@ -103,6 +104,8 @@
         ComPtr<ID3D12Resource> sceneSmaaSearchTexture_;
         ComPtr<ID3D12Resource> sceneTaaHistoryTextureA_;
         ComPtr<ID3D12Resource> sceneTaaHistoryTextureB_;
+        ComPtr<ID3D12Resource> sceneTaaMetadataTextureA_;
+        ComPtr<ID3D12Resource> sceneTaaMetadataTextureB_;
         ComPtr<ID3D12Resource> sceneSssrDenoisedTexture_;
         ComPtr<ID3D12Resource> sceneSssrRawTexture_;
         ComPtr<ID3D12Resource> sceneSssrHalfColorTexture_;
@@ -161,6 +164,8 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaOutputRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistoryRtvA_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistoryRtvB_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaMetadataRtvA_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaMetadataRtvB_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDsvHandle_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneColorSceneSrvCpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneColorSceneSrvGpu_{};
@@ -180,6 +185,8 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaSearchSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistorySrvCpuA_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistorySrvCpuB_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaMetadataSrvCpuA_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaMetadataSrvCpuB_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrDenoisedSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrDenoisedUavCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSssrRawSrvCpu_{};
@@ -220,6 +227,8 @@
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaSearchSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaHistorySrvGpuA_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaHistorySrvGpuB_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaMetadataSrvGpuA_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaMetadataSrvGpuB_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrDenoisedSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrDenoisedUavGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSssrRawSrvGpu_{};

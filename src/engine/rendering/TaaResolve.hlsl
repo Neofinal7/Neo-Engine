@@ -4,6 +4,12 @@ struct VSOutput
     float2 uv : TEXCOORD0;
 };
 
+struct ResolveOutput
+{
+    float4 color : SV_Target0;
+    float4 metadata : SV_Target1;
+};
+
 cbuffer TaaConstants : register(b0)
 {
     float2 invRenderSize;
@@ -26,9 +32,13 @@ Texture2D currentColorTex : register(t0);
 Texture2D historyColorTex : register(t1);
 Texture2D motionTex : register(t2);
 Texture2D currentDepthTex : register(t3);
+Texture2D historyMetadataTex : register(t4);
 
 SamplerState linearClampSampler : register(s0);
 SamplerState pointClampSampler : register(s1);
+
+static const float kHistoryFrames = 32.0;
+static const float kMinConfidence = 1.0 / kHistoryFrames;
 
 float3 RGBToYCoCg(float3 color)
 {
@@ -138,14 +148,22 @@ float3 BlendHdrWithLumaWeight(float3 currentColor, float3 historyColor, float ac
     return lerp(weightedCurrent, weightedHistory, accumulation) / max(resolvedWeight, 1e-4);
 }
 
-float4 main(VSOutput input) : SV_Target0
+ResolveOutput MakeResolveOutput(float3 color, float confidence, float historyLength, float lockStrength, float disocclusion)
+{
+    ResolveOutput output;
+    output.color = float4(max(color, 0.0.xxx), 1.0);
+    output.metadata = float4(
+        saturate(confidence),
+        saturate(historyLength),
+        saturate(lockStrength),
+        saturate(disocclusion));
+    return output;
+}
+
+ResolveOutput main(VSOutput input)
 {
     const float2 uv = saturate(input.uv);
     const float3 currentColor = max(SampleCurrentReconstructed(uv), 0.0.xxx);
-    if (historyValid == 0u)
-    {
-        return float4(currentColor, 1.0);
-    }
 
     float closestDepth = -1.0;
     float depthMin = 1.0;
@@ -185,49 +203,69 @@ float4 main(VSOutput input) : SV_Target0
         ? ComputeSkyMotion(uv)
         : SampleMotionPoint(uv, closestDepthOffset);
     const float2 historyUv = uv + motion;
-    const float2 historyClamp = step(0.0.xx, historyUv) * step(historyUv, 1.0.xx);
-    if (historyClamp.x * historyClamp.y <= 0.0)
-    {
-        return float4(currentColor, 1.0);
-    }
+    const bool historyUvValid = all(historyUv >= 0.0.xx) && all(historyUv <= 1.0.xx);
+    const bool hasHistory = historyValid != 0u && historyUvValid;
+    const float4 previousMetadata = hasHistory
+        ? historyMetadataTex.SampleLevel(linearClampSampler, historyUv, 0.0)
+        : 0.0.xxxx;
+    const float prevConfidence = saturate(previousMetadata.x);
+    const float prevHistoryLength = saturate(previousMetadata.y);
+    const float prevLock = saturate(previousMetadata.z);
+    const float prevDisocclusion = saturate(previousMetadata.w);
 
-    const float3 unclippedHistoryColor = max(historyColorTex.SampleLevel(linearClampSampler, historyUv, 0.0).rgb, 0.0.xxx);
-    float3 historyColor = unclippedHistoryColor;
-
-    // Clip, rather than directly clamp, so constrained history keeps its hue
-    // along the current-to-history line instead of collecting in box corners.
     const float3 mean = moment1 / 9.0;
     const float3 variance = max(moment2 / 9.0 - mean * mean, 0.0.xxx);
     const float3 sigma = sqrt(variance);
-    const float3 varianceMin = mean - clampGamma * sigma;
-    const float3 varianceMax = mean + clampGamma * sigma;
     const float3 currentYCoCg = RGBToYCoCg(currentColor);
-    const float3 clipMin = min(max(neighborhoodMin, varianceMin), currentYCoCg);
-    const float3 clipMax = max(min(neighborhoodMax, varianceMax), currentYCoCg);
-    const float3 historyYCoCg = RGBToYCoCg(historyColor);
-    const float3 clippedHistoryYCoCg = ClipHistoryToBox(historyYCoCg, currentYCoCg, clipMin, clipMax);
-    historyColor = max(YCoCgToRGB(clippedHistoryYCoCg), 0.0.xxx);
 
-    const float historyClipAmount = length(historyYCoCg - clippedHistoryYCoCg) / max(length(historyYCoCg), 1e-3);
+    float3 historyColor = currentColor;
+    float3 historyYCoCg = currentYCoCg;
+    float3 clippedHistoryYCoCg = currentYCoCg;
+    float historyClipAmount = 1.0;
+    if (hasHistory)
+    {
+        historyColor = max(historyColorTex.SampleLevel(linearClampSampler, historyUv, 0.0).rgb, 0.0.xxx);
+        historyYCoCg = RGBToYCoCg(historyColor);
+
+        const float3 varianceMin = mean - clampGamma * sigma;
+        const float3 varianceMax = mean + clampGamma * sigma;
+        const float3 clipMin = min(max(neighborhoodMin, varianceMin), currentYCoCg);
+        const float3 clipMax = max(min(neighborhoodMax, varianceMax), currentYCoCg);
+        clippedHistoryYCoCg = ClipHistoryToBox(historyYCoCg, currentYCoCg, clipMin, clipMax);
+        historyColor = max(YCoCgToRGB(clippedHistoryYCoCg), 0.0.xxx);
+        historyClipAmount = length(historyYCoCg - clippedHistoryYCoCg) / max(length(historyYCoCg), 1e-3);
+    }
+
     const float depthDiscontinuity = depthMax - depthMin;
     const float velocityPixels = length(motion * renderSize);
-
     const float depthReject = saturate(depthDiscontinuity / max(depthRejection * 4.0, 1e-6));
     const float motionReject = saturate(velocityPixels / max(motionRejectionPixels, 1.0));
     const float clipReject = saturate(historyClipAmount);
-    const float rejection = saturate(max(max(depthReject, motionReject), clipReject));
 
-    const float currentDeviation = max(
-        max(
-            abs(currentYCoCg.x - mean.x) / max(sigma.x, 1e-3),
-            abs(currentYCoCg.y - mean.y) / max(sigma.y, 1e-3)),
-        abs(currentYCoCg.z - mean.z) / max(sigma.z, 1e-3));
-    const float outlierDampening = smoothstep(0.5, 2.0, currentDeviation) * (1.0 - motionReject);
-    const float accumulation = saturate(lerp(
-        historyWeight * (1.0 - rejection),
-        max(historyWeight * (1.0 - rejection), historyWeight),
-        outlierDampening));
-    float3 resolved = BlendHdrWithLumaWeight(currentColor, historyColor, accumulation);
+    const float lumaDifference = abs(Luma(currentColor) - Luma(historyColor)) / max(max(Luma(currentColor), Luma(historyColor)), 1.0);
+    const float chromaDifference = length(currentYCoCg.yz - clippedHistoryYCoCg.yz);
+    const float shadingReject = saturate(max(lumaDifference * 1.5, chromaDifference * 0.5));
+    const float disocclusion = hasHistory
+        ? saturate(max(max(depthReject, clipReject), prevDisocclusion * 0.5))
+        : 1.0;
+
+    const float agreement = hasHistory
+        ? saturate(1.0 - max(shadingReject, clipReject))
+        : 0.0;
+    const float stability = hasHistory
+        ? saturate(1.0 - max(max(depthReject, motionReject), shadingReject))
+        : 0.0;
+    const float carriedHistory = prevConfidence * lerp(0.25, 1.0, prevHistoryLength);
+    const float lockPreservation = prevLock * stability * agreement;
+
+    float accumulation = historyWeight * carriedHistory * (1.0 - disocclusion);
+    accumulation = max(accumulation, historyWeight * lockPreservation * (1.0 - disocclusion));
+    accumulation *= lerp(1.0, 0.65, motionReject);
+    accumulation = hasHistory ? saturate(accumulation) : 0.0;
+
+    float3 resolved = hasHistory
+        ? BlendHdrWithLumaWeight(currentColor, historyColor, accumulation)
+        : currentColor;
 
     if (sharpness > 0.0)
     {
@@ -239,5 +277,22 @@ float4 main(VSOutput input) : SV_Target0
         resolved += (currentColor - blurred) * sharpness;
     }
 
-    return float4(max(resolved, 0.0.xxx), 1.0);
+    const float confidenceCandidate = saturate(max(agreement, stability * 0.75));
+    float confidence = hasHistory
+        ? saturate(max(confidenceCandidate, lerp(prevConfidence * 0.5, prevConfidence, lockPreservation)))
+        : kMinConfidence;
+    confidence *= 1.0 - disocclusion * 0.75;
+    confidence = max(confidence, kMinConfidence * (1.0 - disocclusion));
+
+    float historyLength = hasHistory && disocclusion < 0.35
+        ? min(1.0, max(prevHistoryLength * (1.0 - prevDisocclusion), prevConfidence * 0.5) + rcp(kHistoryFrames))
+        : (confidenceCandidate > 0.5 ? kMinConfidence : 0.0);
+
+    const float lockAcquire = hasHistory
+        ? smoothstep(0.72, 0.95, min(confidence, prevConfidence) * agreement * (1.0 - motionReject))
+        : 0.0;
+    const float lockRelease = saturate(max(disocclusion, motionReject));
+    const float lockStrength = saturate(max(prevLock * (1.0 - lockRelease), lockAcquire * historyLength));
+
+    return MakeResolveOutput(resolved, confidence, historyLength, lockStrength, disocclusion);
 }
