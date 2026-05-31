@@ -95,6 +95,129 @@
         }
 
 
+        enum class ToolbarIconKind
+        {
+            Play,
+            Pause,
+            Stop,
+            Translate,
+            Rotate,
+            Scale
+        };
+
+
+        static void DrawToolbarArrow(ImDrawList* drawList, const ImVec2& from, const ImVec2& to, ImU32 color, float thickness, float headSize)
+        {
+            const ImVec2 delta = ImVec2(to.x - from.x, to.y - from.y);
+            const float length = std::sqrt(delta.x * delta.x + delta.y * delta.y);
+            if (length <= 0.0001f)
+            {
+                return;
+            }
+
+            const ImVec2 direction = ImVec2(delta.x / length, delta.y / length);
+            const ImVec2 normal = ImVec2(-direction.y, direction.x);
+            const ImVec2 shaftEnd = ImVec2(to.x - direction.x * headSize, to.y - direction.y * headSize);
+            const ImVec2 headLeft = ImVec2(shaftEnd.x + normal.x * (headSize * 0.55f), shaftEnd.y + normal.y * (headSize * 0.55f));
+            const ImVec2 headRight = ImVec2(shaftEnd.x - normal.x * (headSize * 0.55f), shaftEnd.y - normal.y * (headSize * 0.55f));
+
+            drawList->AddLine(from, shaftEnd, color, thickness);
+            drawList->AddTriangleFilled(to, headLeft, headRight, color);
+        }
+
+
+        static void DrawToolbarIcon(ImDrawList* drawList, ToolbarIconKind icon, const ImRect& bb, ImU32 color)
+        {
+            const ImVec2 center = ImVec2((bb.Min.x + bb.Max.x) * 0.5f, (bb.Min.y + bb.Max.y) * 0.5f);
+            const float width = bb.Max.x - bb.Min.x;
+            const float height = bb.Max.y - bb.Min.y;
+            const float size = std::min(width, height);
+            const float stroke = std::max(1.25f, size * 0.075f);
+            const float arrow = std::max(3.0f, size * 0.14f);
+
+            switch (icon)
+            {
+            case ToolbarIconKind::Play:
+            {
+                const ImVec2 p1 = ImVec2(center.x - size * 0.18f, center.y - size * 0.24f);
+                const ImVec2 p2 = ImVec2(center.x - size * 0.18f, center.y + size * 0.24f);
+                const ImVec2 p3 = ImVec2(center.x + size * 0.26f, center.y);
+                drawList->AddTriangleFilled(p1, p2, p3, color);
+                break;
+            }
+            case ToolbarIconKind::Pause:
+            {
+                const float barWidth = size * 0.12f;
+                const float barHeight = size * 0.44f;
+                const float gap = size * 0.10f;
+                drawList->AddRectFilled(
+                    ImVec2(center.x - gap - barWidth, center.y - barHeight * 0.5f),
+                    ImVec2(center.x - gap, center.y + barHeight * 0.5f),
+                    color);
+                drawList->AddRectFilled(
+                    ImVec2(center.x + gap, center.y - barHeight * 0.5f),
+                    ImVec2(center.x + gap + barWidth, center.y + barHeight * 0.5f),
+                    color);
+                break;
+            }
+            case ToolbarIconKind::Stop:
+            {
+                const float square = size * 0.34f;
+                drawList->AddRectFilled(
+                    ImVec2(center.x - square * 0.5f, center.y - square * 0.5f),
+                    ImVec2(center.x + square * 0.5f, center.y + square * 0.5f),
+                    color);
+                break;
+            }
+            case ToolbarIconKind::Translate:
+            {
+                const float shaft = size * 0.18f;
+                DrawToolbarArrow(drawList, center, ImVec2(center.x, center.y - shaft), color, stroke, arrow);
+                DrawToolbarArrow(drawList, center, ImVec2(center.x + shaft, center.y), color, stroke, arrow);
+                DrawToolbarArrow(drawList, center, ImVec2(center.x, center.y + shaft), color, stroke, arrow);
+                DrawToolbarArrow(drawList, center, ImVec2(center.x - shaft, center.y), color, stroke, arrow);
+                break;
+            }
+            case ToolbarIconKind::Rotate:
+            {
+                const float radius = size * 0.24f;
+                const float startAngle = 0.65f * IM_PI;
+                const float endAngle = 2.15f * IM_PI;
+                drawList->PathClear();
+                drawList->PathArcTo(center, radius, startAngle, endAngle, 24);
+                drawList->PathStroke(color, false, stroke);
+
+                const ImVec2 tip = ImVec2(center.x + std::cos(endAngle) * radius, center.y + std::sin(endAngle) * radius);
+                const ImVec2 tangent = ImVec2(-std::sin(endAngle), std::cos(endAngle));
+                const float tangentLength = std::sqrt(tangent.x * tangent.x + tangent.y * tangent.y);
+                if (tangentLength > 0.0001f)
+                {
+                    const ImVec2 direction = ImVec2(tangent.x / tangentLength, tangent.y / tangentLength);
+                    const ImVec2 normal = ImVec2(-direction.y, direction.x);
+                    const ImVec2 shaftEnd = ImVec2(tip.x - direction.x * arrow, tip.y - direction.y * arrow);
+                    const ImVec2 headLeft = ImVec2(shaftEnd.x + normal.x * (arrow * 0.55f), shaftEnd.y + normal.y * (arrow * 0.55f));
+                    const ImVec2 headRight = ImVec2(shaftEnd.x - normal.x * (arrow * 0.55f), shaftEnd.y - normal.y * (arrow * 0.55f));
+                    drawList->AddLine(ImVec2(shaftEnd.x - direction.x * arrow * 0.9f, shaftEnd.y - direction.y * arrow * 0.9f), shaftEnd, color, stroke);
+                    drawList->AddTriangleFilled(tip, headLeft, headRight, color);
+                }
+                break;
+            }
+            case ToolbarIconKind::Scale:
+            {
+                const float inset = size * 0.20f;
+                const ImVec2 min = ImVec2(center.x - inset, center.y - inset);
+                const ImVec2 max = ImVec2(center.x + inset, center.y + inset);
+                drawList->AddRect(min, max, color, 0.0f, 0, stroke);
+                DrawToolbarArrow(drawList, ImVec2(min.x, min.y), ImVec2(min.x - arrow * 0.55f, min.y - arrow * 0.55f), color, stroke, arrow * 0.75f);
+                DrawToolbarArrow(drawList, ImVec2(max.x, min.y), ImVec2(max.x + arrow * 0.55f, min.y - arrow * 0.55f), color, stroke, arrow * 0.75f);
+                DrawToolbarArrow(drawList, ImVec2(max.x, max.y), ImVec2(max.x + arrow * 0.55f, max.y + arrow * 0.55f), color, stroke, arrow * 0.75f);
+                DrawToolbarArrow(drawList, ImVec2(min.x, max.y), ImVec2(min.x - arrow * 0.55f, max.y + arrow * 0.55f), color, stroke, arrow * 0.75f);
+                break;
+            }
+            }
+        }
+
+
         bool PhysicsStateIsDefault(const PhysicsState& physics, SceneNodeKind kind) const
         {
             const PhysicsState defaults = DefaultPhysicsState(kind);
@@ -3665,6 +3788,61 @@
                 ImGui::End();
                 return;
             }
+            auto drawToolbarIconButton = [&](const char* label, ToolbarIconKind icon, const char* tooltip, bool active, bool enabled, const ImVec2& size)
+                {
+                    bool pressed = false;
+                    if (!enabled)
+                    {
+                        ImGui::BeginDisabled();
+                    }
+                    ImGuiWindow* window = ImGui::GetCurrentWindow();
+                    if (window->SkipItems)
+                    {
+                        if (!enabled)
+                        {
+                            ImGui::EndDisabled();
+                        }
+                        return false;
+                    }
+                    ImGuiContext& g = *GImGui;
+                    ImGuiStyle& style = g.Style;
+                    const ImGuiID id = window->GetID(label);
+                    const ImVec2 itemSize = ImGui::CalcItemSize(size, size.x, size.y);
+                    const ImRect bb(window->DC.CursorPos, window->DC.CursorPos + itemSize);
+                    ImGui::ItemSize(itemSize, style.FramePadding.y);
+                    if (!ImGui::ItemAdd(bb, id))
+                    {
+                        if (!enabled)
+                        {
+                            ImGui::EndDisabled();
+                        }
+                        return false;
+                    }
+                    bool hovered = false;
+                    bool held = false;
+                    pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held, ImGuiButtonFlags_None);
+                    const bool selected = active || held;
+                    const ImU32 backgroundColor = selected
+                        ? ImGui::GetColorU32(held && hovered ? ImVec4(1.0f, 0.82f, 0.0f, 1.0f) : hovered ? ImVec4(1.0f, 0.93f, 0.12f, 1.0f) : ImVec4(1.0f, 0.88f, 0.0f, 1.0f))
+                        : ImGui::GetColorU32(held && hovered ? ImGuiCol_ButtonActive : hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
+                    ImGui::RenderNavCursor(bb, id);
+                    ImGui::RenderFrame(bb.Min, bb.Max, backgroundColor, true, style.FrameRounding);
+
+                    const ImU32 iconColor = selected
+                        ? ImGui::GetColorU32(ImVec4(0.05f, 0.05f, 0.05f, 1.0f))
+                        : ImGui::GetColorU32(ImGuiCol_Text);
+                    DrawToolbarIcon(ImGui::GetWindowDrawList(), icon, bb, iconColor);
+
+                    if (hovered && tooltip != nullptr && tooltip[0] != '\0')
+                    {
+                        ImGui::SetTooltip("%s", tooltip);
+                    }
+                    if (!enabled)
+                    {
+                        ImGui::EndDisabled();
+                    }
+                    return pressed;
+                };
             auto drawToolbarButton = [&](const char* label, bool active, bool enabled, const ImVec2& size)
                 {
                     bool pressed = false;
@@ -3752,36 +3930,36 @@
 
                 ImGui::TextDisabled("Session");
                 ImGui::SameLine();
-                if (drawToolbarButton("Play", viewportMode_ == ViewportMode::Play && !simulationPaused_, true, ImVec2(68.0f, 0.0f)))
+                if (drawToolbarIconButton("Play", ToolbarIconKind::Play, "Play", viewportMode_ == ViewportMode::Play && !simulationPaused_, true, ImVec2(34.0f, 34.0f)))
                 {
                     StartSimulation();
                 }
                 ImGui::SameLine();
-                if (drawToolbarButton("Pause", IsSimulationPaused(), viewportMode_ == ViewportMode::Play, ImVec2(68.0f, 0.0f)))
+                if (drawToolbarIconButton("Pause", ToolbarIconKind::Pause, "Pause", IsSimulationPaused(), viewportMode_ == ViewportMode::Play, ImVec2(34.0f, 34.0f)))
                 {
                     PauseSimulation();
                 }
                 ImGui::SameLine();
-                if (drawToolbarButton("Stop", viewportMode_ == ViewportMode::Edit, viewportMode_ == ViewportMode::Play, ImVec2(68.0f, 0.0f)))
+                if (drawToolbarIconButton("Stop", ToolbarIconKind::Stop, "Stop", viewportMode_ == ViewportMode::Edit, viewportMode_ == ViewportMode::Play, ImVec2(34.0f, 34.0f)))
                 {
                     StopSimulation();
                 }
                 ImGui::SameLine(0.0f, 18.0f);
                 ImGui::TextDisabled("Tool");
                 ImGui::SameLine();
-                if (drawToolbarButton("Translate (W)", gizmoMode_ == GizmoMode::Translate, true, ImVec2(110.0f, 0.0f)))
+                if (drawToolbarIconButton("Translate", ToolbarIconKind::Translate, "Translate (W)", gizmoMode_ == GizmoMode::Translate, true, ImVec2(34.0f, 34.0f)))
                 {
                     gizmoMode_ = GizmoMode::Translate;
                     MarkProjectDirty();
                 }
                 ImGui::SameLine();
-                if (drawToolbarButton("Rotate (R)", gizmoMode_ == GizmoMode::Rotate, true, ImVec2(98.0f, 0.0f)))
+                if (drawToolbarIconButton("Rotate", ToolbarIconKind::Rotate, "Rotate (R)", gizmoMode_ == GizmoMode::Rotate, true, ImVec2(34.0f, 34.0f)))
                 {
                     gizmoMode_ = GizmoMode::Rotate;
                     MarkProjectDirty();
                 }
                 ImGui::SameLine();
-                if (drawToolbarButton("Scale (S)", gizmoMode_ == GizmoMode::Scale, true, ImVec2(92.0f, 0.0f)))
+                if (drawToolbarIconButton("Scale", ToolbarIconKind::Scale, "Scale (S)", gizmoMode_ == GizmoMode::Scale, true, ImVec2(34.0f, 34.0f)))
                 {
                     gizmoMode_ = GizmoMode::Scale;
                     MarkProjectDirty();
