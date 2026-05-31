@@ -231,6 +231,10 @@ ResolveOutput main(VSOutput input)
     const float3 variance = max(moment2 / 9.0 - mean * mean, 0.0.xxx);
     const float3 sigma = sqrt(variance);
     const float3 currentYCoCg = RGBToYCoCg(currentColor);
+    const float3 varianceMin = mean - clampGamma * sigma;
+    const float3 varianceMax = mean + clampGamma * sigma;
+    const float3 clipMin = min(max(neighborhoodMin, varianceMin), currentYCoCg);
+    const float3 clipMax = max(min(neighborhoodMax, varianceMax), currentYCoCg);
 
     float3 historyColor = currentColor;
     float3 historyYCoCg = currentYCoCg;
@@ -241,10 +245,6 @@ ResolveOutput main(VSOutput input)
         historyColor = max(SampleCatmullRom5Tap(historyColorTex, historyUv), 0.0.xxx);
         historyYCoCg = RGBToYCoCg(historyColor);
 
-        const float3 varianceMin = mean - clampGamma * sigma;
-        const float3 varianceMax = mean + clampGamma * sigma;
-        const float3 clipMin = min(max(neighborhoodMin, varianceMin), currentYCoCg);
-        const float3 clipMax = max(min(neighborhoodMax, varianceMax), currentYCoCg);
         clippedHistoryYCoCg = ClipHistoryToBox(historyYCoCg, currentYCoCg, clipMin, clipMax);
         historyColor = max(YCoCgToRGB(clippedHistoryYCoCg), 0.0.xxx);
         historyClipAmount = length(historyYCoCg - clippedHistoryYCoCg) / max(length(historyYCoCg), 1e-3);
@@ -283,13 +283,13 @@ ResolveOutput main(VSOutput input)
 
     if (sharpness > 0.0)
     {
-        const float3 n0 = SampleCurrentPoint(uv, int2(1, 0));
-        const float3 n1 = SampleCurrentPoint(uv, int2(-1, 0));
-        const float3 n2 = SampleCurrentPoint(uv, int2(0, 1));
-        const float3 n3 = SampleCurrentPoint(uv, int2(0, -1));
-        const float3 blurred = 0.2 * (currentColor + n0 + n1 + n2 + n3);
-        const float sharpeningAttenuation = (1.0 - disocclusion) * lerp(1.0, 0.35, accumulation) * lerp(1.0, 0.7, motionReject);
-        resolved += (currentColor - blurred) * (sharpness * sharpeningAttenuation);
+        const float3 neighborhoodMean = max(YCoCgToRGB(mean), 0.0.xxx);
+        const float3 detail = resolved - neighborhoodMean;
+        const float stableHistory = hasHistory ? saturate(accumulation * agreement * stability) : 0.0;
+        const float edgeProtection = (1.0 - depthEdge) * (1.0 - disocclusion) * (1.0 - motionReject);
+        const float sharpenAmount = sharpness * stableHistory * edgeProtection;
+        const float3 sharpened = resolved + detail * sharpenAmount;
+        resolved = max(YCoCgToRGB(ClipHistoryToBox(RGBToYCoCg(sharpened), currentYCoCg, clipMin, clipMax)), 0.0.xxx);
     }
 
     const float confidenceCandidate = saturate(max(agreement, stability * 0.75));

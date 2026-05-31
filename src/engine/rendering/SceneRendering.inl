@@ -1010,7 +1010,15 @@
                 camera.position);
             if (sssrSettings.enabled)
             {
-                ExecuteSssrPasses(viewMatrix, projectionMatrix, viewProjUnjittered, previousViewProjUnjittered, lightingConstants, sssrSettings);
+                ExecuteSssrPasses(
+                    viewMatrix,
+                    projectionMatrixJittered,
+                    viewProj,
+                    previousViewProj,
+                    viewProjUnjittered,
+                    previousViewProjUnjittered,
+                    lightingConstants,
+                    sssrSettings);
             }
 
             ExecuteAntiAliasingPasses(projectSettings, viewProjUnjittered, previousViewProjUnjittered, cameraPosition);

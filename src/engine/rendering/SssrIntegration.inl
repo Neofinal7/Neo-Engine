@@ -1051,6 +1051,8 @@
             const Mat4f& projectionMatrix,
             const Mat4f& viewProj,
             const Mat4f& previousViewProj,
+            const Mat4f& viewProjUnjittered,
+            const Mat4f& previousViewProjUnjittered,
             const LightingConstants& lightingConstants,
             const ResolvedSssrSettings& settings)
         {
@@ -1077,6 +1079,7 @@
             const bool useFfxDenoiser = settings.denoiserEnabled && settings.denoiserMode == SssrDenoiserMode::FidelityFX;
             const float simulatedTargetFrameTimeMs = std::max(0.0f, settings.targetFrameTimeMs);
             const Mat4f* effectivePreviousViewProj = &previousViewProj;
+            const Mat4f* effectivePreviousViewProjUnjittered = &previousViewProjUnjittered;
 
             if (simulatedTargetFrameTimeMs > 0.0f)
             {
@@ -1087,10 +1090,12 @@
                     || (nowTickMs - sceneSssrSimulatedPreviousViewProjTickMs_) >= targetIntervalMs)
                 {
                     sceneSssrSimulatedPreviousViewProj_ = previousViewProj;
+                    sceneSssrSimulatedPreviousViewProjUnjittered_ = previousViewProjUnjittered;
                     sceneSssrSimulatedPreviousViewProjTickMs_ = nowTickMs;
                     sceneSssrSimulatedPreviousViewProjValid_ = true;
                 }
                 effectivePreviousViewProj = &sceneSssrSimulatedPreviousViewProj_;
+                effectivePreviousViewProjUnjittered = &sceneSssrSimulatedPreviousViewProjUnjittered_;
             }
             else
             {
@@ -1317,7 +1322,7 @@
                 denoiseConstants.params0[2] = useHalfResolution ? 0.5f : 1.0f;
                 denoiseConstants.params1[0] = fastTemporalStability;
                 denoiseConstants.params1[1] = std::clamp(settings.roughnessThreshold, 0.0f, 1.0f);
-                const Mat4f currentToPreviousClip = Multiply(*effectivePreviousViewProj, InverseMatrix(viewProj));
+                const Mat4f currentToPreviousClip = Multiply(*effectivePreviousViewProjUnjittered, InverseMatrix(viewProjUnjittered));
                 ToColumnMajorMatrix(currentToPreviousClip, denoiseConstants.currentToPreviousClip);
                 ToColumnMajorMatrix(Mat4f{}, denoiseConstants.unusedMatrix);
 

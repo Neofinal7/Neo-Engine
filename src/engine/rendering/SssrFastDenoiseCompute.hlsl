@@ -13,7 +13,7 @@ cbuffer SssrComputeConstants : register(b0)
 Texture2D<float4> rawRadianceTexture : register(t0);
 Texture2D<float4> historyTexture : register(t1);
 Texture2D<float4> normalTexture : register(t2);
-Texture2D<float> roughnessTexture : register(t3);
+Texture2D<float4> materialTexture : register(t3);
 Texture2D<float> depthTexture : register(t4);
 Texture2D<float2> motionTexture : register(t5);
 Texture2D<float2> historyMetadataTexture : register(t6);
@@ -156,6 +156,21 @@ float HistoryDistanceWeight(int2 offset)
     return rcp(1.0 + distanceSq * 0.95);
 }
 
+float ExtractRoughness(float4 materialData)
+{
+    return saturate(params0.z >= 0.75 ? materialData.y : materialData.x);
+}
+
+float LoadRoughness(int2 pixel)
+{
+    return ExtractRoughness(materialTexture.Load(int3(pixel, 0)));
+}
+
+float SampleRoughness(float2 uv)
+{
+    return ExtractRoughness(materialTexture.SampleLevel(linearSampler, uv, 0));
+}
+
 void ProjectPreviousClip(float2 uv, float depth, out float2 previousUv, out float previousDepth)
 {
     float2 ndc = float2(uv.x * 2.0 - 1.0, (1.0 - uv.y) * 2.0 - 1.0);
@@ -284,7 +299,7 @@ void main(
         sharedRaw[sharedTexel] = max(rawRadianceTexture.Load(int3(sourcePixel, 0)).rgb, 0.0.xxx);
         sharedDepth[sharedTexel] = depthTexture.Load(int3(sourcePixel, 0));
         sharedNormal[sharedTexel] = normalize(encodedNormal * 2.0 - 1.0);
-        sharedRoughness[sharedTexel] = saturate(roughnessTexture.Load(int3(sourcePixel, 0)));
+        sharedRoughness[sharedTexel] = LoadRoughness(sourcePixel);
     }
 
     GroupMemoryBarrierWithGroupSync();
@@ -418,7 +433,7 @@ void main(
     if (params0.y > 0.0 && insideHistory > 0.0 && historySampleWeight > 0.0001)
     {
         float3 reprojectionNormal = normalize(normalTexture.SampleLevel(linearSampler, historyUv, 0).xyz * 2.0 - 1.0);
-        float reprojectionRoughness = saturate(roughnessTexture.SampleLevel(linearSampler, historyUv, 0));
+        float reprojectionRoughness = SampleRoughness(historyUv);
         float reprojectionNormalDot = saturate(dot(reprojectionNormal, normal));
         float normalDot2 = reprojectionNormalDot * reprojectionNormalDot;
         float normalDot4 = normalDot2 * normalDot2;
