@@ -3998,7 +3998,7 @@
 
                 const ImVec2 toolbarButtonSize(34.0f, 34.0f);
                 const float toolbarInnerSpacing = 4.0f;
-                const float toolbarGroupSpacing = 20.0f;
+                const float toolbarGroupSpacing = 32.0f;
                 auto drawToolbarGroupFrame = []
                     {
                         const ImVec2 padding(5.0f, 4.0f);
@@ -4058,7 +4058,7 @@
                     MarkProjectDirty();
                 }
                 ImGui::SameLine(0.0f, toolbarInnerSpacing);
-                ImGui::SetNextItemWidth(gizmoMode_ == GizmoMode::Rotate ? 86.0f : 96.0f);
+                ImGui::SetNextItemWidth(gizmoMode_ == GizmoMode::Rotate ? 70.0f : 64.0f);
                 float* activeSnapStep = ActiveTransformSnapStep();
                 const float snapSpeed = gizmoMode_ == GizmoMode::Rotate ? 1.0f : 0.05f;
                 const float snapMin = gizmoMode_ == GizmoMode::Rotate ? 0.1f : 0.01f;
