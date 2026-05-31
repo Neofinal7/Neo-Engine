@@ -70,26 +70,40 @@ float3 SampleCurrentPoint(float2 uv, int2 offsetPixels)
     return currentColorTex.SampleLevel(pointClampSampler, saturate(offsetUv), 0.0).rgb;
 }
 
+float3 SampleCatmullRom5Tap(Texture2D tex, float2 uv)
+{
+    const float2 samplePos = uv * renderSize;
+    const float2 centerPos = floor(samplePos - 0.5) + 0.5;
+    const float2 f = samplePos - centerPos;
+
+    const float2 f2 = f * f;
+    const float2 f3 = f2 * f;
+
+    const float2 w0 = -0.5 * f3 + f2 - 0.5 * f;
+    const float2 w1 = 1.5 * f3 - 2.5 * f2 + 1.0;
+    const float2 w2 = -1.5 * f3 + 2.0 * f2 + 0.5 * f;
+    const float2 w3 = 0.5 * f3 - 0.5 * f2;
+
+    const float2 w12 = w1 + w2;
+    const float2 invW12 = rcp(max(w12, 1e-5.xx));
+
+    const float2 uv0 = saturate((centerPos - 1.0) * invRenderSize);
+    const float2 uv3 = saturate((centerPos + 2.0) * invRenderSize);
+    const float2 uv12 = saturate((centerPos + w2 * invW12) * invRenderSize);
+
+    float3 sum = 0.0.xxx;
+    sum += tex.SampleLevel(linearClampSampler, float2(uv12.x, uv0.y), 0.0).rgb * (w12.x * w0.y);
+    sum += tex.SampleLevel(linearClampSampler, float2(uv0.x, uv12.y), 0.0).rgb * (w0.x * w12.y);
+    sum += tex.SampleLevel(linearClampSampler, uv12, 0.0).rgb * (w12.x * w12.y);
+    sum += tex.SampleLevel(linearClampSampler, float2(uv3.x, uv12.y), 0.0).rgb * (w3.x * w12.y);
+    sum += tex.SampleLevel(linearClampSampler, float2(uv12.x, uv3.y), 0.0).rgb * (w12.x * w3.y);
+    return sum;
+}
+
 float3 SampleCurrentReconstructed(float2 uv)
 {
-    float3 sum = 0.0.xxx;
-    float weightSum = 0.0;
-
-    [unroll]
-    for (int y = -1; y <= 1; ++y)
-    {
-        [unroll]
-        for (int x = -1; x <= 1; ++x)
-        {
-            const float2 sampleOffsetPixels = float2(x, y);
-            const float2 sampleToPixelCenter = sampleOffsetPixels - currentJitterPixels;
-            const float weight = exp(-2.29 * dot(sampleToPixelCenter, sampleToPixelCenter));
-            sum += max(SampleCurrentPoint(uv, int2(x, y)), 0.0.xxx) * weight;
-            weightSum += weight;
-        }
-    }
-
-    return sum / max(weightSum, 1e-4);
+    const float2 unjitteredUv = uv - currentJitterPixels * invRenderSize;
+    return max(SampleCatmullRom5Tap(currentColorTex, unjitteredUv), 0.0.xxx);
 }
 
 float SampleDepthPoint(float2 uv, int2 offsetPixels)
@@ -224,7 +238,7 @@ ResolveOutput main(VSOutput input)
     float historyClipAmount = 1.0;
     if (hasHistory)
     {
-        historyColor = max(historyColorTex.SampleLevel(linearClampSampler, historyUv, 0.0).rgb, 0.0.xxx);
+        historyColor = max(SampleCatmullRom5Tap(historyColorTex, historyUv), 0.0.xxx);
         historyYCoCg = RGBToYCoCg(historyColor);
 
         const float3 varianceMin = mean - clampGamma * sigma;
@@ -274,7 +288,8 @@ ResolveOutput main(VSOutput input)
         const float3 n2 = SampleCurrentPoint(uv, int2(0, 1));
         const float3 n3 = SampleCurrentPoint(uv, int2(0, -1));
         const float3 blurred = 0.2 * (currentColor + n0 + n1 + n2 + n3);
-        resolved += (currentColor - blurred) * sharpness;
+        const float sharpeningAttenuation = (1.0 - disocclusion) * lerp(1.0, 0.35, accumulation) * lerp(1.0, 0.7, motionReject);
+        resolved += (currentColor - blurred) * (sharpness * sharpeningAttenuation);
     }
 
     const float confidenceCandidate = saturate(max(agreement, stability * 0.75));
