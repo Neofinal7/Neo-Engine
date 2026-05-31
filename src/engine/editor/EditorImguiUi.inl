@@ -102,7 +102,9 @@
             Stop,
             Translate,
             Rotate,
-            Scale
+            Scale,
+            Save,
+            Stats
         };
 
 
@@ -212,6 +214,57 @@
                 DrawToolbarArrow(drawList, ImVec2(max.x, min.y), ImVec2(max.x + arrow * 0.55f, min.y - arrow * 0.55f), color, stroke, arrow * 0.75f);
                 DrawToolbarArrow(drawList, ImVec2(max.x, max.y), ImVec2(max.x + arrow * 0.55f, max.y + arrow * 0.55f), color, stroke, arrow * 0.75f);
                 DrawToolbarArrow(drawList, ImVec2(min.x, max.y), ImVec2(min.x - arrow * 0.55f, max.y + arrow * 0.55f), color, stroke, arrow * 0.75f);
+                break;
+            }
+            case ToolbarIconKind::Save:
+            {
+                const float inset = size * 0.18f;
+                const ImVec2 min = ImVec2(center.x - inset, center.y - inset);
+                const ImVec2 max = ImVec2(center.x + inset, center.y + inset);
+                const float notchHeight = size * 0.12f;
+                const float labelHeight = size * 0.11f;
+                drawList->AddRect(min, max, color, 0.0f, 0, stroke);
+                drawList->AddRectFilled(
+                    ImVec2(min.x + stroke * 0.35f, min.y + stroke * 0.35f),
+                    ImVec2(max.x - stroke * 0.35f, min.y + labelHeight),
+                    color);
+                drawList->AddRectFilled(
+                    ImVec2(min.x + size * 0.10f, center.y - size * 0.02f),
+                    ImVec2(max.x - size * 0.10f, center.y + notchHeight),
+                    color);
+                drawList->AddRect(
+                    ImVec2(min.x + size * 0.09f, center.y - size * 0.02f),
+                    ImVec2(max.x - size * 0.09f, center.y + notchHeight),
+                    color,
+                    0.0f,
+                    0,
+                    std::max(1.0f, stroke * 0.75f));
+                break;
+            }
+            case ToolbarIconKind::Stats:
+            {
+                const float left = center.x - size * 0.20f;
+                const float bottom = center.y + size * 0.20f;
+                const float barWidth = size * 0.10f;
+                const float gap = size * 0.07f;
+                const float shortHeight = size * 0.14f;
+                const float midHeight = size * 0.24f;
+                const float tallHeight = size * 0.32f;
+
+                drawList->AddLine(ImVec2(left - gap, bottom), ImVec2(center.x + size * 0.22f, bottom), color, stroke * 0.9f);
+                drawList->AddLine(ImVec2(left - gap, bottom), ImVec2(left - gap, center.y - size * 0.24f), color, stroke * 0.9f);
+                drawList->AddRectFilled(
+                    ImVec2(left, bottom - shortHeight),
+                    ImVec2(left + barWidth, bottom),
+                    color);
+                drawList->AddRectFilled(
+                    ImVec2(left + barWidth + gap, bottom - midHeight),
+                    ImVec2(left + barWidth * 2.0f + gap, bottom),
+                    color);
+                drawList->AddRectFilled(
+                    ImVec2(left + (barWidth + gap) * 2.0f, bottom - tallHeight),
+                    ImVec2(left + (barWidth + gap) * 2.0f + barWidth, bottom),
+                    color);
                 break;
             }
             }
@@ -3987,7 +4040,7 @@
                     ImGui::SetTooltip("%s", ActiveTransformSnapLabel());
                 }
                 ImGui::SameLine(0.0f, 18.0f);
-                if (ImGui::Button("Save", ImVec2(64.0f, 0.0f)))
+                if (drawToolbarIconButton("Save", ToolbarIconKind::Save, "Save (Ctrl+S)", projectDirty_, true, ImVec2(34.0f, 34.0f)))
                 {
                     SaveAll();
                 }
@@ -4034,7 +4087,8 @@
                             ImGui::BulletText("%s: n/a", label);
                         }
                     };
-                if (ImGui::Button("Stats", ImVec2(64.0f, 0.0f)))
+                const bool statsPopupOpen = ImGui::IsPopupOpen("##ViewportStatsPopup", ImGuiPopupFlags_None);
+                if (drawToolbarIconButton("Stats", ToolbarIconKind::Stats, "Viewport stats", statsPopupOpen, true, ImVec2(34.0f, 34.0f)))
                 {
                     ImGui::OpenPopup("##ViewportStatsPopup");
                 }
