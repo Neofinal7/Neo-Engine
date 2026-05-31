@@ -594,7 +594,8 @@
     enum class LauncherSection
     {
         Projects,
-        CreateProject
+        CreateProject,
+        Settings
     };
 
     enum class StatsDisplayMode

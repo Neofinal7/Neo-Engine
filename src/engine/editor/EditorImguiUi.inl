@@ -1736,7 +1736,9 @@
                 ImGuiWindowFlags_NoCollapse |
                 ImGuiWindowFlags_NoSavedSettings |
                 ImGuiWindowFlags_NoBringToFrontOnFocus |
-                ImGuiWindowFlags_NoNavFocus;
+                ImGuiWindowFlags_NoNavFocus |
+                ImGuiWindowFlags_NoScrollbar |
+                ImGuiWindowFlags_NoScrollWithMouse;
 
             ImGui::Begin("##LauncherRoot", nullptr, launcherFlags);
             const ImVec2 launcherSize = ImGui::GetContentRegionAvail();
@@ -1793,7 +1795,7 @@
                 return drawLauncherButton(label, ImVec2(-FLT_MIN, 34.0f), active);
             };
 
-            ImGui::BeginChild("##LauncherSidebar", ImVec2(sidebarWidth, 0.0f), true);
+            ImGui::BeginChild("##LauncherSidebar", ImVec2(sidebarWidth, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             ImGui::TextDisabled("Neo Engine");
             ImGui::Separator();
             if (drawSidebarEntry("Projects", LauncherSection::Projects))
@@ -1804,6 +1806,10 @@
             {
                 launcherSection_ = LauncherSection::CreateProject;
             }
+            if (drawSidebarEntry("Settings", LauncherSection::Settings))
+            {
+                launcherSection_ = LauncherSection::Settings;
+            }
             ImGui::Spacing();
             ImGui::Separator();
             ImGui::TextDisabled("Workflow");
@@ -1812,7 +1818,7 @@
 
             ImGui::SameLine();
 
-            ImGui::BeginChild("##LauncherMain", ImVec2(launcherSize.x - sidebarWidth - 8.0f, 0.0f), true);
+            ImGui::BeginChild("##LauncherMain", ImVec2(launcherSize.x - sidebarWidth - 8.0f, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             ImGui::TextDisabled("Launcher");
             ImGui::SameLine();
             ImGui::TextWrapped("| Create, open, and manage projects");
@@ -1835,54 +1841,92 @@
                     }
                 }
 
-                ImGui::Spacing();
                 if (recentProjects_.empty())
                 {
+                    ImGui::Spacing();
                     ImGui::TextDisabled("No recent projects yet.");
                 }
                 else
                 {
-                    for (const std::filesystem::path& projectPath : recentProjects_)
+                    if (ImGui::BeginTable("##RecentProjectsGrid", 2, ImGuiTableFlags_SizingStretchProp))
                     {
-                        const std::string label = projectPath.generic_string();
-                        const std::filesystem::path projectRoot = ProjectRootFromEntry(projectPath);
-                        ImGui::PushID(label.c_str());
-                        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
-                        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
-                        const float cardHeight = 96.0f;
-                        if (ImGui::BeginChild("##LauncherProjectCard", ImVec2(-FLT_MIN, cardHeight), true))
+                        ImGui::TableSetupColumn("##ProjectLeft", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                        ImGui::TableSetupColumn("##ProjectRight", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                        for (std::size_t index = 0; index < recentProjects_.size(); ++index)
                         {
-                            const std::string projectName = projectRoot.filename().empty() ? label : projectRoot.filename().string();
-                            if (ImGui::BeginTable("##LauncherProjectCardLayout", 2, ImGuiTableFlags_SizingStretchProp))
+                            if (index % 2 == 0)
                             {
-                                ImGui::TableSetupColumn("##ProjectDetails", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-                                ImGui::TableSetupColumn("##ProjectActions", ImGuiTableColumnFlags_WidthFixed, 168.0f);
                                 ImGui::TableNextRow();
-
-                                ImGui::TableSetColumnIndex(0);
-                                ImGui::TextUnformatted(projectName.c_str());
-                                ImGui::TextDisabled("Project path");
-                                ImGui::TextWrapped("%s", label.c_str());
-
-                                ImGui::TableSetColumnIndex(1);
-                                ImGui::Dummy(ImVec2(0.0f, 6.0f));
-                                if (drawLauncherButton("Open Project", ImVec2(-FLT_MIN, 32.0f), true))
-                                {
-                                    OpenProjectFromLauncher(projectPath);
-                                }
-                                if (drawLauncherButton("Delete Project", ImVec2(-FLT_MIN, 28.0f), false))
-                                {
-                                    DeleteProjectFromLauncher(projectPath);
-                                }
-                                ImGui::EndTable();
                             }
+
+                            ImGui::TableSetColumnIndex(static_cast<int>(index % 2));
+                            const std::filesystem::path& projectPath = recentProjects_[index];
+                            const std::string label = projectPath.generic_string();
+                            const std::filesystem::path projectRoot = ProjectRootFromEntry(projectPath);
+                            const std::string projectName = projectRoot.filename().empty() ? label : projectRoot.filename().string();
+
+                            ImGui::PushID(label.c_str());
+                            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+                            ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+                            if (ImGui::BeginChild("##LauncherProjectCard", ImVec2(-FLT_MIN, 82.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+                            {
+                                if (ImGui::BeginTable("##LauncherProjectCardLayout", 2, ImGuiTableFlags_SizingStretchProp))
+                                {
+                                    ImGui::TableSetupColumn("##ProjectDetails", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                                    ImGui::TableSetupColumn("##ProjectActions", ImGuiTableColumnFlags_WidthFixed, 132.0f);
+                                    ImGui::TableNextRow();
+
+                                    ImGui::TableSetColumnIndex(0);
+                                    ImGui::TextUnformatted(projectName.c_str());
+                                    ImGui::TextDisabled("%s", label.c_str());
+
+                                    ImGui::TableSetColumnIndex(1);
+                                    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                                    if (drawLauncherButton("Open", ImVec2(-FLT_MIN, 28.0f), true))
+                                    {
+                                        OpenProjectFromLauncher(projectPath);
+                                    }
+                                    if (drawLauncherButton("Delete", ImVec2(-FLT_MIN, 22.0f), false))
+                                    {
+                                        DeleteProjectFromLauncher(projectPath);
+                                    }
+                                    ImGui::EndTable();
+                                }
+                            }
+                            ImGui::EndChild();
+                            ImGui::PopStyleVar(2);
+                            ImGui::PopID();
                         }
-                        ImGui::EndChild();
-                        ImGui::PopStyleVar(2);
-                        ImGui::PopID();
-                        ImGui::Spacing();
+                        ImGui::EndTable();
                     }
                 }
+            }
+            else if (launcherSection_ == LauncherSection::Settings)
+            {
+                const float defaultLauncherScale = 0.9f;
+                ImGui::TextDisabled("Launcher Settings");
+                ImGui::TextWrapped("Adjust the launcher UI scale.");
+                ImGui::Spacing();
+
+                ImGui::TextUnformatted("App Scale");
+                if (DrawInspectorDefaultReset(
+                        "LauncherAppScale",
+                        InspectorFloatIsDefault(launcherUiScale_, defaultLauncherScale),
+                        "Reset app scale to the default 0.9x"))
+                {
+                    launcherUiScale_ = defaultLauncherScale;
+                    ApplyLauncherUiScale();
+                    SaveLauncherSettings();
+                }
+
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::DragFloat("##LauncherAppScale", &launcherUiScale_, 0.01f, 0.5f, 1.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+                {
+                    launcherUiScale_ = std::clamp(launcherUiScale_, 0.5f, 1.5f);
+                    ApplyLauncherUiScale();
+                    SaveLauncherSettings();
+                }
+                ImGui::TextDisabled("Controls the overall launcher UI scale. Range: 50%% - 150%%.");
             }
             else
             {
@@ -1903,51 +1947,72 @@
                     ImGui::PopStyleColor(3);
                 };
 
-                ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
-                ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
-                if (ImGui::BeginChild("##CreateProjectFields", ImVec2(-FLT_MIN, 148.0f), true))
+                if (ImGui::BeginTable("##CreateProjectLayout", 2, ImGuiTableFlags_SizingStretchProp))
                 {
-                    drawLauncherField("Project Name", "MyProject", launcherProjectName_.data(), launcherProjectName_.size());
-                    ImGui::Spacing();
-                    drawLauncherField("Project Folder", "Choose where the new project folder will be created", launcherProjectLocation_.data(), launcherProjectLocation_.size());
-                }
-                ImGui::EndChild();
-                ImGui::PopStyleVar(2);
+                    ImGui::TableSetupColumn("##CreateProjectForm", ImGuiTableColumnFlags_WidthStretch, 1.15f);
+                    ImGui::TableSetupColumn("##CreateProjectPreview", ImGuiTableColumnFlags_WidthStretch, 0.85f);
+                    ImGui::TableNextRow();
 
-                ImGui::Spacing();
-                if (drawLauncherButton("Browse Location", ImVec2(180.0f, 34.0f), false))
-                {
-                    std::filesystem::path picked;
-                    if (BrowseForFolderDialog(picked))
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+                    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+                    if (ImGui::BeginChild("##CreateProjectFields", ImVec2(-FLT_MIN, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
                     {
-                        std::string pickedText = picked.generic_string();
-                        std::snprintf(launcherProjectLocation_.data(), launcherProjectLocation_.size(), "%s", pickedText.c_str());
+                        drawLauncherField("Project Name", "MyProject", launcherProjectName_.data(), launcherProjectName_.size());
+                        ImGui::Spacing();
+                        drawLauncherField("Project Folder", "Choose where the new project folder will be created", launcherProjectLocation_.data(), launcherProjectLocation_.size());
+
+                        ImGui::Spacing();
+                        if (drawLauncherButton("Browse Location", ImVec2(180.0f, 34.0f), false))
+                        {
+                            std::filesystem::path picked;
+                            if (BrowseForFolderDialog(picked))
+                            {
+                                std::string pickedText = picked.generic_string();
+                                std::snprintf(launcherProjectLocation_.data(), launcherProjectLocation_.size(), "%s", pickedText.c_str());
+                            }
+                        }
+
+                        ImGui::Spacing();
+                        if (drawLauncherButton("Create Project", ImVec2(-FLT_MIN, 36.0f), true))
+                        {
+                            CreateProjectFromLauncher();
+                        }
                     }
-                }
+                    ImGui::EndChild();
+                    ImGui::PopStyleVar(2);
 
-                ImGui::Spacing();
-                if (drawLauncherButton("Create Project", ImVec2(-FLT_MIN, 36.0f), true))
-                {
-                    CreateProjectFromLauncher();
-                }
+                    ImGui::TableSetColumnIndex(1);
+                    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+                    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+                    if (ImGui::BeginChild("##CreateProjectPreview", ImVec2(-FLT_MIN, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+                    {
+                        ImGui::TextDisabled("Project Preview");
+                        ImGui::Separator();
+                        if (launcherProjectLocation_[0] == '\0')
+                        {
+                            ImGui::TextDisabled("Project root: no folder selected yet.");
+                            ImGui::TextDisabled("Project file: will be named after the project.");
+                        }
+                        else
+                        {
+                            const std::filesystem::path projectRoot = std::filesystem::path(launcherProjectLocation_.data()) / launcherProjectName_.data();
+                            const std::filesystem::path projectFile = projectRoot / (std::string(launcherProjectName_.data()) + ".project");
+                            const std::filesystem::path projectExecutable = projectRoot / (std::string(launcherProjectName_.data()) + ".exe");
+                            ImGui::TextDisabled("Project root:");
+                            ImGui::TextWrapped("%s", projectRoot.generic_string().c_str());
+                            ImGui::Spacing();
+                            ImGui::TextDisabled("Project file:");
+                            ImGui::TextWrapped("%s", projectFile.generic_string().c_str());
+                            ImGui::Spacing();
+                            ImGui::TextDisabled("Project executable:");
+                            ImGui::TextWrapped("%s", projectExecutable.generic_string().c_str());
+                        }
+                    }
+                    ImGui::EndChild();
+                    ImGui::PopStyleVar(2);
 
-                ImGui::Spacing();
-                if (launcherProjectLocation_[0] == '\0')
-                {
-                    ImGui::TextDisabled("Project root: no folder selected yet.");
-                    ImGui::TextDisabled("Project file: will be named after the project.");
-                }
-                else
-                {
-                    const std::filesystem::path projectRoot = std::filesystem::path(launcherProjectLocation_.data()) / launcherProjectName_.data();
-                    const std::filesystem::path projectFile = projectRoot / (std::string(launcherProjectName_.data()) + ".project");
-                    const std::filesystem::path projectExecutable = projectRoot / (std::string(launcherProjectName_.data()) + ".exe");
-                    ImGui::TextDisabled("Project root:");
-                    ImGui::TextWrapped("%s", projectRoot.generic_string().c_str());
-                    ImGui::TextDisabled("Project file:");
-                    ImGui::TextWrapped("%s", projectFile.generic_string().c_str());
-                    ImGui::TextDisabled("Project executable:");
-                    ImGui::TextWrapped("%s", projectExecutable.generic_string().c_str());
+                    ImGui::EndTable();
                 }
             }
 

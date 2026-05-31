@@ -158,17 +158,21 @@
 
             const std::string currentLocation = Neo::Core::Platform::ExecutableDirectory().generic_string();
             recentProjectsFile_ = Neo::Core::Platform::ExecutableDirectory() / "NeoEngine.recent";
+            launcherSettingsFile_ = Neo::Core::Platform::ExecutableDirectory() / "NeoLauncher.settings";
             std::snprintf(launcherProjectName_.data(), launcherProjectName_.size(), "%s", "NewProject");
             launcherProjectLocation_[0] = '\0';
             std::snprintf(openProjectPath_.data(), openProjectPath_.size(), "%s", currentLocation.c_str());
 
             LoadRecentProjects();
+            launcherUiScale_ = 0.9f;
         }
 
 
         void InitializeLauncherState()
         {
             InitializeSharedStartupState();
+            LoadLauncherSettings();
+            ApplyLauncherUiScale();
             mode_ = AppMode::Launcher;
             UpdateWindowTitle();
         }
@@ -220,6 +224,60 @@
             }
 
             ReconcileRecentProjects();
+        }
+
+
+        void LoadLauncherSettings()
+        {
+            launcherUiScale_ = 0.9f;
+
+            std::ifstream file(launcherSettingsFile_);
+            if (!file)
+            {
+                return;
+            }
+
+            try
+            {
+                std::string line;
+                while (std::getline(file, line))
+                {
+                    const std::size_t equals = line.find('=');
+                    if (equals == std::string::npos)
+                    {
+                        continue;
+                    }
+
+                    const std::string key = line.substr(0, equals);
+                    const std::string value = line.substr(equals + 1);
+                    if (key == "launcherAppScale")
+                    {
+                        launcherUiScale_ = std::clamp(std::stof(value), 0.5f, 1.5f);
+                    }
+                }
+            }
+            catch (...)
+            {
+                launcherUiScale_ = 0.9f;
+            }
+        }
+
+
+        void SaveLauncherSettings() const
+        {
+            std::ofstream file(launcherSettingsFile_, std::ios::trunc);
+            if (!file)
+            {
+                return;
+            }
+
+            file << "launcherAppScale=" << std::clamp(launcherUiScale_, 0.5f, 1.5f) << '\n';
+        }
+
+
+        void ApplyLauncherUiScale()
+        {
+            ImGui::GetIO().FontGlobalScale = launcherUiScale_;
         }
 
 

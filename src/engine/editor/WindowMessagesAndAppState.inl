@@ -1218,6 +1218,10 @@
 
         std::array<char, 512> openProjectPath_{};
 
+        std::filesystem::path launcherSettingsFile_{};
+
+        float launcherUiScale_ = 0.9f;
+
         std::array<char, 128> createShaderName_{};
 
         std::array<char, 128> createFolderName_{};
