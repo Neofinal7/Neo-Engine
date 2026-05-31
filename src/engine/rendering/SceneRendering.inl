@@ -1034,7 +1034,7 @@
                 commandList_->DrawInstanced(overlayLineVertexCount, 1, 0, 0);
             }
 
-            ExecuteAntiAliasingPasses(projectSettings);
+            ExecuteAntiAliasingPasses(projectSettings, viewProjUnjittered, previousViewProjUnjittered, cameraPosition);
             ExecuteTonemapPass(projectSettings);
             constexpr std::uint64_t kTextureBudgetEnforcementIntervalMs = 250u;
             if (textureStreamingTickMs_ >= nextTextureBudgetEnforcementTickMs_)

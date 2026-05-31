@@ -17,6 +17,9 @@ cbuffer TaaConstants : register(b0)
     float sharpness;
     uint historyValid;
     float2 padding;
+    float4x4 inverseViewProjUnjittered;
+    float4x4 previousViewProjUnjittered;
+    float4 cameraPosition;
 };
 
 Texture2D currentColorTex : register(t0);
@@ -89,6 +92,19 @@ float2 SampleMotionPoint(float2 uv, int2 offsetPixels)
 {
     float2 offsetUv = uv + float2(offsetPixels) * invRenderSize;
     return motionTex.SampleLevel(pointClampSampler, saturate(offsetUv), 0.0).rg;
+}
+
+float2 ComputeSkyMotion(float2 uv)
+{
+    float2 ndc = float2(uv.x * 2.0 - 1.0, (1.0 - uv.y) * 2.0 - 1.0);
+    float4 currentFarWorld = mul(inverseViewProjUnjittered, float4(ndc, 0.0, 1.0));
+    float3 currentFarPosition = currentFarWorld.xyz / max(abs(currentFarWorld.w), 0.0001);
+    float3 worldDirection = normalize(currentFarPosition - cameraPosition.xyz);
+    float4 previousClip = mul(previousViewProjUnjittered, float4(worldDirection, 0.0));
+    float invW = rcp(max(abs(previousClip.w), 0.0001));
+    float2 previousNdc = previousClip.xy * invW;
+    float2 previousUv = float2(previousNdc.x * 0.5 + 0.5, 0.5 - previousNdc.y * 0.5);
+    return previousUv - uv;
 }
 
 float3 ClipHistoryToBox(float3 historyYCoCg, float3 currentYCoCg, float3 boxMin, float3 boxMax)
@@ -165,7 +181,9 @@ float4 main(VSOutput input) : SV_Target0
         }
     }
 
-    const float2 motion = SampleMotionPoint(uv, closestDepthOffset);
+    const float2 motion = closestDepth <= 0.00001
+        ? ComputeSkyMotion(uv)
+        : SampleMotionPoint(uv, closestDepthOffset);
     const float2 historyUv = uv + motion;
     const float2 historyClamp = step(0.0.xx, historyUv) * step(historyUv, 1.0.xx);
     if (historyClamp.x * historyClamp.y <= 0.0)

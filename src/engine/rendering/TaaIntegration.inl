@@ -8,7 +8,11 @@
             sceneAaResolvedSrvGpu_ = {};
         }
 
-        void ExecuteTaaPasses(const ProjectSettingsState& projectSettings)
+        void ExecuteTaaPasses(
+            const ProjectSettingsState& projectSettings,
+            const Mat4f& viewProjUnjittered,
+            const Mat4f& previousViewProjUnjittered,
+            const Vec3f& cameraPosition)
         {
             const bool taaReady = sceneWidth_ > 0
                 && sceneHeight_ > 0
@@ -68,7 +72,8 @@
             commandList_->SetGraphicsRootSignature(sceneTaaRootSignature_.Get());
             commandList_->SetPipelineState(sceneTaaResolvePso_.Get());
 
-            std::array<float, 16> taaConstants{};
+            std::array<float, 52> taaConstants{};
+            const Mat4f inverseViewProjUnjittered = InverseMatrix(viewProjUnjittered);
             taaConstants[0] = 1.0f / static_cast<float>(sceneWidth_);
             taaConstants[1] = 1.0f / static_cast<float>(sceneHeight_);
             taaConstants[2] = static_cast<float>(sceneWidth_);
@@ -85,6 +90,12 @@
             taaConstants[13] = sceneTaaHistoryValid_ ? 1.0f : 0.0f;
             taaConstants[14] = 0.0f;
             taaConstants[15] = 0.0f;
+            ToColumnMajorMatrix(inverseViewProjUnjittered, taaConstants.data() + 16);
+            ToColumnMajorMatrix(previousViewProjUnjittered, taaConstants.data() + 32);
+            taaConstants[48] = cameraPosition.x;
+            taaConstants[49] = cameraPosition.y;
+            taaConstants[50] = cameraPosition.z;
+            taaConstants[51] = 0.0f;
 
             commandList_->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(taaConstants.size()), taaConstants.data(), 0);
             commandList_->SetGraphicsRootDescriptorTable(1, sceneColorSceneSrvGpu_);
@@ -111,7 +122,11 @@
             sceneTaaHistoryWriteToA_ = !sceneTaaHistoryWriteToA_;
         }
 
-        void ExecuteAntiAliasingPasses(const ProjectSettingsState& projectSettings)
+        void ExecuteAntiAliasingPasses(
+            const ProjectSettingsState& projectSettings,
+            const Mat4f& viewProjUnjittered,
+            const Mat4f& previousViewProjUnjittered,
+            const Vec3f& cameraPosition)
         {
             ResetAntialiasingState();
 
@@ -132,7 +147,7 @@
                 }
                 break;
             case AntiAliasingMode::Taa:
-                ExecuteTaaPasses(projectSettings);
+                ExecuteTaaPasses(projectSettings, viewProjUnjittered, previousViewProjUnjittered, cameraPosition);
                 break;
             case AntiAliasingMode::None:
             default:

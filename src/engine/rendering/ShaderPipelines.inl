@@ -245,7 +245,7 @@
 
             D3D12_ROOT_PARAMETER taaRootParameters[5]{};
             taaRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-            taaRootParameters[0].Constants.Num32BitValues = 16;
+            taaRootParameters[0].Constants.Num32BitValues = 52;
             taaRootParameters[0].Constants.ShaderRegister = 0;
             taaRootParameters[0].Constants.RegisterSpace = 0;
             taaRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
