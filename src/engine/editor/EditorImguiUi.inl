@@ -1640,8 +1640,7 @@
             }
             else
             {
-                const float drawerTargetHeight = contentDrawerOpen_ ? 320.0f : 28.0f;
-                const float drawerHeight = 28.0f + (drawerTargetHeight - 28.0f) * contentDrawerAnimation_;
+                const float drawerHeight = 28.0f + (320.0f - 28.0f) * contentDrawerAnimation_;
                 const float contentHeight = std::max(rootSize.y - drawerHeight, 200.0f);
 
                 BeginEditorDockHost(rootPos, ImVec2(rootSize.x, contentHeight), viewport->ID);
