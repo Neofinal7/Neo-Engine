@@ -104,7 +104,8 @@
             Rotate,
             Scale,
             Save,
-            Stats
+            Stats,
+            Snap
         };
 
 
@@ -265,6 +266,20 @@
                     ImVec2(left + (barWidth + gap) * 2.0f, bottom - tallHeight),
                     ImVec2(left + (barWidth + gap) * 2.0f + barWidth, bottom),
                     color);
+                break;
+            }
+            case ToolbarIconKind::Snap:
+            {
+                const float outer = size * 0.28f;
+                const float inner = size * 0.10f;
+                const ImVec2 min = ImVec2(center.x - outer, center.y - outer);
+                const ImVec2 max = ImVec2(center.x + outer, center.y + outer);
+                drawList->AddRect(min, max, color, 0.0f, 0, stroke);
+                drawList->AddLine(ImVec2(center.x - outer, center.y), ImVec2(center.x - inner, center.y), color, stroke);
+                drawList->AddLine(ImVec2(center.x + inner, center.y), ImVec2(center.x + outer, center.y), color, stroke);
+                drawList->AddLine(ImVec2(center.x, center.y - outer), ImVec2(center.x, center.y - inner), color, stroke);
+                drawList->AddLine(ImVec2(center.x, center.y + inner), ImVec2(center.x, center.y + outer), color, stroke);
+                drawList->AddCircleFilled(center, std::max(1.5f, stroke * 0.75f), color, 12);
                 break;
             }
             }
@@ -3981,8 +3996,6 @@
                 ImGui::TextDisabled("| %s", projectDirty_ ? "Unsaved changes" : "Saved");
                 ImGui::Separator();
 
-                ImGui::TextDisabled("Session");
-                ImGui::SameLine();
                 if (drawToolbarIconButton("Play", ToolbarIconKind::Play, "Play", viewportMode_ == ViewportMode::Play && !simulationPaused_, true, ImVec2(34.0f, 34.0f)))
                 {
                     StartSimulation();
@@ -3997,9 +4010,7 @@
                 {
                     StopSimulation();
                 }
-                ImGui::SameLine(0.0f, 18.0f);
-                ImGui::TextDisabled("Tool");
-                ImGui::SameLine();
+                ImGui::SameLine(0.0f, 12.0f);
                 if (drawToolbarIconButton("Translate", ToolbarIconKind::Translate, "Translate (W)", gizmoMode_ == GizmoMode::Translate, true, ImVec2(34.0f, 34.0f)))
                 {
                     gizmoMode_ = GizmoMode::Translate;
@@ -4017,8 +4028,8 @@
                     gizmoMode_ = GizmoMode::Scale;
                     MarkProjectDirty();
                 }
-                ImGui::SameLine(0.0f, 18.0f);
-                if (drawToolbarButton(transformSnapSettings_.enabled ? "Snap On" : "Snap Off", transformSnapSettings_.enabled, true, ImVec2(92.0f, 0.0f)))
+                ImGui::SameLine(0.0f, 12.0f);
+                if (drawToolbarIconButton("Snap", ToolbarIconKind::Snap, transformSnapSettings_.enabled ? "Snap On" : "Snap Off", transformSnapSettings_.enabled, true, ImVec2(34.0f, 34.0f)))
                 {
                     transformSnapSettings_.enabled = !transformSnapSettings_.enabled;
                     MarkProjectDirty();
@@ -4039,7 +4050,7 @@
                 {
                     ImGui::SetTooltip("%s", ActiveTransformSnapLabel());
                 }
-                ImGui::SameLine(0.0f, 18.0f);
+                ImGui::SameLine(0.0f, 12.0f);
                 if (drawToolbarIconButton("Save", ToolbarIconKind::Save, "Save (Ctrl+S)", projectDirty_, true, ImVec2(34.0f, 34.0f)))
                 {
                     SaveAll();
