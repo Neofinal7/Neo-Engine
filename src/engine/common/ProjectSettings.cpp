@@ -82,6 +82,7 @@ namespace Neo::Engine::Internal
 
     void ClampProjectSettings(ProjectSettingsState& state)
     {
+        state.editorScale = std::clamp(state.editorScale, 0.5f, 1.5f);
         ClampSmaaSettings(state);
         ClampTaaSettings(state);
         const int antiAliasingModeIndex = std::clamp(static_cast<int>(state.antiAliasingMode), 0, static_cast<int>(AntiAliasingMode::Count) - 1);

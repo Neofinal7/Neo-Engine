@@ -65,6 +65,7 @@ namespace Neo::Engine::Internal
             Count
         };
 
+        float editorScale = 1.0f;
         bool vsyncEnabled = true;
         FrameLimitMode frameLimit = FrameLimitMode::Uncapped;
         AntiAliasingMode antiAliasingMode = AntiAliasingMode::Smaa;

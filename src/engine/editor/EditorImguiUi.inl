@@ -2309,12 +2309,31 @@
 
             ImGui::BeginChild("##ProjectSettingsScroll", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_AlwaysVerticalScrollbar);
 
-            drawCategory("General", "general project name path loaded info", [&]
+            drawCategory("General", "general project name path loaded info editor scale dpi font", [&]
                 {
                     ImGui::Text("Project: %s", currentProject_.Info().name.c_str());
                     ImGui::TextDisabled("%s", currentProject_.RootPath().generic_string().c_str());
                     ImGui::Spacing();
                     ImGui::TextDisabled("Project-wide settings are saved with the project.");
+
+                    ImGui::Spacing();
+                    ImGui::TextUnformatted("Editor Scale");
+                    resetProjectProperty(
+                        "ProjectEditorScale",
+                        InspectorFloatIsDefault(projectSettings_.editorScale, defaultSettings.editorScale),
+                        [&]
+                        {
+                            projectSettings_.editorScale = defaultSettings.editorScale;
+                            ImGui::GetIO().FontGlobalScale = projectSettings_.editorScale;
+                        });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##ProjectEditorScale", &projectSettings_.editorScale, 0.01f, 0.5f, 1.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+                    {
+                        ClampProjectSettings(projectSettings_);
+                        ImGui::GetIO().FontGlobalScale = projectSettings_.editorScale;
+                        MarkProjectDirty();
+                    }
+                    ImGui::TextDisabled("Controls the overall editor UI scale. Range: 50%% - 150%%.");
                 });
 
             drawCategory("Presentation", "presentation vsync frame limit fps refresh rate frame pacing timing tearing", [&]

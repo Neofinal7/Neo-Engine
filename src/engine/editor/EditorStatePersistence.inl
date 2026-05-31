@@ -79,6 +79,7 @@
             file << "snapTranslate=" << transformSnapSettings_.translationStep << '\n';
             file << "snapRotate=" << transformSnapSettings_.rotationStepDegrees << '\n';
             file << "snapScale=" << transformSnapSettings_.scaleStep << '\n';
+            file << "projectEditorScale=" << projectSettings_.editorScale << '\n';
             file << "projectVsyncEnabled=" << (projectSettings_.vsyncEnabled ? 1 : 0) << '\n';
             file << "projectFrameLimitMode=" << static_cast<int>(projectSettings_.frameLimit) << '\n';
             file << "projectAntiAliasingMode=" << static_cast<int>(projectSettings_.antiAliasingMode) << '\n';
@@ -286,6 +287,11 @@
                     else if (key == "snapScale")
                     {
                         transformSnapSettings_.scaleStep = std::max(0.01f, std::stof(value));
+                    }
+                    else if (key == "projectEditorScale")
+                    {
+                        projectSettings_.editorScale = std::clamp(std::stof(value), 0.5f, 1.5f);
+                        ImGui::GetIO().FontGlobalScale = projectSettings_.editorScale;
                     }
                     else if (key == "projectVsyncEnabled")
                     {
