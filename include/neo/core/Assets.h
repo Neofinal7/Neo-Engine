@@ -48,6 +48,7 @@ namespace Neo::Core
             }
         }
 
+        std::uint64_t Generation() const noexcept;
         std::size_t EntryCount() const noexcept;
         std::uint64_t PendingLoads() const noexcept;
 

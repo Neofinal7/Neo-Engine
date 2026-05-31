@@ -180,6 +180,11 @@ namespace Neo::Core
         taskGraph.Dispatch(*jobSystem_);
     }
 
+    std::uint64_t AssetDatabase::Generation() const noexcept
+    {
+        return activeGeneration_.load(std::memory_order_acquire);
+    }
+
     std::size_t AssetDatabase::EntryCount() const noexcept
     {
         std::lock_guard<std::mutex> lock(mutex_);

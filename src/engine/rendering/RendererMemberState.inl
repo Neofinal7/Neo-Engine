@@ -293,6 +293,10 @@
         UINT materialEditorBackdropTextureHeight_ = 0;
         UINT sceneWidth_ = 0;
         UINT sceneHeight_ = 0;
+        UINT pendingSceneResizeWidth_ = 0;
+        UINT pendingSceneResizeHeight_ = 0;
+        std::uint64_t pendingSceneResizeTickMs_ = 0;
+        bool pendingSceneResizeActive_ = false;
         std::vector<SceneVertex> sceneLineScratch_{};
         std::vector<SceneVertex> sceneOverlayLineScratch_{};
         std::vector<SceneVertex> cachedSceneLineScratch_{};

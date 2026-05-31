@@ -6,10 +6,13 @@
 
         void EnsureSceneResources(UINT width, UINT height, bool allowShrink = false)
         {
+            constexpr std::uint64_t kSceneResizeDebounceMs = 120u;
+
             width = std::max<UINT>(width, 1u);
             height = std::max<UINT>(height, 1u);
 
-            if (sceneColorTexture_ != nullptr
+            const bool hasSceneResources =
+                sceneColorTexture_ != nullptr
                 && scenePresentationTexture_ != nullptr
                 && sceneDepthTexture_ != nullptr
                 && sceneGBufferAlbedoTexture_ != nullptr
@@ -22,10 +25,13 @@
                 && sceneSmaaAreaTexture_ != nullptr
                 && sceneSmaaSearchTexture_ != nullptr
                 && sceneTaaHistoryTextureA_ != nullptr
-                && sceneTaaHistoryTextureB_ != nullptr
+                && sceneTaaHistoryTextureB_ != nullptr;
+
+            if (hasSceneResources
                 && ((allowShrink && sceneWidth_ == width && sceneHeight_ == height)
                     || (!allowShrink && sceneWidth_ >= width && sceneHeight_ >= height)))
             {
+                pendingSceneResizeActive_ = false;
                 return;
             }
 
@@ -36,6 +42,51 @@
             {
                 width = std::max(width, sceneWidth_);
                 height = std::max(height, sceneHeight_);
+            }
+
+            if (hasSceneResources)
+            {
+                const std::uint64_t nowMs = static_cast<std::uint64_t>(::GetTickCount64());
+                if (!pendingSceneResizeActive_)
+                {
+                    pendingSceneResizeWidth_ = width;
+                    pendingSceneResizeHeight_ = height;
+                    pendingSceneResizeTickMs_ = nowMs;
+                    pendingSceneResizeActive_ = true;
+                    return;
+                }
+
+                if (allowShrink)
+                {
+                    if (pendingSceneResizeWidth_ != width || pendingSceneResizeHeight_ != height)
+                    {
+                        pendingSceneResizeWidth_ = width;
+                        pendingSceneResizeHeight_ = height;
+                        pendingSceneResizeTickMs_ = nowMs;
+                        return;
+                    }
+                }
+                else
+                {
+                    const UINT grownWidth = std::max(pendingSceneResizeWidth_, width);
+                    const UINT grownHeight = std::max(pendingSceneResizeHeight_, height);
+                    if (grownWidth != pendingSceneResizeWidth_ || grownHeight != pendingSceneResizeHeight_)
+                    {
+                        pendingSceneResizeWidth_ = grownWidth;
+                        pendingSceneResizeHeight_ = grownHeight;
+                        pendingSceneResizeTickMs_ = nowMs;
+                        return;
+                    }
+                }
+
+                if (nowMs - pendingSceneResizeTickMs_ < kSceneResizeDebounceMs)
+                {
+                    return;
+                }
+
+                width = pendingSceneResizeWidth_;
+                height = pendingSceneResizeHeight_;
+                pendingSceneResizeActive_ = false;
             }
 
             WaitForGpu();

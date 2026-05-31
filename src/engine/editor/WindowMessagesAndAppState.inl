@@ -1313,6 +1313,18 @@
 
         std::vector<std::pair<std::size_t, Neo::Core::AssetRecord>> visibleContentAssets_{};
 
+        std::filesystem::path cachedVisibleContentRoot_{};
+
+        std::string cachedVisibleContentFolder_{};
+
+        std::string cachedVisibleContentSearch_{};
+
+        ContentCategory cachedVisibleContentCategory_ = ContentCategory::All;
+
+        std::uint64_t cachedVisibleContentGeneration_ = 0;
+
+        std::uint64_t cachedVisibleContentPendingLoads_ = std::numeric_limits<std::uint64_t>::max();
+
         std::unordered_map<std::string, MeshCollisionSettings> meshCollisionSettings_{};
 
         std::unordered_map<std::string, StaticMeshPreviewData> staticMeshPreviewCache_{};

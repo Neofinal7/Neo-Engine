@@ -321,6 +321,91 @@
         }
 
 
+        void RefreshVisibleContentEntriesIfNeeded(const std::filesystem::path& contentRoot, const std::filesystem::path& currentFolderPath)
+        {
+            const std::string queryTextLower = ToLowerAsciiCopy(contentSearch_.data());
+            const std::uint64_t assetGeneration = assetDatabase_.Generation();
+            const std::uint64_t pendingLoads = assetDatabase_.PendingLoads();
+            const bool cacheMatches =
+                cachedVisibleContentRoot_ == contentRoot &&
+                cachedVisibleContentFolder_ == contentFolder_ &&
+                cachedVisibleContentSearch_ == queryTextLower &&
+                cachedVisibleContentCategory_ == contentCategory_ &&
+                cachedVisibleContentGeneration_ == assetGeneration &&
+                cachedVisibleContentPendingLoads_ == pendingLoads;
+            if (cacheMatches)
+            {
+                return;
+            }
+
+            visibleContentFolders_.clear();
+            visibleContentAssets_.clear();
+            visibleContentAssets_.reserve(assetDatabase_.EntryCount());
+
+            std::error_code folderEc;
+            if (!currentFolderPath.empty()
+                && std::filesystem::exists(currentFolderPath, folderEc)
+                && std::filesystem::is_directory(currentFolderPath, folderEc))
+            {
+                for (std::filesystem::directory_iterator it(currentFolderPath, std::filesystem::directory_options::skip_permission_denied, folderEc), end;
+                    it != end && !folderEc;
+                    it.increment(folderEc))
+                {
+                    const std::filesystem::directory_entry& entry = *it;
+                    if (!entry.is_directory(folderEc) || folderEc)
+                    {
+                        folderEc.clear();
+                        continue;
+                    }
+
+                    const std::string folderName = entry.path().filename().generic_string();
+                    const std::string relativeFolder = entry.path().lexically_relative(contentRoot).generic_string();
+                    const std::string folderSearchKey = ToLowerAsciiCopy(folderName + "\n" + relativeFolder + "\nFolder");
+                    if (!queryTextLower.empty() && folderSearchKey.find(queryTextLower) == std::string::npos)
+                    {
+                        continue;
+                    }
+
+                    visibleContentFolders_.emplace_back(relativeFolder, folderName);
+                }
+            }
+
+            std::sort(visibleContentFolders_.begin(), visibleContentFolders_.end(), [](const auto& left, const auto& right)
+                {
+                    return ToLowerAsciiCopy(left.second) < ToLowerAsciiCopy(right.second);
+                });
+
+            assetDatabase_.VisitEntries([&](const Neo::Core::AssetRecord& asset, std::size_t index)
+                {
+                    if (!MatchesContentCategory(asset, contentCategory_))
+                    {
+                        return;
+                    }
+
+                    const std::filesystem::path assetRelativePath(asset.relativePath);
+                    const std::string assetParent = assetRelativePath.parent_path().generic_string();
+                    if (assetParent != contentFolder_)
+                    {
+                        return;
+                    }
+
+                    if (!queryTextLower.empty() && asset.searchKeyLower.find(queryTextLower) == std::string::npos)
+                    {
+                        return;
+                    }
+
+                    visibleContentAssets_.emplace_back(index, asset);
+                });
+
+            cachedVisibleContentRoot_ = contentRoot;
+            cachedVisibleContentFolder_ = contentFolder_;
+            cachedVisibleContentSearch_ = queryTextLower;
+            cachedVisibleContentCategory_ = contentCategory_;
+            cachedVisibleContentGeneration_ = assetGeneration;
+            cachedVisibleContentPendingLoads_ = pendingLoads;
+        }
+
+
         void ApplyPhysicsInspectorChange(int nodeIndex, bool rebuildBodies)
         {
             if (viewportMode_ == ViewportMode::Play)
