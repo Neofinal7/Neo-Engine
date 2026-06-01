@@ -518,10 +518,6 @@
                         drawItem.constants = makeObjectConstants(i, getRenderTransform(), nullptr, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
-                    if (showEditorOverlays && selected && !lineScratchValid)
-                    {
-                        AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, getModelMatrix(), viewProj, selectionColor);
-                    }
                     break;
                 }
 
@@ -551,10 +547,6 @@
                         drawItem.constants = makeObjectConstants(i, getRenderTransform(), nullptr, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
-                    if (showEditorOverlays && selected && !lineScratchValid)
-                    {
-                        AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, getModelMatrix(), viewProj, BrightenColor(boxSelectedColor, 1.15f));
-                    }
                     break;
                 }
 
@@ -583,10 +575,6 @@
                         if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
                         drawItem.constants = makeObjectConstants(i, getRenderTransform(), nullptr, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
                         cachedGeometryDrawItems_.push_back(drawItem);
-                    }
-                    if (showEditorOverlays && selected && !lineScratchValid)
-                    {
-                        AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, getModelMatrix(), viewProj, selectionColor);
                     }
                     break;
                 }
