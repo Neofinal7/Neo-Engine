@@ -7,7 +7,7 @@ struct PSOutput
     float4 albedo : SV_Target0;
     float4 normalRoughness : SV_Target1;
     float4 material : SV_Target2;
-    float2 motion : SV_Target3;
+    float4 motion : SV_Target3;
 };
 
 PSOutput main(VSOutput input)
@@ -36,6 +36,8 @@ PSOutput main(VSOutput input)
     float2 previousNdc = input.previousClipPosition.xy / max(input.previousClipPosition.w, 0.0001);
     float2 currentUv = float2(currentNdc.x * 0.5 + 0.5, 0.5 - currentNdc.y * 0.5);
     float2 previousUv = float2(previousNdc.x * 0.5 + 0.5, 0.5 - previousNdc.y * 0.5);
-    output.motion = previousUv - currentUv;
+    float currentDepth = saturate(input.currentClipPosition.z / max(input.currentClipPosition.w, 0.0001));
+    float previousDepth = saturate(input.previousClipPosition.z / max(input.previousClipPosition.w, 0.0001));
+    output.motion = float4(previousUv - currentUv, previousDepth, currentDepth);
     return output;
 }

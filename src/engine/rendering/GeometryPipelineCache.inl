@@ -39,7 +39,7 @@
             psoDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
             psoDesc.RTVFormats[1] = DXGI_FORMAT_R8G8B8A8_UNORM;
             psoDesc.RTVFormats[2] = DXGI_FORMAT_R8G8B8A8_UNORM;
-            psoDesc.RTVFormats[3] = DXGI_FORMAT_R16G16_FLOAT;
+            psoDesc.RTVFormats[3] = DXGI_FORMAT_R16G16B16A16_FLOAT;
             psoDesc.DSVFormat = kSceneDepthStencilFormat;
             psoDesc.SampleDesc.Count = 1;
 

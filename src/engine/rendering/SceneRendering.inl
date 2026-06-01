@@ -1165,6 +1165,8 @@
                     const RenderGraphTextureHandle historyRead = writeHistoryA ? resources.taaHistoryB : resources.taaHistoryA;
                     const RenderGraphTextureHandle metadataWrite = writeHistoryA ? resources.taaMetadataA : resources.taaMetadataB;
                     const RenderGraphTextureHandle metadataRead = writeHistoryA ? resources.taaMetadataB : resources.taaMetadataA;
+                    const RenderGraphTextureHandle depthWrite = writeHistoryA ? resources.taaDepthA : resources.taaDepthB;
+                    const RenderGraphTextureHandle depthRead = writeHistoryA ? resources.taaDepthB : resources.taaDepthA;
                     const D3D12_GPU_DESCRIPTOR_HANDLE historyWriteSrv = writeHistoryA ? sceneTaaHistorySrvGpuA_ : sceneTaaHistorySrvGpuB_;
 
                     UINT taaPass = graph.AddPass("TAA Resolve", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
@@ -1172,7 +1174,8 @@
                             const D3D12_CPU_DESCRIPTOR_HANDLE historyWriteRtvs[] =
                             {
                                 writeHistoryA ? sceneTaaHistoryRtvA_ : sceneTaaHistoryRtvB_,
-                                writeHistoryA ? sceneTaaMetadataRtvA_ : sceneTaaMetadataRtvB_
+                                writeHistoryA ? sceneTaaMetadataRtvA_ : sceneTaaMetadataRtvB_,
+                                writeHistoryA ? sceneTaaDepthRtvA_ : sceneTaaDepthRtvB_
                             };
                             ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
                             std::array<float, 52> taaConstants{};
@@ -1209,6 +1212,7 @@
                             commandList_->SetGraphicsRootDescriptorTable(3, sceneMotionSrvGpu_);
                             commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
                             commandList_->SetGraphicsRootDescriptorTable(5, writeHistoryA ? sceneTaaMetadataSrvGpuB_ : sceneTaaMetadataSrvGpuA_);
+                            commandList_->SetGraphicsRootDescriptorTable(6, writeHistoryA ? sceneTaaDepthSrvGpuB_ : sceneTaaDepthSrvGpuA_);
                             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                             GpuTimingScope taaScope(*this, "TAA Resolve");
                             commandList_->DrawInstanced(3, 1, 0, 0);
@@ -1222,8 +1226,10 @@
                     graph.ReadTexture(taaPass, resources.motion);
                     graph.ReadTexture(taaPass, historyRead);
                     graph.ReadTexture(taaPass, metadataRead);
+                    graph.ReadTexture(taaPass, depthRead);
                     graph.WriteRenderTarget(taaPass, historyWrite);
                     graph.WriteRenderTarget(taaPass, metadataWrite);
+                    graph.WriteRenderTarget(taaPass, depthWrite);
                     aaSource = historyWrite;
                 }
             }

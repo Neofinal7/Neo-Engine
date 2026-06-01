@@ -8,6 +8,7 @@ struct ResolveOutput
 {
     float4 color : SV_Target0;
     float4 metadata : SV_Target1;
+    float depthHistory : SV_Target2;
 };
 
 cbuffer TaaConstants : register(b0)
@@ -33,6 +34,7 @@ Texture2D historyColorTex : register(t1);
 Texture2D motionTex : register(t2);
 Texture2D currentDepthTex : register(t3);
 Texture2D historyMetadataTex : register(t4);
+Texture2D previousDepthTex : register(t5);
 
 SamplerState linearClampSampler : register(s0);
 SamplerState pointClampSampler : register(s1);
@@ -68,6 +70,11 @@ float3 SampleCurrentPoint(float2 uv, int2 offsetPixels)
 {
     float2 offsetUv = uv + (currentJitterPixels + float2(offsetPixels)) * invRenderSize;
     return currentColorTex.SampleLevel(pointClampSampler, saturate(offsetUv), 0.0).rgb;
+}
+
+float2 OffsetUv(float2 uv, int2 offsetPixels)
+{
+    return saturate(uv + float2(offsetPixels) * invRenderSize);
 }
 
 float3 SampleCatmullRom5Tap(Texture2D tex, float2 uv)
@@ -130,14 +137,12 @@ float3 SampleCurrentReconstructed(float2 uv)
 
 float SampleDepthPoint(float2 uv, int2 offsetPixels)
 {
-    float2 offsetUv = uv + (currentJitterPixels + float2(offsetPixels)) * invRenderSize;
-    return currentDepthTex.SampleLevel(pointClampSampler, saturate(offsetUv), 0.0).r;
+    return currentDepthTex.SampleLevel(pointClampSampler, OffsetUv(uv, offsetPixels), 0.0).r;
 }
 
-float2 SampleMotionPoint(float2 uv, int2 offsetPixels)
+float4 SampleMotionPoint(float2 uv, int2 offsetPixels)
 {
-    float2 offsetUv = uv + (currentJitterPixels + float2(offsetPixels)) * invRenderSize;
-    return motionTex.SampleLevel(pointClampSampler, saturate(offsetUv), 0.0).rg;
+    return motionTex.SampleLevel(pointClampSampler, OffsetUv(uv, offsetPixels), 0.0);
 }
 
 float2 ComputeSkyMotion(float2 uv)
@@ -193,6 +198,7 @@ ResolveOutput MakeResolveOutput(float3 color, float confidence, float historyLen
         saturate(historyLength),
         saturate(lockStrength),
         saturate(disocclusion));
+    output.depthHistory = 0.0;
     return output;
 }
 
@@ -200,11 +206,10 @@ ResolveOutput main(VSOutput input)
 {
     const float2 uv = saturate(input.uv);
     const float3 currentColor = max(SampleCurrentReconstructed(uv), 0.0.xxx);
+    const float currentDepth = SampleDepthPoint(uv, int2(0, 0));
 
-    float closestDepth = -1.0;
     float depthMin = 1.0;
     float depthMax = 0.0;
-    int2 closestDepthOffset = int2(0, 0);
 
     float3 moment1 = 0.0.xxx;
     float3 moment2 = 0.0.xxx;
@@ -241,22 +246,31 @@ ResolveOutput main(VSOutput input)
             const float depth = SampleDepthPoint(uv, offset);
             depthMin = min(depthMin, depth);
             depthMax = max(depthMax, depth);
-            if (depth > closestDepth)
-            {
-                closestDepth = depth;
-                closestDepthOffset = offset;
-            }
         }
     }
     neighborhoodMin = 0.5 * (crossNeighborhoodMin + diagonalNeighborhoodMin);
     neighborhoodMax = 0.5 * (crossNeighborhoodMax + diagonalNeighborhoodMax);
 
-    const float2 motion = closestDepth <= 0.00001
-        ? ComputeSkyMotion(uv)
-        : SampleMotionPoint(uv, closestDepthOffset);
+    const float4 centerMotionSample = SampleMotionPoint(uv, int2(0, 0));
+    const bool hasSurfaceMotionSample = any(centerMotionSample != 0.0.xxxx);
+    const float4 motionSample = hasSurfaceMotionSample
+        ? centerMotionSample
+        : float4(ComputeSkyMotion(uv), 0.0, currentDepth);
+    const float2 motion = motionSample.xy;
+    const float expectedPreviousDepth = motionSample.z;
+    const float currentSurfaceDepth = motionSample.w;
     const float2 historyUv = uv + motion;
     const bool historyUvValid = all(historyUv >= 0.0.xx) && all(historyUv <= 1.0.xx);
     const bool hasHistory = historyValid != 0u && historyUvValid;
+    const float previousExactDepth = hasHistory
+        ? previousDepthTex.SampleLevel(pointClampSampler, historyUv, 0.0).r
+        : 0.0;
+    const float historyDepthMismatch = hasHistory
+        ? abs(previousExactDepth - expectedPreviousDepth)
+        : 1.0;
+    const float historyDepthReject = hasHistory
+        ? saturate(historyDepthMismatch / max(depthRejection, 1e-6))
+        : 0.0;
     const float4 previousMetadata = hasHistory
         ? historyMetadataTex.SampleLevel(linearClampSampler, historyUv, 0.0)
         : 0.0.xxxx;
@@ -298,14 +312,14 @@ ResolveOutput main(VSOutput input)
     const float chromaDifference = length(currentYCoCg.yz - clippedHistoryYCoCg.yz);
     const float shadingReject = saturate(max(lumaDifference * 1.5, chromaDifference * 0.5));
     const float disocclusion = hasHistory
-        ? saturate(max(clipReject, prevDisocclusion * 0.5))
+        ? saturate(max(max(clipReject, historyDepthReject), prevDisocclusion * 0.5))
         : 1.0;
 
     const float agreement = hasHistory
-        ? saturate(1.0 - max(shadingReject, clipReject))
+        ? saturate(1.0 - max(max(shadingReject, clipReject), historyDepthReject))
         : 0.0;
     const float stability = hasHistory
-        ? saturate(1.0 - max(max(motionReject, shadingReject), depthEdge * clipReject))
+        ? saturate(1.0 - max(max(max(motionReject, shadingReject), historyDepthReject), depthEdge * clipReject))
         : 0.0;
     const float carriedHistory = prevConfidence * lerp(0.25, 1.0, prevHistoryLength);
     const float lockPreservation = prevLock * stability * agreement;
@@ -347,5 +361,7 @@ ResolveOutput main(VSOutput input)
     const float lockRelease = saturate(max(disocclusion, motionReject));
     const float lockStrength = saturate(max(prevLock * (1.0 - lockRelease), lockAcquire * historyLength));
 
-    return MakeResolveOutput(resolved, confidence, historyLength, lockStrength, disocclusion);
+    ResolveOutput output = MakeResolveOutput(resolved, confidence, historyLength, lockStrength, disocclusion);
+    output.depthHistory = currentSurfaceDepth;
+    return output;
 }

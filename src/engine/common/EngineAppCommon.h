@@ -20,7 +20,7 @@ namespace Neo::Engine::Internal
     inline constexpr UINT kImGuiDescriptorCount = 32;
     inline constexpr UINT kSceneSrvDescriptorCount = 8192;
     inline constexpr UINT kBindlessTextureDescriptorCount = kSceneSrvDescriptorCount;
-    inline constexpr UINT kSceneRtvDescriptorCount = 13;
+    inline constexpr UINT kSceneRtvDescriptorCount = 15;
     inline constexpr DXGI_FORMAT kSceneColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
     inline constexpr DXGI_FORMAT kScenePresentationFormat = DXGI_FORMAT_R10G10B10A2_UNORM;
     inline constexpr DXGI_FORMAT kSceneDepthStencilFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;

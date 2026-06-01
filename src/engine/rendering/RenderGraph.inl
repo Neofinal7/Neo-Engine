@@ -340,6 +340,8 @@
             RenderGraphTextureHandle taaHistoryB{};
             RenderGraphTextureHandle taaMetadataA{};
             RenderGraphTextureHandle taaMetadataB{};
+            RenderGraphTextureHandle taaDepthA{};
+            RenderGraphTextureHandle taaDepthB{};
         };
 
         SceneGraphResources ImportSceneGraphResources(FrameRenderGraph& graph)
@@ -368,6 +370,8 @@
             resources.taaHistoryB = importTexture("TaaHistoryB", sceneTaaHistoryTextureB_.Get(), sceneTaaHistoryStateB_, sceneTaaHistorySrvGpuB_, sceneTaaHistoryRtvB_);
             resources.taaMetadataA = importTexture("TaaMetadataA", sceneTaaMetadataTextureA_.Get(), sceneTaaMetadataStateA_, sceneTaaMetadataSrvGpuA_, sceneTaaMetadataRtvA_);
             resources.taaMetadataB = importTexture("TaaMetadataB", sceneTaaMetadataTextureB_.Get(), sceneTaaMetadataStateB_, sceneTaaMetadataSrvGpuB_, sceneTaaMetadataRtvB_);
+            resources.taaDepthA = importTexture("TaaDepthA", sceneTaaDepthTextureA_.Get(), sceneTaaDepthStateA_, sceneTaaDepthSrvGpuA_, sceneTaaDepthRtvA_);
+            resources.taaDepthB = importTexture("TaaDepthB", sceneTaaDepthTextureB_.Get(), sceneTaaDepthStateB_, sceneTaaDepthSrvGpuB_, sceneTaaDepthRtvB_);
             return resources;
         }
 

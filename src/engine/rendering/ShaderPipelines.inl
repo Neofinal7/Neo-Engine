@@ -246,8 +246,8 @@
             tonemapRootSignatureDesc.pStaticSamplers = &tonemapSampler;
             tonemapRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 
-            D3D12_DESCRIPTOR_RANGE taaRanges[5]{};
-            for (UINT index = 0; index < 5; ++index)
+            D3D12_DESCRIPTOR_RANGE taaRanges[6]{};
+            for (UINT index = 0; index < 6; ++index)
             {
                 taaRanges[index].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
                 taaRanges[index].NumDescriptors = 1;
@@ -255,13 +255,13 @@
                 taaRanges[index].OffsetInDescriptorsFromTableStart = 0;
             }
 
-            D3D12_ROOT_PARAMETER taaRootParameters[6]{};
+            D3D12_ROOT_PARAMETER taaRootParameters[7]{};
             taaRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
             taaRootParameters[0].Constants.Num32BitValues = 52;
             taaRootParameters[0].Constants.ShaderRegister = 0;
             taaRootParameters[0].Constants.RegisterSpace = 0;
             taaRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-            for (UINT index = 0; index < 5; ++index)
+            for (UINT index = 0; index < 6; ++index)
             {
                 taaRootParameters[index + 1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
                 taaRootParameters[index + 1].DescriptorTable.NumDescriptorRanges = 1;
@@ -515,6 +515,7 @@
                 taaPsoDesc.BlendState = {};
                 taaPsoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
                 taaPsoDesc.BlendState.RenderTarget[1].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+                taaPsoDesc.BlendState.RenderTarget[2].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
                 taaPsoDesc.SampleMask = UINT_MAX;
                 taaPsoDesc.RasterizerState = {};
                 taaPsoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
@@ -525,9 +526,10 @@
                 taaPsoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
                 taaPsoDesc.DepthStencilState.StencilEnable = FALSE;
                 taaPsoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-                taaPsoDesc.NumRenderTargets = 2;
+                taaPsoDesc.NumRenderTargets = 3;
                 taaPsoDesc.RTVFormats[0] = kSceneColorFormat;
                 taaPsoDesc.RTVFormats[1] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                taaPsoDesc.RTVFormats[2] = DXGI_FORMAT_R32_FLOAT;
                 taaPsoDesc.SampleDesc.Count = 1;
                 ThrowIfFailed(
                     device_->CreateGraphicsPipelineState(&taaPsoDesc, IID_PPV_ARGS(&sceneTaaResolvePso_)),

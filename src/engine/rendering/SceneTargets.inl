@@ -27,7 +27,9 @@
                 && sceneTaaHistoryTextureA_ != nullptr
                 && sceneTaaHistoryTextureB_ != nullptr
                 && sceneTaaMetadataTextureA_ != nullptr
-                && sceneTaaMetadataTextureB_ != nullptr;
+                && sceneTaaMetadataTextureB_ != nullptr
+                && sceneTaaDepthTextureA_ != nullptr
+                && sceneTaaDepthTextureB_ != nullptr;
 
             if (hasSceneResources
                 && ((allowShrink && sceneWidth_ == width && sceneHeight_ == height)
@@ -141,6 +143,8 @@
             releaseSceneDescriptor(sceneTaaHistorySrvCpuB_, sceneTaaHistorySrvGpuB_);
             releaseSceneDescriptor(sceneTaaMetadataSrvCpuA_, sceneTaaMetadataSrvGpuA_);
             releaseSceneDescriptor(sceneTaaMetadataSrvCpuB_, sceneTaaMetadataSrvGpuB_);
+            releaseSceneDescriptor(sceneTaaDepthSrvCpuA_, sceneTaaDepthSrvGpuA_);
+            releaseSceneDescriptor(sceneTaaDepthSrvCpuB_, sceneTaaDepthSrvGpuB_);
 
             scenePresentationTextureId_ = 0;
             sceneSmaaResolvedThisFrame_ = false;
@@ -167,6 +171,8 @@
             sceneTaaHistoryTextureB_.Reset();
             sceneTaaMetadataTextureA_.Reset();
             sceneTaaMetadataTextureB_.Reset();
+            sceneTaaDepthTextureA_.Reset();
+            sceneTaaDepthTextureB_.Reset();
 
             if (sceneDsvHeap_ == nullptr)
             {
@@ -238,6 +244,10 @@
             sceneTaaMetadataRtvA_ = sceneRtvHandle;
             sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
             sceneTaaMetadataRtvB_ = sceneRtvHandle;
+            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
+            sceneTaaDepthRtvA_ = sceneRtvHandle;
+            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
+            sceneTaaDepthRtvB_ = sceneRtvHandle;
 
             D3D12_RESOURCE_DESC presentationDesc = colorDesc;
             presentationDesc.Format = kScenePresentationFormat;
@@ -293,9 +303,9 @@
             device_->CreateRenderTargetView(sceneGBufferMaterialTexture_.Get(), nullptr, sceneGBufferMaterialRtv_);
 
             D3D12_RESOURCE_DESC motionDesc = colorDesc;
-            motionDesc.Format = DXGI_FORMAT_R16G16_FLOAT;
+            motionDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
             D3D12_CLEAR_VALUE motionClear{};
-            motionClear.Format = DXGI_FORMAT_R16G16_FLOAT;
+            motionClear.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
             ThrowIfFailed(
                 device_->CreateCommittedResource(
                     &heapProps,
@@ -396,6 +406,32 @@
                 "Failed to create TAA metadata texture B.");
             device_->CreateRenderTargetView(sceneTaaMetadataTextureB_.Get(), nullptr, sceneTaaMetadataRtvB_);
 
+            D3D12_RESOURCE_DESC taaDepthDesc = colorDesc;
+            taaDepthDesc.Format = DXGI_FORMAT_R32_FLOAT;
+            D3D12_CLEAR_VALUE taaDepthClear{};
+            taaDepthClear.Format = DXGI_FORMAT_R32_FLOAT;
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &taaDepthDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &taaDepthClear,
+                    IID_PPV_ARGS(&sceneTaaDepthTextureA_)),
+                "Failed to create TAA depth texture A.");
+            device_->CreateRenderTargetView(sceneTaaDepthTextureA_.Get(), nullptr, sceneTaaDepthRtvA_);
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &taaDepthDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    &taaDepthClear,
+                    IID_PPV_ARGS(&sceneTaaDepthTextureB_)),
+                "Failed to create TAA depth texture B.");
+            device_->CreateRenderTargetView(sceneTaaDepthTextureB_.Get(), nullptr, sceneTaaDepthRtvB_);
+
             D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
             dsvDesc.Format = kSceneDepthStencilFormat;
             dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
@@ -469,7 +505,7 @@
             device_->CreateShaderResourceView(sceneGBufferMaterialTexture_.Get(), &gBufferSrvDesc, sceneGBufferMaterialSrvCpu_);
 
             D3D12_SHADER_RESOURCE_VIEW_DESC motionSrvDesc{};
-            motionSrvDesc.Format = DXGI_FORMAT_R16G16_FLOAT;
+            motionSrvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
             motionSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
             motionSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             motionSrvDesc.Texture2D.MipLevels = 1;
@@ -521,6 +557,18 @@
             sceneDescriptorAllocator_.Allocate(&sceneTaaMetadataSrvCpuB_, &sceneTaaMetadataSrvGpuB_);
             device_->CreateShaderResourceView(sceneTaaMetadataTextureB_.Get(), &taaMetadataSrvDesc, sceneTaaMetadataSrvCpuB_);
 
+            D3D12_SHADER_RESOURCE_VIEW_DESC taaDepthSrvDesc{};
+            taaDepthSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+            taaDepthSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            taaDepthSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            taaDepthSrvDesc.Texture2D.MipLevels = 1;
+
+            sceneDescriptorAllocator_.Allocate(&sceneTaaDepthSrvCpuA_, &sceneTaaDepthSrvGpuA_);
+            device_->CreateShaderResourceView(sceneTaaDepthTextureA_.Get(), &taaDepthSrvDesc, sceneTaaDepthSrvCpuA_);
+
+            sceneDescriptorAllocator_.Allocate(&sceneTaaDepthSrvCpuB_, &sceneTaaDepthSrvGpuB_);
+            device_->CreateShaderResourceView(sceneTaaDepthTextureB_.Get(), &taaDepthSrvDesc, sceneTaaDepthSrvCpuB_);
+
             // Pre-allocate post-process volume buffer descriptor
             if (!scenePostProcessVolumeDisplaySrvAllocated_)
             {
@@ -542,6 +590,8 @@
             sceneTaaHistoryStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
             sceneTaaMetadataStateA_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
             sceneTaaMetadataStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            sceneTaaDepthStateA_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            sceneTaaDepthStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
             sceneMotionState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
             ReleaseRenderGraphTransientTextures();
             ++sceneDependencyEpoch_;

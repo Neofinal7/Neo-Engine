@@ -103,6 +103,8 @@
         ComPtr<ID3D12Resource> sceneTaaHistoryTextureB_;
         ComPtr<ID3D12Resource> sceneTaaMetadataTextureA_;
         ComPtr<ID3D12Resource> sceneTaaMetadataTextureB_;
+        ComPtr<ID3D12Resource> sceneTaaDepthTextureA_;
+        ComPtr<ID3D12Resource> sceneTaaDepthTextureB_;
         ComPtr<ID3D12Resource> sceneMotionTexture_;
         ComPtr<ID3D12Resource> sceneFrameConstantBuffer_;
         ComPtr<ID3D12Resource> sceneObjectConstantBuffer_;
@@ -141,6 +143,8 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistoryRtvB_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaMetadataRtvA_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaMetadataRtvB_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaDepthRtvA_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaDepthRtvB_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDsvHandle_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneColorSceneSrvCpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneColorSceneSrvGpu_{};
@@ -162,6 +166,8 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistorySrvCpuB_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaMetadataSrvCpuA_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaMetadataSrvCpuB_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaDepthSrvCpuA_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaDepthSrvCpuB_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneMotionSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE defaultWhiteTextureSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE defaultBlackTextureSrvCpu_{};
@@ -180,6 +186,8 @@
         D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaHistorySrvGpuB_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaMetadataSrvGpuA_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaMetadataSrvGpuB_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaDepthSrvGpuA_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaDepthSrvGpuB_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneMotionSrvGpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE scenePostProcessVolumeSrvCpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE scenePostProcessVolumeSrvGpu_{};
@@ -241,6 +249,8 @@
         D3D12_RESOURCE_STATES sceneTaaHistoryStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         D3D12_RESOURCE_STATES sceneTaaMetadataStateA_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         D3D12_RESOURCE_STATES sceneTaaMetadataStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_RESOURCE_STATES sceneTaaDepthStateA_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_RESOURCE_STATES sceneTaaDepthStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         D3D12_RESOURCE_STATES sceneMotionState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         UINT pendingSceneResizeWidth_ = 0;
         UINT pendingSceneResizeHeight_ = 0;
