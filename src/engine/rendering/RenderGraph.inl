@@ -68,8 +68,10 @@
                 ID3D12Resource* resource = nullptr;
                 RenderGraphTextureViews views{};
                 D3D12_RESOURCE_STATES currentState = D3D12_RESOURCE_STATE_COMMON;
+                D3D12_RESOURCE_STATES finalState = D3D12_RESOURCE_STATE_COMMON;
                 D3D12_RESOURCE_STATES* externalState = nullptr;
                 RenderGraphTextureCacheEntry* cacheEntry = nullptr;
+                bool hasFinalState = false;
             };
 
             struct TextureUse
@@ -165,6 +167,18 @@
                 RegisterUse(passIndex, texture, RenderGraphAccess::CopyDest);
             }
 
+            void SetFinalState(RenderGraphTextureHandle texture, D3D12_RESOURCE_STATES state)
+            {
+                if (!texture.IsValid())
+                {
+                    throw std::runtime_error("Render graph texture handle is invalid.");
+                }
+
+                TextureRecord& record = textures_.at(texture.index);
+                record.finalState = state;
+                record.hasFinalState = true;
+            }
+
             ID3D12Resource* Resource(RenderGraphTextureHandle handle) const
             {
                 return textures_.at(handle.index).resource;
@@ -234,6 +248,23 @@
                     {
                         pass.execute(*this);
                     }
+                }
+
+                barriers.clear();
+                for (TextureRecord& texture : textures_)
+                {
+                    if (!texture.hasFinalState || texture.resource == nullptr || texture.currentState == texture.finalState)
+                    {
+                        continue;
+                    }
+
+                    barriers.push_back(TransitionBarrier(texture.resource, texture.currentState, texture.finalState));
+                    texture.currentState = texture.finalState;
+                }
+
+                if (!barriers.empty())
+                {
+                    renderer_.commandList_->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
                 }
 
                 for (TextureRecord& texture : textures_)

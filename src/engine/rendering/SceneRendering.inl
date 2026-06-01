@@ -1261,6 +1261,7 @@
                 graph.WriteDepth(linesPass, resources.sceneDepth);
             }
 
+            graph.SetFinalState(resources.scenePresentation, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             graph.Execute();
             scenePresentationTextureId_ = static_cast<ImTextureID>(scenePresentationSrvGpu_.ptr);
 
