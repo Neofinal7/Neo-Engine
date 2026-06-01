@@ -51,12 +51,15 @@
             capacity = newCapacity;
         }
 
-        void UpdateCachedGeometryNodeState(const std::vector<SceneNodeState>& sceneNodes, const std::vector<TransformState>& renderTransforms)
+        void UpdateCachedGeometryNodeState(
+            const entt::registry& sceneRegistry,
+            const std::vector<entt::entity>& sceneEntities,
+            const std::vector<TransformState>& renderTransforms)
         {
-            cachedGeometryNodeStates_.resize(sceneNodes.size());
-            for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+            cachedGeometryNodeStates_.resize(sceneEntities.size());
+            for (std::size_t index = 0; index < sceneEntities.size(); ++index)
             {
-                const SceneNodeState& node = sceneNodes[index];
+                const SceneNodeState& node = sceneRegistry.get<const SceneNodeState>(sceneEntities[index]);
                 const TransformState& renderTransform = index < renderTransforms.size() ? renderTransforms[index] : node.transform;
                 CachedGeometryNodeState& cachedNode = cachedGeometryNodeStates_[index];
                 cachedNode.kind = node.kind;
@@ -78,16 +81,20 @@
             }
         }
 
-        void UpdateCachedGeometryNodeTransforms(const std::vector<SceneNodeState>& sceneNodes, const std::vector<TransformState>& renderTransforms)
+        void UpdateCachedGeometryNodeTransforms(
+            const entt::registry& sceneRegistry,
+            const std::vector<entt::entity>& sceneEntities,
+            const std::vector<TransformState>& renderTransforms)
         {
-            if (cachedGeometryNodeStates_.size() != sceneNodes.size())
+            if (cachedGeometryNodeStates_.size() != sceneEntities.size())
             {
                 return;
             }
 
-            for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+            for (std::size_t index = 0; index < sceneEntities.size(); ++index)
             {
-                const TransformState& renderTransform = index < renderTransforms.size() ? renderTransforms[index] : sceneNodes[index].transform;
+                const SceneNodeState& node = sceneRegistry.get<const SceneNodeState>(sceneEntities[index]);
+                const TransformState& renderTransform = index < renderTransforms.size() ? renderTransforms[index] : node.transform;
                 cachedGeometryNodeStates_[index].transform = renderTransform;
             }
         }

@@ -5094,8 +5094,7 @@
                     && (materialPreviewInteractive || materialEditorPreviewRenderTimer_ <= 0.0f);
                 if (shouldRenderMaterialPreview)
                 {
-                    std::vector<SceneNodeState> previewNodes;
-                    previewNodes.reserve(4);
+                    entt::registry previewRegistry;
 
                     SceneNodeState previewMesh{};
                     previewMesh.kind = SceneNodeKind::StaticBox;
@@ -5103,7 +5102,7 @@
                     previewMesh.transform.rotation = { 16.0f, 34.0f, 0.0f };
                     previewMesh.transform.scale = { 1.25f, 1.25f, 1.25f };
                     previewMesh.material.shaderPath = materialEditorAssetPath_;
-                    previewNodes.push_back(std::move(previewMesh));
+                    CreateSceneNodeEntity(previewRegistry, std::move(previewMesh));
 
                     SceneNodeState directionalLight{};
                     directionalLight.kind = SceneNodeKind::DirectionalLight;
@@ -5111,7 +5110,7 @@
                     directionalLight.transform.rotation = { -35.0f, 45.0f, 0.0f };
                     directionalLight.directionalLight = DirectionalLightState{};
                     directionalLight.directionalLight.intensity = 4.5f;
-                    previewNodes.push_back(std::move(directionalLight));
+                    CreateSceneNodeEntity(previewRegistry, std::move(directionalLight));
 
                     SceneNodeState skyLight{};
                     skyLight.kind = SceneNodeKind::SkyLight;
@@ -5119,19 +5118,18 @@
                     skyLight.skyLight.color = { 0.62f, 0.72f, 0.86f };
                     skyLight.skyLight.intensity = 1.0f;
                     skyLight.skyLight.groundColor = { 0.020f, 0.022f, 0.026f };
-                    previewNodes.push_back(std::move(skyLight));
+                    CreateSceneNodeEntity(previewRegistry, std::move(skyLight));
 
                     SceneNodeState skyAtmosphere{};
                     skyAtmosphere.kind = SceneNodeKind::SkyAtmosphere;
                     skyAtmosphere.name = "Preview Sky";
                     skyAtmosphere.light.color = { 0.18f, 0.39f, 0.92f };
                     skyAtmosphere.light.intensity = 1.0f;
-                    previewNodes.push_back(std::move(skyAtmosphere));
+                    CreateSceneNodeEntity(previewRegistry, std::move(skyAtmosphere));
+                    SortSceneRegistry(previewRegistry);
 
-                    std::vector<bool> previewSelection(previewNodes.size(), false);
                     renderer_.RenderScene(
-                        previewNodes,
-                        previewSelection,
+                        previewRegistry,
                         materialEditorPreviewCamera_,
                         physics_,
                         currentProject_.ContentPath(),

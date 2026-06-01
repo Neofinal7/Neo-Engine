@@ -115,51 +115,47 @@
             return entry.pipelineState.Get();
         }
 
-        void EnsureSceneAssets(const std::vector<SceneNodeState>& sceneNodes, const std::filesystem::path& contentRoot)
+        void EnsureSceneAssets(const entt::registry& sceneRegistry, const std::filesystem::path& contentRoot)
         {
             const bool validateTextures = textureAssetValidationDirty_;
-            for (const SceneNodeState& node : sceneNodes)
-            {
-                if (!IsMaterialMeshNodeKind(node.kind))
+            ForEachSceneNode(sceneRegistry, [&](const entt::entity, const SceneNodeState& node, const int)
                 {
-                    continue;
-                }
+                    if (!IsMaterialMeshNodeKind(node.kind))
+                    {
+                        return;
+                    }
 
-                ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
+                    ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
 
-                if (!validateTextures || node.kind != SceneNodeKind::StaticMesh)
-                {
-                    continue;
-                }
+                    if (!validateTextures || node.kind != SceneNodeKind::StaticMesh)
+                    {
+                        return;
+                    }
 
-                const std::filesystem::path meshPath = ResolveRuntimeMeshPath(contentRoot, node.assetPath);
-                if (!EnsureMeshLoaded(meshPath))
-                {
-                    continue;
-                }
+                    const std::filesystem::path meshPath = ResolveRuntimeMeshPath(contentRoot, node.assetPath);
+                    if (!EnsureMeshLoaded(meshPath))
+                    {
+                        return;
+                    }
 
-                MeshCacheEntry* meshEntry = FindMeshCacheEntry(meshPath);
-                if (meshEntry == nullptr || !meshEntry->loaded)
-                {
-                    continue;
-                }
+                    MeshCacheEntry* meshEntry = FindMeshCacheEntry(meshPath);
+                    if (meshEntry == nullptr || !meshEntry->loaded)
+                    {
+                        return;
+                    }
 
-                for (const CachedMeshMaterial& material : meshEntry->materials)
-                {
-                    ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::BaseColor, true);
-                    ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Normal, false);
-                    ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Metallic, false);
-                    ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Roughness, false);
-                    ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Specular, false);
-                }
-            }
+                    for (const CachedMeshMaterial& material : meshEntry->materials)
+                    {
+                        ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::BaseColor, true);
+                        ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Normal, false);
+                        ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Metallic, false);
+                        ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Roughness, false);
+                        ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Specular, false);
+                    }
+                });
+
             if (validateTextures)
             {
                 textureAssetValidationDirty_ = false;
             }
-        }
-
-        void EnsureSceneAssets(const entt::registry& sceneRegistry, const std::filesystem::path& contentRoot)
-        {
-            EnsureSceneAssets(CaptureSceneNodeStates(sceneRegistry), contentRoot);
         }

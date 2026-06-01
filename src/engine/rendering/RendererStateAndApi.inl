@@ -1446,17 +1446,17 @@
             return entry.loaded;
         }
 
-        std::size_t PrecompileMaterialShaders(const std::filesystem::path& contentRoot, const std::vector<SceneNodeState>& sceneNodes)
+        std::size_t PrecompileMaterialShaders(const std::filesystem::path& contentRoot, const entt::registry& sceneRegistry)
         {
             std::vector<std::filesystem::path> materialPaths;
 
-            for (const SceneNodeState& node : sceneNodes)
-            {
-                if (IsMaterialMeshNodeKind(node.kind) && !node.material.shaderPath.empty())
+            ForEachSceneNode(sceneRegistry, [&](const entt::entity, const SceneNodeState& node, const int)
                 {
-                    materialPaths.push_back(ResolveProjectAssetPath(contentRoot, node.material.shaderPath));
-                }
-            }
+                    if (IsMaterialMeshNodeKind(node.kind) && !node.material.shaderPath.empty())
+                    {
+                        materialPaths.push_back(ResolveProjectAssetPath(contentRoot, node.material.shaderPath));
+                    }
+                });
 
             std::error_code ec;
             if (!contentRoot.empty() && std::filesystem::exists(contentRoot, ec) && !ec)
@@ -1500,9 +1500,4 @@
             }
 
             return compiledCount;
-        }
-
-        std::size_t PrecompileMaterialShaders(const std::filesystem::path& contentRoot, const entt::registry& sceneRegistry)
-        {
-            return PrecompileMaterialShaders(contentRoot, CaptureSceneNodeStates(sceneRegistry));
         }

@@ -19,53 +19,24 @@
             const ImVec2& viewportSize,
             bool allowResourceShrink = false)
         {
-            std::vector<SceneNodeState> sceneNodes = CaptureSceneNodeStates(sceneRegistry);
-            std::vector<bool> selectedSceneNodes(sceneNodes.size(), false);
-            ForEachSceneNode(sceneRegistry, [&](const entt::entity entity, const SceneNodeState&, const int index)
-                {
-                    if (index >= 0 && static_cast<std::size_t>(index) < selectedSceneNodes.size())
-                    {
-                        selectedSceneNodes[static_cast<std::size_t>(index)] = sceneRegistry.all_of<SelectedSceneNodeTag>(entity);
-                    }
-                });
-
-            RenderScene(
-                sceneNodes,
-                selectedSceneNodes,
-                camera,
-                physics,
-                contentRoot,
-                projectSettings,
-                viewportMode,
-                showEditorOverlays,
-                gizmoMode,
-                selectedSceneNode,
-                gizmoAxisHighlight,
-                viewportPos,
-                viewportSize,
-                allowResourceShrink);
-        }
-
-        void RenderScene(
-            const std::vector<SceneNodeState>& sceneNodes,
-            const std::vector<bool>& selectedSceneNodes,
-            const CameraState& camera,
-            const PhysicsWorld& physics,
-            const std::filesystem::path& contentRoot,
-            const ProjectSettingsState& projectSettings,
-            ViewportMode viewportMode,
-            bool showEditorOverlays,
-            GizmoMode gizmoMode,
-            int selectedSceneNode,
-            GizmoAxis gizmoAxisHighlight,
-            const ImVec2& viewportPos,
-            const ImVec2& viewportSize,
-            bool allowResourceShrink = false)
-        {
             (void)viewportPos;
             (void)gizmoMode;
             (void)selectedSceneNode;
             (void)gizmoAxisHighlight;
+
+            std::vector<entt::entity> sceneEntities;
+            sceneEntities.reserve(static_cast<std::size_t>(SceneNodeCount(sceneRegistry)));
+            std::vector<bool> selectedSceneNodes;
+            selectedSceneNodes.reserve(static_cast<std::size_t>(SceneNodeCount(sceneRegistry)));
+            ForEachSceneNode(sceneRegistry, [&](const entt::entity entity, const SceneNodeState&, const int)
+                {
+                    sceneEntities.push_back(entity);
+                    selectedSceneNodes.push_back(sceneRegistry.all_of<SelectedSceneNodeTag>(entity));
+                });
+            const auto nodeAt = [&](const std::size_t index) -> const SceneNodeState&
+                {
+                    return sceneRegistry.get<const SceneNodeState>(sceneEntities[index]);
+                };
 
             BeginTextureStreamingFrame();
             EnsureSceneResources(
@@ -90,7 +61,7 @@
                 // barrier commands onto the frame command list. Running that work from a
                 // worker thread races the main thread's frame recording and can leave the
                 // command list in an invalid state that later fails at Close().
-                EnsureSceneAssets(sceneNodes, contentRoot);
+                EnsureSceneAssets(sceneRegistry, contentRoot);
                 cachedSceneDependencyEpoch_ = sceneDependencyEpoch_;
                 nextSceneAssetRefreshTickMs_ = textureStreamingTickMs_ + kIdleSceneAssetRefreshIntervalMs;
             }
@@ -173,17 +144,17 @@
 
             // Cache physics transforms at start of frame to avoid repeated lookups during rendering
             // Reuse member buffers to avoid per-frame heap allocations
-            physicsTransformsCache_.resize(sceneNodes.size());
-            physicsTransformsValid_.assign(sceneNodes.size(), false);
+            physicsTransformsCache_.resize(sceneEntities.size());
+            physicsTransformsValid_.assign(sceneEntities.size(), false);
             if (viewportMode == ViewportMode::Play)
             {
-                for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+                for (std::size_t index = 0; index < sceneEntities.size(); ++index)
                 {
-                    const SceneNodeState& node = sceneNodes[index];
+                    const SceneNodeState& node = nodeAt(index);
                     if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate)
                     {
                         TransformState physicsTransform = node.transform;
-                        if (physics.TryGetSceneBodyTransform(static_cast<int>(index), physicsTransform))
+                        if (physics.TryGetSceneBodyTransform(sceneEntities[index], physicsTransform))
                         {
                             physicsTransformsCache_[index] = physicsTransform;
                             physicsTransformsValid_[index] = true;
@@ -192,8 +163,8 @@
                 }
             }
 
-            currentNodeDisplayTransforms_.resize(sceneNodes.size());
-            currentNodeDisplayTransformsValid_.assign(sceneNodes.size(), false);
+            currentNodeDisplayTransforms_.resize(sceneEntities.size());
+            currentNodeDisplayTransformsValid_.assign(sceneEntities.size(), false);
             auto nodeDisplayTransform = [&](std::size_t index, const SceneNodeState& node) -> TransformState
                 {
                     if (index < currentNodeDisplayTransformsValid_.size() && currentNodeDisplayTransformsValid_[index])
@@ -220,9 +191,9 @@
                 };
             auto resolveNodeDisplayTransforms = [&]() -> const std::vector<TransformState>&
                 {
-                    for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+                    for (std::size_t index = 0; index < sceneEntities.size(); ++index)
                     {
-                        (void)nodeDisplayTransform(index, sceneNodes[index]);
+                        (void)nodeDisplayTransform(index, nodeAt(index));
                     }
                     return currentNodeDisplayTransforms_;
                 };
@@ -232,15 +203,15 @@
                 && (cachedLineScratchViewportMode_ == viewportMode)
                 && (cachedLineScratchShowEditorOverlays_ == showEditorOverlays)
                 && (viewportMode != ViewportMode::Play)
-                && (cachedLineScratchNodes_.size() == sceneNodes.size())
+                && (cachedLineScratchNodes_.size() == sceneEntities.size())
                 && (cachedLineScratchSelection_ == selectedSceneNodes);
 
             if (lineScratchValid)
             {
-                for (std::size_t ci = 0; ci < sceneNodes.size(); ++ci)
+                for (std::size_t ci = 0; ci < sceneEntities.size(); ++ci)
                 {
                     const CachedLineSceneNodeState& c = cachedLineScratchNodes_[ci];
-                    const SceneNodeState& n = sceneNodes[ci];
+                    const SceneNodeState& n = nodeAt(ci);
                     if (c.kind != n.kind)
                     {
                         lineScratchValid = false;
@@ -275,23 +246,23 @@
             // object constants to be recomputed.
             bool drawItemsValid = cachedGeometryDrawItemsValid_
                 && (cachedGeometryDrawItemsEpoch_ == sceneDependencyEpoch_)
-                && (cachedGeometryNodeStates_.size() == sceneNodes.size());
+                && (cachedGeometryNodeStates_.size() == sceneEntities.size());
             bool objectConstantsDirty = !drawItemsValid;
 
             if (drawItemsValid)
             {
-                for (std::size_t ci = 0; ci < sceneNodes.size(); ++ci)
+                for (std::size_t ci = 0; ci < sceneEntities.size(); ++ci)
                 {
                     // EditorCamera never produces geometry draw items; its transform
                     // changes every frame during camera movement (SyncCameraNodeFromCameraState),
                     // so including it would invalidate the cache on every camera frame.
-                    if (sceneNodes[ci].kind == SceneNodeKind::EditorCamera)
+                    if (nodeAt(ci).kind == SceneNodeKind::EditorCamera)
                     {
                         continue;
                     }
 
                     const CachedGeometryNodeState& c = cachedGeometryNodeStates_[ci];
-                    const SceneNodeState& n = sceneNodes[ci];
+                    const SceneNodeState& n = nodeAt(ci);
                     if (c.kind != n.kind)
                     {
                         drawItemsValid = false;
@@ -337,7 +308,7 @@
             if (!drawItemsValid)
             {
                 cachedGeometryDrawItems_.clear();
-                cachedGeometryDrawItems_.reserve(sceneNodes.size() * 4);
+                cachedGeometryDrawItems_.reserve(sceneEntities.size() * 4);
                 cachedGeometryDrawItemsValid_ = false;
             }
 
@@ -381,7 +352,7 @@
             bool hasSkyAtmosphere = false;
             bool hasSkyLight = false;
             std::vector<PostProcessVolumeGpu> postProcessVolumeData{};
-            postProcessVolumeData.reserve(sceneNodes.size());
+            postProcessVolumeData.reserve(sceneEntities.size());
 
             auto addDirectionalLight = [&](const SceneNodeState& node, const TransformState& transform)
                 {
@@ -462,7 +433,7 @@
                 bool hasRoughnessTexture,
                 bool hasSpecularTexture)
                 {
-                    const SceneNodeState& node = sceneNodes[sceneNodeIndex];
+                    const SceneNodeState& node = nodeAt(sceneNodeIndex);
                     const Mat4f model = ComposeTransform(transform);
                     const Mat4f previousModel =
                         sceneNodeIndex < previousSceneObjectModels_.size() && sceneNodeIndex < previousSceneObjectModelsValid_.size() && previousSceneObjectModelsValid_[sceneNodeIndex]
@@ -505,9 +476,9 @@
                     return handle.ptr != 0 && handle.ptr != DefaultTextureForSemantic(semantic).ptr;
                 };
 
-            for (std::size_t i = 0; i < sceneNodes.size(); ++i)
+            for (std::size_t i = 0; i < sceneEntities.size(); ++i)
             {
-                const SceneNodeState& node = sceneNodes[i];
+                const SceneNodeState& node = nodeAt(i);
                 const bool selected = i < selectedSceneNodes.size() ? selectedSceneNodes[i] : false;
                 TransformState renderTransform{};
                 Mat4f modelMatrix{};
@@ -757,13 +728,14 @@
             {
                 cachedSceneLineScratch_ = sceneLineScratch_;
                 cachedSceneOverlayLineScratch_ = sceneOverlayLineScratch_;
-                cachedLineScratchNodes_.resize(sceneNodes.size());
-                for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+                cachedLineScratchNodes_.resize(sceneEntities.size());
+                for (std::size_t index = 0; index < sceneEntities.size(); ++index)
                 {
-                    cachedLineScratchNodes_[index].kind = sceneNodes[index].kind;
-                    cachedLineScratchNodes_[index].transform = sceneNodes[index].transform;
-                    cachedLineScratchNodes_[index].assetPath = sceneNodes[index].assetPath;
-                    cachedLineScratchNodes_[index].lightRange = sceneNodes[index].light.range;
+                    const SceneNodeState& node = nodeAt(index);
+                    cachedLineScratchNodes_[index].kind = node.kind;
+                    cachedLineScratchNodes_[index].transform = node.transform;
+                    cachedLineScratchNodes_[index].assetPath = node.assetPath;
+                    cachedLineScratchNodes_[index].lightRange = node.light.range;
                 }
                 cachedLineScratchSelection_ = selectedSceneNodes;
                 cachedLineScratchEpoch_ = sceneDependencyEpoch_;
@@ -775,22 +747,22 @@
             {
                 for (GeometryDrawItem& drawItem : cachedGeometryDrawItems_)
                 {
-                    if (drawItem.sceneNodeIndex >= sceneNodes.size())
+                    if (drawItem.sceneNodeIndex >= sceneEntities.size())
                     {
                         continue;
                     }
 
-                    const TransformState currentTransform = nodeDisplayTransform(drawItem.sceneNodeIndex, sceneNodes[drawItem.sceneNodeIndex]);
+                    const TransformState currentTransform = nodeDisplayTransform(drawItem.sceneNodeIndex, nodeAt(drawItem.sceneNodeIndex));
                     updateObjectTransformConstants(drawItem.constants, drawItem.sceneNodeIndex, currentTransform);
                 }
-                UpdateCachedGeometryNodeTransforms(sceneNodes, resolveNodeDisplayTransforms());
+                UpdateCachedGeometryNodeTransforms(sceneRegistry, sceneEntities, resolveNodeDisplayTransforms());
             }
 
             if (!drawItemsValid)
             {
                 cachedGeometryDrawItemsEpoch_ = sceneDependencyEpoch_;
                 cachedGeometryDrawItemsValid_ = true;
-                UpdateCachedGeometryNodeState(sceneNodes, resolveNodeDisplayTransforms());
+                UpdateCachedGeometryNodeState(sceneRegistry, sceneEntities, resolveNodeDisplayTransforms());
             }
 
             const std::vector<GeometryDrawItem>& geometryDrawItems = cachedGeometryDrawItems_;
@@ -1391,10 +1363,10 @@
             previousSceneViewProjValid_ = true;
             sceneTaaPreviousJitterPixels_ = sceneTaaCurrentJitterPixels_;
             ++sceneTaaFrameIndex_;
-            previousSceneObjectModels_.resize(sceneNodes.size());
-            previousSceneObjectModelsValid_.assign(sceneNodes.size(), true);
-            for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+            previousSceneObjectModels_.resize(sceneEntities.size());
+            previousSceneObjectModelsValid_.assign(sceneEntities.size(), true);
+            for (std::size_t index = 0; index < sceneEntities.size(); ++index)
             {
-                previousSceneObjectModels_[index] = ComposeTransform(nodeDisplayTransform(index, sceneNodes[index]));
+                previousSceneObjectModels_[index] = ComposeTransform(nodeDisplayTransform(index, nodeAt(index)));
             }
         }
