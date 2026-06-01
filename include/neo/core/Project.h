@@ -14,6 +14,7 @@ namespace Neo::Core
         std::filesystem::path engineRootPath;
         std::filesystem::path contentPath;
         std::filesystem::path scenesPath;
+        std::filesystem::path startupScenePath;
         std::filesystem::path savedPath;
     };
 
@@ -33,9 +34,11 @@ namespace Neo::Core
         const std::filesystem::path& EngineRootPath() const noexcept;
         const std::filesystem::path& ContentPath() const noexcept;
         const std::filesystem::path& ScenesPath() const noexcept;
+        const std::filesystem::path& StartupScenePath() const noexcept;
         const std::filesystem::path& SavedPath() const noexcept;
 
         void SetEngineRootPath(const std::filesystem::path& engineRootPath);
+        void SetStartupScenePath(const std::filesystem::path& startupScenePath);
         std::filesystem::path EditorExecutablePath() const;
         std::filesystem::path ProjectExecutablePath() const;
         std::filesystem::path EditorStatePath() const;

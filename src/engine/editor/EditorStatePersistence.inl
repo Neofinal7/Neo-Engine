@@ -3,7 +3,6 @@
 // Source: EngineAppImplPart1.inl.bak1, EngineAppImplPart2.inl.bak1
 // This file is included from EngineAppImplPart1.inl. Do not compile it separately.
 
-
         template <typename... Args>
         static int ParseEditorStateScalars(const std::string& value, const char* format, Args... args)
         {
@@ -15,32 +14,599 @@
         }
 
 
-        void SaveAll()
+        using PersistenceValues = std::map<std::string, std::string>;
+
+
+        PersistenceValues ReadPersistenceValues(const std::filesystem::path& filePath) const
+        {
+            PersistenceValues values;
+            std::ifstream file(filePath);
+            if (!file)
+            {
+                return values;
+            }
+
+            std::string line;
+            while (std::getline(file, line))
+            {
+                const std::size_t equals = line.find('=');
+                if (equals == std::string::npos)
+                {
+                    continue;
+                }
+
+                values.emplace(line.substr(0, equals), line.substr(equals + 1));
+            }
+
+            return values;
+        }
+
+
+        SceneNodeState DefaultEditorCameraNodeState() const
+        {
+            return SceneNodeState{
+                SceneNodeKind::EditorCamera,
+                "Editor Camera",
+                TransformState{ { 0.0f, 2.5f, -8.0f }, { -2.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } }
+            };
+        }
+
+
+        void EnsureEditorCameraNodeInvariant()
+        {
+            if (sceneNodes_.empty())
+            {
+                sceneNodes_.push_back(DefaultEditorCameraNodeState());
+            }
+
+            sceneNodes_[0].kind = SceneNodeKind::EditorCamera;
+            sceneNodes_[0].name = "Editor Camera";
+        }
+
+
+        std::filesystem::path NormalizeLevelPath(const std::filesystem::path& rawPath) const
         {
             if (!currentProject_.IsValid())
             {
-                return;
+                return {};
             }
 
-            const bool editorSaved = SaveEditorState();
-            std::string errorMessage;
-            const bool manifestSaved = currentProject_.SaveManifest(&errorMessage);
-            if (editorSaved && manifestSaved)
+            std::filesystem::path normalized = rawPath;
+            if (normalized.empty())
             {
-                projectDirty_ = false;
-                saveStatusMessage_ = "Saved";
-                saveStatusTimer_ = 2.0f;
-                UpdateWindowTitle();
+                normalized = currentProject_.StartupScenePath();
+            }
+            if (normalized.empty())
+            {
+                normalized = currentProject_.ScenesPath() / "Main.neo-level";
+            }
+
+            if (normalized.is_relative())
+            {
+                const std::string generic = normalized.generic_string();
+                if (generic == "Scenes" || generic.rfind("Scenes/", 0) == 0)
+                {
+                    normalized = currentProject_.RootPath() / normalized;
+                }
+                else
+                {
+                    normalized = currentProject_.ScenesPath() / normalized;
+                }
+            }
+
+            if (!normalized.has_extension())
+            {
+                normalized += ".neo-level";
+            }
+
+            normalized = normalized.lexically_normal();
+            const std::filesystem::path relativeToRoot = normalized.lexically_relative(currentProject_.RootPath());
+            const std::string relativeGeneric = relativeToRoot.generic_string();
+            if (relativeToRoot.empty() || relativeGeneric == ".." || relativeGeneric.rfind("../", 0) == 0)
+            {
+                return (currentProject_.ScenesPath() / "Main.neo-level").lexically_normal();
+            }
+
+            return normalized;
+        }
+
+
+        std::string ProjectRelativePathString(const std::filesystem::path& absolutePath) const
+        {
+            if (!currentProject_.IsValid() || absolutePath.empty())
+            {
+                return {};
+            }
+
+            const std::filesystem::path relativePath = absolutePath.lexically_relative(currentProject_.RootPath());
+            return relativePath.empty() ? absolutePath.generic_string() : relativePath.generic_string();
+        }
+
+
+        std::filesystem::path ResolveStartupLevelPath(const PersistenceValues& editorStateValues) const
+        {
+            const auto openLevelIt = editorStateValues.find("openLevel");
+            if (openLevelIt != editorStateValues.end() && !openLevelIt->second.empty())
+            {
+                return NormalizeLevelPath(std::filesystem::path(openLevelIt->second));
+            }
+
+            return NormalizeLevelPath(currentProject_.StartupScenePath());
+        }
+
+
+        std::string SanitizeLevelAssetName(std::string_view name) const
+        {
+            std::string result(name);
+            for (char& ch : result)
+            {
+                switch (ch)
+                {
+                case '<':
+                case '>':
+                case ':':
+                case '"':
+                case '/':
+                case '\\':
+                case '|':
+                case '?':
+                case '*':
+                    ch = '_';
+                    break;
+                default:
+                    break;
+                }
+            }
+
+            const auto first = result.find_first_not_of(" \t\r\n");
+            const auto last = result.find_last_not_of(" \t\r\n");
+            if (first == std::string::npos)
+            {
+                return "NewLevel";
+            }
+
+            result = result.substr(first, last - first + 1);
+            if (!result.empty() && result.front() == '.')
+            {
+                result.insert(result.begin(), '_');
+            }
+            return result;
+        }
+
+
+        void WriteSerializedSceneNodes(std::ostream& file, const std::vector<SceneNodeState>& nodes) const
+        {
+            const std::size_t persistedNodeCount = nodes.size() > 0 ? nodes.size() - 1 : 0;
+            file << "sceneCount=" << persistedNodeCount << '\n';
+
+            for (std::size_t runtimeIndex = 1; runtimeIndex < nodes.size(); ++runtimeIndex)
+            {
+                const SceneNodeState& node = nodes[runtimeIndex];
+                const std::size_t serializedIndex = runtimeIndex - 1;
+                file << "scene." << serializedIndex << ".kind=" << static_cast<int>(node.kind) << '\n';
+                file << "scene." << serializedIndex << ".gameObjectId=" << node.gameObjectId << '\n';
+                file << "scene." << serializedIndex << ".name=" << node.name << '\n';
+                file << "scene." << serializedIndex << ".pos=" << node.transform.position[0] << ',' << node.transform.position[1] << ',' << node.transform.position[2] << '\n';
+                file << "scene." << serializedIndex << ".rot=" << node.transform.rotation[0] << ',' << node.transform.rotation[1] << ',' << node.transform.rotation[2] << '\n';
+                file << "scene." << serializedIndex << ".scl=" << node.transform.scale[0] << ',' << node.transform.scale[1] << ',' << node.transform.scale[2] << '\n';
+                file << "scene." << serializedIndex << ".asset=" << node.assetPath << '\n';
+                file << "scene." << serializedIndex << ".material=" << node.material.shaderPath << '\n';
+                file << "scene." << serializedIndex << ".texBaseColor=" << node.material.baseColorTexture << '\n';
+                file << "scene." << serializedIndex << ".texNormal=" << node.material.normalTexture << '\n';
+                file << "scene." << serializedIndex << ".texMetallic=" << node.material.metallicTexture << '\n';
+                file << "scene." << serializedIndex << ".texRoughness=" << node.material.roughnessTexture << '\n';
+                file << "scene." << serializedIndex << ".texSpecular=" << node.material.specularTexture << '\n';
+                file << "scene." << serializedIndex << ".materialBaseColorTint=" << node.material.baseColorTint[0] << ',' << node.material.baseColorTint[1] << ',' << node.material.baseColorTint[2] << '\n';
+                file << "scene." << serializedIndex << ".materialPbr=" << node.material.roughnessFactor << ',' << node.material.metallicFactor << ',' << node.material.specularFactor << ',' << node.material.normalStrength << '\n';
+                file << "scene." << serializedIndex << ".materialAdjust=" << node.material.brightness << ',' << node.material.saturation << '\n';
+                file << "scene." << serializedIndex << ".mobility=" << static_cast<int>(node.mobility) << '\n';
+                file << "scene." << serializedIndex << ".physicsSimulate=" << (node.physics.simulate ? 1 : 0) << '\n';
+                file << "scene." << serializedIndex << ".physicsParams="
+                    << node.physics.mass << ','
+                    << node.physics.friction << ','
+                    << node.physics.restitution << ','
+                    << node.physics.linearDamping << ','
+                    << node.physics.angularDamping << '\n';
+                file << "scene." << serializedIndex << ".lightColor=" << node.light.color[0] << ',' << node.light.color[1] << ',' << node.light.color[2] << '\n';
+                file << "scene." << serializedIndex << ".lightParams=" << node.light.intensity << ',' << node.light.range << '\n';
+                file << "scene." << serializedIndex << ".lightTuning=" << node.light.sourceRadius << ',' << node.light.falloff << ',' << node.light.diffuseStrength << ',' << node.light.specularStrength << '\n';
+                file << "scene." << serializedIndex << ".dirLightColor=" << node.directionalLight.color[0] << ',' << node.directionalLight.color[1] << ',' << node.directionalLight.color[2] << '\n';
+                file << "scene." << serializedIndex << ".dirLightParams=" << node.directionalLight.intensity << ',' << node.directionalLight.specularSoftness << ',' << node.directionalLight.diffuseStrength << ',' << node.directionalLight.specularStrength << '\n';
+                file << "scene." << serializedIndex << ".dirLightSun="
+                    << node.directionalLight.sunIntensity << ','
+                    << node.directionalLight.sunSize << ','
+                    << node.directionalLight.sunDiskSharpness << '\n';
+                file << "scene." << serializedIndex << ".skyHorizon=" << node.sky.horizonColor[0] << ',' << node.sky.horizonColor[1] << ',' << node.sky.horizonColor[2] << '\n';
+                file << "scene." << serializedIndex << ".skyGround=" << node.sky.groundColor[0] << ',' << node.sky.groundColor[1] << ',' << node.sky.groundColor[2] << '\n';
+                file << "scene." << serializedIndex << ".skyParams=" << node.sky.density << ',' << node.sky.haze << ',' << node.sky.sunsetStrength << ',' << node.sky.nightStrength << ',' << node.sky.twilightRange << ',' << node.sky.nightRange << ',' << node.sky.sunTintStrength << '\n';
+                file << "scene." << serializedIndex << ".skyLightColor=" << node.skyLight.color[0] << ',' << node.skyLight.color[1] << ',' << node.skyLight.color[2] << '\n';
+                file << "scene." << serializedIndex << ".skyLightIntensity=" << node.skyLight.intensity << '\n';
+                file << "scene." << serializedIndex << ".skyLightGround=" << node.skyLight.groundColor[0] << ',' << node.skyLight.groundColor[1] << ',' << node.skyLight.groundColor[2] << '\n';
+                file << "scene." << serializedIndex << ".postProcessUnbound=" << (node.postProcessVolume.unbound ? 1 : 0) << '\n';
+                file << "scene." << serializedIndex << ".postProcessExposureEV100=" << node.postProcessVolume.exposure << '\n';
+                file << "scene." << serializedIndex << ".postProcessBrightness=" << node.postProcessVolume.brightness << '\n';
+                file << "scene." << serializedIndex << ".postProcessSaturation=" << node.postProcessVolume.saturation << '\n';
+                file << "scene." << serializedIndex << ".postProcessGamma=" << node.postProcessVolume.gamma << '\n';
+                file << "scene." << serializedIndex << ".postProcessHighlight=" << node.postProcessVolume.highlight << '\n';
+                file << "scene." << serializedIndex << ".postProcessShadows=" << node.postProcessVolume.shadows << '\n';
+                file << "scene." << serializedIndex << ".postProcessContrast=" << node.postProcessVolume.contrast << '\n';
+            }
+        }
+
+
+        void WriteSerializedSceneNodes(std::ostream& file) const
+        {
+            WriteSerializedSceneNodes(file, sceneNodes_);
+        }
+
+
+        bool WriteLevelFile(const std::filesystem::path& levelPath, const std::vector<SceneNodeState>& nodes) const
+        {
+            std::error_code ec;
+            std::filesystem::create_directories(levelPath.parent_path(), ec);
+
+            std::ofstream file(levelPath, std::ios::trunc);
+            if (!file)
+            {
+                return false;
+            }
+
+            file << "version=1\n";
+            WriteSerializedSceneNodes(file, nodes);
+            return static_cast<bool>(file);
+        }
+
+
+        void ApplySerializedSceneField(SceneNodeState& node, int runtimeIndex, const std::string& field, const std::string& value)
+        {
+            if (field == "kind")
+            {
+                if (runtimeIndex != kEditorCameraNodeIndex)
+                {
+                    node.kind = static_cast<SceneNodeKind>(std::clamp(std::stoi(value), 0, 10));
+                    if (node.kind == SceneNodeKind::PostProcessVolume)
+                    {
+                        node.postProcessVolume = DefaultPostProcessVolumeState();
+                    }
+                }
+            }
+            else if (field == "gameObjectId")
+            {
+                node.gameObjectId = static_cast<GameObjectId>(std::stoull(value));
+            }
+            else if (field == "name")
+            {
+                if (runtimeIndex != kEditorCameraNodeIndex)
+                {
+                    node.name = value;
+                }
+            }
+            else if (field == "pos")
+            {
+                ParseEditorStateScalars(value, "%f,%f,%f", &node.transform.position[0], &node.transform.position[1], &node.transform.position[2]);
+            }
+            else if (field == "rot")
+            {
+                ParseEditorStateScalars(value, "%f,%f,%f", &node.transform.rotation[0], &node.transform.rotation[1], &node.transform.rotation[2]);
+                if (node.kind == SceneNodeKind::PostProcessVolume)
+                {
+                    node.transform.rotation = { 0.0f, 0.0f, 0.0f };
+                }
+            }
+            else if (field == "scl")
+            {
+                ParseEditorStateScalars(value, "%f,%f,%f", &node.transform.scale[0], &node.transform.scale[1], &node.transform.scale[2]);
+            }
+            else if (field == "asset")
+            {
+                node.assetPath = value;
+            }
+            else if (field == "shader" || field == "material")
+            {
+                node.material.shaderPath = value;
+            }
+            else if (field == "texBaseColor")
+            {
+                node.material.baseColorTexture = value;
+            }
+            else if (field == "texNormal")
+            {
+                node.material.normalTexture = value;
+            }
+            else if (field == "texMetallic")
+            {
+                node.material.metallicTexture = value;
+            }
+            else if (field == "texRoughness")
+            {
+                node.material.roughnessTexture = value;
+            }
+            else if (field == "texSpecular")
+            {
+                node.material.specularTexture = value;
+            }
+            else if (field == "materialBaseColorTint")
+            {
+                ParseEditorStateScalars(value, "%f,%f,%f", &node.material.baseColorTint[0], &node.material.baseColorTint[1], &node.material.baseColorTint[2]);
+            }
+            else if (field == "materialPbr")
+            {
+                ParseEditorStateScalars(value, "%f,%f,%f,%f",
+                    &node.material.roughnessFactor,
+                    &node.material.metallicFactor,
+                    &node.material.specularFactor,
+                    &node.material.normalStrength);
+            }
+            else if (field == "materialAdjust")
+            {
+                ParseEditorStateScalars(value, "%f,%f", &node.material.brightness, &node.material.saturation);
+            }
+            else if (field == "mobility")
+            {
+                node.mobility = static_cast<NodeMobility>(std::clamp(std::stoi(value), 0, 1));
+            }
+            else if (field == "physicsSimulate")
+            {
+                node.physics.simulate = std::stoi(value) != 0;
+            }
+            else if (field == "physicsParams")
+            {
+                ParseEditorStateScalars(value, "%f,%f,%f,%f,%f",
+                    &node.physics.mass,
+                    &node.physics.friction,
+                    &node.physics.restitution,
+                    &node.physics.linearDamping,
+                    &node.physics.angularDamping);
+            }
+            else if (field == "lightColor")
+            {
+                ParseEditorStateScalars(value, "%f,%f,%f",
+                    &node.light.color[0],
+                    &node.light.color[1],
+                    &node.light.color[2]);
+            }
+            else if (field == "lightParams")
+            {
+                ParseEditorStateScalars(value, "%f,%f",
+                    &node.light.intensity,
+                    &node.light.range);
+            }
+            else if (field == "lightTuning")
+            {
+                ParseEditorStateScalars(value, "%f,%f,%f,%f",
+                    &node.light.sourceRadius,
+                    &node.light.falloff,
+                    &node.light.diffuseStrength,
+                    &node.light.specularStrength);
+            }
+            else if (field == "lightSun")
+            {
+                float sunDiskSharpness = node.light.sunDiskSharpness;
+                const int parsed = ParseEditorStateScalars(value, "%f,%f,%f",
+                    &node.light.sunIntensity,
+                    &node.light.sunSize,
+                    &sunDiskSharpness);
+                if (parsed >= 3)
+                {
+                    node.light.sunDiskSharpness = sunDiskSharpness;
+                }
+            }
+            else if (field == "skyHorizon")
+            {
+                ParseEditorStateScalars(value, "%f,%f,%f",
+                    &node.sky.horizonColor[0],
+                    &node.sky.horizonColor[1],
+                    &node.sky.horizonColor[2]);
+            }
+            else if (field == "skyGround")
+            {
+                ParseEditorStateScalars(value, "%f,%f,%f",
+                    &node.sky.groundColor[0],
+                    &node.sky.groundColor[1],
+                    &node.sky.groundColor[2]);
+            }
+            else if (field == "skyParams")
+            {
+                float sunsetStrength = node.sky.sunsetStrength;
+                float nightStrength = node.sky.nightStrength;
+                float twilightRange = node.sky.twilightRange;
+                float nightRange = node.sky.nightRange;
+                float sunTintStrength = node.sky.sunTintStrength;
+                const int parsed = ParseEditorStateScalars(value, "%f,%f,%f,%f,%f,%f,%f",
+                    &node.sky.density,
+                    &node.sky.haze,
+                    &sunsetStrength,
+                    &nightStrength,
+                    &twilightRange,
+                    &nightRange,
+                    &sunTintStrength);
+                if (parsed >= 3)
+                {
+                    node.sky.sunsetStrength = sunsetStrength;
+                }
+                if (parsed >= 4)
+                {
+                    node.sky.nightStrength = nightStrength;
+                }
+                if (parsed >= 5)
+                {
+                    node.sky.twilightRange = twilightRange;
+                }
+                if (parsed >= 6)
+                {
+                    node.sky.nightRange = nightRange;
+                }
+                if (parsed >= 7)
+                {
+                    node.sky.sunTintStrength = sunTintStrength;
+                }
+            }
+            else if (field == "dirLightColor")
+            {
+                ParseEditorStateScalars(value, "%f,%f,%f",
+                    &node.directionalLight.color[0],
+                    &node.directionalLight.color[1],
+                    &node.directionalLight.color[2]);
+            }
+            else if (field == "dirLightParams")
+            {
+                float specularSoftness = node.directionalLight.specularSoftness;
+                float specularStrength = node.directionalLight.specularStrength;
+                const int parsed = ParseEditorStateScalars(value, "%f,%f,%f,%f",
+                    &node.directionalLight.intensity,
+                    &specularSoftness,
+                    &node.directionalLight.diffuseStrength,
+                    &specularStrength);
+                if (parsed >= 2) node.directionalLight.specularSoftness = specularSoftness;
+                if (parsed >= 4) node.directionalLight.specularStrength = specularStrength;
+            }
+            else if (field == "dirLightSun")
+            {
+                float diskSharpness = node.directionalLight.sunDiskSharpness;
+                const int parsed = ParseEditorStateScalars(value, "%f,%f,%f",
+                    &node.directionalLight.sunIntensity,
+                    &node.directionalLight.sunSize,
+                    &diskSharpness);
+                if (parsed >= 3) node.directionalLight.sunDiskSharpness = diskSharpness;
+            }
+            else if (field == "skyLightColor")
+            {
+                ParseEditorStateScalars(value, "%f,%f,%f",
+                    &node.skyLight.color[0],
+                    &node.skyLight.color[1],
+                    &node.skyLight.color[2]);
+            }
+            else if (field == "skyLightIntensity")
+            {
+                node.skyLight.intensity = std::stof(value);
+            }
+            else if (field == "skyLightGround")
+            {
+                ParseEditorStateScalars(value, "%f,%f,%f",
+                    &node.skyLight.groundColor[0],
+                    &node.skyLight.groundColor[1],
+                    &node.skyLight.groundColor[2]);
+            }
+            else if (field == "postProcessUnbound")
+            {
+                node.postProcessVolume.unbound = std::stoi(value) != 0;
+            }
+            else if (field == "postProcessExposure")
+            {
+                const float legacyExposureScale = std::max(std::stof(value), 0.00001f);
+                node.postProcessVolume.exposure = -std::log2(legacyExposureScale);
+            }
+            else if (field == "postProcessExposureEV100")
+            {
+                node.postProcessVolume.exposure = std::stof(value);
+            }
+            else if (field == "postProcessBrightness")
+            {
+                node.postProcessVolume.brightness = std::stof(value);
+            }
+            else if (field == "postProcessSaturation")
+            {
+                node.postProcessVolume.saturation = std::stof(value);
+            }
+            else if (field == "postProcessGamma")
+            {
+                node.postProcessVolume.gamma = std::stof(value);
+            }
+            else if (field == "postProcessHighlight")
+            {
+                node.postProcessVolume.highlight = std::stof(value);
+            }
+            else if (field == "postProcessShadows")
+            {
+                node.postProcessVolume.shadows = std::stof(value);
+            }
+            else if (field == "postProcessContrast")
+            {
+                node.postProcessVolume.contrast = std::stof(value);
+            }
+        }
+
+
+        bool ApplySerializedSceneState(const PersistenceValues& values, bool includesEditorCamera)
+        {
+            const auto countIt = values.find("sceneCount");
+            if (countIt == values.end())
+            {
+                return false;
+            }
+
+            int sceneCount = 0;
+            try
+            {
+                sceneCount = std::max(0, std::stoi(countIt->second));
+            }
+            catch (...)
+            {
+                sceneCount = 0;
+            }
+
+            if (includesEditorCamera)
+            {
+                sceneNodes_.assign(std::max(1, sceneCount), SceneNodeState{});
             }
             else
             {
-                projectDirty_ = true;
-                saveStatusMessage_ = errorMessage.empty() ? "Save failed" : errorMessage;
-                saveStatusTimer_ = 3.0f;
-                Neo::Core::Platform::DebugPrint(saveStatusMessage_);
-                Neo::Core::Platform::DebugPrint("\n");
-                UpdateWindowTitle();
+                sceneNodes_.assign(1, DefaultEditorCameraNodeState());
+                sceneNodes_.resize(1 + static_cast<std::size_t>(sceneCount));
             }
+
+            selectedSceneNodes_.assign(sceneNodes_.size(), false);
+
+            try
+            {
+                for (const auto& [key, value] : values)
+                {
+                    if (key.rfind("scene.", 0) != 0)
+                    {
+                        continue;
+                    }
+
+                    const std::size_t dot = key.find('.', 6);
+                    if (dot == std::string::npos)
+                    {
+                        continue;
+                    }
+
+                    const int serializedIndex = std::stoi(key.substr(6, dot - 6));
+                    if (serializedIndex < 0)
+                    {
+                        continue;
+                    }
+
+                    const int runtimeIndex = includesEditorCamera ? serializedIndex : serializedIndex + 1;
+                    if (runtimeIndex < 0 || static_cast<std::size_t>(runtimeIndex) >= sceneNodes_.size())
+                    {
+                        continue;
+                    }
+
+                    ApplySerializedSceneField(sceneNodes_[static_cast<std::size_t>(runtimeIndex)], runtimeIndex, key.substr(dot + 1), value);
+                }
+            }
+            catch (...)
+            {
+            }
+
+            EnsureEditorCameraNodeInvariant();
+            EnsureGameObjectIds();
+            return true;
+        }
+
+
+        bool SaveCurrentLevel()
+        {
+            if (!currentProject_.IsValid())
+            {
+                return false;
+            }
+
+            currentLevelPath_ = NormalizeLevelPath(currentLevelPath_);
+            EnsureGameObjectIds();
+            return WriteLevelFile(currentLevelPath_, sceneNodes_);
         }
 
 
@@ -53,7 +619,7 @@
 
             std::error_code ec;
             std::filesystem::create_directories(currentProject_.SavedPath(), ec);
-            EnsureGameObjectIds();
+            currentLevelPath_ = NormalizeLevelPath(currentLevelPath_);
 
             std::ofstream file(currentProject_.EditorStatePath(), std::ios::trunc);
             if (!file)
@@ -61,6 +627,7 @@
                 return false;
             }
 
+            file << "openLevel=" << ProjectRelativePathString(currentLevelPath_) << '\n';
             file << "selected=" << PrimarySelectedSceneNodeIndex() << '\n';
             file << "selectedContent=" << selectedContentItem_ << '\n';
             file << "contentDrawer=" << (contentDrawerOpen_ ? 1 : 0) << '\n';
@@ -99,91 +666,22 @@
             file << "projectTonemapReinhardWhitePoint=" << projectSettings_.tonemapReinhardWhitePoint << '\n';
             file << "projectTonemapAcesStrength=" << projectSettings_.tonemapAcesStrength << '\n';
             file << "projectTonemapAcesShoulder=" << projectSettings_.tonemapAcesShoulder << '\n';
-            file << "sceneCount=" << sceneNodes_.size() << '\n';
-
-            for (size_t i = 0; i < sceneNodes_.size(); ++i)
-            {
-                const SceneNodeState& node = sceneNodes_[i];
-                file << "scene." << i << ".kind=" << static_cast<int>(node.kind) << '\n';
-                file << "scene." << i << ".gameObjectId=" << node.gameObjectId << '\n';
-                file << "scene." << i << ".name=" << node.name << '\n';
-                file << "scene." << i << ".pos=" << node.transform.position[0] << ',' << node.transform.position[1] << ',' << node.transform.position[2] << '\n';
-                file << "scene." << i << ".rot=" << node.transform.rotation[0] << ',' << node.transform.rotation[1] << ',' << node.transform.rotation[2] << '\n';
-                file << "scene." << i << ".scl=" << node.transform.scale[0] << ',' << node.transform.scale[1] << ',' << node.transform.scale[2] << '\n';
-                file << "scene." << i << ".asset=" << node.assetPath << '\n';
-                file << "scene." << i << ".material=" << node.material.shaderPath << '\n';
-                file << "scene." << i << ".texBaseColor=" << node.material.baseColorTexture << '\n';
-                file << "scene." << i << ".texNormal=" << node.material.normalTexture << '\n';
-                file << "scene." << i << ".texMetallic=" << node.material.metallicTexture << '\n';
-                file << "scene." << i << ".texRoughness=" << node.material.roughnessTexture << '\n';
-                file << "scene." << i << ".texSpecular=" << node.material.specularTexture << '\n';
-                file << "scene." << i << ".materialBaseColorTint=" << node.material.baseColorTint[0] << ',' << node.material.baseColorTint[1] << ',' << node.material.baseColorTint[2] << '\n';
-                file << "scene." << i << ".materialPbr=" << node.material.roughnessFactor << ',' << node.material.metallicFactor << ',' << node.material.specularFactor << ',' << node.material.normalStrength << '\n';
-                file << "scene." << i << ".materialAdjust=" << node.material.brightness << ',' << node.material.saturation << '\n';
-                file << "scene." << i << ".mobility=" << static_cast<int>(node.mobility) << '\n';
-                file << "scene." << i << ".physicsSimulate=" << (node.physics.simulate ? 1 : 0) << '\n';
-                file << "scene." << i << ".physicsParams="
-                    << node.physics.mass << ','
-                    << node.physics.friction << ','
-                    << node.physics.restitution << ','
-                    << node.physics.linearDamping << ','
-                    << node.physics.angularDamping << '\n';
-                file << "scene." << i << ".lightColor=" << node.light.color[0] << ',' << node.light.color[1] << ',' << node.light.color[2] << '\n';
-                file << "scene." << i << ".lightParams=" << node.light.intensity << ',' << node.light.range << '\n';
-                file << "scene." << i << ".lightTuning=" << node.light.sourceRadius << ',' << node.light.falloff << ',' << node.light.diffuseStrength << ',' << node.light.specularStrength << '\n';
-                file << "scene." << i << ".dirLightColor=" << node.directionalLight.color[0] << ',' << node.directionalLight.color[1] << ',' << node.directionalLight.color[2] << '\n';
-                file << "scene." << i << ".dirLightParams=" << node.directionalLight.intensity << ',' << node.directionalLight.specularSoftness << ',' << node.directionalLight.diffuseStrength << ',' << node.directionalLight.specularStrength << '\n';
-                file << "scene." << i << ".dirLightSun="
-                    << node.directionalLight.sunIntensity << ','
-                    << node.directionalLight.sunSize << ','
-                    << node.directionalLight.sunDiskSharpness << '\n';
-                file << "scene." << i << ".skyHorizon=" << node.sky.horizonColor[0] << ',' << node.sky.horizonColor[1] << ',' << node.sky.horizonColor[2] << '\n';
-                file << "scene." << i << ".skyGround=" << node.sky.groundColor[0] << ',' << node.sky.groundColor[1] << ',' << node.sky.groundColor[2] << '\n';
-                file << "scene." << i << ".skyParams=" << node.sky.density << ',' << node.sky.haze << ',' << node.sky.sunsetStrength << ',' << node.sky.nightStrength << ',' << node.sky.twilightRange << ',' << node.sky.nightRange << ',' << node.sky.sunTintStrength << '\n';
-                file << "scene." << i << ".skyLightColor=" << node.skyLight.color[0] << ',' << node.skyLight.color[1] << ',' << node.skyLight.color[2] << '\n';
-                file << "scene." << i << ".skyLightIntensity=" << node.skyLight.intensity << '\n';
-                file << "scene." << i << ".skyLightGround=" << node.skyLight.groundColor[0] << ',' << node.skyLight.groundColor[1] << ',' << node.skyLight.groundColor[2] << '\n';
-                file << "scene." << i << ".postProcessUnbound=" << (node.postProcessVolume.unbound ? 1 : 0) << '\n';
-                file << "scene." << i << ".postProcessExposureEV100=" << node.postProcessVolume.exposure << '\n';
-                file << "scene." << i << ".postProcessBrightness=" << node.postProcessVolume.brightness << '\n';
-                file << "scene." << i << ".postProcessSaturation=" << node.postProcessVolume.saturation << '\n';
-                file << "scene." << i << ".postProcessGamma=" << node.postProcessVolume.gamma << '\n';
-                file << "scene." << i << ".postProcessHighlight=" << node.postProcessVolume.highlight << '\n';
-                file << "scene." << i << ".postProcessShadows=" << node.postProcessVolume.shadows << '\n';
-                file << "scene." << i << ".postProcessContrast=" << node.postProcessVolume.contrast << '\n';
-            }
 
             return static_cast<bool>(file);
         }
 
 
-        void LoadEditorState()
+        void ApplyEditorStateValues(const PersistenceValues& values)
         {
-            if (!currentProject_.IsValid())
-            {
-                return;
-            }
-
-            std::ifstream file(currentProject_.EditorStatePath());
-            if (!file)
-            {
-                return;
-            }
-
             try
             {
-                std::string line;
-                while (std::getline(file, line))
+                for (const auto& [key, value] : values)
                 {
-                    const std::size_t equals = line.find('=');
-                    if (equals == std::string::npos)
+                    if (key == "openLevel")
                     {
-                        continue;
+                        currentLevelPath_ = NormalizeLevelPath(std::filesystem::path(value));
                     }
-
-                    const std::string key = line.substr(0, equals);
-                    const std::string value = line.substr(equals + 1);
-                    if (key == "selected")
+                    else if (key == "selected")
                     {
                         const int savedSelection = std::stoi(value);
                         if (IsValidSceneNodeIndex(savedSelection))
@@ -291,7 +789,6 @@
                     }
                     else if (key == "projectSmaaEnabled")
                     {
-                        // Backward compatibility with older project files that only stored a SMAA toggle.
                         const bool enabled = std::stoi(value) != 0;
                         if (!enabled)
                         {
@@ -370,295 +867,6 @@
                     {
                         projectSettings_.tonemapAcesShoulder = std::stof(value);
                     }
-                    else if (key == "sceneCount")
-                    {
-                        const int sceneCount = std::max(1, std::stoi(value));
-                        sceneNodes_.resize(static_cast<std::size_t>(sceneCount));
-                        selectedSceneNodes_.assign(sceneNodes_.size(), false);
-                    }
-                    else if (key.rfind("scene.", 0) == 0)
-                    {
-                        const std::size_t dot = key.find('.', 6);
-                        if (dot == std::string::npos)
-                        {
-                            continue;
-                        }
-
-                        const int index = std::stoi(key.substr(6, dot - 6));
-                        if (index < 0 || static_cast<size_t>(index) >= sceneNodes_.size())
-                        {
-                            continue;
-                        }
-
-                        SceneNodeState& node = sceneNodes_[static_cast<size_t>(index)];
-                        const std::string field = key.substr(dot + 1);
-                        if (field == "kind")
-                        {
-                            if (index != kEditorCameraNodeIndex)
-                            {
-                                node.kind = static_cast<SceneNodeKind>(std::clamp(std::stoi(value), 0, 10));
-                                if (node.kind == SceneNodeKind::PostProcessVolume)
-                                {
-                                    node.postProcessVolume = DefaultPostProcessVolumeState();
-                                }
-                            }
-                        }
-                        else if (field == "gameObjectId")
-                        {
-                            node.gameObjectId = static_cast<GameObjectId>(std::stoull(value));
-                        }
-                        else if (field == "name")
-                        {
-                            if (index != kEditorCameraNodeIndex)
-                            {
-                                node.name = value;
-                            }
-                        }
-                        else if (field == "pos")
-                        {
-                            ParseEditorStateScalars(value, "%f,%f,%f", &node.transform.position[0], &node.transform.position[1], &node.transform.position[2]);
-                        }
-                        else if (field == "rot")
-                        {
-                            ParseEditorStateScalars(value, "%f,%f,%f", &node.transform.rotation[0], &node.transform.rotation[1], &node.transform.rotation[2]);
-                            if (node.kind == SceneNodeKind::PostProcessVolume)
-                            {
-                                node.transform.rotation = { 0.0f, 0.0f, 0.0f };
-                            }
-                        }
-                        else if (field == "scl")
-                        {
-                            ParseEditorStateScalars(value, "%f,%f,%f", &node.transform.scale[0], &node.transform.scale[1], &node.transform.scale[2]);
-                        }
-                        else if (field == "asset")
-                        {
-                            node.assetPath = value;
-                        }
-                        else if (field == "shader" || field == "material")
-                        {
-                            node.material.shaderPath = value;
-                        }
-                        else if (field == "texBaseColor")
-                        {
-                            node.material.baseColorTexture = value;
-                        }
-                        else if (field == "texNormal")
-                        {
-                            node.material.normalTexture = value;
-                        }
-                        else if (field == "texMetallic")
-                        {
-                            node.material.metallicTexture = value;
-                        }
-                        else if (field == "texRoughness")
-                        {
-                            node.material.roughnessTexture = value;
-                        }
-                        else if (field == "texSpecular")
-                        {
-                            node.material.specularTexture = value;
-                        }
-                        else if (field == "materialBaseColorTint")
-                        {
-                            ParseEditorStateScalars(value, "%f,%f,%f", &node.material.baseColorTint[0], &node.material.baseColorTint[1], &node.material.baseColorTint[2]);
-                        }
-                        else if (field == "materialPbr")
-                        {
-                            ParseEditorStateScalars(value, "%f,%f,%f,%f",
-                                &node.material.roughnessFactor,
-                                &node.material.metallicFactor,
-                                &node.material.specularFactor,
-                                &node.material.normalStrength);
-                        }
-                        else if (field == "materialAdjust")
-                        {
-                            ParseEditorStateScalars(value, "%f,%f", &node.material.brightness, &node.material.saturation);
-                        }
-                        else if (field == "mobility")
-                        {
-                            node.mobility = static_cast<NodeMobility>(std::clamp(std::stoi(value), 0, 1));
-                        }
-                        else if (field == "physicsSimulate")
-                        {
-                            node.physics.simulate = std::stoi(value) != 0;
-                        }
-                        else if (field == "physicsParams")
-                        {
-                            ParseEditorStateScalars(value, "%f,%f,%f,%f,%f",
-                                &node.physics.mass,
-                                &node.physics.friction,
-                                &node.physics.restitution,
-                                &node.physics.linearDamping,
-                                &node.physics.angularDamping);
-                        }
-                        else if (field == "lightColor")
-                        {
-                            ParseEditorStateScalars(value, "%f,%f,%f",
-                                &node.light.color[0],
-                                &node.light.color[1],
-                                &node.light.color[2]);
-                        }
-                        else if (field == "lightParams")
-                        {
-                            ParseEditorStateScalars(value, "%f,%f",
-                                &node.light.intensity,
-                                &node.light.range);
-                        }
-                        else if (field == "lightTuning")
-                        {
-                            ParseEditorStateScalars(value, "%f,%f,%f,%f",
-                                &node.light.sourceRadius,
-                                &node.light.falloff,
-                                &node.light.diffuseStrength,
-                                &node.light.specularStrength);
-                        }
-                        else if (field == "lightSun")
-                        {
-                            float sunDiskSharpness = node.light.sunDiskSharpness;
-                            const int parsed = ParseEditorStateScalars(value, "%f,%f,%f",
-                                &node.light.sunIntensity,
-                                &node.light.sunSize,
-                                &sunDiskSharpness);
-                            if (parsed >= 3)
-                            {
-                                node.light.sunDiskSharpness = sunDiskSharpness;
-                            }
-                        }
-                        else if (field == "skyHorizon")
-                        {
-                            ParseEditorStateScalars(value, "%f,%f,%f",
-                                &node.sky.horizonColor[0],
-                                &node.sky.horizonColor[1],
-                                &node.sky.horizonColor[2]);
-                        }
-                        else if (field == "skyGround")
-                        {
-                            ParseEditorStateScalars(value, "%f,%f,%f",
-                                &node.sky.groundColor[0],
-                                &node.sky.groundColor[1],
-                                &node.sky.groundColor[2]);
-                        }
-                        else if (field == "skyParams")
-                        {
-                            float sunsetStrength = node.sky.sunsetStrength;
-                            float nightStrength = node.sky.nightStrength;
-                            float twilightRange = node.sky.twilightRange;
-                            float nightRange = node.sky.nightRange;
-                            float sunTintStrength = node.sky.sunTintStrength;
-                            const int parsed = ParseEditorStateScalars(value, "%f,%f,%f,%f,%f,%f,%f",
-                                &node.sky.density,
-                                &node.sky.haze,
-                                &sunsetStrength,
-                                &nightStrength,
-                                &twilightRange,
-                                &nightRange,
-                                &sunTintStrength);
-                            if (parsed >= 3)
-                            {
-                                node.sky.sunsetStrength = sunsetStrength;
-                            }
-                            if (parsed >= 4)
-                            {
-                                node.sky.nightStrength = nightStrength;
-                            }
-                            if (parsed >= 5)
-                            {
-                                node.sky.twilightRange = twilightRange;
-                            }
-                            if (parsed >= 6)
-                            {
-                                node.sky.nightRange = nightRange;
-                            }
-                            if (parsed >= 7)
-                            {
-                                node.sky.sunTintStrength = sunTintStrength;
-                            }
-                        }
-                        else if (field == "dirLightColor")
-                        {
-                            ParseEditorStateScalars(value, "%f,%f,%f",
-                                &node.directionalLight.color[0],
-                                &node.directionalLight.color[1],
-                                &node.directionalLight.color[2]);
-                        }
-                        else if (field == "dirLightParams")
-                        {
-                            float specularSoftness = node.directionalLight.specularSoftness;
-                            float specularStrength = node.directionalLight.specularStrength;
-                            const int parsed = ParseEditorStateScalars(value, "%f,%f,%f,%f",
-                                &node.directionalLight.intensity,
-                                &specularSoftness,
-                                &node.directionalLight.diffuseStrength,
-                                &specularStrength);
-                            if (parsed >= 2) node.directionalLight.specularSoftness = specularSoftness;
-                            if (parsed >= 4) node.directionalLight.specularStrength = specularStrength;
-                        }
-                        else if (field == "dirLightSun")
-                        {
-                            float diskSharpness = node.directionalLight.sunDiskSharpness;
-                            const int parsed = ParseEditorStateScalars(value, "%f,%f,%f",
-                                &node.directionalLight.sunIntensity,
-                                &node.directionalLight.sunSize,
-                                &diskSharpness);
-                            if (parsed >= 3) node.directionalLight.sunDiskSharpness = diskSharpness;
-                        }
-                        else if (field == "skyLightColor")
-                        {
-                            ParseEditorStateScalars(value, "%f,%f,%f",
-                                &node.skyLight.color[0],
-                                &node.skyLight.color[1],
-                                &node.skyLight.color[2]);
-                        }
-                        else if (field == "skyLightIntensity")
-                        {
-                            node.skyLight.intensity = std::stof(value);
-                        }
-                        else if (field == "skyLightGround")
-                        {
-                            ParseEditorStateScalars(value, "%f,%f,%f",
-                                &node.skyLight.groundColor[0],
-                                &node.skyLight.groundColor[1],
-                                &node.skyLight.groundColor[2]);
-                        }
-                        else if (field == "postProcessUnbound")
-                        {
-                            node.postProcessVolume.unbound = std::stoi(value) != 0;
-                        }
-                        else if (field == "postProcessExposure")
-                        {
-                            // Legacy exposure (linear multiplier) migration to EV100.
-                            const float legacyExposureScale = std::max(std::stof(value), 0.00001f);
-                            node.postProcessVolume.exposure = -std::log2(legacyExposureScale);
-                        }
-                        else if (field == "postProcessExposureEV100")
-                        {
-                            node.postProcessVolume.exposure = std::stof(value);
-                        }
-                        else if (field == "postProcessBrightness")
-                        {
-                            node.postProcessVolume.brightness = std::stof(value);
-                        }
-                        else if (field == "postProcessSaturation")
-                        {
-                            node.postProcessVolume.saturation = std::stof(value);
-                        }
-                        else if (field == "postProcessGamma")
-                        {
-                            node.postProcessVolume.gamma = std::stof(value);
-                        }
-                        else if (field == "postProcessHighlight")
-                        {
-                            node.postProcessVolume.highlight = std::stof(value);
-                        }
-                        else if (field == "postProcessShadows")
-                        {
-                            node.postProcessVolume.shadows = std::stof(value);
-                        }
-                        else if (field == "postProcessContrast")
-                        {
-                            node.postProcessVolume.contrast = std::stof(value);
-                        }
-                    }
                 }
             }
             catch (...)
@@ -675,13 +883,394 @@
             }
 
             EnsureSelectionStorageMatchesSceneNodes();
-            if (sceneNodes_.empty())
-            {
-                sceneNodes_.push_back(SceneNodeState{});
-            }
-            sceneNodes_[0].kind = SceneNodeKind::EditorCamera;
-            sceneNodes_[0].name = "Editor Camera";
+            EnsureEditorCameraNodeInvariant();
             EnsureGameObjectIds();
+        }
+
+
+        void LoadEditorState()
+        {
+            if (!currentProject_.IsValid())
+            {
+                return;
+            }
+
+            ApplyEditorStateValues(ReadPersistenceValues(currentProject_.EditorStatePath()));
+        }
+
+
+        void LoadProjectLevel()
+        {
+            if (!currentProject_.IsValid())
+            {
+                return;
+            }
+
+            const PersistenceValues editorStateValues = ReadPersistenceValues(currentProject_.EditorStatePath());
+            currentLevelPath_ = ResolveStartupLevelPath(editorStateValues);
+
+            const PersistenceValues levelValues = ReadPersistenceValues(currentLevelPath_);
+            if (!levelValues.empty() && ApplySerializedSceneState(levelValues, false))
+            {
+                return;
+            }
+
+            if (!editorStateValues.empty() && ApplySerializedSceneState(editorStateValues, true))
+            {
+                saveStatusMessage_ = "Migrated legacy scene state";
+                saveStatusTimer_ = 2.5f;
+                return;
+            }
+
+            ResetSceneGraphToDefaults();
+            currentLevelPath_ = NormalizeLevelPath(currentProject_.StartupScenePath());
+        }
+
+
+        bool LoadLevelFromPath(const std::filesystem::path& levelPath, std::string* errorMessage = nullptr)
+        {
+            if (!currentProject_.IsValid())
+            {
+                if (errorMessage != nullptr)
+                {
+                    *errorMessage = "Open a project before loading a level.";
+                }
+                return false;
+            }
+
+            const std::filesystem::path normalizedLevelPath = NormalizeLevelPath(levelPath);
+            const PersistenceValues levelValues = ReadPersistenceValues(normalizedLevelPath);
+            if (levelValues.empty() || !ApplySerializedSceneState(levelValues, false))
+            {
+                if (errorMessage != nullptr)
+                {
+                    *errorMessage = "Failed to load level: " + normalizedLevelPath.generic_string();
+                }
+                return false;
+            }
+
+            currentLevelPath_ = normalizedLevelPath;
+            viewportMode_ = ViewportMode::Edit;
+            simulationPaused_ = false;
+            playSessionTransformBackup_.clear();
+            physics_.ClearSceneBodies();
+            undoStack_.clear();
+            sceneEditTransactionActive_ = false;
+            renamingSceneNode_ = -1;
+            renameSceneNodeFocusRequested_ = false;
+            renameSceneNodeNameBuffer_.fill('\0');
+            SyncCameraNodeFromCameraState();
+            renderer_.PrecompileMaterialShaders(currentProject_.ContentPath(), sceneNodes_);
+            return true;
+        }
+
+
+        bool CreateLevelAsset(const std::string& requestedName, bool duplicateCurrent)
+        {
+            if (!currentProject_.IsValid())
+            {
+                return false;
+            }
+
+            const std::string sanitizedName = SanitizeLevelAssetName(requestedName);
+            std::filesystem::path levelFileName = std::filesystem::path(sanitizedName).filename();
+            if (levelFileName.extension() != ".neo-level")
+            {
+                levelFileName += ".neo-level";
+            }
+
+            const std::filesystem::path levelPath = MakeUniquePath(currentProject_.ScenesPath(), levelFileName).lexically_normal();
+            if (duplicateCurrent)
+            {
+                if (!SaveCurrentLevel())
+                {
+                    saveStatusMessage_ = "Save current level before duplicating";
+                    saveStatusTimer_ = 3.0f;
+                    return false;
+                }
+
+                std::error_code copyEc;
+                std::filesystem::create_directories(levelPath.parent_path(), copyEc);
+                copyEc.clear();
+                std::filesystem::copy_file(currentLevelPath_, levelPath, std::filesystem::copy_options::overwrite_existing, copyEc);
+                if (copyEc)
+                {
+                    saveStatusMessage_ = "Failed to duplicate level";
+                    saveStatusTimer_ = 3.0f;
+                    return false;
+                }
+            }
+            else
+            {
+                std::vector<SceneNodeState> defaultNodes =
+                {
+                    DefaultEditorCameraNodeState(),
+                    SceneNodeState{ SceneNodeKind::DynamicBox, "Cube", TransformState{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } }
+                };
+                defaultNodes[1].mobility = NodeMobility::Movable;
+                defaultNodes[1].physics.simulate = true;
+                if (IsMaterialMeshNodeKind(defaultNodes[1].kind))
+                {
+                    defaultNodes[1].material = DefaultMaterialState();
+                }
+
+                if (!WriteLevelFile(levelPath, defaultNodes))
+                {
+                    saveStatusMessage_ = "Failed to create level";
+                    saveStatusTimer_ = 3.0f;
+                    return false;
+                }
+            }
+
+            assetDatabase_.Refresh();
+            std::string errorMessage;
+            if (!LoadLevelFromPath(levelPath, &errorMessage))
+            {
+                saveStatusMessage_ = errorMessage;
+                saveStatusTimer_ = 3.0f;
+                return false;
+            }
+
+            projectDirty_ = false;
+            saveStatusMessage_ = duplicateCurrent ? "Duplicated level" : "Created level";
+            saveStatusTimer_ = 2.0f;
+            SaveEditorState();
+            UpdateWindowTitle();
+            return true;
+        }
+
+
+        bool SwitchToLevel(const std::filesystem::path& levelPath)
+        {
+            if (!currentProject_.IsValid())
+            {
+                return false;
+            }
+
+            if (NormalizeLevelPath(levelPath) == NormalizeLevelPath(currentLevelPath_))
+            {
+                return true;
+            }
+
+            if (projectDirty_)
+            {
+                SaveAll();
+            }
+
+            std::string errorMessage;
+            if (!LoadLevelFromPath(levelPath, &errorMessage))
+            {
+                saveStatusMessage_ = errorMessage;
+                saveStatusTimer_ = 3.0f;
+                return false;
+            }
+
+            projectDirty_ = false;
+            saveStatusMessage_ = "Opened level";
+            saveStatusTimer_ = 2.0f;
+            SaveEditorState();
+            UpdateWindowTitle();
+            return true;
+        }
+
+
+        void SetCurrentLevelAsStartupLevel()
+        {
+            if (!currentProject_.IsValid() || currentLevelPath_.empty())
+            {
+                return;
+            }
+
+            currentProject_.SetStartupScenePath(currentLevelPath_);
+            std::string errorMessage;
+            if (currentProject_.SaveManifest(&errorMessage))
+            {
+                saveStatusMessage_ = "Startup level updated";
+                saveStatusTimer_ = 2.0f;
+            }
+            else
+            {
+                saveStatusMessage_ = errorMessage.empty() ? "Failed to save startup level" : errorMessage;
+                saveStatusTimer_ = 3.0f;
+            }
+        }
+
+
+        void AddReferencedProjectFile(std::vector<std::filesystem::path>& files, const std::filesystem::path& path) const
+        {
+            if (path.empty())
+            {
+                return;
+            }
+
+            const std::filesystem::path normalized = path.lexically_normal();
+            if (std::find(files.begin(), files.end(), normalized) == files.end())
+            {
+                files.push_back(normalized);
+            }
+        }
+
+
+        std::vector<std::filesystem::path> CollectCurrentLevelDependencyFiles() const
+        {
+            std::vector<std::filesystem::path> files;
+            if (!currentProject_.IsValid())
+            {
+                return files;
+            }
+
+            for (std::size_t index = 1; index < sceneNodes_.size(); ++index)
+            {
+                const SceneNodeState& node = sceneNodes_[index];
+                auto addContentRelative = [&](const std::string& relativePath)
+                    {
+                        if (relativePath.empty())
+                        {
+                            return;
+                        }
+
+                        const std::filesystem::path absolutePath = (currentProject_.ContentPath() / std::filesystem::path(relativePath)).lexically_normal();
+                        AddReferencedProjectFile(files, absolutePath);
+
+                        if (IsSourceMeshAssetPath(absolutePath))
+                        {
+                            AddReferencedProjectFile(files, NativeMeshPathForSource(absolutePath).lexically_normal());
+                        }
+                    };
+
+                addContentRelative(node.assetPath);
+                addContentRelative(node.material.shaderPath);
+                addContentRelative(node.material.baseColorTexture);
+                addContentRelative(node.material.normalTexture);
+                addContentRelative(node.material.metallicTexture);
+                addContentRelative(node.material.roughnessTexture);
+                addContentRelative(node.material.specularTexture);
+
+                if (!node.assetPath.empty())
+                {
+                    AddReferencedProjectFile(files, MeshAssetSettingsPath(node.assetPath));
+                    AddReferencedProjectFile(files, LegacyMeshAssetSettingsPath(node.assetPath));
+                }
+            }
+
+            return files;
+        }
+
+
+        bool MigrateCurrentLevelToProject()
+        {
+            if (!currentProject_.IsValid() || currentLevelPath_.empty())
+            {
+                return false;
+            }
+
+            if (!SaveCurrentLevel())
+            {
+                saveStatusMessage_ = "Save current level before migration";
+                saveStatusTimer_ = 3.0f;
+                return false;
+            }
+
+            std::filesystem::path targetFolder;
+            if (!PickFolderDialog(hwnd_, targetFolder))
+            {
+                return false;
+            }
+
+            Neo::Core::Project targetProject;
+            std::string errorMessage;
+            if (!targetProject.Open(targetFolder, &errorMessage))
+            {
+                saveStatusMessage_ = errorMessage.empty() ? "Target project is invalid" : errorMessage;
+                saveStatusTimer_ = 3.0f;
+                return false;
+            }
+
+            const std::filesystem::path migratedLevelPath = MakeUniquePath(targetProject.ScenesPath(), currentLevelPath_.filename()).lexically_normal();
+            std::vector<std::filesystem::path> filesToCopy = CollectCurrentLevelDependencyFiles();
+            AddReferencedProjectFile(filesToCopy, currentLevelPath_);
+
+            for (const std::filesystem::path& sourcePath : filesToCopy)
+            {
+                if (sourcePath.empty())
+                {
+                    continue;
+                }
+
+                std::error_code existsEc;
+                if (!std::filesystem::exists(sourcePath, existsEc) || existsEc)
+                {
+                    continue;
+                }
+
+                std::filesystem::path destinationPath;
+                if (sourcePath == currentLevelPath_)
+                {
+                    destinationPath = migratedLevelPath;
+                }
+                else
+                {
+                    const std::filesystem::path relativeToContent = sourcePath.lexically_relative(currentProject_.ContentPath());
+                    if (relativeToContent.empty() || relativeToContent == sourcePath)
+                    {
+                        continue;
+                    }
+
+                    destinationPath = (targetProject.ContentPath() / relativeToContent).lexically_normal();
+                }
+
+                std::error_code copyEc;
+                std::filesystem::create_directories(destinationPath.parent_path(), copyEc);
+                copyEc.clear();
+                std::filesystem::copy_file(sourcePath, destinationPath, std::filesystem::copy_options::overwrite_existing, copyEc);
+                if (copyEc)
+                {
+                    saveStatusMessage_ = "Failed to migrate level assets";
+                    saveStatusTimer_ = 3.0f;
+                    return false;
+                }
+            }
+
+            saveStatusMessage_ = "Migrated level to " + targetProject.Info().name;
+            saveStatusTimer_ = 3.0f;
+            return true;
+        }
+
+
+        void SaveAll()
+        {
+            if (!currentProject_.IsValid())
+            {
+                return;
+            }
+
+            const bool levelSaved = SaveCurrentLevel();
+            const bool editorSaved = SaveEditorState();
+            std::string errorMessage;
+            const bool manifestSaved = currentProject_.SaveManifest(&errorMessage);
+            if (levelSaved && editorSaved && manifestSaved)
+            {
+                projectDirty_ = false;
+                saveStatusMessage_ = "Saved";
+                saveStatusTimer_ = 2.0f;
+                UpdateWindowTitle();
+            }
+            else
+            {
+                projectDirty_ = true;
+                if (!levelSaved)
+                {
+                    saveStatusMessage_ = "Level save failed";
+                }
+                else
+                {
+                    saveStatusMessage_ = errorMessage.empty() ? "Save failed" : errorMessage;
+                }
+                saveStatusTimer_ = 3.0f;
+                Neo::Core::Platform::DebugPrint(saveStatusMessage_);
+                Neo::Core::Platform::DebugPrint("\n");
+                UpdateWindowTitle();
+            }
         }
 
 

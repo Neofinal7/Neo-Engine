@@ -154,6 +154,7 @@
             launcherSection_ = LauncherSection::Projects;
             projectSettings_ = DefaultProjectSettingsState();
             currentProject_ = Neo::Core::Project{};
+            currentLevelPath_.clear();
             ResetFramePacing();
 
             const std::string currentLocation = Neo::Core::Platform::ExecutableDirectory().generic_string();
@@ -508,6 +509,7 @@
             viewportCameraActive_ = false;
             camera_ = CameraState{};
             projectSettings_ = DefaultProjectSettingsState();
+            currentLevelPath_.clear();
             ResetSceneGraphToDefaults();
             UpdateWindowTitle();
         }
@@ -525,7 +527,7 @@
             {
                 "Loading content database",
                 "Refreshing asset index",
-                "Loading editor state",
+                "Loading level and editor state",
                 "Preparing materials",
                 "Preparing viewport and UI"
             };
@@ -549,8 +551,9 @@
                     projectLoadMessage_ = "Refreshing asset index";
                     break;
                 case 2:
+                    LoadProjectLevel();
                     LoadEditorState();
-                    projectLoadMessage_ = "Loading editor state";
+                    projectLoadMessage_ = "Loading level and editor state";
                     break;
                 case 3:
                     projectLoadShaderCompileCount_ = renderer_.PrecompileMaterialShaders(currentProject_.ContentPath(), sceneNodes_);

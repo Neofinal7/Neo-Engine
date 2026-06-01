@@ -1226,6 +1226,8 @@
 
         std::array<char, 128> createFolderName_{};
 
+        std::array<char, 128> createLevelName_{};
+
         std::array<char, 128> shaderSearch_{};
 
         std::filesystem::path recentProjectsFile_{};
@@ -1234,6 +1236,7 @@
 
         Neo::Core::Project currentProject_{};
         ProjectSettingsState projectSettings_{};
+        std::filesystem::path currentLevelPath_{};
 
         int selectedSceneNode_ = -1;
 
@@ -1363,6 +1366,10 @@
         bool createShaderPopupQueued_ = false;
 
         bool createFolderPopupQueued_ = false;
+
+        bool createLevelPopupQueued_ = false;
+
+        bool createLevelDuplicateCurrent_ = false;
 
         bool textureCompressionActive_ = false;
 

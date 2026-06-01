@@ -1226,6 +1226,43 @@
         }
 
 
+        void DrawCreateLevelPopup()
+        {
+            if (createLevelPopupQueued_)
+            {
+                ImGui::OpenPopup("##CreateLevelPopup");
+                createLevelPopupQueued_ = false;
+            }
+
+            if (!ImGui::BeginPopup("##CreateLevelPopup"))
+            {
+                return;
+            }
+
+            ImGui::TextDisabled(createLevelDuplicateCurrent_ ? "Duplicate Level" : "Create Level");
+            ImGui::Separator();
+            ImGui::TextWrapped("Levels are stored in the project's Scenes folder as .neo-level assets.");
+            ImGui::Spacing();
+            ImGui::SetNextItemWidth(260.0f);
+            ImGui::InputText("Name", createLevelName_.data(), createLevelName_.size());
+            ImGui::Spacing();
+            if (ImGui::Button("Create", ImVec2(120.0f, 0.0f)))
+            {
+                if (CreateLevelAsset(createLevelName_.data(), createLevelDuplicateCurrent_))
+                {
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", ImVec2(120.0f, 0.0f)))
+            {
+                ImGui::CloseCurrentPopup();
+            }
+
+            ImGui::EndPopup();
+        }
+
+
         void DrawCreateShaderPopup()
         {
             if (createShaderPopupQueued_)
@@ -3977,6 +4014,41 @@
 
                 if (ImGui::BeginPopup("File"))
                 {
+                    if (ImGui::MenuItem("New Level"))
+                    {
+                        OpenCreateLevelPopup(false);
+                    }
+                    if (ImGui::MenuItem("Duplicate Current Level"))
+                    {
+                        OpenCreateLevelPopup(true);
+                    }
+                    if (ImGui::MenuItem("Save Level"))
+                    {
+                        SaveAll();
+                    }
+                    if (ImGui::MenuItem("Make Current Level Startup"))
+                    {
+                        SetCurrentLevelAsStartupLevel();
+                    }
+                    if (ImGui::MenuItem("Migrate Current Level To Project..."))
+                    {
+                        MigrateCurrentLevelToProject();
+                    }
+                    const std::vector<std::filesystem::path> projectLevels = EnumerateProjectLevels();
+                    if (!projectLevels.empty() && ImGui::BeginMenu("Open Level"))
+                    {
+                        for (const std::filesystem::path& levelPath : projectLevels)
+                        {
+                            const std::string relativeLevelPath = ProjectRelativePathString(levelPath);
+                            const bool selected = NormalizeLevelPath(levelPath) == NormalizeLevelPath(currentLevelPath_);
+                            if (ImGui::MenuItem(relativeLevelPath.c_str(), nullptr, selected))
+                            {
+                                SwitchToLevel(levelPath);
+                            }
+                        }
+                        ImGui::EndMenu();
+                    }
+                    ImGui::Separator();
                     if (ImGui::MenuItem("Project Settings"))
                     {
                         projectSettingsWindowOpen_ = true;
@@ -3984,6 +4056,7 @@
                     }
                     ImGui::EndPopup();
                 }
+                DrawCreateLevelPopup();
                 ImGui::EndMenuBar();
             }
 
@@ -3993,6 +4066,11 @@
                 ImGui::SameLine();
                 ImGui::TextDisabled("| %s", SimulationStatusLabel());
                 ImGui::SameLine();
+                if (!currentLevelPath_.empty())
+                {
+                    ImGui::TextDisabled("| %s", currentLevelPath_.stem().generic_string().c_str());
+                    ImGui::SameLine();
+                }
                 ImGui::TextDisabled("| %s", projectDirty_ ? "Unsaved changes" : "Saved");
                 ImGui::Separator();
 
@@ -5300,6 +5378,11 @@
                         assetDatabase_.Refresh();
                     }
                     ImGui::SameLine();
+                    if (ImGui::Button("New Level"))
+                    {
+                        OpenCreateLevelPopup(false);
+                    }
+                    ImGui::SameLine();
                     if (ImGui::Button("Import..."))
                     {
                         ImportFilesIntoProject();
@@ -5392,6 +5475,10 @@
                         {
                             ImportFilesIntoProject();
                         }
+                        if (ImGui::MenuItem("New Level"))
+                        {
+                            OpenCreateLevelPopup(false);
+                        }
                         if (ImGui::MenuItem("Create Folder"))
                         {
                             OpenCreateFolderPopup();
@@ -5408,6 +5495,7 @@
                     }
 
                     DrawCreateFolderPopup();
+                    DrawCreateLevelPopup();
                     DrawCreateShaderPopup();
 
                     if (visibleContentFolders_.empty() && visibleContentAssets_.empty())

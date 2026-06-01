@@ -301,6 +301,14 @@
         }
 
 
+        void OpenCreateLevelPopup(bool duplicateCurrent)
+        {
+            std::snprintf(createLevelName_.data(), createLevelName_.size(), "%s", duplicateCurrent ? "Level Copy" : "NewLevel");
+            createLevelDuplicateCurrent_ = duplicateCurrent;
+            createLevelPopupQueued_ = true;
+        }
+
+
         void SetContentFolder(std::string folder)
         {
             std::filesystem::path relativeFolder = std::filesystem::path(folder).lexically_normal();
@@ -318,6 +326,46 @@
             selectedContentItem_ = 0;
             contentSearch_[0] = '\0';
             MarkProjectDirty();
+        }
+
+
+        std::vector<std::filesystem::path> EnumerateProjectLevels() const
+        {
+            std::vector<std::filesystem::path> levelPaths;
+            if (!currentProject_.IsValid())
+            {
+                return levelPaths;
+            }
+
+            std::error_code ec;
+            const std::filesystem::path scenesRoot = currentProject_.ScenesPath();
+            if (!std::filesystem::exists(scenesRoot, ec) || ec || !std::filesystem::is_directory(scenesRoot, ec))
+            {
+                return levelPaths;
+            }
+
+            for (std::filesystem::recursive_directory_iterator it(scenesRoot, std::filesystem::directory_options::skip_permission_denied, ec), end;
+                it != end && !ec;
+                it.increment(ec))
+            {
+                const std::filesystem::directory_entry& entry = *it;
+                if (!entry.is_regular_file(ec) || ec)
+                {
+                    ec.clear();
+                    continue;
+                }
+
+                if (ToLowerAsciiCopy(entry.path().extension().generic_string()) == ".neo-level")
+                {
+                    levelPaths.push_back(entry.path().lexically_normal());
+                }
+            }
+
+            std::sort(levelPaths.begin(), levelPaths.end(), [](const std::filesystem::path& left, const std::filesystem::path& right)
+                {
+                    return ToLowerAsciiCopy(left.generic_string()) < ToLowerAsciiCopy(right.generic_string());
+                });
+            return levelPaths;
         }
 
 

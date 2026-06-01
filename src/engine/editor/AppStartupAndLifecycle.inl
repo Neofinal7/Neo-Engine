@@ -257,6 +257,16 @@
                     const std::string projectName = currentProject_.Info().name + (projectDirty_ ? " *" : "");
                     title += L" - ";
                     title += std::wstring(projectName.begin(), projectName.end());
+                    if (!currentLevelPath_.empty())
+                    {
+                        const std::string levelName = currentLevelPath_.stem().generic_string();
+                        if (!levelName.empty())
+                        {
+                            title += L" [";
+                            title += std::wstring(levelName.begin(), levelName.end());
+                            title += L"]";
+                        }
+                    }
                 }
             }
 

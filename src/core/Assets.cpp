@@ -229,6 +229,10 @@ namespace Neo::Core
         {
             return "Data";
         }
+        if (extension == ".neo-level")
+        {
+            return "Level";
+        }
         if (extension == ".material" || extension == ".mat" || extension == ".hlsl" || extension == ".hlsl")
         {
             return "Material";

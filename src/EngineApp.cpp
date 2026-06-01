@@ -15,6 +15,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <map>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>

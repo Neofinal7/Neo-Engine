@@ -435,6 +435,7 @@ namespace Neo::Core
 
         normalizeProjectPath(info.contentPath, std::filesystem::path("Content"));
         normalizeProjectPath(info.scenesPath, std::filesystem::path("Scenes"));
+        normalizeProjectPath(info.startupScenePath, std::filesystem::path("Scenes/Main.neo-level"));
         normalizeProjectPath(info.savedPath, std::filesystem::path("Saved"));
         if (info.projectFilePath.empty())
         {
@@ -466,6 +467,7 @@ namespace Neo::Core
 
         stream << "content=" << makeRelativeToRoot(info.contentPath).generic_string() << "\n";
         stream << "scenes=" << makeRelativeToRoot(info.scenesPath).generic_string() << "\n";
+        stream << "startup_scene=" << makeRelativeToRoot(info.startupScenePath).generic_string() << "\n";
         stream << "saved=" << makeRelativeToRoot(info.savedPath).generic_string() << "\n";
         return WriteTextFile(info.projectFilePath, stream.str(), errorMessage);
     }
@@ -496,6 +498,11 @@ namespace Neo::Core
         if (scenesIt != values.end())
         {
             info.scenesPath = std::filesystem::path(scenesIt->second);
+        }
+        const auto startupSceneIt = values.find("startup_scene");
+        if (startupSceneIt != values.end())
+        {
+            info.startupScenePath = std::filesystem::path(startupSceneIt->second);
         }
         const auto savedIt = values.find("saved");
         if (savedIt != values.end())
@@ -736,9 +743,20 @@ namespace Neo::Core
         return info_.savedPath;
     }
 
+    const std::filesystem::path& Project::StartupScenePath() const noexcept
+    {
+        return info_.startupScenePath;
+    }
+
     void Project::SetEngineRootPath(const std::filesystem::path& engineRootPath)
     {
         info_.engineRootPath = engineRootPath;
+    }
+
+    void Project::SetStartupScenePath(const std::filesystem::path& startupScenePath)
+    {
+        info_.startupScenePath = startupScenePath;
+        UpdateDerivedPaths(info_);
     }
 
     std::filesystem::path Project::EditorExecutablePath() const
