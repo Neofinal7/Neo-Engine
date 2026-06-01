@@ -4014,37 +4014,41 @@
 
                 if (ImGui::BeginPopup("File"))
                 {
-                    if (ImGui::MenuItem("New Level"))
-                    {
-                        OpenCreateLevelPopup(false);
-                    }
-                    if (ImGui::MenuItem("Duplicate Current Level"))
-                    {
-                        OpenCreateLevelPopup(true);
-                    }
-                    if (ImGui::MenuItem("Save Level"))
-                    {
-                        SaveAll();
-                    }
-                    if (ImGui::MenuItem("Make Current Level Startup"))
-                    {
-                        SetCurrentLevelAsStartupLevel();
-                    }
-                    if (ImGui::MenuItem("Migrate Current Level To Project..."))
-                    {
-                        MigrateCurrentLevelToProject();
-                    }
                     const std::vector<std::filesystem::path> projectLevels = EnumerateProjectLevels();
-                    if (!projectLevels.empty() && ImGui::BeginMenu("Open Level"))
+                    if (ImGui::BeginMenu("Level"))
                     {
-                        for (const std::filesystem::path& levelPath : projectLevels)
+                        if (ImGui::MenuItem("New Level"))
                         {
-                            const std::string relativeLevelPath = ProjectRelativePathString(levelPath);
-                            const bool selected = NormalizeLevelPath(levelPath) == NormalizeLevelPath(currentLevelPath_);
-                            if (ImGui::MenuItem(relativeLevelPath.c_str(), nullptr, selected))
+                            OpenCreateLevelPopup(false);
+                        }
+                        if (ImGui::MenuItem("Duplicate Current Level"))
+                        {
+                            OpenCreateLevelPopup(true);
+                        }
+                        if (ImGui::MenuItem("Save Level"))
+                        {
+                            SaveAll();
+                        }
+                        if (ImGui::MenuItem("Make Current Level Startup"))
+                        {
+                            SetCurrentLevelAsStartupLevel();
+                        }
+                        if (ImGui::MenuItem("Migrate Current Level To Project..."))
+                        {
+                            MigrateCurrentLevelToProject();
+                        }
+                        if (!projectLevels.empty() && ImGui::BeginMenu("Open Level"))
+                        {
+                            for (const std::filesystem::path& levelPath : projectLevels)
                             {
-                                SwitchToLevel(levelPath);
+                                const std::string relativeLevelPath = ProjectRelativePathString(levelPath);
+                                const bool selected = NormalizeLevelPath(levelPath) == NormalizeLevelPath(currentLevelPath_);
+                                if (ImGui::MenuItem(relativeLevelPath.c_str(), nullptr, selected))
+                                {
+                                    SwitchToLevel(levelPath);
+                                }
                             }
+                            ImGui::EndMenu();
                         }
                         ImGui::EndMenu();
                     }
