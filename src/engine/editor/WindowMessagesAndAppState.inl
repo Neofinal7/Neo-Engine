@@ -38,15 +38,15 @@
             }
 
             int suffix = 1;
-            for (const SceneNodeState& node : sceneNodes_)
-            {
-                if (node.kind == kind
-                    || ((kind == SceneNodeKind::StaticBox || kind == SceneNodeKind::DynamicBox)
-                        && (node.kind == SceneNodeKind::StaticBox || node.kind == SceneNodeKind::DynamicBox)))
+            ForEachSceneNode(sceneRegistry_, [&](const entt::entity, const SceneNodeState& node, const int)
                 {
-                    ++suffix;
-                }
-            }
+                    if (node.kind == kind
+                        || ((kind == SceneNodeKind::StaticBox || kind == SceneNodeKind::DynamicBox)
+                            && (node.kind == SceneNodeKind::StaticBox || node.kind == SceneNodeKind::DynamicBox)))
+                    {
+                        ++suffix;
+                    }
+                });
 
             return std::string(baseName) + " " + std::to_string(suffix);
         }
@@ -61,22 +61,29 @@
         {
             std::unordered_set<GameObjectId> usedIds;
             GameObjectId nextId = std::max<GameObjectId>(nextGameObjectId_, 1);
-            for (SceneNodeState& node : sceneNodes_)
-            {
-                if (node.gameObjectId == kInvalidGameObjectId || usedIds.find(node.gameObjectId) != usedIds.end())
+            ForEachSceneNode(sceneRegistry_, [&](const entt::entity entity, SceneNodeState& node, const int)
                 {
-                    node.gameObjectId = nextId++;
-                }
-                else
-                {
-                    usedIds.insert(node.gameObjectId);
-                    nextId = std::max(nextId, node.gameObjectId + 1);
-                }
+                    if (sceneRegistry_.all_of<EditorCameraNodeTag>(entity))
+                    {
+                        node.gameObjectId = 0;
+                        return;
+                    }
 
-                usedIds.insert(node.gameObjectId);
-            }
+                    if (node.gameObjectId == kInvalidGameObjectId || usedIds.find(node.gameObjectId) != usedIds.end())
+                    {
+                        node.gameObjectId = nextId++;
+                    }
+                    else
+                    {
+                        usedIds.insert(node.gameObjectId);
+                        nextId = std::max(nextId, node.gameObjectId + 1);
+                    }
+
+                    usedIds.insert(node.gameObjectId);
+                });
 
             nextGameObjectId_ = nextId;
+            SortSceneRegistry(sceneRegistry_);
         }
 
 
@@ -87,14 +94,18 @@
                 return;
             }
 
-            renamingSceneNode_ = index;
+            renamingSceneNode_ = SceneNodeEntityAtIndex(sceneRegistry_, index);
+            if (renamingSceneNode_ == entt::null)
+            {
+                return;
+            }
             renameSceneNodeFocusRequested_ = true;
             renameSceneNodeNameBuffer_.fill('\0');
             std::snprintf(
                 renameSceneNodeNameBuffer_.data(),
                 renameSceneNodeNameBuffer_.size(),
                 "%s",
-                sceneNodes_[static_cast<std::size_t>(index)].name.c_str());
+                sceneRegistry_.get<SceneNodeState>(renamingSceneNode_).name.c_str());
         }
 
 
@@ -106,7 +117,7 @@
 
         void CancelSceneNodeRename()
         {
-            renamingSceneNode_ = -1;
+            renamingSceneNode_ = entt::null;
             renameSceneNodeFocusRequested_ = false;
             renameSceneNodeNameBuffer_.fill('\0');
         }
@@ -114,7 +125,9 @@
 
         void CommitSceneNodeRename()
         {
-            if (!IsUserFacingSceneNodeIndex(renamingSceneNode_))
+            if (renamingSceneNode_ == entt::null
+                || !sceneRegistry_.valid(renamingSceneNode_)
+                || !sceneRegistry_.all_of<SceneNodeState>(renamingSceneNode_))
             {
                 CancelSceneNodeRename();
                 return;
@@ -125,14 +138,14 @@
             const auto last = newName.find_last_not_of(" \t\r\n");
             if (first == std::string::npos)
             {
-                newName = NextSceneNodeName(sceneNodes_[static_cast<std::size_t>(renamingSceneNode_)].kind);
+                newName = NextSceneNodeName(sceneRegistry_.get<SceneNodeState>(renamingSceneNode_).kind);
             }
             else
             {
                 newName = newName.substr(first, last - first + 1);
             }
 
-            SceneNodeState& node = sceneNodes_[static_cast<std::size_t>(renamingSceneNode_)];
+            SceneNodeState& node = sceneRegistry_.get<SceneNodeState>(renamingSceneNode_);
             if (node.name != newName)
             {
                 PushUndoSnapshot();
@@ -304,13 +317,13 @@
         std::size_t SelectedSceneNodeCount() const
         {
             std::size_t count = 0;
-            for (std::size_t i = 0; i < selectedSceneNodes_.size(); ++i)
-            {
-                if (selectedSceneNodes_[i] && IsUserFacingSceneNodeIndex(static_cast<int>(i)))
+            ForEachSceneNode(sceneRegistry_, [&](const entt::entity entity, const SceneNodeState& node, const int)
                 {
-                    ++count;
-                }
-            }
+                    if (node.kind != SceneNodeKind::EditorCamera && sceneRegistry_.all_of<SelectedSceneNodeTag>(entity))
+                    {
+                        ++count;
+                    }
+                });
             return count;
         }
 
@@ -1218,10 +1231,6 @@
         ProjectSettingsState projectSettings_{};
         std::filesystem::path currentLevelPath_{};
 
-        int selectedSceneNode_ = -1;
-
-        int selectionPivotSceneNode_ = -1;
-
         int selectedContentItem_ = 0;
 
         std::array<char, 128> contentSearch_{};
@@ -1318,16 +1327,31 @@
 
         std::unordered_map<std::string, StaticMeshPreviewData> staticMeshPreviewCache_{};
 
-        std::vector<bool> selectedSceneNodes_{ false, false };
+        entt::registry sceneRegistry_ = []()
+        {
+            entt::registry registry;
 
-        std::vector<SceneNodeState> sceneNodes_{
-            SceneNodeState{ SceneNodeKind::EditorCamera, "Editor Camera", TransformState{ { 0.0f, 2.5f, -8.0f }, { -2.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } },
-            SceneNodeState{ SceneNodeKind::DynamicBox, "Cube", TransformState{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } }
-        };
+            SceneNodeState editorCamera{
+                SceneNodeKind::EditorCamera,
+                "Editor Camera",
+                TransformState{ { 0.0f, 2.5f, -8.0f }, { -2.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } }
+            };
+            CreateSceneNodeEntity(registry, editorCamera);
 
-        GameObjectId nextGameObjectId_ = 1;
+            SceneNodeState dynamicBox{
+                SceneNodeKind::DynamicBox,
+                "Cube",
+                TransformState{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } }
+            };
+            dynamicBox.gameObjectId = 1;
+            CreateSceneNodeEntity(registry, dynamicBox);
+            SortSceneRegistry(registry);
+            return registry;
+        }();
 
-        int renamingSceneNode_ = -1;
+        GameObjectId nextGameObjectId_ = 2;
+
+        entt::entity renamingSceneNode_ = entt::null;
 
         bool renameSceneNodeFocusRequested_ = false;
 
@@ -1374,8 +1398,6 @@
         std::string meshConversionError_{};
 
         std::vector<std::filesystem::path> meshConversionQueue_{};
-
-        std::vector<TransformState> playSessionTransformBackup_{};
 
         CameraState camera_{};
 

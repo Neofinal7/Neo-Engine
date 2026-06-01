@@ -559,23 +559,28 @@
                     return LengthSquared(outDirection) > 0.000001f;
                 };
 
-            for (std::size_t i = 0; i < sceneNodes_.size(); ++i)
+            const int sceneNodeCount = SceneNodeCount(sceneRegistry_);
+            for (int i = 0; i < sceneNodeCount; ++i)
             {
-                if (!IsUserFacingSceneNodeIndex(static_cast<int>(i)))
+                if (!IsUserFacingSceneNodeIndex(i))
                 {
                     continue;
                 }
 
-                const SceneNodeState& node = sceneNodes_[i];
-                if (node.kind == SceneNodeKind::PostProcessVolume)
+                const SceneNodeState* node = SceneNodeAtIndex(sceneRegistry_, i);
+                if (node == nullptr)
+                {
+                    continue;
+                }
+                if (node->kind == SceneNodeKind::PostProcessVolume)
                 {
                     continue;
                 }
 
-                const TransformState transform = SceneNodeDisplayTransform(static_cast<int>(i), node);
+                const TransformState transform = SceneNodeDisplayTransform(i, *node);
                 const Mat4f modelMatrix = ComposeTransform(transform);
 
-                if (node.kind == SceneNodeKind::StaticMesh && !node.assetPath.empty())
+                if (node->kind == SceneNodeKind::StaticMesh && !node->assetPath.empty())
                 {
                     const Mat4f inverseModel = InverseMatrix(modelMatrix);
                     Vec3f rayOriginLocal{};
@@ -587,7 +592,7 @@
 
                     Bounds3f meshBounds{};
                     float localBoundsDistance = 0.0f;
-                    if (renderer_.TryGetMeshLocalBounds(currentProject_.ContentPath(), node.assetPath, meshBounds)
+                    if (renderer_.TryGetMeshLocalBounds(currentProject_.ContentPath(), node->assetPath, meshBounds)
                         && meshBounds.valid
                         && !RayIntersectsBounds(rayOriginLocal, rayDirectionLocal, meshBounds, localBoundsDistance))
                     {
@@ -595,16 +600,16 @@
                     }
 
                     Vec3f hitLocal{};
-                    if (renderer_.TryRaycastMesh(currentProject_.ContentPath(), node.assetPath, rayOriginLocal, rayDirectionLocal, hitLocal))
+                    if (renderer_.TryRaycastMesh(currentProject_.ContentPath(), node->assetPath, rayOriginLocal, rayDirectionLocal, hitLocal))
                     {
                         considerWorldHit(ExtractPoint3(TransformPoint(hitLocal, modelMatrix)));
                     }
                     continue;
                 }
 
-                if (node.kind == SceneNodeKind::PhysicsFloor
-                    || node.kind == SceneNodeKind::DynamicBox
-                    || node.kind == SceneNodeKind::StaticBox)
+                if (node->kind == SceneNodeKind::PhysicsFloor
+                    || node->kind == SceneNodeKind::DynamicBox
+                    || node->kind == SceneNodeKind::StaticBox)
                 {
                     const Mat4f inverseModel = InverseMatrix(modelMatrix);
                     Vec3f rayOriginLocal{};
@@ -837,20 +842,25 @@
                     return false;
                 };
 
-            for (std::size_t i = 0; i < sceneNodes_.size(); ++i)
+            const int volumeSceneNodeCount = SceneNodeCount(sceneRegistry_);
+            for (int i = 0; i < volumeSceneNodeCount; ++i)
             {
-                if (!IsUserFacingSceneNodeIndex(static_cast<int>(i)))
+                if (!IsUserFacingSceneNodeIndex(i))
                 {
                     continue;
                 }
 
-                const SceneNodeState& node = sceneNodes_[i];
-                const TransformState transform = SceneNodeDisplayTransform(static_cast<int>(i), node);
+                const SceneNodeState* node = SceneNodeAtIndex(sceneRegistry_, i);
+                if (node == nullptr)
+                {
+                    continue;
+                }
+                const TransformState transform = SceneNodeDisplayTransform(i, *node);
                 const Mat4f modelMatrix = ComposeTransform(transform);
 
-                if (node.kind == SceneNodeKind::PostProcessVolume)
+                if (node->kind == SceneNodeKind::PostProcessVolume)
                 {
-                    tryPickWireframeBounds(static_cast<int>(i), modelMatrix, unitCubeBounds, 9.0f);
+                    tryPickWireframeBounds(i, modelMatrix, unitCubeBounds, 9.0f);
                     ImVec2 volumeCenter{};
                     if (ProjectToViewport(
                         Vec3f{ transform.position[0], transform.position[1], transform.position[2] },
@@ -865,22 +875,22 @@
                         if (centerDistanceSquared <= (28.0f * 28.0f) && centerDistanceSquared < bestVolumeScreenDistanceSquared)
                         {
                             bestVolumeScreenDistanceSquared = centerDistanceSquared;
-                            bestVolumeIndex = static_cast<int>(i);
+                            bestVolumeIndex = i;
                         }
                     }
                     continue;
                 }
 
-                if (node.kind == SceneNodeKind::PhysicsFloor
-                    || node.kind == SceneNodeKind::DynamicBox
-                    || node.kind == SceneNodeKind::StaticBox)
+                if (node->kind == SceneNodeKind::PhysicsFloor
+                    || node->kind == SceneNodeKind::DynamicBox
+                    || node->kind == SceneNodeKind::StaticBox)
                 {
-                    tryRaycastLocalBounds(static_cast<int>(i), modelMatrix, unitCubeBounds);
+                    tryRaycastLocalBounds(i, modelMatrix, unitCubeBounds);
                     continue;
                 }
 
 
-                if (node.kind == SceneNodeKind::StaticMesh)
+                if (node->kind == SceneNodeKind::StaticMesh)
                 {
                     const Mat4f inverseModel = InverseMatrix(modelMatrix);
                     Vec3f rayOriginLocal{};
@@ -888,12 +898,12 @@
                     Vec3f hitLocal{};
                     bool shouldTestTriangles = false;
                     if (makeLocalRay(inverseModel, rayOriginLocal, rayDirectionLocal)
-                        && !node.assetPath.empty())
+                        && !node->assetPath.empty())
                     {
                         shouldTestTriangles = true;
 
                         Bounds3f meshBounds{};
-                        if (renderer_.TryGetMeshLocalBounds(currentProject_.ContentPath(), node.assetPath, meshBounds) && meshBounds.valid)
+                        if (renderer_.TryGetMeshLocalBounds(currentProject_.ContentPath(), node->assetPath, meshBounds) && meshBounds.valid)
                         {
                             float localBoundsDistance = 0.0f;
                             shouldTestTriangles = RayIntersectsBounds(rayOriginLocal, rayDirectionLocal, meshBounds, localBoundsDistance);
@@ -909,7 +919,7 @@
                         }
 
                         if (shouldTestTriangles
-                            && renderer_.TryRaycastMesh(currentProject_.ContentPath(), node.assetPath, rayOriginLocal, rayDirectionLocal, hitLocal))
+                            && renderer_.TryRaycastMesh(currentProject_.ContentPath(), node->assetPath, rayOriginLocal, rayDirectionLocal, hitLocal))
                         {
                             Vec3f worldHit{};
                             if (TryExtractHomogeneousPoint3(TransformPoint(hitLocal, modelMatrix), worldHit))
@@ -933,27 +943,27 @@
                 }
 
                 float threshold = 26.0f;
-                if (node.kind == SceneNodeKind::PhysicsFloor)
+                if (node->kind == SceneNodeKind::PhysicsFloor)
                 {
                     threshold = 18.0f;
                 }
-                else if (node.kind == SceneNodeKind::SceneCamera)
+                else if (node->kind == SceneNodeKind::SceneCamera)
                 {
                     threshold = 32.0f;
                 }
-                else if (node.kind == SceneNodeKind::DynamicBox || node.kind == SceneNodeKind::StaticBox)
+                else if (node->kind == SceneNodeKind::DynamicBox || node->kind == SceneNodeKind::StaticBox)
                 {
                     threshold = 40.0f;
                 }
-                else if (node.kind == SceneNodeKind::StaticMesh)
+                else if (node->kind == SceneNodeKind::StaticMesh)
                 {
                     threshold = 42.0f;
                 }
-                else if (node.kind == SceneNodeKind::DirectionalLight || node.kind == SceneNodeKind::PointLight)
+                else if (node->kind == SceneNodeKind::DirectionalLight || node->kind == SceneNodeKind::PointLight)
                 {
                     threshold = 34.0f;
                 }
-                else if (node.kind == SceneNodeKind::SkyAtmosphere)
+                else if (node->kind == SceneNodeKind::SkyAtmosphere)
                 {
                     threshold = 34.0f;
                 }
@@ -1425,8 +1435,10 @@
 
         bool CanAssignShaderToSceneNode(int nodeIndex) const
         {
-            return IsUserFacingSceneNodeIndex(nodeIndex)
-                && IsMaterialMeshNodeKind(sceneNodes_[static_cast<std::size_t>(nodeIndex)].kind);
+            const SceneNodeState* node = SceneNodeAtIndex(sceneRegistry_, nodeIndex);
+            return node != nullptr
+                && IsUserFacingSceneNodeIndex(nodeIndex)
+                && IsMaterialMeshNodeKind(node->kind);
         }
 
 
@@ -1437,15 +1449,19 @@
                 return false;
             }
 
-            SceneNodeState& node = sceneNodes_[static_cast<std::size_t>(nodeIndex)];
-            if (node.material.shaderPath == shaderPath)
+            SceneNodeState* node = SceneNodeAtIndex(sceneRegistry_, nodeIndex);
+            if (node == nullptr)
+            {
+                return false;
+            }
+            if (node->material.shaderPath == shaderPath)
             {
                 return false;
             }
 
             BeginSceneEditTransaction();
-            node.material.shaderPath = shaderPath;
-            ApplySceneNodeEdits(node);
+            node->material.shaderPath = shaderPath;
+            ApplySceneNodeEdits(*node);
             SetSingleSceneSelection(nodeIndex, false);
             MarkProjectDirty();
             return true;
@@ -4172,8 +4188,7 @@
             const bool editorPreviewOpen = staticMeshEditorOpen_ || materialEditorOpen_;
 
             renderer_.RenderScene(
-                sceneNodes_,
-                selectedSceneNodes_,
+                sceneRegistry_,
                 camera_,
                 physics_,
                 currentProject_.ContentPath(),
@@ -4394,30 +4409,37 @@
 
             if (ImGui::BeginChild("##OutlinerList", ImVec2(0.0f, 0.0f), false))
             {
-                for (size_t i = 0; i < sceneNodes_.size(); ++i)
+                const int outlinerSceneNodeCount = SceneNodeCount(sceneRegistry_);
+                for (int i = 0; i < outlinerSceneNodeCount; ++i)
                 {
-                    if (!IsUserFacingSceneNodeIndex(static_cast<int>(i)))
+                    if (!IsUserFacingSceneNodeIndex(i))
+                    {
+                        continue;
+                    }
+
+                    const entt::entity entity = SceneNodeEntityAtIndex(sceneRegistry_, i);
+                    const SceneNodeState* node = SceneNodeAtIndex(sceneRegistry_, i);
+                    if (entity == entt::null || node == nullptr)
                     {
                         continue;
                     }
 
                     if (!outlinerQuery.empty())
                     {
-                        const SceneNodeState& searchNode = sceneNodes_[i];
                         const std::string searchKey = ToLowerAsciiCopy(
-                            searchNode.name + "\n"
-                            + SceneNodeKindLabel(searchNode.kind) + "\n"
-                            + searchNode.assetPath);
+                            node->name + "\n"
+                            + SceneNodeKindLabel(node->kind) + "\n"
+                            + node->assetPath);
                         if (searchKey.find(outlinerQuery) == std::string::npos)
                         {
                             continue;
                         }
                     }
 
-                    ImGui::PushID(static_cast<int>(i));
-                    const int nodeIndex = static_cast<int>(i);
+                    ImGui::PushID(i);
+                    const int nodeIndex = i;
                     const bool selected = IsSceneNodeSelected(nodeIndex);
-                    const bool renaming = renamingSceneNode_ == nodeIndex;
+                    const bool renaming = renamingSceneNode_ == entity;
                     if (renaming)
                     {
                         ImGui::SetNextItemWidth(-1.0f);
@@ -4445,13 +4467,13 @@
                             CommitSceneNodeRename();
                         }
                     }
-                    else if (ImGui::Selectable(sceneNodes_[i].name.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick))
+                    else if (ImGui::Selectable(node->name.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick))
                     {
                         if (IsSceneNodeSelected(nodeIndex) && PrimarySelectedSceneNodeIndex() == nodeIndex && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                         {
                             BeginRenameSceneNode(nodeIndex);
                         }
-                        else if (renamingSceneNode_ >= 0)
+                        else if (renamingSceneNode_ != entt::null)
                         {
                             CommitSceneNodeRename();
                         }

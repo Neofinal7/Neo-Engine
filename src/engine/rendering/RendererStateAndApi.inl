@@ -1501,3 +1501,8 @@
 
             return compiledCount;
         }
+
+        std::size_t PrecompileMaterialShaders(const std::filesystem::path& contentRoot, const entt::registry& sceneRegistry)
+        {
+            return PrecompileMaterialShaders(contentRoot, CaptureSceneNodeStates(sceneRegistry));
+        }

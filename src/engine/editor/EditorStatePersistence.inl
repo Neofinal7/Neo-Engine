@@ -54,13 +54,17 @@
 
         void EnsureEditorCameraNodeInvariant()
         {
-            if (sceneNodes_.empty())
+            entt::entity editorCamera = EditorCameraSceneNodeEntity(sceneRegistry_);
+            if (editorCamera == entt::null)
             {
-                sceneNodes_.push_back(DefaultEditorCameraNodeState());
+                editorCamera = CreateSceneNodeEntity(sceneRegistry_, DefaultEditorCameraNodeState());
             }
 
-            sceneNodes_[0].kind = SceneNodeKind::EditorCamera;
-            sceneNodes_[0].name = "Editor Camera";
+            SceneNodeState& node = sceneRegistry_.get<SceneNodeState>(editorCamera);
+            node.kind = SceneNodeKind::EditorCamera;
+            node.name = "Editor Camera";
+            node.gameObjectId = 0;
+            SortSceneRegistry(sceneRegistry_);
         }
 
 
@@ -236,7 +240,7 @@
 
         void WriteSerializedSceneNodes(std::ostream& file) const
         {
-            WriteSerializedSceneNodes(file, sceneNodes_);
+            WriteSerializedSceneNodes(file, CaptureSceneNodeStates(sceneRegistry_));
         }
 
 
@@ -545,17 +549,16 @@
                 sceneCount = 0;
             }
 
+            std::vector<SceneNodeState> sceneNodes;
             if (includesEditorCamera)
             {
-                sceneNodes_.assign(std::max(1, sceneCount), SceneNodeState{});
+                sceneNodes.assign(std::max(1, sceneCount), SceneNodeState{});
             }
             else
             {
-                sceneNodes_.assign(1, DefaultEditorCameraNodeState());
-                sceneNodes_.resize(1 + static_cast<std::size_t>(sceneCount));
+                sceneNodes.assign(1, DefaultEditorCameraNodeState());
+                sceneNodes.resize(1 + static_cast<std::size_t>(sceneCount));
             }
-
-            selectedSceneNodes_.assign(sceneNodes_.size(), false);
 
             try
             {
@@ -579,18 +582,24 @@
                     }
 
                     const int runtimeIndex = includesEditorCamera ? serializedIndex : serializedIndex + 1;
-                    if (runtimeIndex < 0 || static_cast<std::size_t>(runtimeIndex) >= sceneNodes_.size())
+                    if (runtimeIndex < 0 || static_cast<std::size_t>(runtimeIndex) >= sceneNodes.size())
                     {
                         continue;
                     }
 
-                    ApplySerializedSceneField(sceneNodes_[static_cast<std::size_t>(runtimeIndex)], runtimeIndex, key.substr(dot + 1), value);
+                    ApplySerializedSceneField(sceneNodes[static_cast<std::size_t>(runtimeIndex)], runtimeIndex, key.substr(dot + 1), value);
                 }
             }
             catch (...)
             {
             }
 
+            sceneRegistry_.clear();
+            for (SceneNodeState& node : sceneNodes)
+            {
+                CreateSceneNodeEntity(sceneRegistry_, std::move(node));
+            }
+            SortSceneRegistry(sceneRegistry_);
             EnsureEditorCameraNodeInvariant();
             EnsureGameObjectIds();
             return true;
@@ -606,7 +615,7 @@
 
             currentLevelPath_ = NormalizeLevelPath(currentLevelPath_);
             EnsureGameObjectIds();
-            return WriteLevelFile(currentLevelPath_, sceneNodes_);
+            return WriteLevelFile(currentLevelPath_, CaptureSceneNodeStates(sceneRegistry_));
         }
 
 
@@ -874,13 +883,13 @@
             }
 
             ClampProjectSettings(projectSettings_);
-            for (SceneNodeState& node : sceneNodes_)
-            {
-                if (node.kind == SceneNodeKind::PostProcessVolume)
+            ForEachSceneNode(sceneRegistry_, [&](const entt::entity, SceneNodeState& node, const int)
                 {
-                    ClampPostProcessVolumeState(node.postProcessVolume);
-                }
-            }
+                    if (node.kind == SceneNodeKind::PostProcessVolume)
+                    {
+                        ClampPostProcessVolumeState(node.postProcessVolume);
+                    }
+                });
 
             EnsureSelectionStorageMatchesSceneNodes();
             EnsureEditorCameraNodeInvariant();
@@ -952,15 +961,15 @@
             currentLevelPath_ = normalizedLevelPath;
             viewportMode_ = ViewportMode::Edit;
             simulationPaused_ = false;
-            playSessionTransformBackup_.clear();
+            sceneRegistry_.clear<PlaySessionTransformBackupComponent>();
             physics_.ClearSceneBodies();
             undoStack_.clear();
             sceneEditTransactionActive_ = false;
-            renamingSceneNode_ = -1;
+            renamingSceneNode_ = entt::null;
             renameSceneNodeFocusRequested_ = false;
             renameSceneNodeNameBuffer_.fill('\0');
             SyncCameraNodeFromCameraState();
-            renderer_.PrecompileMaterialShaders(currentProject_.ContentPath(), sceneNodes_);
+            renderer_.PrecompileMaterialShaders(currentProject_.ContentPath(), sceneRegistry_);
             return true;
         }
 
@@ -1119,9 +1128,12 @@
                 return files;
             }
 
-            for (std::size_t index = 1; index < sceneNodes_.size(); ++index)
-            {
-                const SceneNodeState& node = sceneNodes_[index];
+            ForEachSceneNode(sceneRegistry_, [&](const entt::entity entity, const SceneNodeState& node, const int)
+                {
+                if (sceneRegistry_.all_of<EditorCameraNodeTag>(entity))
+                {
+                    return;
+                }
                 auto addContentRelative = [&](const std::string& relativePath)
                     {
                         if (relativePath.empty())
@@ -1151,7 +1163,7 @@
                     AddReferencedProjectFile(files, MeshAssetSettingsPath(node.assetPath));
                     AddReferencedProjectFile(files, LegacyMeshAssetSettingsPath(node.assetPath));
                 }
-            }
+                });
 
             return files;
         }

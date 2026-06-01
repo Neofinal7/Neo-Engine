@@ -101,9 +101,9 @@
             node.mobility = DefaultMobility(SceneNodeKind::StaticMesh);
             node.physics = DefaultPhysicsState(SceneNodeKind::StaticMesh);
             node.gameObjectId = AllocateGameObjectId();
-            sceneNodes_.push_back(std::move(node));
-            selectedSceneNodes_.push_back(false);
-            SetSingleSceneSelection(static_cast<int>(sceneNodes_.size()) - 1, false);
+            const entt::entity entity = CreateSceneNodeEntity(sceneRegistry_, std::move(node));
+            SortSceneRegistry(sceneRegistry_);
+            SetSingleSceneSelection(SceneNodeIndexOfEntity(sceneRegistry_, entity), false);
             MarkProjectDirty();
         }
 
@@ -112,14 +112,15 @@
         {
             if (viewportMode_ != ViewportMode::Play)
             {
-                playSessionTransformBackup_.clear();
-                playSessionTransformBackup_.reserve(sceneNodes_.size());
-                for (const SceneNodeState& node : sceneNodes_)
-                {
-                    playSessionTransformBackup_.push_back(node.transform);
-                }
+                sceneRegistry_.clear<PlaySessionTransformBackupComponent>();
+                sceneRegistry_.view<SceneNodeState>().each([&](const entt::entity entity, const SceneNodeState& node)
+                    {
+                        sceneRegistry_.emplace<PlaySessionTransformBackupComponent>(
+                            entity,
+                            PlaySessionTransformBackupComponent{ node.transform });
+                    });
                 EnsureMeshCollisionSettingsLoadedForScene();
-                physics_.RebuildSceneBodies(sceneNodes_, currentProject_.ContentPath(), meshCollisionSettings_);
+                physics_.RebuildSceneBodies(sceneRegistry_, currentProject_.ContentPath(), meshCollisionSettings_);
                 SetViewportMode(ViewportMode::Play);
             }
 
@@ -313,13 +314,13 @@
 
         void EnsureMeshCollisionSettingsLoadedForScene()
         {
-            for (const SceneNodeState& node : sceneNodes_)
-            {
-                if (node.kind == SceneNodeKind::StaticMesh && !node.assetPath.empty())
+            ForEachSceneNode(sceneRegistry_, [&](const entt::entity, const SceneNodeState& node, const int)
                 {
-                    (void)MeshCollisionSettingsForAsset(node.assetPath);
-                }
-            }
+                    if (node.kind == SceneNodeKind::StaticMesh && !node.assetPath.empty())
+                    {
+                        (void)MeshCollisionSettingsForAsset(node.assetPath);
+                    }
+                });
         }
 
 

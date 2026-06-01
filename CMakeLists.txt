@@ -149,6 +149,7 @@ function(neo_configure_frontend target_name entry_source)
 
     target_include_directories(${target_name} PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/entt/src"
         "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ImGuizmo"
         "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui/misc/cpp"
     )

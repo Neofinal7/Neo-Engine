@@ -55,12 +55,8 @@
 
             undoStack_.push_back(EditorUndoState{
                 ++editorUndoSequence_,
-                sceneNodes_,
-                selectedSceneNodes_,
-                selectedSceneNode_,
-                selectionPivotSceneNode_,
-                camera_,
-                playSessionTransformBackup_ });
+                CaptureSceneRegistrySnapshot(sceneRegistry_),
+                camera_ });
             if (undoStack_.size() > 64)
             {
                 undoStack_.erase(undoStack_.begin());
@@ -77,12 +73,8 @@
 
             const EditorUndoState snapshot = undoStack_.back();
             undoStack_.pop_back();
-            sceneNodes_ = snapshot.sceneNodes;
-            selectedSceneNodes_ = snapshot.selectedSceneNodes;
-            selectedSceneNode_ = snapshot.selectedSceneNode;
-            selectionPivotSceneNode_ = snapshot.selectionPivotSceneNode;
+            RestoreSceneRegistryFromSnapshot(sceneRegistry_, snapshot.sceneNodes);
             camera_ = snapshot.camera;
-            playSessionTransformBackup_ = snapshot.playSessionTransformBackup;
             EnsureSelectionStorageMatchesSceneNodes();
             physics_.ClearSceneBodies();
             SyncCameraNodeFromCameraState();
@@ -94,7 +86,13 @@
 
         void SyncCameraNodeFromCameraState()
         {
-            SceneNodeState& node = sceneNodes_[kEditorCameraNodeIndex];
+            const entt::entity entity = EditorCameraSceneNodeEntity(sceneRegistry_);
+            if (entity == entt::null)
+            {
+                return;
+            }
+
+            SceneNodeState& node = sceneRegistry_.get<SceneNodeState>(entity);
             node.transform.position = camera_.position;
             node.transform.rotation = { camera_.pitchDegrees, camera_.yawDegrees, 0.0f };
             node.transform.scale = { 1.0f, 1.0f, 1.0f };
@@ -103,7 +101,13 @@
 
         void ApplyCameraNodeToCameraState()
         {
-            const SceneNodeState& node = sceneNodes_[kEditorCameraNodeIndex];
+            const entt::entity entity = EditorCameraSceneNodeEntity(sceneRegistry_);
+            if (entity == entt::null)
+            {
+                return;
+            }
+
+            const SceneNodeState& node = sceneRegistry_.get<const SceneNodeState>(entity);
             camera_.position = node.transform.position;
             camera_.yawDegrees = node.transform.rotation[1];
             camera_.pitchDegrees = std::clamp(node.transform.rotation[0], -89.0f, 89.0f);
@@ -250,9 +254,13 @@
                 return false;
             }
 
-            const SceneNodeState& node = sceneNodes_[static_cast<std::size_t>(index)];
-            const TransformState transform = SceneNodeDisplayTransform(index, node);
-            const Bounds3f localBounds = SceneNodeLocalBounds(index, node);
+            const SceneNodeState* node = SceneNodeAtIndex(sceneRegistry_, index);
+            if (node == nullptr)
+            {
+                return false;
+            }
+            const TransformState transform = SceneNodeDisplayTransform(index, *node);
+            const Bounds3f localBounds = SceneNodeLocalBounds(index, *node);
             if (localBounds.valid)
             {
                 const Mat4f model = ComposeTransform(transform);
@@ -280,7 +288,7 @@
                 }
             }
 
-            outCenter = SceneNodeWorldPosition(index, node);
+            outCenter = SceneNodeWorldPosition(index, *node);
             outRadius = 1.25f;
             return true;
         }
@@ -360,14 +368,12 @@
 
             viewportMode_ = ViewportMode::Edit;
             simulationPaused_ = false;
-            if (playSessionTransformBackup_.size() == sceneNodes_.size())
-            {
-                for (std::size_t index = 0; index < sceneNodes_.size(); ++index)
+            sceneRegistry_.view<SceneNodeState, PlaySessionTransformBackupComponent>().each(
+                [&](const entt::entity, SceneNodeState& node, const PlaySessionTransformBackupComponent& backup)
                 {
-                    sceneNodes_[index].transform = playSessionTransformBackup_[index];
-                }
-            }
-            playSessionTransformBackup_.clear();
+                    node.transform = backup.transform;
+                });
+            sceneRegistry_.clear<PlaySessionTransformBackupComponent>();
             physics_.ClearSceneBodies();
             MarkProjectDirty();
         }

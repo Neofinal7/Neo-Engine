@@ -11,82 +11,59 @@
 
         bool IsValidSceneNodeIndex(int index) const
         {
-            return index >= 0 && static_cast<std::size_t>(index) < sceneNodes_.size();
+            return index >= 0 && index < SceneNodeCount(sceneRegistry_);
         }
 
 
         bool IsUserFacingSceneNodeIndex(int index) const
         {
-            return IsValidSceneNodeIndex(index)
-                && sceneNodes_[static_cast<std::size_t>(index)].kind != SceneNodeKind::EditorCamera;
+            const SceneNodeState* node = SceneNodeAtIndex(sceneRegistry_, index);
+            return node != nullptr && node->kind != SceneNodeKind::EditorCamera;
         }
 
 
         void SanitizeSceneSelection()
         {
-            if (selectedSceneNodes_.size() != sceneNodes_.size())
-            {
-                selectedSceneNodes_.assign(sceneNodes_.size(), false);
-                selectedSceneNode_ = -1;
-                selectionPivotSceneNode_ = -1;
-                return;
-            }
-
-            for (std::size_t i = 0; i < selectedSceneNodes_.size(); ++i)
-            {
-                if (!IsUserFacingSceneNodeIndex(static_cast<int>(i)))
+            std::vector<entt::entity> invalidSelections;
+            sceneRegistry_.view<SceneNodeState, SelectedSceneNodeTag>().each(
+                [&](const entt::entity entity, SceneNodeState& node)
                 {
-                    selectedSceneNodes_[i] = false;
-                }
-            }
-
-            if (!IsUserFacingSceneNodeIndex(selectedSceneNode_)
-                || !selectedSceneNodes_[static_cast<std::size_t>(selectedSceneNode_)])
-            {
-                selectedSceneNode_ = -1;
-            }
-
-            if (!IsUserFacingSceneNodeIndex(selectionPivotSceneNode_)
-                || !selectedSceneNodes_[static_cast<std::size_t>(selectionPivotSceneNode_)])
-            {
-                selectionPivotSceneNode_ = -1;
-            }
-
-            if (selectedSceneNode_ < 0)
-            {
-                for (std::size_t i = 0; i < selectedSceneNodes_.size(); ++i)
-                {
-                    if (selectedSceneNodes_[i] && IsUserFacingSceneNodeIndex(static_cast<int>(i)))
+                    if (node.kind == SceneNodeKind::EditorCamera)
                     {
-                        selectedSceneNode_ = static_cast<int>(i);
-                        break;
+                        invalidSelections.push_back(entity);
                     }
-                }
+                });
+
+            for (const entt::entity entity : invalidSelections)
+            {
+                sceneRegistry_.remove<SelectedSceneNodeTag, PrimarySelectedSceneNodeTag, SelectionPivotSceneNodeTag>(entity);
             }
 
-            if (selectionPivotSceneNode_ < 0)
+            entt::entity primary = PrimarySelectedSceneNodeEntity(sceneRegistry_);
+            entt::entity pivot = SelectionPivotSceneNodeEntity(sceneRegistry_);
+
+            sceneRegistry_.clear<PrimarySelectedSceneNodeTag>();
+            sceneRegistry_.clear<SelectionPivotSceneNodeTag>();
+
+            if (primary != entt::null && sceneRegistry_.valid(primary) && sceneRegistry_.all_of<SelectedSceneNodeTag>(primary))
             {
-                selectionPivotSceneNode_ = selectedSceneNode_;
+                sceneRegistry_.emplace<PrimarySelectedSceneNodeTag>(primary);
+            }
+
+            if (pivot != entt::null && sceneRegistry_.valid(pivot) && sceneRegistry_.all_of<SelectedSceneNodeTag>(pivot))
+            {
+                sceneRegistry_.emplace<SelectionPivotSceneNodeTag>(pivot);
+            }
+            else if (primary != entt::null && sceneRegistry_.valid(primary) && sceneRegistry_.all_of<SelectedSceneNodeTag>(primary))
+            {
+                sceneRegistry_.emplace<SelectionPivotSceneNodeTag>(primary);
             }
         }
 
 
         int PrimarySelectedSceneNodeIndex() const
         {
-            if (IsUserFacingSceneNodeIndex(selectedSceneNode_) && selectedSceneNodes_[static_cast<std::size_t>(selectedSceneNode_)])
-            {
-                return selectedSceneNode_;
-            }
-
-            for (std::size_t i = 0; i < selectedSceneNodes_.size(); ++i)
-            {
-                if (selectedSceneNodes_[i] && IsUserFacingSceneNodeIndex(static_cast<int>(i)))
-                {
-                    return static_cast<int>(i);
-                }
-            }
-
-            return -1;
+            return SceneNodeIndexOfEntity(sceneRegistry_, PrimarySelectedSceneNodeEntity(sceneRegistry_));
         }
 
 
@@ -98,40 +75,32 @@
 
         bool IsSceneNodeSelected(int index) const
         {
-            return IsUserFacingSceneNodeIndex(index) && selectedSceneNodes_[static_cast<std::size_t>(index)];
+            const entt::entity entity = SceneNodeEntityAtIndex(sceneRegistry_, index);
+            return entity != entt::null
+                && sceneRegistry_.all_of<SelectedSceneNodeTag>(entity)
+                && IsUserFacingSceneNodeIndex(index);
         }
 
 
         SceneNodeState* PrimarySelectedSceneNode()
         {
-            const int index = PrimarySelectedSceneNodeIndex();
-            if (!IsValidSceneNodeIndex(index))
-            {
-                return nullptr;
-            }
-
-            selectedSceneNode_ = index;
-            return &sceneNodes_[static_cast<std::size_t>(index)];
+            const entt::entity entity = PrimarySelectedSceneNodeEntity(sceneRegistry_);
+            return entity != entt::null ? &sceneRegistry_.get<SceneNodeState>(entity) : nullptr;
         }
 
 
         const SceneNodeState* PrimarySelectedSceneNode() const
         {
-            const int index = PrimarySelectedSceneNodeIndex();
-            if (!IsValidSceneNodeIndex(index))
-            {
-                return nullptr;
-            }
-
-            return &sceneNodes_[static_cast<std::size_t>(index)];
+            const entt::entity entity = PrimarySelectedSceneNodeEntity(sceneRegistry_);
+            return entity != entt::null ? &sceneRegistry_.get<const SceneNodeState>(entity) : nullptr;
         }
 
 
         void ClearSceneSelection(bool markDirty = false)
         {
-            std::fill(selectedSceneNodes_.begin(), selectedSceneNodes_.end(), false);
-            selectedSceneNode_ = -1;
-            selectionPivotSceneNode_ = -1;
+            sceneRegistry_.clear<SelectedSceneNodeTag>();
+            sceneRegistry_.clear<PrimarySelectedSceneNodeTag>();
+            sceneRegistry_.clear<SelectionPivotSceneNodeTag>();
             if (markDirty)
             {
                 MarkProjectDirty();
@@ -146,12 +115,20 @@
                 return;
             }
 
-            selectedSceneNodes_[static_cast<std::size_t>(index)] = true;
-            if (makePrimary || selectedSceneNode_ < 0)
+            const entt::entity entity = SceneNodeEntityAtIndex(sceneRegistry_, index);
+            if (entity == entt::null)
             {
-                selectedSceneNode_ = index;
+                return;
             }
-            selectionPivotSceneNode_ = index;
+
+            sceneRegistry_.emplace_or_replace<SelectedSceneNodeTag>(entity);
+            if (makePrimary || PrimarySelectedSceneNodeEntity(sceneRegistry_) == entt::null)
+            {
+                sceneRegistry_.clear<PrimarySelectedSceneNodeTag>();
+                sceneRegistry_.emplace<PrimarySelectedSceneNodeTag>(entity);
+            }
+            sceneRegistry_.clear<SelectionPivotSceneNodeTag>();
+            sceneRegistry_.emplace<SelectionPivotSceneNodeTag>(entity);
             if (markDirty)
             {
                 MarkProjectDirty();
@@ -167,10 +144,19 @@
                 return;
             }
 
-            std::fill(selectedSceneNodes_.begin(), selectedSceneNodes_.end(), false);
-            selectedSceneNodes_[static_cast<std::size_t>(index)] = true;
-            selectedSceneNode_ = index;
-            selectionPivotSceneNode_ = index;
+            const entt::entity entity = SceneNodeEntityAtIndex(sceneRegistry_, index);
+            if (entity == entt::null)
+            {
+                ClearSceneSelection(markDirty);
+                return;
+            }
+
+            sceneRegistry_.clear<SelectedSceneNodeTag>();
+            sceneRegistry_.clear<PrimarySelectedSceneNodeTag>();
+            sceneRegistry_.clear<SelectionPivotSceneNodeTag>();
+            sceneRegistry_.emplace<SelectedSceneNodeTag>(entity);
+            sceneRegistry_.emplace<PrimarySelectedSceneNodeTag>(entity);
+            sceneRegistry_.emplace<SelectionPivotSceneNodeTag>(entity);
             if (markDirty)
             {
                 MarkProjectDirty();
@@ -185,16 +171,24 @@
                 return;
             }
 
-            const std::size_t storageIndex = static_cast<std::size_t>(index);
-            selectedSceneNodes_[storageIndex] = !selectedSceneNodes_[storageIndex];
-            if (selectedSceneNodes_[storageIndex])
+            const entt::entity entity = SceneNodeEntityAtIndex(sceneRegistry_, index);
+            if (entity == entt::null)
             {
-                selectedSceneNode_ = index;
-                selectionPivotSceneNode_ = index;
+                return;
             }
-            else if (selectedSceneNode_ == index)
+
+            if (sceneRegistry_.all_of<SelectedSceneNodeTag>(entity))
             {
-                selectedSceneNode_ = PrimarySelectedSceneNodeIndex();
+                sceneRegistry_.remove<SelectedSceneNodeTag, PrimarySelectedSceneNodeTag, SelectionPivotSceneNodeTag>(entity);
+                SanitizeSceneSelection();
+            }
+            else
+            {
+                sceneRegistry_.emplace<SelectedSceneNodeTag>(entity);
+                sceneRegistry_.clear<PrimarySelectedSceneNodeTag>();
+                sceneRegistry_.clear<SelectionPivotSceneNodeTag>();
+                sceneRegistry_.emplace<PrimarySelectedSceneNodeTag>(entity);
+                sceneRegistry_.emplace<SelectionPivotSceneNodeTag>(entity);
             }
 
             MarkProjectDirty();
@@ -208,17 +202,24 @@
                 return;
             }
 
-            const int rangeStart = IsUserFacingSceneNodeIndex(selectionPivotSceneNode_) ? selectionPivotSceneNode_ : index;
+            const int pivotIndex = SceneNodeIndexOfEntity(sceneRegistry_, SelectionPivotSceneNodeEntity(sceneRegistry_));
+            const int rangeStart = IsUserFacingSceneNodeIndex(pivotIndex) ? pivotIndex : index;
             const int first = std::min(rangeStart, index);
             const int last = std::max(rangeStart, index);
             for (int i = first; i <= last; ++i)
             {
-                if (IsUserFacingSceneNodeIndex(i))
+                const entt::entity entity = SceneNodeEntityAtIndex(sceneRegistry_, i);
+                if (entity != entt::null && IsUserFacingSceneNodeIndex(i))
                 {
-                    selectedSceneNodes_[static_cast<std::size_t>(i)] = true;
+                    sceneRegistry_.emplace_or_replace<SelectedSceneNodeTag>(entity);
                 }
             }
-            selectedSceneNode_ = index;
+            const entt::entity primaryEntity = SceneNodeEntityAtIndex(sceneRegistry_, index);
+            sceneRegistry_.clear<PrimarySelectedSceneNodeTag>();
+            if (primaryEntity != entt::null)
+            {
+                sceneRegistry_.emplace<PrimarySelectedSceneNodeTag>(primaryEntity);
+            }
             MarkProjectDirty();
         }
 

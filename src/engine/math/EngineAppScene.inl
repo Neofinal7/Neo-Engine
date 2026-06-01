@@ -549,6 +549,272 @@
         GameObjectId gameObjectId = kInvalidGameObjectId;
     };
 
+    struct EditorCameraNodeTag
+    {
+    };
+
+    struct SelectedSceneNodeTag
+    {
+    };
+
+    struct PrimarySelectedSceneNodeTag
+    {
+    };
+
+    struct SelectionPivotSceneNodeTag
+    {
+    };
+
+    struct PlaySessionTransformBackupComponent
+    {
+        TransformState transform{};
+    };
+
+    struct SceneNodeSnapshot
+    {
+        SceneNodeState state{};
+        bool selected = false;
+        bool primarySelected = false;
+        bool pivotSelected = false;
+        bool editorCamera = false;
+        bool hasPlayBackup = false;
+        TransformState playBackup{};
+    };
+
+    inline bool IsEditorCameraSceneNode(const SceneNodeState& node)
+    {
+        return node.kind == SceneNodeKind::EditorCamera;
+    }
+
+    inline GameObjectId SceneNodeSortKey(const SceneNodeState& node)
+    {
+        if (IsEditorCameraSceneNode(node))
+        {
+            return 0;
+        }
+
+        return node.gameObjectId == kInvalidGameObjectId
+            ? std::numeric_limits<GameObjectId>::max()
+            : node.gameObjectId;
+    }
+
+    inline void SortSceneRegistry(entt::registry& registry)
+    {
+        registry.sort<SceneNodeState>([](const SceneNodeState& lhs, const SceneNodeState& rhs)
+            {
+                const GameObjectId lhsKey = SceneNodeSortKey(lhs);
+                const GameObjectId rhsKey = SceneNodeSortKey(rhs);
+                if (lhsKey != rhsKey)
+                {
+                    return lhsKey < rhsKey;
+                }
+
+                if (lhs.kind != rhs.kind)
+                {
+                    return static_cast<int>(lhs.kind) < static_cast<int>(rhs.kind);
+                }
+
+                return lhs.name < rhs.name;
+            });
+    }
+
+    inline entt::entity CreateSceneNodeEntity(entt::registry& registry, SceneNodeState node)
+    {
+        const entt::entity entity = registry.create();
+        const bool editorCamera = IsEditorCameraSceneNode(node);
+        if (editorCamera)
+        {
+            node.gameObjectId = 0;
+        }
+
+        registry.emplace<SceneNodeState>(entity, std::move(node));
+        if (editorCamera)
+        {
+            registry.emplace<EditorCameraNodeTag>(entity);
+        }
+        return entity;
+    }
+
+    inline entt::entity PrimarySelectedSceneNodeEntity(const entt::registry& registry)
+    {
+        const auto primaryView = registry.view<const SceneNodeState, const SelectedSceneNodeTag, const PrimarySelectedSceneNodeTag>();
+        if (primaryView.begin() != primaryView.end())
+        {
+            return *primaryView.begin();
+        }
+
+        const auto selectedView = registry.view<const SceneNodeState, const SelectedSceneNodeTag>();
+        if (selectedView.begin() != selectedView.end())
+        {
+            return *selectedView.begin();
+        }
+
+        return entt::null;
+    }
+
+    inline entt::entity SelectionPivotSceneNodeEntity(const entt::registry& registry)
+    {
+        const auto pivotView = registry.view<const SceneNodeState, const SelectedSceneNodeTag, const SelectionPivotSceneNodeTag>();
+        if (pivotView.begin() != pivotView.end())
+        {
+            return *pivotView.begin();
+        }
+
+        return PrimarySelectedSceneNodeEntity(registry);
+    }
+
+    inline entt::entity EditorCameraSceneNodeEntity(const entt::registry& registry)
+    {
+        const auto view = registry.view<const SceneNodeState, const EditorCameraNodeTag>();
+        if (view.begin() != view.end())
+        {
+            return *view.begin();
+        }
+
+        return entt::null;
+    }
+
+    template <typename Func>
+    void ForEachSceneNode(entt::registry& registry, Func&& func)
+    {
+        int index = 0;
+        registry.view<SceneNodeState>().each([&](const entt::entity entity, SceneNodeState& node)
+            {
+                func(entity, node, index++);
+            });
+    }
+
+    template <typename Func>
+    void ForEachSceneNode(const entt::registry& registry, Func&& func)
+    {
+        int index = 0;
+        registry.view<const SceneNodeState>().each([&](const entt::entity entity, const SceneNodeState& node)
+            {
+                func(entity, node, index++);
+            });
+    }
+
+    inline int SceneNodeCount(const entt::registry& registry)
+    {
+        int count = 0;
+        registry.view<const SceneNodeState>().each([&](const entt::entity, const SceneNodeState&)
+            {
+                ++count;
+            });
+        return count;
+    }
+
+    inline entt::entity SceneNodeEntityAtIndex(const entt::registry& registry, int index)
+    {
+        if (index < 0)
+        {
+            return entt::null;
+        }
+
+        entt::entity result = entt::null;
+        ForEachSceneNode(registry, [&](const entt::entity entity, const SceneNodeState&, const int nodeIndex)
+            {
+                if (nodeIndex == index)
+                {
+                    result = entity;
+                }
+            });
+        return result;
+    }
+
+    inline SceneNodeState* SceneNodeAtIndex(entt::registry& registry, int index)
+    {
+        const entt::entity entity = SceneNodeEntityAtIndex(registry, index);
+        return entity != entt::null ? &registry.get<SceneNodeState>(entity) : nullptr;
+    }
+
+    inline const SceneNodeState* SceneNodeAtIndex(const entt::registry& registry, int index)
+    {
+        const entt::entity entity = SceneNodeEntityAtIndex(registry, index);
+        return entity != entt::null ? &registry.get<const SceneNodeState>(entity) : nullptr;
+    }
+
+    inline int SceneNodeIndexOfEntity(const entt::registry& registry, entt::entity target)
+    {
+        if (target == entt::null || !registry.valid(target) || !registry.all_of<SceneNodeState>(target))
+        {
+            return -1;
+        }
+
+        int result = -1;
+        ForEachSceneNode(registry, [&](const entt::entity entity, const SceneNodeState&, const int index)
+            {
+                if (entity == target)
+                {
+                    result = index;
+                }
+            });
+        return result;
+    }
+
+    inline std::vector<SceneNodeState> CaptureSceneNodeStates(const entt::registry& registry)
+    {
+        std::vector<SceneNodeState> states;
+        states.reserve(static_cast<std::size_t>(SceneNodeCount(registry)));
+        ForEachSceneNode(registry, [&](const entt::entity, const SceneNodeState& node, const int)
+            {
+                states.push_back(node);
+            });
+        return states;
+    }
+
+    inline std::vector<SceneNodeSnapshot> CaptureSceneRegistrySnapshot(const entt::registry& registry)
+    {
+        std::vector<SceneNodeSnapshot> snapshots;
+        snapshots.reserve(static_cast<std::size_t>(SceneNodeCount(registry)));
+        ForEachSceneNode(registry, [&](const entt::entity entity, const SceneNodeState& node, const int)
+            {
+                SceneNodeSnapshot snapshot{};
+                snapshot.state = node;
+                snapshot.selected = registry.all_of<SelectedSceneNodeTag>(entity);
+                snapshot.primarySelected = registry.all_of<PrimarySelectedSceneNodeTag>(entity);
+                snapshot.pivotSelected = registry.all_of<SelectionPivotSceneNodeTag>(entity);
+                snapshot.editorCamera = registry.all_of<EditorCameraNodeTag>(entity);
+                if (const auto* backup = registry.try_get<PlaySessionTransformBackupComponent>(entity))
+                {
+                    snapshot.hasPlayBackup = true;
+                    snapshot.playBackup = backup->transform;
+                }
+                snapshots.push_back(std::move(snapshot));
+            });
+        return snapshots;
+    }
+
+    inline void RestoreSceneRegistryFromSnapshot(entt::registry& registry, const std::vector<SceneNodeSnapshot>& snapshots)
+    {
+        registry.clear();
+        for (const SceneNodeSnapshot& snapshot : snapshots)
+        {
+            const entt::entity entity = CreateSceneNodeEntity(registry, snapshot.state);
+            if (snapshot.selected)
+            {
+                registry.emplace<SelectedSceneNodeTag>(entity);
+            }
+            if (snapshot.primarySelected)
+            {
+                registry.emplace<PrimarySelectedSceneNodeTag>(entity);
+            }
+            if (snapshot.pivotSelected)
+            {
+                registry.emplace<SelectionPivotSceneNodeTag>(entity);
+            }
+            if (snapshot.editorCamera && !registry.all_of<EditorCameraNodeTag>(entity))
+            {
+                registry.emplace<EditorCameraNodeTag>(entity);
+            }
+            if (snapshot.hasPlayBackup)
+            {
+                registry.emplace<PlaySessionTransformBackupComponent>(entity, PlaySessionTransformBackupComponent{ snapshot.playBackup });
+            }
+        }
+        SortSceneRegistry(registry);
+    }
+
     struct CameraState
     {
         std::array<float, 3> position{ 0.0f, 2.5f, -8.0f };
@@ -569,12 +835,8 @@
     struct EditorUndoState
     {
         std::uint64_t sequence = 0;
-        std::vector<SceneNodeState> sceneNodes{};
-        std::vector<bool> selectedSceneNodes{};
-        int selectedSceneNode = -1;
-        int selectionPivotSceneNode = -1;
+        std::vector<SceneNodeSnapshot> sceneNodes{};
         CameraState camera{};
-        std::vector<TransformState> playSessionTransformBackup{};
     };
 
     struct StaticMeshEditorUndoState

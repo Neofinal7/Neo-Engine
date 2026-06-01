@@ -45,6 +45,7 @@
 #include <imgui_impl_win32.h>
 #include <imgui_internal.h>
 #include <ImGuizmo.h>
+#include <entt/entt.hpp>
 
 #include <neo/core/FramePipeline.h>
 #include <neo/core/Assets.h>

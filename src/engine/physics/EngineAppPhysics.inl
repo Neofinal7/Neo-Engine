@@ -171,7 +171,7 @@
         }
 
         void RebuildSceneBodies(
-            const std::vector<SceneNodeState>& sceneNodes,
+            const entt::registry& sceneRegistry,
             const std::filesystem::path& contentRoot,
             const std::unordered_map<std::string, MeshCollisionSettings>& meshCollisionSettings)
         {
@@ -181,11 +181,12 @@
             }
 
             ClearSceneBodies();
+            sceneBodyEntities_.clear();
 
             BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
-            for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+            ForEachSceneNode(sceneRegistry, [&](const entt::entity entity, const SceneNodeState& node, const int)
             {
-                const SceneNodeState& node = sceneNodes[index];
+                sceneBodyEntities_.push_back(entity);
                 const MeshCollisionSettings meshCollision = MeshCollisionSettingsForNode(node, meshCollisionSettings);
                 const bool hasStaticMeshCollision = node.kind == SceneNodeKind::StaticMesh
                     && !node.assetPath.empty()
@@ -195,13 +196,13 @@
                 const bool hasSimulatedBody = IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate;
                 if (!hasSimulatedBody && !hasStaticMeshCollision && !hasPrimitiveCubeCollision)
                 {
-                    continue;
+                    return;
                 }
 
                 ShapeRefC bodyShape = CreateSceneBodyShape(contentRoot, node, meshCollision);
                 if (bodyShape == nullptr)
                 {
-                    continue;
+                    return;
                 }
 
                 const bool dynamicBody = hasSimulatedBody;
@@ -235,8 +236,8 @@
                 {
                     bodyInterface.SetLinearAndAngularVelocity(bodyId, Vec3::sZero(), Vec3::sZero());
                 }
-                sceneBodies_.emplace(static_cast<int>(index), bodyId);
-            }
+                sceneBodies_.emplace(entt::to_integral(entity), bodyId);
+            });
 
             physicsSystem_.OptimizeBroadPhase();
             accumulator_ = 0.0f;
@@ -248,6 +249,7 @@
             if (!initialized_ || sceneBodies_.empty())
             {
                 sceneBodies_.clear();
+                sceneBodyEntities_.clear();
                 return;
             }
 
@@ -258,18 +260,25 @@
                 bodyInterface.DestroyBody(pair.second);
             }
             sceneBodies_.clear();
+            sceneBodyEntities_.clear();
             accumulator_ = 0.0f;
             substepsThisFrame_ = 0;
         }
 
         bool TryGetSceneBodyTransform(int sceneNodeIndex, TransformState& outTransform) const
         {
+            const entt::entity entity = SceneEntityForBodyIndex(sceneNodeIndex);
+            return entity != entt::null ? TryGetSceneBodyTransform(entity, outTransform) : false;
+        }
+
+        bool TryGetSceneBodyTransform(entt::entity entity, TransformState& outTransform) const
+        {
             if (!initialized_)
             {
                 return false;
             }
 
-            const BodyID* bodyId = FindBodyId(sceneNodeIndex);
+            const BodyID* bodyId = FindBodyId(entity);
             if (bodyId == nullptr)
             {
                 return false;
@@ -293,25 +302,31 @@
             return true;
         }
 
-        Vec3 GetSceneBodyVelocity(int sceneNodeIndex) const
+        Vec3 GetSceneBodyVelocity(entt::entity entity) const
         {
             if (!initialized_)
             {
                 return Vec3::sZero();
             }
 
-            const BodyID* bodyId = FindBodyId(sceneNodeIndex);
+            const BodyID* bodyId = FindBodyId(entity);
             return bodyId != nullptr ? physicsSystem_.GetBodyInterface().GetLinearVelocity(*bodyId) : Vec3::sZero();
         }
 
-        void SetSceneBodyTransform(int sceneNodeIndex, const TransformState& transform)
+        Vec3 GetSceneBodyVelocity(int sceneNodeIndex) const
+        {
+            const entt::entity entity = SceneEntityForBodyIndex(sceneNodeIndex);
+            return entity != entt::null ? GetSceneBodyVelocity(entity) : Vec3::sZero();
+        }
+
+        void SetSceneBodyTransform(entt::entity entity, const TransformState& transform)
         {
             if (!initialized_)
             {
                 return;
             }
 
-            const BodyID* bodyId = FindBodyId(sceneNodeIndex);
+            const BodyID* bodyId = FindBodyId(entity);
             if (bodyId == nullptr)
             {
                 return;
@@ -326,14 +341,23 @@
             bodyInterface.SetLinearAndAngularVelocity(*bodyId, Vec3::sZero(), Vec3::sZero());
         }
 
-        void ApplySceneBodyPhysics(int sceneNodeIndex, const PhysicsState& physics)
+        void SetSceneBodyTransform(int sceneNodeIndex, const TransformState& transform)
+        {
+            const entt::entity entity = SceneEntityForBodyIndex(sceneNodeIndex);
+            if (entity != entt::null)
+            {
+                SetSceneBodyTransform(entity, transform);
+            }
+        }
+
+        void ApplySceneBodyPhysics(entt::entity entity, const PhysicsState& physics)
         {
             if (!initialized_)
             {
                 return;
             }
 
-            const BodyID* bodyId = FindBodyId(sceneNodeIndex);
+            const BodyID* bodyId = FindBodyId(entity);
             if (bodyId == nullptr)
             {
                 return;
@@ -359,19 +383,33 @@
             bodyInterface.ActivateBody(*bodyId);
         }
 
+        void ApplySceneBodyPhysics(int sceneNodeIndex, const PhysicsState& physics)
+        {
+            const entt::entity entity = SceneEntityForBodyIndex(sceneNodeIndex);
+            if (entity != entt::null)
+            {
+                ApplySceneBodyPhysics(entity, physics);
+            }
+        }
+
         RVec3 GetDynamicBoxPosition() const
         {
-            TransformState transform{};
-            if (TryGetSceneBodyTransform(2, transform))
+            if (!sceneBodies_.empty())
             {
-                return RVec3(transform.position[0], transform.position[1], transform.position[2]);
+                TransformState transform{};
+                if (TryGetSceneBodyTransform(static_cast<entt::entity>(sceneBodies_.begin()->first), transform))
+                {
+                    return RVec3(transform.position[0], transform.position[1], transform.position[2]);
+                }
             }
             return RVec3(0.0, 0.0, 0.0);
         }
 
         Vec3 GetDynamicBoxVelocity() const
         {
-            return GetSceneBodyVelocity(2);
+            return !sceneBodies_.empty()
+                ? GetSceneBodyVelocity(static_cast<entt::entity>(sceneBodies_.begin()->first))
+                : Vec3::sZero();
         }
 
         void SetDynamicBoxPosition(const Vec3f& position)
@@ -380,7 +418,10 @@
             transform.position = { position.x, position.y, position.z };
             transform.rotation = { 0.0f, 0.0f, 0.0f };
             transform.scale = { 1.0f, 1.0f, 1.0f };
-            SetSceneBodyTransform(2, transform);
+            if (!sceneBodies_.empty())
+            {
+                SetSceneBodyTransform(static_cast<entt::entity>(sceneBodies_.begin()->first), transform);
+            }
         }
 
         bool IsInitialized() const
@@ -412,10 +453,20 @@
                 DegreesToRadians(rotationDegrees[2])));
         }
 
-        const BodyID* FindBodyId(int sceneNodeIndex) const
+        const BodyID* FindBodyId(entt::entity entity) const
         {
-            const auto it = sceneBodies_.find(sceneNodeIndex);
+            const auto it = sceneBodies_.find(entt::to_integral(entity));
             return it != sceneBodies_.end() ? &it->second : nullptr;
+        }
+
+        entt::entity SceneEntityForBodyIndex(int sceneNodeIndex) const
+        {
+            if (sceneNodeIndex < 0 || static_cast<std::size_t>(sceneNodeIndex) >= sceneBodyEntities_.size())
+            {
+                return entt::null;
+            }
+
+            return sceneBodyEntities_[static_cast<std::size_t>(sceneNodeIndex)];
         }
 
         static std::string MeshCollisionKey(const std::string& assetPath)
@@ -666,7 +717,8 @@
         bool initialized_ = false;
         bool factoryCreated_ = false;
         bool typesRegistered_ = false;
-        std::unordered_map<int, BodyID> sceneBodies_{};
+        std::unordered_map<entt::id_type, BodyID> sceneBodies_{};
+        std::vector<entt::entity> sceneBodyEntities_{};
         float accumulator_ = 0.0f;
         int substepsThisFrame_ = 0;
     };

@@ -5,6 +5,48 @@
 
 
         void RenderScene(
+            const entt::registry& sceneRegistry,
+            const CameraState& camera,
+            const PhysicsWorld& physics,
+            const std::filesystem::path& contentRoot,
+            const ProjectSettingsState& projectSettings,
+            ViewportMode viewportMode,
+            bool showEditorOverlays,
+            GizmoMode gizmoMode,
+            int selectedSceneNode,
+            GizmoAxis gizmoAxisHighlight,
+            const ImVec2& viewportPos,
+            const ImVec2& viewportSize,
+            bool allowResourceShrink = false)
+        {
+            std::vector<SceneNodeState> sceneNodes = CaptureSceneNodeStates(sceneRegistry);
+            std::vector<bool> selectedSceneNodes(sceneNodes.size(), false);
+            ForEachSceneNode(sceneRegistry, [&](const entt::entity entity, const SceneNodeState&, const int index)
+                {
+                    if (index >= 0 && static_cast<std::size_t>(index) < selectedSceneNodes.size())
+                    {
+                        selectedSceneNodes[static_cast<std::size_t>(index)] = sceneRegistry.all_of<SelectedSceneNodeTag>(entity);
+                    }
+                });
+
+            RenderScene(
+                sceneNodes,
+                selectedSceneNodes,
+                camera,
+                physics,
+                contentRoot,
+                projectSettings,
+                viewportMode,
+                showEditorOverlays,
+                gizmoMode,
+                selectedSceneNode,
+                gizmoAxisHighlight,
+                viewportPos,
+                viewportSize,
+                allowResourceShrink);
+        }
+
+        void RenderScene(
             const std::vector<SceneNodeState>& sceneNodes,
             const std::vector<bool>& selectedSceneNodes,
             const CameraState& camera,

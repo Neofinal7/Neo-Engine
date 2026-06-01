@@ -430,26 +430,31 @@
 
         void ResetSceneGraphToDefaults()
         {
-            sceneNodes_ =
-            {
-                SceneNodeState{ SceneNodeKind::EditorCamera, "Editor Camera", TransformState{ { 0.0f, 2.5f, -8.0f }, { -2.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } },
-                SceneNodeState{ SceneNodeKind::DynamicBox, "Cube", TransformState{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } }
+            sceneRegistry_.clear();
+
+            SceneNodeState editorCamera{
+                SceneNodeKind::EditorCamera,
+                "Editor Camera",
+                TransformState{ { 0.0f, 2.5f, -8.0f }, { -2.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } }
             };
-            for (SceneNodeState& node : sceneNodes_)
-            {
-                if (IsMaterialMeshNodeKind(node.kind))
-                {
-                    node.material = DefaultMaterialState();
-                }
-            }
-            sceneNodes_[1].mobility = NodeMobility::Movable;
-            sceneNodes_[1].physics.simulate = true;
-            nextGameObjectId_ = 1;
+            CreateSceneNodeEntity(sceneRegistry_, editorCamera);
+
+            SceneNodeState dynamicBox{
+                SceneNodeKind::DynamicBox,
+                "Cube",
+                TransformState{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } }
+            };
+            dynamicBox.material = DefaultMaterialState();
+            dynamicBox.mobility = NodeMobility::Movable;
+            dynamicBox.physics.simulate = true;
+            dynamicBox.gameObjectId = 1;
+            CreateSceneNodeEntity(sceneRegistry_, dynamicBox);
+            nextGameObjectId_ = 2;
             EnsureGameObjectIds();
-            selectedSceneNodes_.assign(sceneNodes_.size(), false);
-            selectedSceneNode_ = -1;
-            selectionPivotSceneNode_ = -1;
-            playSessionTransformBackup_.clear();
+            sceneRegistry_.clear<SelectedSceneNodeTag>();
+            sceneRegistry_.clear<PrimarySelectedSceneNodeTag>();
+            sceneRegistry_.clear<SelectionPivotSceneNodeTag>();
+            sceneRegistry_.clear<PlaySessionTransformBackupComponent>();
         }
 
 
@@ -556,7 +561,7 @@
                     projectLoadMessage_ = "Loading level and editor state";
                     break;
                 case 3:
-                    projectLoadShaderCompileCount_ = renderer_.PrecompileMaterialShaders(currentProject_.ContentPath(), sceneNodes_);
+                    projectLoadShaderCompileCount_ = renderer_.PrecompileMaterialShaders(currentProject_.ContentPath(), sceneRegistry_);
                     projectLoadMessage_ = projectLoadShaderCompileCount_ > 0 ? "Preparing materials" : "Material cache ready";
                     break;
                 case 4:

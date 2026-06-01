@@ -158,3 +158,8 @@
                 textureAssetValidationDirty_ = false;
             }
         }
+
+        void EnsureSceneAssets(const entt::registry& sceneRegistry, const std::filesystem::path& contentRoot)
+        {
+            EnsureSceneAssets(CaptureSceneNodeStates(sceneRegistry), contentRoot);
+        }

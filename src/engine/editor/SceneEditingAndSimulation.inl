@@ -143,9 +143,9 @@
             node.mobility = DefaultMobility(kind);
             node.physics = DefaultPhysicsState(kind);
             node.gameObjectId = AllocateGameObjectId();
-            sceneNodes_.push_back(std::move(node));
-            selectedSceneNodes_.push_back(false);
-            SetSingleSceneSelection(static_cast<int>(sceneNodes_.size()) - 1, false);
+            const entt::entity entity = CreateSceneNodeEntity(sceneRegistry_, std::move(node));
+            SortSceneRegistry(sceneRegistry_);
+            SetSingleSceneSelection(SceneNodeIndexOfEntity(sceneRegistry_, entity), false);
             MarkProjectDirty();
         }
 
@@ -157,28 +157,27 @@
                 return;
             }
 
-            std::vector<int> removableIndices;
-            for (int index = 0; index < static_cast<int>(sceneNodes_.size()); ++index)
-            {
-                if (IsSceneNodeSelected(index) && IsSceneNodeRemovable(index))
+            std::vector<entt::entity> removableEntities;
+            ForEachSceneNode(sceneRegistry_, [&](const entt::entity entity, const SceneNodeState&, const int index)
                 {
-                    removableIndices.push_back(index);
-                }
-            }
+                    if (sceneRegistry_.all_of<SelectedSceneNodeTag>(entity) && IsSceneNodeRemovable(index))
+                    {
+                        removableEntities.push_back(entity);
+                    }
+                });
 
-            if (removableIndices.empty())
+            if (removableEntities.empty())
             {
                 return;
             }
 
             PushUndoSnapshot();
-            std::sort(removableIndices.begin(), removableIndices.end(), std::greater<int>());
-            for (int index : removableIndices)
+            for (const entt::entity entity : removableEntities)
             {
-                sceneNodes_.erase(sceneNodes_.begin() + index);
-                selectedSceneNodes_.erase(selectedSceneNodes_.begin() + index);
+                sceneRegistry_.destroy(entity);
             }
             ClearSceneSelection(false);
+            SortSceneRegistry(sceneRegistry_);
             MarkProjectDirty();
         }
 
@@ -190,21 +189,20 @@
                 return;
             }
 
-            for (std::size_t index = 0; index < sceneNodes_.size(); ++index)
-            {
-                SceneNodeState& node = sceneNodes_[index];
+            ForEachSceneNode(sceneRegistry_, [&](const entt::entity entity, SceneNodeState& node, const int)
+                {
                 if (!IsPhysicsConfigurableNodeKind(node.kind) || !node.physics.simulate)
                 {
-                    continue;
+                    return;
                 }
 
                 TransformState physicsTransform = node.transform;
-                if (physics_.TryGetSceneBodyTransform(static_cast<int>(index), physicsTransform))
+                if (physics_.TryGetSceneBodyTransform(entity, physicsTransform))
                 {
                     node.transform.position = physicsTransform.position;
                     node.transform.rotation = physicsTransform.rotation;
                 }
-            }
+                });
         }
 
 
@@ -215,10 +213,16 @@
                 return;
             }
 
-            const SceneNodeState& node = sceneNodes_[static_cast<std::size_t>(index)];
+            const entt::entity entity = SceneNodeEntityAtIndex(sceneRegistry_, index);
+            if (entity == entt::null)
+            {
+                return;
+            }
+
+            const SceneNodeState& node = sceneRegistry_.get<const SceneNodeState>(entity);
             if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate)
             {
-                physics_.SetSceneBodyTransform(index, node.transform);
+                physics_.SetSceneBodyTransform(entity, node.transform);
             }
         }
 
@@ -246,14 +250,17 @@
                 break;
             case SceneNodeKind::DynamicBox:
             {
-                const auto it = std::find_if(sceneNodes_.begin(), sceneNodes_.end(),
-                    [&node](const SceneNodeState& candidate)
+                entt::entity entity = entt::null;
+                sceneRegistry_.view<SceneNodeState>().each([&](const entt::entity candidateEntity, SceneNodeState& candidate)
                     {
-                        return &candidate == &node;
+                        if (&candidate == &node)
+                        {
+                            entity = candidateEntity;
+                        }
                     });
-                if (it != sceneNodes_.end())
+                if (entity != entt::null)
                 {
-                    ApplySceneNodeToRuntime(static_cast<int>(std::distance(sceneNodes_.begin(), it)));
+                    physics_.SetSceneBodyTransform(entity, node.transform);
                 }
                 break;
             }
@@ -461,12 +468,16 @@
                 if (rebuildBodies)
                 {
                     EnsureMeshCollisionSettingsLoadedForScene();
-                    physics_.RebuildSceneBodies(sceneNodes_, currentProject_.ContentPath(), meshCollisionSettings_);
+                    physics_.RebuildSceneBodies(sceneRegistry_, currentProject_.ContentPath(), meshCollisionSettings_);
                 }
                 else if (IsValidSceneNodeIndex(nodeIndex))
                 {
-                    const SceneNodeState& node = sceneNodes_[static_cast<std::size_t>(nodeIndex)];
-                    physics_.ApplySceneBodyPhysics(nodeIndex, node.physics);
+                    const entt::entity entity = SceneNodeEntityAtIndex(sceneRegistry_, nodeIndex);
+                    if (entity != entt::null)
+                    {
+                        const SceneNodeState& node = sceneRegistry_.get<const SceneNodeState>(entity);
+                        physics_.ApplySceneBodyPhysics(entity, node.physics);
+                    }
                 }
             }
             else
@@ -489,7 +500,7 @@
             if (viewportMode_ == ViewportMode::Play)
             {
                 EnsureMeshCollisionSettingsLoadedForScene();
-                physics_.RebuildSceneBodies(sceneNodes_, currentProject_.ContentPath(), meshCollisionSettings_);
+                physics_.RebuildSceneBodies(sceneRegistry_, currentProject_.ContentPath(), meshCollisionSettings_);
             }
         }
 
