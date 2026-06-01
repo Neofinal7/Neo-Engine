@@ -221,7 +221,6 @@
             std::vector<CachedMeshMaterial> materials{};
             std::vector<GpuSubmesh> submeshes{};
             std::vector<CpuPickSubmesh> pickSubmeshes{};
-            std::vector<Vec3f> selectionOutlinePoints{};
             Bounds3f localBounds{};
             std::string error{};
             std::uint64_t lastValidatedFrame = 0;
@@ -1412,28 +1411,6 @@
             }
 
             outHitLocal = rayOriginLocal + rayDirectionLocal * bestDistance;
-            return true;
-        }
-
-        bool TryGetMeshSelectionOutlinePoints(
-            const std::filesystem::path& contentRoot,
-            const std::string& assetPath,
-            const std::vector<Vec3f>*& outPoints) const
-        {
-            outPoints = nullptr;
-            const std::filesystem::path resolvedPath = ResolveRuntimeMeshPath(contentRoot, assetPath);
-            if (resolvedPath.empty())
-            {
-                return false;
-            }
-
-            const auto it = meshCache_.find(NormalizeAssetKey(resolvedPath));
-            if (it == meshCache_.end() || !it->second.loaded || it->second.selectionOutlinePoints.empty())
-            {
-                return false;
-            }
-
-            outPoints = &it->second.selectionOutlinePoints;
             return true;
         }
 

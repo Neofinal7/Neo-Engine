@@ -1119,20 +1119,6 @@
         }
 
 
-        struct CachedSelectionOutline
-        {
-            std::string assetPath{};
-            TransformState transform{};
-            std::array<float, 3> cameraPosition{};
-            float cameraYaw = 0.0f;
-            float cameraPitch = 0.0f;
-            ImVec2 canvasPos{};
-            ImVec2 canvasSize{};
-            std::vector<ImVec2> hull{};
-            bool valid = false;
-        };
-
-
         HWND hwnd_ = nullptr;
         UINT clientWidth_ = 1280;
         UINT clientHeight_ = 720;
@@ -1189,12 +1175,6 @@
         float smoothedFrameMs_ = 0.0f;
 
         float smoothedFrameFps_ = 0.0f;
-
-        std::vector<ImVec2> selectionOutlineProjectedScratch_{};
-
-        std::vector<ImVec2> selectionOutlineHullScratch_{};
-
-        std::vector<CachedSelectionOutline> selectionOutlineCache_{};
 
         bool dockLayoutInitialized_ = false;
 

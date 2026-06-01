@@ -766,6 +766,13 @@
             const std::vector<GeometryDrawItem>& geometryDrawItems = cachedGeometryDrawItems_;
             const std::vector<SceneVertex>& sceneLines = lineScratchValid ? cachedSceneLineScratch_ : sceneLineScratch_;
             const std::vector<SceneVertex>& sceneOverlayLines = lineScratchValid ? cachedSceneOverlayLineScratch_ : sceneOverlayLineScratch_;
+            const bool hasSelectedMeshGeometry = std::any_of(
+                geometryDrawItems.begin(),
+                geometryDrawItems.end(),
+                [&](const GeometryDrawItem& drawItem)
+                {
+                    return drawItem.sceneNodeIndex < selectedSceneNodes.size() && selectedSceneNodes[drawItem.sceneNodeIndex];
+                });
 
             const UINT lineVertexCount = static_cast<UINT>(sceneLines.size());
             const UINT overlayLineVertexCount = static_cast<UINT>(sceneOverlayLines.size());
@@ -932,7 +939,7 @@
                     commandList_->ClearRenderTargetView(sceneGBufferNormalRtv_, kClearNormal_.data(), 0, nullptr);
                     commandList_->ClearRenderTargetView(sceneGBufferMaterialRtv_, kClearMaterial_.data(), 0, nullptr);
                     commandList_->ClearRenderTargetView(sceneMotionRtv_, kClearMotion, 0, nullptr);
-                    commandList_->ClearDepthStencilView(sceneDsvHandle_, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, nullptr);
+                    commandList_->ClearDepthStencilView(sceneDsvHandle_, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 0.0f, 0, 0, nullptr);
                     commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
                     commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
                     commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -973,6 +980,44 @@
             graph.WriteRenderTarget(geometryPass, resources.gbufferMaterial);
             graph.WriteRenderTarget(geometryPass, resources.motion);
             graph.WriteDepth(geometryPass, resources.sceneDepth);
+
+            if (hasSelectedMeshGeometry && sceneSelectionStencilPso_ != nullptr)
+            {
+                UINT selectionStencilPass = graph.AddPass("Selection Stencil", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+                    {
+                        commandList_->RSSetViewports(1, &viewport);
+                        commandList_->RSSetScissorRects(1, &scissor);
+                        commandList_->OMSetRenderTargets(0, nullptr, FALSE, &sceneDsvHandle_);
+                        commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
+                        commandList_->SetPipelineState(sceneSelectionStencilPso_.Get());
+                        commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                        commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
+                        commandList_->OMSetStencilRef(1);
+
+                        const GpuSubmesh* currentSubmesh = nullptr;
+                        for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
+                        {
+                            const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
+                            if (drawItem.submesh == nullptr
+                                || drawItem.sceneNodeIndex >= selectedSceneNodes.size()
+                                || !selectedSceneNodes[drawItem.sceneNodeIndex])
+                            {
+                                continue;
+                            }
+
+                            if (drawItem.submesh != currentSubmesh)
+                            {
+                                commandList_->IASetVertexBuffers(0, 1, &drawItem.submesh->vertexBufferView);
+                                commandList_->IASetIndexBuffer(&drawItem.submesh->indexBufferView);
+                                currentSubmesh = drawItem.submesh;
+                            }
+
+                            commandList_->SetGraphicsRootConstantBufferView(1, objectBufferBaseAddress + static_cast<UINT64>(drawIndex) * objectStride);
+                            commandList_->DrawIndexedInstanced(drawItem.submesh->indexCount, 1, 0, 0, 0);
+                        }
+                    });
+                graph.WriteDepth(selectionStencilPass, resources.sceneDepth);
+            }
 
             UINT lightingPass = graph.AddPass("Lighting", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
                 {
@@ -1229,6 +1274,45 @@
                 graph.ReadDepth(presentationPass, resources.sceneDepth);
             }
             graph.WriteRenderTarget(presentationPass, resources.scenePresentation);
+
+            if (hasSelectedMeshGeometry && sceneSelectionOutlinePso_ != nullptr)
+            {
+                UINT selectionOutlinePass = graph.AddPass("Selection Outline", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+                    {
+                        commandList_->RSSetViewports(1, &viewport);
+                        commandList_->RSSetScissorRects(1, &scissor);
+                        commandList_->OMSetRenderTargets(1, &scenePresentationRtv_, FALSE, &sceneDsvHandle_);
+                        commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
+                        commandList_->SetPipelineState(sceneSelectionOutlinePso_.Get());
+                        commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                        commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
+                        commandList_->OMSetStencilRef(1);
+
+                        const GpuSubmesh* currentSubmesh = nullptr;
+                        for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
+                        {
+                            const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
+                            if (drawItem.submesh == nullptr
+                                || drawItem.sceneNodeIndex >= selectedSceneNodes.size()
+                                || !selectedSceneNodes[drawItem.sceneNodeIndex])
+                            {
+                                continue;
+                            }
+
+                            if (drawItem.submesh != currentSubmesh)
+                            {
+                                commandList_->IASetVertexBuffers(0, 1, &drawItem.submesh->vertexBufferView);
+                                commandList_->IASetIndexBuffer(&drawItem.submesh->indexBufferView);
+                                currentSubmesh = drawItem.submesh;
+                            }
+
+                            commandList_->SetGraphicsRootConstantBufferView(1, objectBufferBaseAddress + static_cast<UINT64>(drawIndex) * objectStride);
+                            commandList_->DrawIndexedInstanced(drawItem.submesh->indexCount, 1, 0, 0, 0);
+                        }
+                    });
+                graph.WriteRenderTarget(selectionOutlinePass, resources.scenePresentation);
+                graph.WriteDepth(selectionOutlinePass, resources.sceneDepth);
+            }
 
             if (lineVertexCount > 0 || overlayLineVertexCount > 0)
             {

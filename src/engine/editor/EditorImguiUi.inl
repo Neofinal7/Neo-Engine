@@ -3713,120 +3713,6 @@
             ImGui::EndChild();
             ImGui::End();
         }
-
-
-        void DrawSelectedStaticMeshScreenOutlines(ImDrawList* drawList, const ImVec2& canvasPos, const ImVec2& canvasSize)
-        {
-            if (drawList == nullptr || canvasSize.x <= 1.0f || canvasSize.y <= 1.0f || !currentProject_.IsValid())
-            {
-                return;
-            }
-
-            if (selectionOutlineCache_.size() != sceneNodes_.size())
-            {
-                selectionOutlineCache_.assign(sceneNodes_.size(), CachedSelectionOutline{});
-            }
-
-            const Vec3f cameraPosition{ camera_.position[0], camera_.position[1], camera_.position[2] };
-            const Vec3f cameraForward = GetCameraForward(camera_.yawDegrees, camera_.pitchDegrees);
-            const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraPosition + cameraForward, Vec3f{ 0.0f, 1.0f, 0.0f });
-            const Mat4f projectionMatrix = PerspectiveFovLH(65.0f, std::max(0.001f, canvasSize.x) / std::max(0.001f, canvasSize.y), 0.1f, 500.0f);
-            const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
-
-            for (std::size_t index = 0; index < sceneNodes_.size() && index < selectedSceneNodes_.size(); ++index)
-            {
-                if (!selectedSceneNodes_[index])
-                {
-                    continue;
-                }
-
-                const SceneNodeState& node = sceneNodes_[index];
-                if (node.kind != SceneNodeKind::StaticMesh || node.assetPath.empty())
-                {
-                    continue;
-                }
-
-                const TransformState transform = SceneNodeDisplayTransform(static_cast<int>(index), node);
-                CachedSelectionOutline& cachedOutline = selectionOutlineCache_[index];
-                const bool cacheValid = cachedOutline.valid
-                    && cachedOutline.assetPath == node.assetPath
-                    && cachedOutline.transform.position == transform.position
-                    && cachedOutline.transform.rotation == transform.rotation
-                    && cachedOutline.transform.scale == transform.scale
-                    && cachedOutline.cameraPosition == camera_.position
-                    && cachedOutline.cameraYaw == camera_.yawDegrees
-                    && cachedOutline.cameraPitch == camera_.pitchDegrees
-                    && cachedOutline.canvasPos.x == canvasPos.x
-                    && cachedOutline.canvasPos.y == canvasPos.y
-                    && cachedOutline.canvasSize.x == canvasSize.x
-                    && cachedOutline.canvasSize.y == canvasSize.y;
-
-                if (!cacheValid)
-                {
-                    const std::vector<Vec3f>* outlinePoints = nullptr;
-                    if (!renderer_.TryGetMeshSelectionOutlinePoints(currentProject_.ContentPath(), node.assetPath, outlinePoints)
-                        || outlinePoints == nullptr
-                        || outlinePoints->size() < 3)
-                    {
-                        cachedOutline = CachedSelectionOutline{};
-                        continue;
-                    }
-
-                    const Mat4f model = ComposeTransform(transform);
-                    selectionOutlineProjectedScratch_.clear();
-                    selectionOutlineProjectedScratch_.reserve(outlinePoints->size());
-                    for (const Vec3f& localPoint : *outlinePoints)
-                    {
-                        const Vec3f worldPoint = ExtractPoint3(TransformPoint(localPoint, model));
-                        ImVec2 screenPoint{};
-                        if (ProjectToViewport(worldPoint, viewProj, canvasPos, canvasSize, screenPoint))
-                        {
-                            selectionOutlineProjectedScratch_.push_back(screenPoint);
-                        }
-                    }
-
-                    cachedOutline.hull = BuildConvexHull(selectionOutlineProjectedScratch_);
-                    cachedOutline.assetPath = node.assetPath;
-                    cachedOutline.transform = transform;
-                    cachedOutline.cameraPosition = camera_.position;
-                    cachedOutline.cameraYaw = camera_.yawDegrees;
-                    cachedOutline.cameraPitch = camera_.pitchDegrees;
-                    cachedOutline.canvasPos = canvasPos;
-                    cachedOutline.canvasSize = canvasSize;
-                    cachedOutline.valid = cachedOutline.hull.size() >= 3;
-                }
-
-                if (!cachedOutline.valid || cachedOutline.hull.size() < 3)
-                {
-                    continue;
-                }
-
-                constexpr ImU32 shadowColor = IM_COL32(0, 0, 0, 230);
-                constexpr ImU32 outerColor = IM_COL32(235, 235, 235, 235);
-                constexpr ImU32 outlineColor = IM_COL32(218, 218, 223, 255);
-                const std::vector<ImVec2>& hull = cachedOutline.hull;
-                for (std::size_t pointIndex = 0; pointIndex < hull.size(); ++pointIndex)
-                {
-                    const ImVec2& a = hull[pointIndex];
-                    const ImVec2& b = hull[(pointIndex + 1) % hull.size()];
-                    drawList->AddLine(a, b, shadowColor, 6.0f);
-                }
-                for (std::size_t pointIndex = 0; pointIndex < hull.size(); ++pointIndex)
-                {
-                    const ImVec2& a = hull[pointIndex];
-                    const ImVec2& b = hull[(pointIndex + 1) % hull.size()];
-                    drawList->AddLine(a, b, outerColor, 3.0f);
-                }
-                for (std::size_t pointIndex = 0; pointIndex < hull.size(); ++pointIndex)
-                {
-                    const ImVec2& a = hull[pointIndex];
-                    const ImVec2& b = hull[(pointIndex + 1) % hull.size()];
-                    drawList->AddLine(a, b, outlineColor, 1.6f);
-                }
-            }
-        }
-
-
         void DrawViewportWindow(float deltaSeconds)
         {
             const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -4326,10 +4212,6 @@
             }
 
             const bool viewportHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-            if (showEditorOverlays_)
-            {
-                DrawSelectedStaticMeshScreenOutlines(drawList, canvasPos, canvasSize);
-            }
 
             if (ImGui::BeginDragDropTarget())
             {

@@ -82,6 +82,8 @@
         ComPtr<ID3D12PipelineState> sceneTaaResolvePso_;
         ComPtr<ID3D12PipelineState> sceneCopyColorPso_;
         ComPtr<ID3D12PipelineState> sceneTonemapPso_;
+        ComPtr<ID3D12PipelineState> sceneSelectionStencilPso_;
+        ComPtr<ID3D12PipelineState> sceneSelectionOutlinePso_;
         ComPtr<IDxcBlob> sceneGeometryVertexShader_;
         ComPtr<ID3D12DescriptorHeap> sceneSrvHeap_;
         ComPtr<ID3D12DescriptorHeap> sceneRtvHeap_;

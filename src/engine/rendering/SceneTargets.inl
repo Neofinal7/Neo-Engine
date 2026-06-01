@@ -397,7 +397,7 @@
             device_->CreateRenderTargetView(sceneTaaMetadataTextureB_.Get(), nullptr, sceneTaaMetadataRtvB_);
 
             D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
-            dsvDesc.Format = DXGI_FORMAT_D32_FLOAT;
+            dsvDesc.Format = kSceneDepthStencilFormat;
             dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
 
             D3D12_RESOURCE_DESC depthDesc{};
@@ -406,13 +406,13 @@
             depthDesc.Height = sceneHeight_;
             depthDesc.DepthOrArraySize = 1;
             depthDesc.MipLevels = 1;
-            depthDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+            depthDesc.Format = kSceneDepthResourceFormat;
             depthDesc.SampleDesc.Count = 1;
             depthDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
             depthDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
 
             D3D12_CLEAR_VALUE depthClear{};
-            depthClear.Format = DXGI_FORMAT_D32_FLOAT;
+            depthClear.Format = kSceneDepthStencilFormat;
             depthClear.DepthStencil.Depth = 0.0f;
             depthClear.DepthStencil.Stencil = 0;
 
@@ -478,7 +478,7 @@
 
             sceneDescriptorAllocator_.Allocate(&sceneDepthSrvCpu_, &sceneDepthSrvGpu_);
             D3D12_SHADER_RESOURCE_VIEW_DESC depthSrvDesc{};
-            depthSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+            depthSrvDesc.Format = kSceneDepthSrvFormat;
             depthSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
             depthSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             depthSrvDesc.Texture2D.MipLevels = 1;

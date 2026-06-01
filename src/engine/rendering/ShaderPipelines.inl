@@ -46,6 +46,12 @@
             const std::string kLightingVertexShaderSource =
                 loadRendererShaderSource("LightingVertex.hlsl");
 
+            const std::string kSelectionOutlineVertexShaderSource =
+                loadRendererShaderSource("SelectionOutlineVertex.hlsl");
+
+            const std::string kSelectionOutlinePixelShaderSource =
+                loadRendererShaderSource("SelectionOutlinePixel.hlsl");
+
 
             const std::string kLightingPixelShaderSource =
                 loadRendererShaderSource("LightingPixel.hlsl");
@@ -80,6 +86,8 @@
                 "EmbeddedDefaultMaterialPS",
                 "main",
                 "ps_6_6");
+            const CompiledShader selectionOutlineVertexShader = compileShader(kSelectionOutlineVertexShaderSource, "EmbeddedSelectionOutlineVS", "main", "vs_6_6");
+            const CompiledShader selectionOutlinePixelShader = compileShader(kSelectionOutlinePixelShaderSource, "EmbeddedSelectionOutlinePS", "main", "ps_6_6");
             const CompiledShader lineVertexShader = compileShader(kLineVertexShaderSource, "EmbeddedLineVS", "main", "vs_6_6");
             const CompiledShader linePixelShader = compileShader(kLinePixelShaderSource, "EmbeddedLinePS", "main", "ps_6_6");
             const CompiledShader lightingVertexShader = compileShader(kLightingVertexShaderSource, "EmbeddedLightingVS", "main", "vs_6_6");
@@ -294,6 +302,8 @@
 
             ValidateShaderRootSignature(geometryVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, geometryRootSignatureDesc, "geometry vertex root signature");
             ValidateShaderRootSignature(defaultGeometryPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, geometryRootSignatureDesc, "geometry pixel root signature");
+            ValidateShaderRootSignature(selectionOutlineVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, geometryRootSignatureDesc, "selection outline vertex root signature");
+            ValidateShaderRootSignature(selectionOutlinePixelShader, D3D12_SHADER_VISIBILITY_PIXEL, geometryRootSignatureDesc, "selection outline pixel root signature");
             ValidateShaderRootSignature(lineVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, lineRootSignatureDesc, "line vertex root signature");
             ValidateShaderRootSignature(linePixelShader, D3D12_SHADER_VISIBILITY_PIXEL, lineRootSignatureDesc, "line pixel root signature");
             ValidateShaderRootSignature(lightingVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, lightingRootSignatureDesc, "lighting vertex root signature");
@@ -340,6 +350,89 @@
 
             sceneGeometryVertexShader_ = geometryVertexShader.bytecode;
             defaultGeometryPso_ = CreateGeometryPipelineState(defaultGeometryPixelShader);
+
+            {
+                static constexpr D3D12_INPUT_ELEMENT_DESC kGeometryInputLayout[] =
+                {
+                    { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                    { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, sizeof(float) * 3, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                    { "TANGENT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, sizeof(float) * 6, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                    { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, sizeof(float) * 10, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                };
+
+                D3D12_GRAPHICS_PIPELINE_STATE_DESC selectionStencilPsoDesc{};
+                selectionStencilPsoDesc.pRootSignature = sceneGeometryRootSignature_.Get();
+                selectionStencilPsoDesc.VS = { sceneGeometryVertexShader_->GetBufferPointer(), sceneGeometryVertexShader_->GetBufferSize() };
+                selectionStencilPsoDesc.BlendState = {};
+                selectionStencilPsoDesc.SampleMask = UINT_MAX;
+                selectionStencilPsoDesc.RasterizerState = {};
+                selectionStencilPsoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+                selectionStencilPsoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+                selectionStencilPsoDesc.RasterizerState.DepthClipEnable = TRUE;
+                selectionStencilPsoDesc.DepthStencilState = {};
+                selectionStencilPsoDesc.DepthStencilState.DepthEnable = TRUE;
+                selectionStencilPsoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+                selectionStencilPsoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+                selectionStencilPsoDesc.DepthStencilState.StencilEnable = TRUE;
+                selectionStencilPsoDesc.DepthStencilState.StencilReadMask = 0xFF;
+                selectionStencilPsoDesc.DepthStencilState.StencilWriteMask = 0xFF;
+                selectionStencilPsoDesc.DepthStencilState.FrontFace.StencilFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+                selectionStencilPsoDesc.DepthStencilState.FrontFace.StencilPassOp = D3D12_STENCIL_OP_REPLACE;
+                selectionStencilPsoDesc.DepthStencilState.FrontFace.StencilFailOp = D3D12_STENCIL_OP_KEEP;
+                selectionStencilPsoDesc.DepthStencilState.FrontFace.StencilDepthFailOp = D3D12_STENCIL_OP_KEEP;
+                selectionStencilPsoDesc.DepthStencilState.BackFace = selectionStencilPsoDesc.DepthStencilState.FrontFace;
+                selectionStencilPsoDesc.InputLayout = { kGeometryInputLayout, static_cast<UINT>(std::size(kGeometryInputLayout)) };
+                selectionStencilPsoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+                selectionStencilPsoDesc.NumRenderTargets = 0;
+                selectionStencilPsoDesc.DSVFormat = kSceneDepthStencilFormat;
+                selectionStencilPsoDesc.SampleDesc.Count = 1;
+                ThrowIfFailed(
+                    device_->CreateGraphicsPipelineState(&selectionStencilPsoDesc, IID_PPV_ARGS(&sceneSelectionStencilPso_)),
+                    "Failed to create selection stencil pipeline state.");
+            }
+
+            {
+                static constexpr D3D12_INPUT_ELEMENT_DESC kGeometryInputLayout[] =
+                {
+                    { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                    { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, sizeof(float) * 3, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                    { "TANGENT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, sizeof(float) * 6, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                    { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, sizeof(float) * 10, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                };
+
+                D3D12_GRAPHICS_PIPELINE_STATE_DESC selectionOutlinePsoDesc{};
+                selectionOutlinePsoDesc.pRootSignature = sceneGeometryRootSignature_.Get();
+                selectionOutlinePsoDesc.VS = { selectionOutlineVertexShader.bytecode->GetBufferPointer(), selectionOutlineVertexShader.bytecode->GetBufferSize() };
+                selectionOutlinePsoDesc.PS = { selectionOutlinePixelShader.bytecode->GetBufferPointer(), selectionOutlinePixelShader.bytecode->GetBufferSize() };
+                selectionOutlinePsoDesc.BlendState = {};
+                selectionOutlinePsoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+                selectionOutlinePsoDesc.SampleMask = UINT_MAX;
+                selectionOutlinePsoDesc.RasterizerState = {};
+                selectionOutlinePsoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+                selectionOutlinePsoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_FRONT;
+                selectionOutlinePsoDesc.RasterizerState.DepthClipEnable = TRUE;
+                selectionOutlinePsoDesc.DepthStencilState = {};
+                selectionOutlinePsoDesc.DepthStencilState.DepthEnable = TRUE;
+                selectionOutlinePsoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+                selectionOutlinePsoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+                selectionOutlinePsoDesc.DepthStencilState.StencilEnable = TRUE;
+                selectionOutlinePsoDesc.DepthStencilState.StencilReadMask = 0xFF;
+                selectionOutlinePsoDesc.DepthStencilState.StencilWriteMask = 0x00;
+                selectionOutlinePsoDesc.DepthStencilState.FrontFace.StencilFunc = D3D12_COMPARISON_FUNC_NOT_EQUAL;
+                selectionOutlinePsoDesc.DepthStencilState.FrontFace.StencilPassOp = D3D12_STENCIL_OP_KEEP;
+                selectionOutlinePsoDesc.DepthStencilState.FrontFace.StencilFailOp = D3D12_STENCIL_OP_KEEP;
+                selectionOutlinePsoDesc.DepthStencilState.FrontFace.StencilDepthFailOp = D3D12_STENCIL_OP_KEEP;
+                selectionOutlinePsoDesc.DepthStencilState.BackFace = selectionOutlinePsoDesc.DepthStencilState.FrontFace;
+                selectionOutlinePsoDesc.InputLayout = { kGeometryInputLayout, static_cast<UINT>(std::size(kGeometryInputLayout)) };
+                selectionOutlinePsoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+                selectionOutlinePsoDesc.NumRenderTargets = 1;
+                selectionOutlinePsoDesc.RTVFormats[0] = kScenePresentationFormat;
+                selectionOutlinePsoDesc.DSVFormat = kSceneDepthStencilFormat;
+                selectionOutlinePsoDesc.SampleDesc.Count = 1;
+                ThrowIfFailed(
+                    device_->CreateGraphicsPipelineState(&selectionOutlinePsoDesc, IID_PPV_ARGS(&sceneSelectionOutlinePso_)),
+                    "Failed to create selection outline pipeline state.");
+            }
 
             {
                 D3D12_GRAPHICS_PIPELINE_STATE_DESC lightingPsoDesc{};
@@ -462,7 +555,7 @@
                     psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
                     psoDesc.NumRenderTargets = 1;
                     psoDesc.RTVFormats[0] = kScenePresentationFormat;
-                    psoDesc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+                    psoDesc.DSVFormat = kSceneDepthStencilFormat;
                     psoDesc.SampleDesc.Count = 1;
                     ThrowIfFailed(device_->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&outPso)),
                         "Failed to create line pipeline state.");
