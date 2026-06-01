@@ -62,9 +62,6 @@
             const std::string kTaaResolvePixelShaderSource =
                 loadRendererShaderSource("TaaResolve.hlsl");
 
-            const std::string kTonemapComputeShaderSource =
-                loadRendererShaderSource("TonemapCompute.hlsl");
-
 
             auto compileShader = [&](std::string_view source, const char* sourceName, const char* entryPoint, const char* target) -> CompiledShader
                 {
@@ -90,7 +87,6 @@
             const CompiledShader tonemapPixelShader = compileShader(kTonemapPixelShaderSource, "EmbeddedTonemapPS", "main", "ps_6_6");
             const CompiledShader copyColorPixelShader = compileShader(kCopyColorPixelShaderSource, "EmbeddedCopyColorPS", "main", "ps_6_6");
             const CompiledShader taaResolvePixelShader = compileShader(kTaaResolvePixelShaderSource, "EmbeddedTaaResolvePS", "main", "ps_6_6");
-            const CompiledShader tonemapComputeShader = compileShader(kTonemapComputeShaderSource, "EmbeddedTonemapCS", "main", "cs_6_6");
 
             D3D12_DESCRIPTOR_RANGE geometryTextureRange{};
             geometryTextureRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -295,40 +291,6 @@
             taaRootSignatureDesc.pStaticSamplers = taaSamplers;
             taaRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 
-            D3D12_DESCRIPTOR_RANGE tonemapComputeRanges[4]{};
-            for (UINT index = 0; index < 3; ++index)
-            {
-                tonemapComputeRanges[index].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-                tonemapComputeRanges[index].NumDescriptors = 1;
-                tonemapComputeRanges[index].BaseShaderRegister = index;
-                tonemapComputeRanges[index].OffsetInDescriptorsFromTableStart = 0;
-            }
-            tonemapComputeRanges[3].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
-            tonemapComputeRanges[3].NumDescriptors = 1;
-            tonemapComputeRanges[3].BaseShaderRegister = 0;
-            tonemapComputeRanges[3].OffsetInDescriptorsFromTableStart = 0;
-
-            D3D12_ROOT_PARAMETER tonemapComputeRootParameters[6]{};
-            tonemapComputeRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
-            tonemapComputeRootParameters[0].Descriptor.ShaderRegister = 0;
-            tonemapComputeRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-            tonemapComputeRootParameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-            tonemapComputeRootParameters[1].Constants.Num32BitValues = 9;
-            tonemapComputeRootParameters[1].Constants.ShaderRegister = 1;
-            tonemapComputeRootParameters[1].Constants.RegisterSpace = 0;
-            tonemapComputeRootParameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-            for (UINT index = 0; index < 4; ++index)
-            {
-                tonemapComputeRootParameters[index + 2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-                tonemapComputeRootParameters[index + 2].DescriptorTable.NumDescriptorRanges = 1;
-                tonemapComputeRootParameters[index + 2].DescriptorTable.pDescriptorRanges = &tonemapComputeRanges[index];
-                tonemapComputeRootParameters[index + 2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-            }
-
-            D3D12_ROOT_SIGNATURE_DESC tonemapComputeRootSignatureDesc{};
-            tonemapComputeRootSignatureDesc.NumParameters = static_cast<UINT>(std::size(tonemapComputeRootParameters));
-            tonemapComputeRootSignatureDesc.pParameters = tonemapComputeRootParameters;
-            tonemapComputeRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
 
             ValidateShaderRootSignature(geometryVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, geometryRootSignatureDesc, "geometry vertex root signature");
             ValidateShaderRootSignature(defaultGeometryPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, geometryRootSignatureDesc, "geometry pixel root signature");
@@ -341,7 +303,6 @@
             ValidateShaderRootSignature(copyColorPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, tonemapRootSignatureDesc, "copy color pixel root signature");
             ValidateShaderRootSignature(lightingVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, taaRootSignatureDesc, "taa vertex root signature");
             ValidateShaderRootSignature(taaResolvePixelShader, D3D12_SHADER_VISIBILITY_PIXEL, taaRootSignatureDesc, "taa pixel root signature");
-            ValidateShaderRootSignature(tonemapComputeShader, D3D12_SHADER_VISIBILITY_ALL, tonemapComputeRootSignatureDesc, "tonemap compute root signature");
 
             ComPtr<ID3DBlob> lineRootSignatureBlob;
             ComPtr<ID3DBlob> lineRootSignatureError;
@@ -369,15 +330,6 @@
             ThrowIfFailed(
                 device_->CreateRootSignature(0, taaRootSignatureBlob->GetBufferPointer(), taaRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneTaaRootSignature_)),
                 "Failed to create TAA root signature.");
-
-            ComPtr<ID3DBlob> tonemapComputeRootSignatureBlob;
-            ComPtr<ID3DBlob> tonemapComputeRootSignatureError;
-            ThrowIfFailed(
-                D3D12SerializeRootSignature(&tonemapComputeRootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &tonemapComputeRootSignatureBlob, &tonemapComputeRootSignatureError),
-                "Failed to serialize tonemap compute root signature.");
-            ThrowIfFailed(
-                device_->CreateRootSignature(0, tonemapComputeRootSignatureBlob->GetBufferPointer(), tonemapComputeRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneTonemapComputeRootSignature_)),
-                "Failed to create tonemap compute root signature.");
 
             const D3D12_INPUT_ELEMENT_DESC lineInputLayout[] =
             {
@@ -487,15 +439,6 @@
                 ThrowIfFailed(
                     device_->CreateGraphicsPipelineState(&taaPsoDesc, IID_PPV_ARGS(&sceneTaaResolvePso_)),
                     "Failed to create TAA resolve pipeline state.");
-            }
-
-            {
-                D3D12_COMPUTE_PIPELINE_STATE_DESC tonemapComputePsoDesc{};
-                tonemapComputePsoDesc.pRootSignature = sceneTonemapComputeRootSignature_.Get();
-                tonemapComputePsoDesc.CS = { tonemapComputeShader.bytecode->GetBufferPointer(), tonemapComputeShader.bytecode->GetBufferSize() };
-                ThrowIfFailed(
-                    device_->CreateComputePipelineState(&tonemapComputePsoDesc, IID_PPV_ARGS(&sceneTonemapComputePso_)),
-                    "Failed to create tonemap compute pipeline state.");
             }
 
             auto createLinePso = [&](bool enableDepth, ComPtr<ID3D12PipelineState>& outPso)

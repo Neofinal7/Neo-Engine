@@ -72,7 +72,6 @@
         ComPtr<ID3D12RootSignature> sceneSmaaRootSignature_;
         ComPtr<ID3D12RootSignature> sceneTaaRootSignature_;
         ComPtr<ID3D12RootSignature> sceneTonemapRootSignature_;
-        ComPtr<ID3D12RootSignature> sceneTonemapComputeRootSignature_;
         ComPtr<ID3D12PipelineState> defaultGeometryPso_;
         ComPtr<ID3D12PipelineState> sceneLightingPso_;
         ComPtr<ID3D12PipelineState> sceneLinePso_;
@@ -83,7 +82,6 @@
         ComPtr<ID3D12PipelineState> sceneTaaResolvePso_;
         ComPtr<ID3D12PipelineState> sceneCopyColorPso_;
         ComPtr<ID3D12PipelineState> sceneTonemapPso_;
-        ComPtr<ID3D12PipelineState> sceneTonemapComputePso_;
         ComPtr<IDxcBlob> sceneGeometryVertexShader_;
         ComPtr<ID3D12DescriptorHeap> sceneSrvHeap_;
         ComPtr<ID3D12DescriptorHeap> sceneRtvHeap_;
