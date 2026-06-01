@@ -44,6 +44,8 @@ namespace Neo::Engine::Internal
     std::wstring Utf8ToWide(std::string_view text);
     D3D12_RESOURCE_BARRIER TransitionBarrier(ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after);
     D3D12_RESOURCE_BARRIER TransitionBarrierSubresource(ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after, UINT subresource);
+    D3D12_RESOURCE_BARRIER UavBarrier(ID3D12Resource* resource);
+    D3D12_RESOURCE_BARRIER AliasingBarrier(ID3D12Resource* beforeResource, ID3D12Resource* afterResource);
 
     constexpr UINT CalcSubresourceIndex(UINT mipSlice, UINT arraySlice, UINT planeSlice, UINT mipLevels, UINT arraySize)
     {

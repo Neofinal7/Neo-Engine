@@ -72,6 +72,7 @@
         ComPtr<ID3D12RootSignature> sceneSmaaRootSignature_;
         ComPtr<ID3D12RootSignature> sceneTaaRootSignature_;
         ComPtr<ID3D12RootSignature> sceneTonemapRootSignature_;
+        ComPtr<ID3D12RootSignature> sceneTonemapComputeRootSignature_;
         ComPtr<ID3D12PipelineState> defaultGeometryPso_;
         ComPtr<ID3D12PipelineState> sceneLightingPso_;
         ComPtr<ID3D12PipelineState> sceneLinePso_;
@@ -82,6 +83,7 @@
         ComPtr<ID3D12PipelineState> sceneTaaResolvePso_;
         ComPtr<ID3D12PipelineState> sceneCopyColorPso_;
         ComPtr<ID3D12PipelineState> sceneTonemapPso_;
+        ComPtr<ID3D12PipelineState> sceneTonemapComputePso_;
         ComPtr<IDxcBlob> sceneGeometryVertexShader_;
         ComPtr<ID3D12DescriptorHeap> sceneSrvHeap_;
         ComPtr<ID3D12DescriptorHeap> sceneRtvHeap_;
@@ -220,6 +222,26 @@
         UINT materialEditorBackdropTextureHeight_ = 0;
         UINT sceneWidth_ = 0;
         UINT sceneHeight_ = 0;
+        std::array<D3D12_RESOURCE_STATES, kFrameCount> renderTargetStates_
+        {
+            D3D12_RESOURCE_STATE_PRESENT,
+            D3D12_RESOURCE_STATE_PRESENT,
+            D3D12_RESOURCE_STATE_PRESENT
+        };
+        D3D12_RESOURCE_STATES sceneColorState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_RESOURCE_STATES scenePresentationState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_RESOURCE_STATES sceneDepthState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_RESOURCE_STATES sceneGBufferAlbedoState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_RESOURCE_STATES sceneGBufferNormalState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_RESOURCE_STATES sceneGBufferMaterialState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_RESOURCE_STATES sceneSmaaEdgesState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_RESOURCE_STATES sceneSmaaBlendState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_RESOURCE_STATES sceneSmaaOutputState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_RESOURCE_STATES sceneTaaHistoryStateA_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_RESOURCE_STATES sceneTaaHistoryStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_RESOURCE_STATES sceneTaaMetadataStateA_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_RESOURCE_STATES sceneTaaMetadataStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_RESOURCE_STATES sceneMotionState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         UINT pendingSceneResizeWidth_ = 0;
         UINT pendingSceneResizeHeight_ = 0;
         std::uint64_t pendingSceneResizeTickMs_ = 0;
@@ -239,6 +261,7 @@
         std::unordered_map<std::string, std::vector<std::size_t>> textureArrayBatchLookup_{};
         std::unordered_map<std::string, ShaderTextureOverrideCacheEntry> shaderTextureOverrideCache_{};
         std::unordered_map<std::string, ShaderCacheEntry> shaderCache_{};
+        std::unordered_map<std::string, RenderGraphTextureCacheEntry> renderGraphTransientTextures_{};
 
         // Reserve capacity for caches to reduce hash map reallocations and improve cache locality
         // Note: For future optimization, consider path-based integer IDs with dense hash maps (e.g., Abseil flat_hash_map)

@@ -4,6 +4,7 @@
 // Keep including EngineAppRendererPart1.inl from the rest of the engine.
 
 #include "RendererStateAndApi.inl"
+#include "RenderGraph.inl"
 #include "SceneRendering.inl"
 #include "AssetHotReload.inl"
 #include "GpuDeviceSetup.inl"

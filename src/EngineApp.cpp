@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <fstream>
 #include <filesystem>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <memory>

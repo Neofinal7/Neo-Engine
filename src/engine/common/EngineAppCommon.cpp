@@ -60,6 +60,25 @@ namespace Neo::Engine::Internal
         return barrier;
     }
 
+    D3D12_RESOURCE_BARRIER UavBarrier(ID3D12Resource* resource)
+    {
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
+        barrier.UAV.pResource = resource;
+        return barrier;
+    }
+
+    D3D12_RESOURCE_BARRIER AliasingBarrier(ID3D12Resource* beforeResource, ID3D12Resource* afterResource)
+    {
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+        barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
+        barrier.Aliasing.pResourceBefore = beforeResource;
+        barrier.Aliasing.pResourceAfter = afterResource;
+        return barrier;
+    }
+
     void TraceImpl(const char* fmt, ...)
     {
         char buffer[1024];

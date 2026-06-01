@@ -910,102 +910,360 @@
             scissor.bottom = static_cast<LONG>(sceneHeight_);
             commandList_->RSSetScissorRects(1, &scissor);
 
-            const D3D12_RESOURCE_BARRIER geometryBarriers[] =
-            {
-                TransitionBarrier(sceneGBufferAlbedoTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
-                TransitionBarrier(sceneGBufferNormalTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
-                TransitionBarrier(sceneGBufferMaterialTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
-                TransitionBarrier(sceneMotionTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
-                TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE)
-            };
-            commandList_->ResourceBarrier(static_cast<UINT>(std::size(geometryBarriers)), geometryBarriers);
+            FrameRenderGraph graph(*this);
+            const SceneGraphResources resources = ImportSceneGraphResources(graph);
 
-            const D3D12_CPU_DESCRIPTOR_HANDLE geometryRtvs[] =
-            {
-                sceneGBufferAlbedoRtv_,
-                sceneGBufferNormalRtv_,
-                sceneGBufferMaterialRtv_,
-                sceneMotionRtv_
-};
-            commandList_->OMSetRenderTargets(static_cast<UINT>(std::size(geometryRtvs)), geometryRtvs, FALSE, &sceneDsvHandle_);
-            commandList_->ClearRenderTargetView(sceneGBufferAlbedoRtv_, clearColor_.data(), 0, nullptr);
-            commandList_->ClearRenderTargetView(sceneGBufferNormalRtv_, kClearNormal_.data(), 0, nullptr);
-            commandList_->ClearRenderTargetView(sceneGBufferMaterialRtv_, kClearMaterial_.data(), 0, nullptr);
-            constexpr float kClearMotion[4]{ 0.0f, 0.0f, 0.0f, 0.0f };
-            commandList_->ClearRenderTargetView(sceneMotionRtv_, kClearMotion, 0, nullptr);
-            commandList_->ClearDepthStencilView(sceneDsvHandle_, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, nullptr);
-
-            ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
-            commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
-            commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
-            commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
-            commandList_->SetGraphicsRootDescriptorTable(2, sceneSrvHeap_->GetGPUDescriptorHandleForHeapStart());
-
-            {
-                GpuTimingScope geometryPassScope(*this, "Geometry");
-
-                ID3D12PipelineState* currentPipelineState = nullptr;
-                const GpuSubmesh* currentSubmesh = nullptr;
-
-                for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
+            UINT geometryPass = graph.AddPass("Geometry", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
                 {
-                    const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
-                    if (drawItem.pipelineState == nullptr || drawItem.submesh == nullptr)
+                    const D3D12_CPU_DESCRIPTOR_HANDLE geometryRtvs[] =
                     {
-                        continue;
-                    }
+                        sceneGBufferAlbedoRtv_,
+                        sceneGBufferNormalRtv_,
+                        sceneGBufferMaterialRtv_,
+                        sceneMotionRtv_
+                    };
+                    constexpr float kClearMotion[4]{ 0.0f, 0.0f, 0.0f, 0.0f };
+                    ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
 
-                    if (drawItem.pipelineState != currentPipelineState)
+                    commandList_->RSSetViewports(1, &viewport);
+                    commandList_->RSSetScissorRects(1, &scissor);
+                    commandList_->OMSetRenderTargets(static_cast<UINT>(std::size(geometryRtvs)), geometryRtvs, FALSE, &sceneDsvHandle_);
+                    commandList_->ClearRenderTargetView(sceneGBufferAlbedoRtv_, clearColor_.data(), 0, nullptr);
+                    commandList_->ClearRenderTargetView(sceneGBufferNormalRtv_, kClearNormal_.data(), 0, nullptr);
+                    commandList_->ClearRenderTargetView(sceneGBufferMaterialRtv_, kClearMaterial_.data(), 0, nullptr);
+                    commandList_->ClearRenderTargetView(sceneMotionRtv_, kClearMotion, 0, nullptr);
+                    commandList_->ClearDepthStencilView(sceneDsvHandle_, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, nullptr);
+                    commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+                    commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
+                    commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                    commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
+                    commandList_->SetGraphicsRootDescriptorTable(2, sceneSrvHeap_->GetGPUDescriptorHandleForHeapStart());
+
+                    GpuTimingScope geometryPassScope(*this, "Geometry");
+                    ID3D12PipelineState* currentPipelineState = nullptr;
+                    const GpuSubmesh* currentSubmesh = nullptr;
+
+                    for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
                     {
-                        commandList_->SetPipelineState(drawItem.pipelineState);
-                        currentPipelineState = drawItem.pipelineState;
-                    }
+                        const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
+                        if (drawItem.pipelineState == nullptr || drawItem.submesh == nullptr)
+                        {
+                            continue;
+                        }
 
-                    if (drawItem.submesh != currentSubmesh)
-                    {
-                        commandList_->IASetVertexBuffers(0, 1, &drawItem.submesh->vertexBufferView);
-                        commandList_->IASetIndexBuffer(&drawItem.submesh->indexBufferView);
-                        currentSubmesh = drawItem.submesh;
-                    }
+                        if (drawItem.pipelineState != currentPipelineState)
+                        {
+                            commandList_->SetPipelineState(drawItem.pipelineState);
+                            currentPipelineState = drawItem.pipelineState;
+                        }
 
-                    commandList_->SetGraphicsRootConstantBufferView(1, objectBufferBaseAddress + static_cast<UINT64>(drawIndex) * objectStride);
-                    commandList_->DrawIndexedInstanced(drawItem.submesh->indexCount, 1, 0, 0, 0);
+                        if (drawItem.submesh != currentSubmesh)
+                        {
+                            commandList_->IASetVertexBuffers(0, 1, &drawItem.submesh->vertexBufferView);
+                            commandList_->IASetIndexBuffer(&drawItem.submesh->indexBufferView);
+                            currentSubmesh = drawItem.submesh;
+                        }
+
+                        commandList_->SetGraphicsRootConstantBufferView(1, objectBufferBaseAddress + static_cast<UINT64>(drawIndex) * objectStride);
+                        commandList_->DrawIndexedInstanced(drawItem.submesh->indexCount, 1, 0, 0, 0);
+                    }
+                });
+            graph.WriteRenderTarget(geometryPass, resources.gbufferAlbedo);
+            graph.WriteRenderTarget(geometryPass, resources.gbufferNormal);
+            graph.WriteRenderTarget(geometryPass, resources.gbufferMaterial);
+            graph.WriteRenderTarget(geometryPass, resources.motion);
+            graph.WriteDepth(geometryPass, resources.sceneDepth);
+
+            UINT lightingPass = graph.AddPass("Lighting", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+                {
+                    ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
+                    commandList_->RSSetViewports(1, &fullScreenViewport);
+                    commandList_->RSSetScissorRects(1, &scissor);
+                    commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+                    commandList_->OMSetRenderTargets(1, &sceneColorRtv_, FALSE, nullptr);
+                    commandList_->SetGraphicsRootSignature(sceneLightingRootSignature_.Get());
+                    commandList_->SetPipelineState(sceneLightingPso_.Get());
+                    commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBuffer_->GetGPUVirtualAddress());
+                    commandList_->SetGraphicsRootDescriptorTable(1, sceneGBufferAlbedoSrvGpu_);
+                    commandList_->SetGraphicsRootDescriptorTable(2, sceneGBufferNormalSrvGpu_);
+                    commandList_->SetGraphicsRootDescriptorTable(3, sceneGBufferMaterialSrvGpu_);
+                    commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
+                    commandList_->SetGraphicsRootDescriptorTable(5, scenePostProcessVolumeSrvGpu_);
+                    commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                    GpuTimingScope lightingScope(*this, "Lighting");
+                    commandList_->DrawInstanced(3, 1, 0, 0);
+                });
+            graph.ReadTexture(lightingPass, resources.gbufferAlbedo);
+            graph.ReadTexture(lightingPass, resources.gbufferNormal);
+            graph.ReadTexture(lightingPass, resources.gbufferMaterial);
+            graph.ReadDepth(lightingPass, resources.sceneDepth);
+            graph.WriteRenderTarget(lightingPass, resources.sceneColor);
+
+            ResetAntialiasingState();
+            if (projectSettings.antiAliasingMode != AntiAliasingMode::Taa)
+            {
+                sceneTaaHistoryValid_ = false;
+                sceneTaaHistoryWriteToA_ = false;
+            }
+
+            RenderGraphTextureHandle aaSource = resources.sceneColor;
+            if (projectSettings.antiAliasingMode == AntiAliasingMode::Smaa)
+            {
+                const SmaaPipelineVariant& smaaVariant = EnsureSmaaPipelineVariant(projectSettings);
+                const bool smaaReady = sceneSmaaRootSignature_ != nullptr
+                    && smaaVariant.edgeDetectionPso != nullptr
+                    && smaaVariant.blendWeightsPso != nullptr
+                    && smaaVariant.neighborhoodBlendPso != nullptr
+                    && sceneSmaaAreaSrvGpu_.ptr != 0
+                    && sceneSmaaSearchSrvGpu_.ptr != 0;
+                if (smaaReady)
+                {
+                    UINT smaaEdgePass = graph.AddPass("SMAA Edge Detection", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+                        {
+                            static constexpr float kClearSmaaBuffer[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+                            ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
+                            std::array<float, 8> smaaConstants{};
+                            smaaConstants[0] = 1.0f / static_cast<float>(sceneWidth_);
+                            smaaConstants[1] = 1.0f / static_cast<float>(sceneHeight_);
+                            smaaConstants[2] = static_cast<float>(sceneWidth_);
+                            smaaConstants[3] = static_cast<float>(sceneHeight_);
+
+                            commandList_->RSSetViewports(1, &viewport);
+                            commandList_->RSSetScissorRects(1, &scissor);
+                            commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+                            commandList_->SetGraphicsRootSignature(sceneSmaaRootSignature_.Get());
+                            commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                            commandList_->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(smaaConstants.size()), smaaConstants.data(), 0);
+                            commandList_->OMSetRenderTargets(1, &sceneSmaaEdgesRtv_, FALSE, nullptr);
+                            commandList_->ClearRenderTargetView(sceneSmaaEdgesRtv_, kClearSmaaBuffer, 0, nullptr);
+                            commandList_->SetPipelineState(smaaVariant.edgeDetectionPso.Get());
+                            commandList_->SetGraphicsRootDescriptorTable(1, sceneColorSceneSrvGpu_);
+                            GpuTimingScope edgeScope(*this, "SMAA Edge Detection");
+                            commandList_->DrawInstanced(3, 1, 0, 0);
+                        });
+                    graph.ReadTexture(smaaEdgePass, resources.sceneColor);
+                    graph.WriteRenderTarget(smaaEdgePass, resources.smaaEdges);
+
+                    UINT smaaBlendPass = graph.AddPass("SMAA Blend Weights", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+                        {
+                            static constexpr float kClearSmaaBuffer[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+                            ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
+                            std::array<float, 8> smaaConstants{};
+                            smaaConstants[0] = 1.0f / static_cast<float>(sceneWidth_);
+                            smaaConstants[1] = 1.0f / static_cast<float>(sceneHeight_);
+                            smaaConstants[2] = static_cast<float>(sceneWidth_);
+                            smaaConstants[3] = static_cast<float>(sceneHeight_);
+
+                            commandList_->RSSetViewports(1, &viewport);
+                            commandList_->RSSetScissorRects(1, &scissor);
+                            commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+                            commandList_->SetGraphicsRootSignature(sceneSmaaRootSignature_.Get());
+                            commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                            commandList_->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(smaaConstants.size()), smaaConstants.data(), 0);
+                            commandList_->OMSetRenderTargets(1, &sceneSmaaBlendRtv_, FALSE, nullptr);
+                            commandList_->ClearRenderTargetView(sceneSmaaBlendRtv_, kClearSmaaBuffer, 0, nullptr);
+                            commandList_->SetPipelineState(smaaVariant.blendWeightsPso.Get());
+                            commandList_->SetGraphicsRootDescriptorTable(1, sceneSmaaEdgesSrvGpu_);
+                            commandList_->SetGraphicsRootDescriptorTable(2, sceneSmaaAreaSrvGpu_);
+                            commandList_->SetGraphicsRootDescriptorTable(3, sceneSmaaSearchSrvGpu_);
+                            GpuTimingScope blendScope(*this, "SMAA Blend Weights");
+                            commandList_->DrawInstanced(3, 1, 0, 0);
+                        });
+                    graph.ReadTexture(smaaBlendPass, resources.smaaEdges);
+                    graph.WriteRenderTarget(smaaBlendPass, resources.smaaBlend);
+
+                    UINT smaaNeighborhoodPass = graph.AddPass("SMAA Neighborhood Blend", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+                        {
+                            ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
+                            std::array<float, 8> smaaConstants{};
+                            smaaConstants[0] = 1.0f / static_cast<float>(sceneWidth_);
+                            smaaConstants[1] = 1.0f / static_cast<float>(sceneHeight_);
+                            smaaConstants[2] = static_cast<float>(sceneWidth_);
+                            smaaConstants[3] = static_cast<float>(sceneHeight_);
+
+                            commandList_->RSSetViewports(1, &viewport);
+                            commandList_->RSSetScissorRects(1, &scissor);
+                            commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+                            commandList_->SetGraphicsRootSignature(sceneSmaaRootSignature_.Get());
+                            commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                            commandList_->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(smaaConstants.size()), smaaConstants.data(), 0);
+                            commandList_->OMSetRenderTargets(1, &sceneSmaaOutputRtv_, FALSE, nullptr);
+                            commandList_->SetPipelineState(smaaVariant.neighborhoodBlendPso.Get());
+                            commandList_->SetGraphicsRootDescriptorTable(1, sceneColorSceneSrvGpu_);
+                            commandList_->SetGraphicsRootDescriptorTable(2, sceneSmaaBlendSrvGpu_);
+                            GpuTimingScope neighborhoodScope(*this, "SMAA Neighborhood Blend");
+                            commandList_->DrawInstanced(3, 1, 0, 0);
+                            sceneSmaaResolvedThisFrame_ = true;
+                            sceneAaResolvedThisFrame_ = true;
+                            sceneAaResolvedSrvGpu_ = sceneSmaaOutputSrvGpu_;
+                        });
+                    graph.ReadTexture(smaaNeighborhoodPass, resources.sceneColor);
+                    graph.ReadTexture(smaaNeighborhoodPass, resources.smaaBlend);
+                    graph.WriteRenderTarget(smaaNeighborhoodPass, resources.smaaOutput);
+                    aaSource = resources.smaaOutput;
                 }
             }
-            const D3D12_RESOURCE_BARRIER lightingBarriers[] =
+            else if (projectSettings.antiAliasingMode == AntiAliasingMode::Taa)
             {
-                TransitionBarrier(sceneGBufferAlbedoTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                TransitionBarrier(sceneGBufferNormalTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                TransitionBarrier(sceneGBufferMaterialTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                TransitionBarrier(sceneMotionTexture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                TransitionBarrier(sceneColorTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)
-            };
-            commandList_->ResourceBarrier(static_cast<UINT>(std::size(lightingBarriers)), lightingBarriers);
+                const bool taaReady = sceneTaaRootSignature_ != nullptr
+                    && sceneTaaResolvePso_ != nullptr
+                    && sceneTaaHistorySrvGpuA_.ptr != 0
+                    && sceneTaaHistorySrvGpuB_.ptr != 0
+                    && sceneTaaMetadataSrvGpuA_.ptr != 0
+                    && sceneTaaMetadataSrvGpuB_.ptr != 0;
+                if (taaReady)
+                {
+                    const bool writeHistoryA = sceneTaaHistoryWriteToA_;
+                    const RenderGraphTextureHandle historyWrite = writeHistoryA ? resources.taaHistoryA : resources.taaHistoryB;
+                    const RenderGraphTextureHandle historyRead = writeHistoryA ? resources.taaHistoryB : resources.taaHistoryA;
+                    const RenderGraphTextureHandle metadataWrite = writeHistoryA ? resources.taaMetadataA : resources.taaMetadataB;
+                    const RenderGraphTextureHandle metadataRead = writeHistoryA ? resources.taaMetadataB : resources.taaMetadataA;
+                    const D3D12_GPU_DESCRIPTOR_HANDLE historyWriteSrv = writeHistoryA ? sceneTaaHistorySrvGpuA_ : sceneTaaHistorySrvGpuB_;
 
-            {
-                GpuTimingScope lightingScope(*this, "Lighting");
+                    UINT taaPass = graph.AddPass("TAA Resolve", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+                        {
+                            const D3D12_CPU_DESCRIPTOR_HANDLE historyWriteRtvs[] =
+                            {
+                                writeHistoryA ? sceneTaaHistoryRtvA_ : sceneTaaHistoryRtvB_,
+                                writeHistoryA ? sceneTaaMetadataRtvA_ : sceneTaaMetadataRtvB_
+                            };
+                            ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
+                            std::array<float, 52> taaConstants{};
+                            const Mat4f inverseViewProjUnjittered = InverseMatrix(viewProjUnjittered);
+                            taaConstants[0] = 1.0f / static_cast<float>(sceneWidth_);
+                            taaConstants[1] = 1.0f / static_cast<float>(sceneHeight_);
+                            taaConstants[2] = static_cast<float>(sceneWidth_);
+                            taaConstants[3] = static_cast<float>(sceneHeight_);
+                            taaConstants[4] = sceneTaaCurrentJitterPixels_[0];
+                            taaConstants[5] = sceneTaaCurrentJitterPixels_[1];
+                            taaConstants[6] = sceneTaaPreviousJitterPixels_[0];
+                            taaConstants[7] = sceneTaaPreviousJitterPixels_[1];
+                            taaConstants[8] = std::clamp(projectSettings.taaHistoryWeight, 0.0f, 0.995f);
+                            taaConstants[9] = std::clamp(projectSettings.taaClampGamma, 0.0f, 4.0f);
+                            taaConstants[10] = std::clamp(projectSettings.taaMotionRejection, 1.0f, 2048.0f);
+                            taaConstants[11] = std::clamp(projectSettings.taaDepthRejection, 0.00001f, 1.0f);
+                            taaConstants[12] = std::clamp(projectSettings.taaSharpness, 0.0f, 1.0f);
+                            taaConstants[13] = sceneTaaHistoryValid_ ? 1.0f : 0.0f;
+                            ToColumnMajorMatrix(inverseViewProjUnjittered, taaConstants.data() + 16);
+                            ToColumnMajorMatrix(previousViewProjUnjittered, taaConstants.data() + 32);
+                            taaConstants[48] = cameraPosition.x;
+                            taaConstants[49] = cameraPosition.y;
+                            taaConstants[50] = cameraPosition.z;
 
-                commandList_->RSSetViewports(1, &fullScreenViewport);
-                commandList_->OMSetRenderTargets(1, &sceneColorRtv_, FALSE, nullptr);
-                commandList_->SetGraphicsRootSignature(sceneLightingRootSignature_.Get());
-                commandList_->SetPipelineState(sceneLightingPso_.Get());
-                commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBuffer_->GetGPUVirtualAddress());
-                commandList_->SetGraphicsRootDescriptorTable(1, sceneGBufferAlbedoSrvGpu_);
-                commandList_->SetGraphicsRootDescriptorTable(2, sceneGBufferNormalSrvGpu_);
-                commandList_->SetGraphicsRootDescriptorTable(3, sceneGBufferMaterialSrvGpu_);
-                commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
-                commandList_->SetGraphicsRootDescriptorTable(5, scenePostProcessVolumeSrvGpu_);
-                commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                commandList_->DrawInstanced(3, 1, 0, 0);
-                const D3D12_RESOURCE_BARRIER restoreDepthBarrier =
-                    TransitionBarrier(sceneDepthTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-                commandList_->ResourceBarrier(1, &restoreDepthBarrier);
+                            commandList_->RSSetViewports(1, &viewport);
+                            commandList_->RSSetScissorRects(1, &scissor);
+                            commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+                            commandList_->OMSetRenderTargets(static_cast<UINT>(std::size(historyWriteRtvs)), historyWriteRtvs, FALSE, nullptr);
+                            commandList_->SetGraphicsRootSignature(sceneTaaRootSignature_.Get());
+                            commandList_->SetPipelineState(sceneTaaResolvePso_.Get());
+                            commandList_->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(taaConstants.size()), taaConstants.data(), 0);
+                            commandList_->SetGraphicsRootDescriptorTable(1, sceneColorSceneSrvGpu_);
+                            commandList_->SetGraphicsRootDescriptorTable(2, writeHistoryA ? sceneTaaHistorySrvGpuB_ : sceneTaaHistorySrvGpuA_);
+                            commandList_->SetGraphicsRootDescriptorTable(3, sceneMotionSrvGpu_);
+                            commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
+                            commandList_->SetGraphicsRootDescriptorTable(5, writeHistoryA ? sceneTaaMetadataSrvGpuB_ : sceneTaaMetadataSrvGpuA_);
+                            commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                            GpuTimingScope taaScope(*this, "TAA Resolve");
+                            commandList_->DrawInstanced(3, 1, 0, 0);
+                            sceneAaResolvedThisFrame_ = true;
+                            sceneAaResolvedSrvGpu_ = historyWriteSrv;
+                            sceneTaaHistoryValid_ = true;
+                            sceneTaaHistoryWriteToA_ = !sceneTaaHistoryWriteToA_;
+                        });
+                    graph.ReadTexture(taaPass, resources.sceneColor);
+                    graph.ReadDepth(taaPass, resources.sceneDepth);
+                    graph.ReadTexture(taaPass, resources.motion);
+                    graph.ReadTexture(taaPass, historyRead);
+                    graph.ReadTexture(taaPass, metadataRead);
+                    graph.WriteRenderTarget(taaPass, historyWrite);
+                    graph.WriteRenderTarget(taaPass, metadataWrite);
+                    aaSource = historyWrite;
+                }
             }
 
-            ExecuteAntiAliasingPasses(projectSettings, viewProjUnjittered, previousViewProjUnjittered, cameraPosition);
-            ExecuteTonemapPass(projectSettings, lineVertexCount, overlayLineVertexCount);
+            UINT presentationPass = graph.AddPass(tonemapEnabled ? "Tonemap" : "Presentation Copy", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
+                {
+                    ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
+                    commandList_->RSSetViewports(1, &viewport);
+                    commandList_->RSSetScissorRects(1, &scissor);
+                    commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+                    commandList_->OMSetRenderTargets(1, &scenePresentationRtv_, FALSE, nullptr);
+                    commandList_->SetGraphicsRootSignature(sceneTonemapRootSignature_.Get());
+                    commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+                    if (tonemapEnabled)
+                    {
+                        commandList_->SetPipelineState(sceneTonemapPso_.Get());
+                        commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBuffer_->GetGPUVirtualAddress());
+
+                        std::array<std::uint32_t, 8> tonemapConstants{};
+                        tonemapConstants[0] = static_cast<std::uint32_t>(projectSettings.tonemapOperator);
+                        float exposureBias = 1.0f;
+                        std::memcpy(&tonemapConstants[1], &exposureBias, sizeof(float));
+                        float outputGamma = 2.2f;
+                        std::memcpy(&tonemapConstants[2], &outputGamma, sizeof(float));
+                        float reinhardWhitePoint = std::clamp(projectSettings.tonemapReinhardWhitePoint, 0.001f, 256.0f);
+                        std::memcpy(&tonemapConstants[3], &reinhardWhitePoint, sizeof(float));
+                        float acesStrength = std::clamp(projectSettings.tonemapAcesStrength, 0.0f, 4.0f);
+                        std::memcpy(&tonemapConstants[4], &acesStrength, sizeof(float));
+                        float acesShoulder = std::clamp(projectSettings.tonemapAcesShoulder, 0.05f, 8.0f);
+                        std::memcpy(&tonemapConstants[5], &acesShoulder, sizeof(float));
+                        commandList_->SetGraphicsRoot32BitConstants(1, static_cast<UINT>(tonemapConstants.size()), tonemapConstants.data(), 0);
+                        commandList_->SetGraphicsRootDescriptorTable(2, localGraph.Srv(aaSource));
+                        commandList_->SetGraphicsRootDescriptorTable(3, sceneDepthSrvGpu_);
+                        commandList_->SetGraphicsRootDescriptorTable(4, scenePostProcessVolumeSrvGpu_);
+                        GpuTimingScope tonemapScope(*this, "Tonemap");
+                        commandList_->DrawInstanced(3, 1, 0, 0);
+                    }
+                    else
+                    {
+                        commandList_->SetPipelineState(sceneCopyColorPso_.Get());
+                        commandList_->SetGraphicsRootDescriptorTable(2, localGraph.Srv(aaSource));
+                        GpuTimingScope copyScope(*this, "Presentation Copy");
+                        commandList_->DrawInstanced(3, 1, 0, 0);
+                    }
+                });
+            graph.ReadTexture(presentationPass, aaSource);
+            if (tonemapEnabled)
+            {
+                graph.ReadDepth(presentationPass, resources.sceneDepth);
+            }
+            graph.WriteRenderTarget(presentationPass, resources.scenePresentation);
+
+            if (lineVertexCount > 0 || overlayLineVertexCount > 0)
+            {
+                UINT linesPass = graph.AddPass("Scene Lines", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+                    {
+                        commandList_->RSSetViewports(1, &viewport);
+                        commandList_->RSSetScissorRects(1, &scissor);
+                        commandList_->OMSetRenderTargets(1, &scenePresentationRtv_, FALSE, &sceneDsvHandle_);
+                        commandList_->SetGraphicsRootSignature(sceneLineRootSignature_.Get());
+                        commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
+                        if (lineVertexCount > 0)
+                        {
+                            GpuTimingScope lineScope(*this, "Scene Lines");
+                            commandList_->SetPipelineState(sceneLinePso_.Get());
+                            commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
+                            commandList_->IASetVertexBuffers(0, 1, &sceneLineVbv_);
+                            commandList_->DrawInstanced(lineVertexCount, 1, 0, 0);
+                        }
+
+                        if (overlayLineVertexCount > 0)
+                        {
+                            GpuTimingScope overlayLineScope(*this, "Overlay Lines");
+                            commandList_->SetPipelineState(sceneOverlayLinePso_.Get());
+                            commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
+                            commandList_->IASetVertexBuffers(0, 1, &sceneOverlayLineVbv_);
+                            commandList_->DrawInstanced(overlayLineVertexCount, 1, 0, 0);
+                        }
+                    });
+                graph.WriteRenderTarget(linesPass, resources.scenePresentation);
+                graph.WriteDepth(linesPass, resources.sceneDepth);
+            }
+
+            graph.Execute();
+            scenePresentationTextureId_ = static_cast<ImTextureID>(scenePresentationSrvGpu_.ptr);
+
             constexpr std::uint64_t kTextureBudgetEnforcementIntervalMs = 250u;
             if (textureStreamingTickMs_ >= nextTextureBudgetEnforcementTickMs_)
             {

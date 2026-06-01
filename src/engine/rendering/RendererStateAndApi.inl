@@ -825,6 +825,7 @@
             sceneObjectConstantBuffer_.Reset();
             sceneLightingConstantBuffer_.Reset();
             scenePostProcessVolumeBuffer_.Reset();
+            ReleaseRenderGraphTransientTextures();
             scenePostProcessVolumeBufferMapped_ = nullptr;
             scenePostProcessVolumeBufferCapacity_ = 0;
             ShutdownGpuTiming();
@@ -972,9 +973,10 @@
 
             const D3D12_RESOURCE_BARRIER barrierToRenderTarget = TransitionBarrier(
                 renderTargets_[frameIndex_].Get(),
-                D3D12_RESOURCE_STATE_PRESENT,
+                renderTargetStates_[frameIndex_],
                 D3D12_RESOURCE_STATE_RENDER_TARGET);
             commandList_->ResourceBarrier(1, &barrierToRenderTarget);
+            renderTargetStates_[frameIndex_] = D3D12_RESOURCE_STATE_RENDER_TARGET;
 
             BindCurrentBackBuffer();
 
@@ -998,9 +1000,10 @@
 
             const D3D12_RESOURCE_BARRIER barrierToPresent = TransitionBarrier(
                 renderTargets_[frameIndex_].Get(),
-                D3D12_RESOURCE_STATE_RENDER_TARGET,
+                renderTargetStates_[frameIndex_],
                 D3D12_RESOURCE_STATE_PRESENT);
             commandList_->ResourceBarrier(1, &barrierToPresent);
+            renderTargetStates_[frameIndex_] = D3D12_RESOURCE_STATE_PRESENT;
 
             if (gpuTimingEnabled_)
             {
@@ -1096,7 +1099,7 @@
 
             const D3D12_RESOURCE_BARRIER copyBarriers[] =
             {
-                TransitionBarrier(scenePresentationTexture_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                TransitionBarrier(scenePresentationTexture_.Get(), scenePresentationState_, D3D12_RESOURCE_STATE_COPY_SOURCE),
                 TransitionBarrier(targetTexture.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)
             };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(copyBarriers)), copyBarriers);
@@ -1104,7 +1107,7 @@
             const D3D12_RESOURCE_BARRIER restoreBarriers[] =
             {
                 TransitionBarrier(targetTexture.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                TransitionBarrier(scenePresentationTexture_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+                TransitionBarrier(scenePresentationTexture_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, scenePresentationState_)
             };
             commandList_->ResourceBarrier(static_cast<UINT>(std::size(restoreBarriers)), restoreBarriers);
             return true;

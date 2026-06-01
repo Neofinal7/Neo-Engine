@@ -219,6 +219,7 @@
                 ThrowIfFailed(swapChain_->GetBuffer(i, IID_PPV_ARGS(&renderTargets_[i])),
                     "Failed to acquire swap chain back buffer.");
                 device_->CreateRenderTargetView(renderTargets_[i].Get(), nullptr, rtvHandle);
+                renderTargetStates_[i] = D3D12_RESOURCE_STATE_PRESENT;
                 rtvHandle.ptr += rtvDescriptorSize_;
             }
         }

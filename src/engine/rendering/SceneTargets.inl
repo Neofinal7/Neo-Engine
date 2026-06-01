@@ -529,5 +529,20 @@
             }
 
             scenePresentationTextureId_ = static_cast<ImTextureID>(scenePresentationSrvGpu_.ptr);
+            sceneColorState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            scenePresentationState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            sceneDepthState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            sceneGBufferAlbedoState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            sceneGBufferNormalState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            sceneGBufferMaterialState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            sceneSmaaEdgesState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            sceneSmaaBlendState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            sceneSmaaOutputState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            sceneTaaHistoryStateA_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            sceneTaaHistoryStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            sceneTaaMetadataStateA_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            sceneTaaMetadataStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            sceneMotionState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            ReleaseRenderGraphTransientTextures();
             ++sceneDependencyEpoch_;
         }
