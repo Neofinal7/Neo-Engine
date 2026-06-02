@@ -5670,12 +5670,6 @@
                     ImGui::TextDisabled("(%zu visible)", visibleContentFolders_.size() + visibleContentAssets_.size());
                     ImGui::Separator();
 
-                    const float tileWidth = 116.0f;
-                    const float tileHeight = 144.0f;
-                    const float tileSpacing = 10.0f;
-                    const float gridWidth = ImGui::GetContentRegionAvail().x;
-                    const int columns = std::max(1, static_cast<int>((gridWidth + tileSpacing) / (tileWidth + tileSpacing)));
-
                     if (ImGui::BeginPopupContextWindow("##ContentGridContext", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
                     {
                         if (ImGui::MenuItem("Import Files..."))
@@ -5723,9 +5717,21 @@
                         const ImU32 subtle = IM_COL32(166, 177, 194, 255);
                         const float cardRounding = 10.0f;
                         const float contentPadding = 8.0f;
-                        const float thumbnailSize = 80.0f;
                         const float textLineHeight = ImGui::GetTextLineHeight();
+                        const float fontScale = std::max(1.0f, textLineHeight / 16.0f);
+                        const float contentScale = 1.0f + (fontScale - 1.0f) * 0.55f;
+                        const float thumbnailSize = std::clamp(74.0f * contentScale, 74.0f, 94.0f);
+                        const float tileWidth = std::max(144.0f, 138.0f * contentScale);
+                        const float tileSpacing = std::max(8.0f, 8.0f * contentScale);
                         const float titleToSubtitleGap = 2.0f;
+                        const float gridWidth = ImGui::GetContentRegionAvail().x;
+                        const int columns = std::max(1, static_cast<int>((gridWidth + tileSpacing) / (tileWidth + tileSpacing)));
+                        const float tileHeight = contentPadding
+                            + thumbnailSize
+                            + 6.0f
+                            + textLineHeight * 4.0f
+                            + titleToSubtitleGap * 2.0f
+                            + contentPadding;
                         auto ellipsizeText = [&](const std::string& value, float maxWidth) -> std::string
                             {
                                 if (value.empty() || maxWidth <= 0.0f)
@@ -5758,14 +5764,107 @@
 
                                 return std::string(ellipsis);
                             };
-                        auto drawCardTextLineString = [&](const ImVec2& min, const ImVec2& max, float y, const std::string& value, ImU32 color)
+                        auto wrapCardTextLines = [&](const std::string& value, float maxWidth, int maxLines) -> std::vector<std::string>
+                            {
+                                std::vector<std::string> lines;
+                                if (value.empty() || maxWidth <= 0.0f || maxLines <= 0)
+                                {
+                                    return lines;
+                                }
+
+                                const auto isWhitespace = [](char value)
+                                    {
+                                        return value == ' ' || value == '\t' || value == '\n' || value == '\r';
+                                    };
+                                const auto trimLine = [&](std::string& line)
+                                    {
+                                        while (!line.empty() && isWhitespace(line.back()))
+                                        {
+                                            line.pop_back();
+                                        }
+                                    };
+
+                                std::size_t position = 0;
+                                while (position < value.size() && static_cast<int>(lines.size()) < maxLines)
+                                {
+                                    if (static_cast<int>(lines.size()) == maxLines - 1)
+                                    {
+                                        lines.push_back(ellipsizeText(value.substr(position), maxWidth));
+                                        break;
+                                    }
+
+                                    std::size_t bestEnd = position;
+                                    std::size_t candidateEnd = position;
+                                    std::size_t lastBreak = std::string::npos;
+                                    while (candidateEnd < value.size())
+                                    {
+                                        ++candidateEnd;
+                                        const char current = value[candidateEnd - 1];
+                                        if (current == ' ' || current == '_' || current == '-' || current == '.' || current == '|')
+                                        {
+                                            lastBreak = candidateEnd;
+                                        }
+
+                                        const std::string candidate = value.substr(position, candidateEnd - position);
+                                        if (ImGui::CalcTextSize(candidate.c_str(), nullptr, true).x > maxWidth)
+                                        {
+                                            break;
+                                        }
+
+                                        bestEnd = candidateEnd;
+                                    }
+
+                                    if (bestEnd == position)
+                                    {
+                                        bestEnd = std::min(value.size(), position + 1);
+                                        while (bestEnd < value.size())
+                                        {
+                                            const std::string candidate = value.substr(position, bestEnd - position + 1);
+                                            if (ImGui::CalcTextSize(candidate.c_str(), nullptr, true).x > maxWidth)
+                                            {
+                                                break;
+                                            }
+
+                                            ++bestEnd;
+                                        }
+                                    }
+                                    else if (lastBreak != std::string::npos && lastBreak > position && lastBreak <= bestEnd)
+                                    {
+                                        bestEnd = lastBreak;
+                                    }
+
+                                    std::string line = value.substr(position, bestEnd - position);
+                                    trimLine(line);
+                                    if (line.empty() && bestEnd < value.size())
+                                    {
+                                        line.push_back(value[bestEnd]);
+                                        ++bestEnd;
+                                    }
+
+                                    lines.push_back(std::move(line));
+                                    position = bestEnd;
+                                    while (position < value.size() && isWhitespace(value[position]))
+                                    {
+                                        ++position;
+                                    }
+                                }
+
+                                return lines;
+                            };
+                        auto drawCardTextBlock = [&](const ImVec2& min, const ImVec2& max, float y, const std::string& value, int maxLines, ImU32 color)
                             {
                                 const float availableWidth = std::max(0.0f, max.x - min.x);
-                                const std::string displayValue = ellipsizeText(value, availableWidth);
+                                const std::vector<std::string> lines = wrapCardTextLines(value, availableWidth, maxLines);
+                                const float blockHeight = textLineHeight * static_cast<float>(std::max(1, maxLines))
+                                    + titleToSubtitleGap * static_cast<float>(std::max(0, maxLines - 1));
                                 const ImVec2 clipMin(min.x, y - 1.0f);
-                                const ImVec2 clipMax(max.x, std::max(max.y, y + textLineHeight + 4.0f));
+                                const ImVec2 clipMax(max.x, std::max(max.y, y + blockHeight + 4.0f));
                                 drawList->PushClipRect(clipMin, clipMax, true);
-                                drawList->AddText(ImVec2(min.x, y), color, displayValue.c_str());
+                                for (std::size_t lineIndex = 0; lineIndex < lines.size(); ++lineIndex)
+                                {
+                                    const float lineY = y + static_cast<float>(lineIndex) * (textLineHeight + titleToSubtitleGap);
+                                    drawList->AddText(ImVec2(min.x, lineY), color, lines[lineIndex].c_str());
+                                }
                                 drawList->PopClipRect();
                             };
                         auto ensureTextureThumbnail = [&](const Neo::Core::AssetRecord& asset)
@@ -5849,7 +5948,7 @@
                             const ImVec2 textMin(min.x + 6.0f, iconBounds.Max.y + 6.0f);
                             const ImVec2 textMax(max.x - 6.0f, max.y - 4.0f);
                             const float titleY = textMin.y;
-                            const float subtitleY = std::max(titleY + textLineHeight + titleToSubtitleGap, textMax.y - textLineHeight);
+                            const float subtitleY = titleY + (textLineHeight + titleToSubtitleGap) * 2.0f + 2.0f;
 
                             if (hovered || doubleClicked)
                             {
@@ -5857,8 +5956,8 @@
                                 drawList->AddRect(min, max, cardAccent, cardRounding, 0, 1.3f);
                             }
                             DrawToolbarIcon(drawList, ToolbarIconKind::Folder, iconBounds, cardAccent);
-                            drawCardTextLineString(textMin, textMax, titleY, folderName, accent);
-                            drawCardTextLineString(textMin, textMax, subtitleY, "Folder", subtle);
+                            drawCardTextBlock(textMin, textMax, titleY, folderName, 2, accent);
+                            drawCardTextBlock(textMin, textMax, subtitleY, "Folder", 1, subtle);
 
                             if (hovered)
                             {
@@ -5897,7 +5996,8 @@
                             const ImVec2 textMin(min.x + 6.0f, visualBounds.Max.y + 6.0f);
                             const ImVec2 textMax(max.x - 6.0f, max.y - 4.0f);
                             const float titleY = textMin.y;
-                            const float subtitleY = std::max(titleY + textLineHeight + titleToSubtitleGap, textMax.y - textLineHeight);
+                            const float subtitleY = titleY + (textLineHeight + titleToSubtitleGap) * 2.0f + 2.0f;
+                            const float metadataY = subtitleY + textLineHeight + titleToSubtitleGap;
                             const std::string title = asset.path.stem().generic_string().empty() ? asset.fileName : asset.path.stem().generic_string();
 
                             const ImU32 fill = selected ? cardSelected : (hovered ? cardHover : 0);
@@ -5953,11 +6053,23 @@
                                 DrawToolbarIcon(drawList, ToolbarIconKind::Stats, visualBounds, subtle);
                             }
 
-                            drawCardTextLineString(textMin, textMax, titleY, title, accent);
+                            drawCardTextBlock(textMin, textMax, titleY, title, 2, accent);
+                            drawCardTextBlock(textMin, textMax, subtitleY, asset.type, 1, text);
 
-                            char detailsBuffer[256];
-                            std::snprintf(detailsBuffer, sizeof(detailsBuffer), "%s | %s | %s", asset.type.c_str(), asset.status.c_str(), asset.sizeLabel.c_str());
-                            drawCardTextLineString(textMin, textMax, subtitleY, detailsBuffer, text);
+                            std::string metadata;
+                            if (!asset.status.empty())
+                            {
+                                metadata += asset.status;
+                            }
+                            if (!asset.sizeLabel.empty())
+                            {
+                                if (!metadata.empty())
+                                {
+                                    metadata += " • ";
+                                }
+                                metadata += asset.sizeLabel;
+                            }
+                            drawCardTextBlock(textMin, textMax, metadataY, metadata, 1, subtle);
 
                             if (hovered)
                             {
