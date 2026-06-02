@@ -5670,8 +5670,8 @@
                     ImGui::TextDisabled("(%zu visible)", visibleContentFolders_.size() + visibleContentAssets_.size());
                     ImGui::Separator();
 
-                    const float tileWidth = 96.0f;
-                    const float tileHeight = 104.0f;
+                    const float tileWidth = 116.0f;
+                    const float tileHeight = 144.0f;
                     const float tileSpacing = 10.0f;
                     const float gridWidth = ImGui::GetContentRegionAvail().x;
                     const int columns = std::max(1, static_cast<int>((gridWidth + tileSpacing) / (tileWidth + tileSpacing)));
@@ -5723,11 +5723,49 @@
                         const ImU32 subtle = IM_COL32(166, 177, 194, 255);
                         const float cardRounding = 10.0f;
                         const float contentPadding = 8.0f;
-                        const float thumbnailSize = 68.0f;
+                        const float thumbnailSize = 80.0f;
+                        const float textLineHeight = ImGui::GetTextLineHeight();
+                        const float titleToSubtitleGap = 2.0f;
+                        auto ellipsizeText = [&](const std::string& value, float maxWidth) -> std::string
+                            {
+                                if (value.empty() || maxWidth <= 0.0f)
+                                {
+                                    return std::string();
+                                }
+
+                                if (ImGui::CalcTextSize(value.c_str(), nullptr, true).x <= maxWidth)
+                                {
+                                    return value;
+                                }
+
+                                constexpr const char* ellipsis = "...";
+                                const float ellipsisWidth = ImGui::CalcTextSize(ellipsis, nullptr, true).x;
+                                if (ellipsisWidth >= maxWidth)
+                                {
+                                    return std::string(ellipsis);
+                                }
+
+                                std::string result = value;
+                                while (!result.empty())
+                                {
+                                    result.pop_back();
+                                    const std::string candidate = result + ellipsis;
+                                    if (ImGui::CalcTextSize(candidate.c_str(), nullptr, true).x <= maxWidth)
+                                    {
+                                        return candidate;
+                                    }
+                                }
+
+                                return std::string(ellipsis);
+                            };
                         auto drawCardTextLineString = [&](const ImVec2& min, const ImVec2& max, float y, const std::string& value, ImU32 color)
                             {
-                                drawList->PushClipRect(min, max, true);
-                                drawList->AddText(ImVec2(min.x, y), color, value.c_str());
+                                const float availableWidth = std::max(0.0f, max.x - min.x);
+                                const std::string displayValue = ellipsizeText(value, availableWidth);
+                                const ImVec2 clipMin(min.x, y - 1.0f);
+                                const ImVec2 clipMax(max.x, std::max(max.y, y + textLineHeight + 4.0f));
+                                drawList->PushClipRect(clipMin, clipMax, true);
+                                drawList->AddText(ImVec2(min.x, y), color, displayValue.c_str());
                                 drawList->PopClipRect();
                             };
                         auto ensureTextureThumbnail = [&](const Neo::Core::AssetRecord& asset)
@@ -5808,8 +5846,10 @@
                             const ImRect iconBounds(
                                 ImVec2(min.x + (tileWidth - thumbnailSize) * 0.5f, min.y + contentPadding),
                                 ImVec2(min.x + (tileWidth + thumbnailSize) * 0.5f, min.y + contentPadding + thumbnailSize));
-                            const ImVec2 textMin(min.x + 4.0f, iconBounds.Max.y + 6.0f);
-                            const ImVec2 textMax(max.x - 4.0f, max.y - 4.0f);
+                            const ImVec2 textMin(min.x + 6.0f, iconBounds.Max.y + 6.0f);
+                            const ImVec2 textMax(max.x - 6.0f, max.y - 4.0f);
+                            const float titleY = textMin.y;
+                            const float subtitleY = std::max(titleY + textLineHeight + titleToSubtitleGap, textMax.y - textLineHeight);
 
                             if (hovered || doubleClicked)
                             {
@@ -5817,8 +5857,8 @@
                                 drawList->AddRect(min, max, cardAccent, cardRounding, 0, 1.3f);
                             }
                             DrawToolbarIcon(drawList, ToolbarIconKind::Folder, iconBounds, cardAccent);
-                            drawCardTextLineString(textMin, textMax, textMin.y, folderName, accent);
-                            drawCardTextLineString(textMin, textMax, textMin.y + 18.0f, "Folder", subtle);
+                            drawCardTextLineString(textMin, textMax, titleY, folderName, accent);
+                            drawCardTextLineString(textMin, textMax, subtitleY, "Folder", subtle);
 
                             if (hovered)
                             {
@@ -5854,8 +5894,10 @@
                             const ImRect visualBounds(
                                 ImVec2(min.x + (tileWidth - thumbnailSize) * 0.5f, min.y + contentPadding),
                                 ImVec2(min.x + (tileWidth + thumbnailSize) * 0.5f, min.y + contentPadding + thumbnailSize));
-                            const ImVec2 textMin(min.x + 4.0f, visualBounds.Max.y + 6.0f);
-                            const ImVec2 textMax(max.x - 4.0f, max.y - 4.0f);
+                            const ImVec2 textMin(min.x + 6.0f, visualBounds.Max.y + 6.0f);
+                            const ImVec2 textMax(max.x - 6.0f, max.y - 4.0f);
+                            const float titleY = textMin.y;
+                            const float subtitleY = std::max(titleY + textLineHeight + titleToSubtitleGap, textMax.y - textLineHeight);
                             const std::string title = asset.path.stem().generic_string().empty() ? asset.fileName : asset.path.stem().generic_string();
 
                             const ImU32 fill = selected ? cardSelected : (hovered ? cardHover : 0);
@@ -5911,11 +5953,11 @@
                                 DrawToolbarIcon(drawList, ToolbarIconKind::Stats, visualBounds, subtle);
                             }
 
-                            drawCardTextLineString(textMin, textMax, textMin.y, title, accent);
+                            drawCardTextLineString(textMin, textMax, titleY, title, accent);
 
                             char detailsBuffer[256];
                             std::snprintf(detailsBuffer, sizeof(detailsBuffer), "%s | %s | %s", asset.type.c_str(), asset.status.c_str(), asset.sizeLabel.c_str());
-                            drawCardTextLineString(textMin, textMax, textMin.y + 18.0f, detailsBuffer, text);
+                            drawCardTextLineString(textMin, textMax, subtitleY, detailsBuffer, text);
 
                             if (hovered)
                             {
