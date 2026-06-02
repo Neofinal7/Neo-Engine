@@ -218,6 +218,13 @@ ResolveOutput main(VSOutput input)
     float depthMin = 1.0;
     float depthMax = 0.0;
 
+    // Motion vectors are aliased at geometry silhouettes. Keep a dilated
+    // velocity sample for the foremost surface in this 3x3 neighborhood.
+    // The engine uses reverse-Z with a 0.0 depth clear, so the closest
+    // surface is the sample with the greatest depth value.
+    float closestDepth = currentDepth;
+    float4 closestMotionSample = SampleMotionPoint(uv, int2(0, 0));
+
     float3 moment1 = 0.0.xxx;
     float3 moment2 = 0.0.xxx;
     float3 neighborhoodMin = 1e20.xxx;
@@ -253,15 +260,23 @@ ResolveOutput main(VSOutput input)
             const float depth = SampleDepthPoint(uv, offset);
             depthMin = min(depthMin, depth);
             depthMax = max(depthMax, depth);
+            if (depth > closestDepth)
+            {
+                closestDepth = depth;
+                closestMotionSample = SampleMotionPoint(uv, offset);
+            }
         }
     }
     neighborhoodMin = 0.5 * (crossNeighborhoodMin + diagonalNeighborhoodMin);
     neighborhoodMax = 0.5 * (crossNeighborhoodMax + diagonalNeighborhoodMax);
 
-    const float4 centerMotionSample = SampleMotionPoint(uv, int2(0, 0));
-    const bool hasSurfaceMotionSample = any(centerMotionSample != 0.0.xxxx);
+    // Use closest-depth dilation instead of the center texel. At a silhouette,
+    // jitter can move the center texel between foreground and background on
+    // alternating phases. Reprojecting the foremost surface prevents that
+    // phase-dependent surface-identity flip from leaking into the TAA result.
+    const bool hasSurfaceMotionSample = any(closestMotionSample != 0.0.xxxx);
     const float4 motionSample = hasSurfaceMotionSample
-        ? centerMotionSample
+        ? closestMotionSample
         : float4(ComputeSkyMotion(uv), 0.0, currentDepth);
     const float2 motion = motionSample.xy;
     const float expectedPreviousDepth = motionSample.z;
