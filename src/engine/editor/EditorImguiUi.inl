@@ -339,18 +339,31 @@
             }
             case ToolbarIconKind::StaticMesh:
             {
-                const ImVec2 frontMin = ImVec2(center.x - size * 0.18f, center.y - size * 0.12f);
-                const ImVec2 frontMax = ImVec2(center.x + size * 0.10f, center.y + size * 0.16f);
-                const ImVec2 offset = ImVec2(size * 0.11f, -size * 0.10f);
-                const ImVec2 backMin = ImVec2(frontMin.x + offset.x, frontMin.y + offset.y);
-                const ImVec2 backMax = ImVec2(frontMax.x + offset.x, frontMax.y + offset.y);
+                const ImVec2 top = ImVec2(center.x, center.y - size * 0.26f);
+                const ImVec2 left = ImVec2(center.x - size * 0.28f, center.y - size * 0.11f);
+                const ImVec2 right = ImVec2(center.x + size * 0.28f, center.y - size * 0.11f);
+                const ImVec2 front = ImVec2(center.x, center.y + size * 0.05f);
+                const ImVec2 bottomLeft = ImVec2(center.x - size * 0.28f, center.y + size * 0.21f);
+                const ImVec2 bottomRight = ImVec2(center.x + size * 0.28f, center.y + size * 0.21f);
+                const ImU32 faceColor = IM_COL32(
+                    static_cast<int>(ImClamp(ImGui::ColorConvertU32ToFloat4(color).x * 255.0f, 0.0f, 255.0f)),
+                    static_cast<int>(ImClamp(ImGui::ColorConvertU32ToFloat4(color).y * 255.0f, 0.0f, 255.0f)),
+                    static_cast<int>(ImClamp(ImGui::ColorConvertU32ToFloat4(color).z * 255.0f, 0.0f, 255.0f)),
+                    48);
 
-                drawList->AddRect(frontMin, frontMax, color, 0.0f, 0, stroke);
-                drawList->AddRect(backMin, backMax, color, 0.0f, 0, stroke);
-                drawList->AddLine(frontMin, backMin, color, stroke);
-                drawList->AddLine(ImVec2(frontMax.x, frontMin.y), ImVec2(backMax.x, backMin.y), color, stroke);
-                drawList->AddLine(frontMax, backMax, color, stroke);
-                drawList->AddLine(ImVec2(frontMin.x, frontMax.y), ImVec2(backMin.x, backMax.y), color, stroke);
+                drawList->AddConvexPolyFilled(std::array<ImVec2, 4>{ top, right, front, left }.data(), 4, faceColor);
+                drawList->AddConvexPolyFilled(std::array<ImVec2, 4>{ left, front, bottomLeft, ImVec2(center.x, center.y + size * 0.37f) }.data(), 4, faceColor);
+                drawList->AddConvexPolyFilled(std::array<ImVec2, 4>{ front, right, bottomRight, ImVec2(center.x, center.y + size * 0.37f) }.data(), 4, faceColor);
+
+                drawList->AddLine(top, left, color, stroke);
+                drawList->AddLine(top, right, color, stroke);
+                drawList->AddLine(left, front, color, stroke);
+                drawList->AddLine(right, front, color, stroke);
+                drawList->AddLine(left, bottomLeft, color, stroke);
+                drawList->AddLine(right, bottomRight, color, stroke);
+                drawList->AddLine(front, ImVec2(center.x, center.y + size * 0.37f), color, stroke);
+                drawList->AddLine(bottomLeft, ImVec2(center.x, center.y + size * 0.37f), color, stroke);
+                drawList->AddLine(bottomRight, ImVec2(center.x, center.y + size * 0.37f), color, stroke);
                 break;
             }
             case ToolbarIconKind::Light:
@@ -429,6 +442,32 @@
                 return ToolbarIconKind::Volume;
             default:
                 return ToolbarIconKind::None;
+            }
+        }
+
+
+        static void DrawInlineToolbarIconLabel(ToolbarIconKind icon, const char* label, bool disabled = false)
+        {
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const ImVec2 textSize = ImGui::CalcTextSize(label, nullptr, true);
+            const float iconExtent = std::max(20.0f, textSize.y + 6.0f);
+            const ImVec2 iconPos = ImGui::GetCursorScreenPos();
+            DrawToolbarIcon(
+                ImGui::GetWindowDrawList(),
+                icon,
+                ImRect(iconPos, ImVec2(iconPos.x + iconExtent, iconPos.y + iconExtent)),
+                ImGui::GetColorU32(disabled ? ImGuiCol_TextDisabled : ImGuiCol_Text));
+
+            ImGui::Dummy(ImVec2(iconExtent, iconExtent));
+            ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::max(0.0f, (iconExtent - textSize.y) * 0.5f) - 1.0f);
+            if (disabled)
+            {
+                ImGui::TextDisabled("%s", label);
+            }
+            else
+            {
+                ImGui::TextUnformatted(label);
             }
         }
 
@@ -2720,6 +2759,7 @@
             }
 
             const ProjectSettingsState defaultSettings = DefaultProjectSettingsState();
+            DrawInlineToolbarIconLabel(ToolbarIconKind::Settings, "Project Settings", true);
             ImGui::TextDisabled("Search, organize, and tune project-wide rendering settings.");
             ImGui::SetNextItemWidth(-78.0f);
             ImGui::InputTextWithHint("##ProjectSettingsSearch", "Search settings", projectSettingsSearch_.data(), projectSettingsSearch_.size());
