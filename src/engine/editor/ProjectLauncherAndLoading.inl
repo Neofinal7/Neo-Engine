@@ -477,7 +477,7 @@
             outlinerSearch_[0] = '\0';
             projectSettingsSearch_[0] = '\0';
             contentFolder_.clear();
-            selectedContentItem_ = 0;
+            selectedContentItem_ = -1;
             contentCategory_ = ContentCategory::All;
             transformSnapSettings_ = TransformSnapSettings{};
             staticMeshEditorOpen_ = false;

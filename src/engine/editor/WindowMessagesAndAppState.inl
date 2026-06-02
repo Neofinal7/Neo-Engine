@@ -1229,7 +1229,7 @@
         ProjectSettingsState projectSettings_{};
         std::filesystem::path currentLevelPath_{};
 
-        int selectedContentItem_ = 0;
+        int selectedContentItem_ = -1;
 
         std::array<char, 128> contentSearch_{};
 
@@ -1308,6 +1308,17 @@
         std::vector<std::pair<std::string, std::string>> visibleContentFolders_{};
 
         std::vector<std::pair<std::size_t, Neo::Core::AssetRecord>> visibleContentAssets_{};
+
+        struct ContentTextureThumbnailCacheEntry
+        {
+            std::filesystem::path resolvedPath{};
+            std::filesystem::file_time_type lastWriteTime{};
+            bool hasTimestamp = false;
+            bool loadFailed = false;
+            UINT width = 0;
+            UINT height = 0;
+        };
+        std::unordered_map<std::string, ContentTextureThumbnailCacheEntry> contentTextureThumbnailCache_{};
 
         std::filesystem::path cachedVisibleContentRoot_{};
 

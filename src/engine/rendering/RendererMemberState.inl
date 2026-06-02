@@ -228,6 +228,17 @@
         bool materialEditorBackdropSrvAllocated_ = false;
         UINT materialEditorBackdropTextureWidth_ = 0;
         UINT materialEditorBackdropTextureHeight_ = 0;
+        struct EditorAssetThumbnailTexture
+        {
+            ComPtr<ID3D12Resource> texture{};
+            D3D12_CPU_DESCRIPTOR_HANDLE srvCpu{};
+            D3D12_GPU_DESCRIPTOR_HANDLE srvGpu{};
+            ImTextureID textureId = 0;
+            bool srvAllocated = false;
+            UINT width = 0;
+            UINT height = 0;
+        };
+        std::unordered_map<std::string, EditorAssetThumbnailTexture> editorAssetThumbnailTextures_{};
         UINT sceneWidth_ = 0;
         UINT sceneHeight_ = 0;
         std::array<D3D12_RESOURCE_STATES, kFrameCount> renderTargetStates_

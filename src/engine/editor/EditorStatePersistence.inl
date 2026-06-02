@@ -704,7 +704,7 @@
                     }
                     else if (key == "selectedContent")
                     {
-                        selectedContentItem_ = std::max(0, std::stoi(value));
+                        selectedContentItem_ = std::max(-1, std::stoi(value));
                     }
                     else if (key == "contentDrawer")
                     {

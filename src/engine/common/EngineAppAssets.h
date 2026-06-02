@@ -46,6 +46,12 @@ namespace Neo::Engine::Internal
     UINT ExpectedMipCount(UINT width, UINT height);
     bool ReadDdsDxt1Header(const std::filesystem::path& texturePath, UINT& outWidth, UINT& outHeight, UINT& outMipCount);
     bool ReadTextureDimensionsForProcessing(const std::filesystem::path& texturePath, UINT& outWidth, UINT& outHeight);
+    bool LoadDdsDxt1TopMipRgba8ForProcessing(
+        const std::filesystem::path& texturePath,
+        std::vector<std::uint8_t>& outPixels,
+        UINT& outWidth,
+        UINT& outHeight,
+        std::string& outError);
     bool BuildDxt1Texture(const std::filesystem::path& sourcePath, std::filesystem::path& outOptimizedPath, std::string& outError);
     const char* DefaultPbrShaderTemplate();
     bool MatchesContentCategory(const Neo::Core::AssetRecord& asset, ContentCategory category);

@@ -330,7 +330,7 @@
             }
 
             contentFolder_ = normalizedFolder;
-            selectedContentItem_ = 0;
+            selectedContentItem_ = -1;
             contentSearch_[0] = '\0';
             MarkProjectDirty();
         }

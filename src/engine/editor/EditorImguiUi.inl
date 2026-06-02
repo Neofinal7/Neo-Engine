@@ -111,6 +111,7 @@
             StaticMesh,
             Light,
             Volume,
+            Folder,
             None
         };
 
@@ -413,6 +414,24 @@
                 drawList->AddLine(ImVec2(outerMax.x, outerMin.y), ImVec2(innerMax.x, innerMin.y), color, stroke);
                 drawList->AddLine(outerMax, innerMax, color, stroke);
                 drawList->AddLine(ImVec2(outerMin.x, outerMax.y), ImVec2(innerMin.x, innerMax.y), color, stroke);
+                break;
+            }
+            case ToolbarIconKind::Folder:
+            {
+                const ImVec2 bodyMin = ImVec2(center.x - size * 0.28f, center.y - size * 0.06f);
+                const ImVec2 bodyMax = ImVec2(center.x + size * 0.28f, center.y + size * 0.20f);
+                const ImVec2 tabMin = ImVec2(center.x - size * 0.26f, center.y - size * 0.20f);
+                const ImVec2 tabMax = ImVec2(center.x - size * 0.02f, center.y - size * 0.04f);
+                const ImU32 fillColor = IM_COL32(
+                    static_cast<int>(ImClamp(ImGui::ColorConvertU32ToFloat4(color).x * 255.0f, 0.0f, 255.0f)),
+                    static_cast<int>(ImClamp(ImGui::ColorConvertU32ToFloat4(color).y * 255.0f, 0.0f, 255.0f)),
+                    static_cast<int>(ImClamp(ImGui::ColorConvertU32ToFloat4(color).z * 255.0f, 0.0f, 255.0f)),
+                    68);
+
+                drawList->AddRectFilled(bodyMin, bodyMax, fillColor, 4.0f);
+                drawList->AddRectFilled(tabMin, tabMax, fillColor, 4.0f);
+                drawList->AddRect(bodyMin, bodyMax, color, 4.0f, 0, stroke);
+                drawList->AddRect(tabMin, tabMax, color, 4.0f, 0, stroke);
                 break;
             }
             case ToolbarIconKind::None:
@@ -5539,13 +5558,6 @@
                 ImGui::IsItemActive() ? IM_COL32(255, 214, 120, 255) : IM_COL32(84, 92, 108, 220),
                 splitterThickness * 0.5f);
 
-            ImGui::TextUnformatted("Content Drawer");
-            ImGui::SameLine();
-            ImGui::TextDisabled("Ctrl+Space");
-            ImGui::SameLine();
-            ImGui::TextDisabled(contentDrawerOpen_ ? "Open" : "Closed");
-            ImGui::Separator();
-
             if (contentDrawerAnimation_ > 0.35f)
             {
                 ImGui::PushItemWidth(-1.0f);
@@ -5558,10 +5570,9 @@
                 ImGui::PopItemWidth();
 
                 const std::size_t entryCount = assetDatabase_.EntryCount();
-                const bool hasSelection = selectedContentItem_ < static_cast<int>(entryCount);
-                if (!hasSelection && entryCount > 0)
+                if (selectedContentItem_ >= static_cast<int>(entryCount))
                 {
-                    selectedContentItem_ = 0;
+                    selectedContentItem_ = -1;
                 }
 
                 if (ImGui::BeginChild("##ContentBrowser", ImVec2(0.0f, 0.0f), false))
@@ -5608,24 +5619,15 @@
                     ImGui::TextDisabled("|");
                     ImGui::SameLine();
                     ImGui::TextDisabled("Pending: %llu", static_cast<unsigned long long>(assetDatabase_.PendingLoads()));
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("|");
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("Right-click empty space for import or folder creation.");
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("|");
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("Create materials here, then assign them in a mesh inspector.");
 
-                    ImGui::Spacing();
                     if (!contentFolder_.empty())
                     {
+                        ImGui::SameLine();
                         if (ImGui::Button("Up"))
                         {
                             std::filesystem::path parent = std::filesystem::path(contentFolder_).parent_path();
                             SetContentFolder(parent.generic_string());
                         }
-                        ImGui::SameLine();
                     }
                     ImGui::Spacing();
 
@@ -5635,7 +5637,7 @@
 
                     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14.0f);
                     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
-                    ImGui::BeginChild("##ContentFilters", ImVec2(180.0f, 0.0f), true);
+                    ImGui::BeginChild("##ContentFilters", ImVec2(160.0f, 0.0f), true);
                     ImGui::TextDisabled("Categories");
                     ImGui::Separator();
                     auto categoryButton = [&](const char* label, ContentCategory category)
@@ -5655,11 +5657,6 @@
                     categoryButton("Materials", ContentCategory::Materials);
                     categoryButton("Other", ContentCategory::Other);
 
-                    ImGui::Spacing();
-                    ImGui::Separator();
-                    ImGui::TextDisabled("View");
-                    ImGui::TextWrapped("Cards on the right show file name, type, size, and status.");
-                    ImGui::TextWrapped("Import copies files into the current project's Content folder.");
                     ImGui::EndChild();
                     ImGui::PopStyleVar(2);
 
@@ -5673,9 +5670,9 @@
                     ImGui::TextDisabled("(%zu visible)", visibleContentFolders_.size() + visibleContentAssets_.size());
                     ImGui::Separator();
 
-                    const float cardWidth = 232.0f;
-                    const float cardHeight = 116.0f;
-                    const float cardSpacing = 14.0f;
+                    const float cardWidth = 226.0f;
+                    const float cardHeight = 72.0f;
+                    const float cardSpacing = 12.0f;
                     const float gridWidth = ImGui::GetContentRegionAvail().x;
                     const int columns = std::max(1, static_cast<int>((gridWidth + cardSpacing) / (cardWidth + cardSpacing)));
 
@@ -5726,6 +5723,73 @@
                         const ImU32 text = IM_COL32(216, 216, 216, 255);
                         const ImU32 subtle = IM_COL32(166, 177, 194, 255);
                         const float cardRounding = 14.0f;
+                        const float contentPadding = 12.0f;
+                        const float previewSize = 24.0f;
+                        const float thumbnailSize = 38.0f;
+                        auto drawCardTextLineString = [&](const ImVec2& min, const ImVec2& max, float y, const std::string& value, ImU32 color)
+                            {
+                                drawList->PushClipRect(min, max, true);
+                                drawList->AddText(ImVec2(min.x, y), color, value.c_str());
+                                drawList->PopClipRect();
+                            };
+                        auto ensureTextureThumbnail = [&](const Neo::Core::AssetRecord& asset)
+                            {
+                                if (asset.type != "Texture")
+                                {
+                                    return;
+                                }
+
+                                ContentTextureThumbnailCacheEntry& cacheEntry = contentTextureThumbnailCache_[asset.relativePath];
+                                std::error_code thumbnailEc;
+                                const std::filesystem::file_time_type currentWriteTime = std::filesystem::last_write_time(asset.path, thumbnailEc);
+                                if (thumbnailEc)
+                                {
+                                    cacheEntry.loadFailed = true;
+                                    return;
+                                }
+
+                                if (cacheEntry.resolvedPath == asset.path
+                                    && cacheEntry.hasTimestamp
+                                    && cacheEntry.lastWriteTime == currentWriteTime
+                                    && !cacheEntry.loadFailed)
+                                {
+                                    return;
+                                }
+
+                                std::vector<std::uint8_t> pixels;
+                                UINT width = 0;
+                                UINT height = 0;
+                                std::string thumbnailError;
+                                const std::string extension = ToLowerAsciiCopy(asset.path.extension().generic_string());
+                                const bool loaded = extension == ".dds"
+                                    ? LoadDdsDxt1TopMipRgba8ForProcessing(asset.path, pixels, width, height, thumbnailError)
+                                    : LoadImageRgba8ForProcessing(asset.path, pixels, width, height, thumbnailError);
+                                if (!loaded)
+                                {
+                                    cacheEntry.resolvedPath = asset.path;
+                                    cacheEntry.lastWriteTime = currentWriteTime;
+                                    cacheEntry.hasTimestamp = true;
+                                    cacheEntry.loadFailed = true;
+                                    return;
+                                }
+
+                                DownsampleToMaxDimension(pixels, width, height, 96);
+                                if (!renderer_.UpdateEditorAssetThumbnailTexture(asset.relativePath, pixels.data(), width, height, &thumbnailError))
+                                {
+                                    cacheEntry.resolvedPath = asset.path;
+                                    cacheEntry.lastWriteTime = currentWriteTime;
+                                    cacheEntry.hasTimestamp = true;
+                                    cacheEntry.loadFailed = true;
+                                    return;
+                                }
+
+                                cacheEntry.resolvedPath = asset.path;
+                                cacheEntry.lastWriteTime = currentWriteTime;
+                                cacheEntry.hasTimestamp = true;
+                                cacheEntry.loadFailed = false;
+                                cacheEntry.width = width;
+                                cacheEntry.height = height;
+                            };
 
                         for (std::size_t i = 0; i < visibleContentFolders_.size(); ++i)
                         {
@@ -5743,14 +5807,17 @@
                             const bool doubleClicked = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hovered;
                             const ImVec2 min = ImGui::GetItemRectMin();
                             const ImVec2 max = ImGui::GetItemRectMax();
+                            const ImRect iconBounds(
+                                ImVec2(min.x + contentPadding, min.y + (cardHeight - thumbnailSize) * 0.5f),
+                                ImVec2(min.x + contentPadding + thumbnailSize, min.y + (cardHeight - thumbnailSize) * 0.5f + thumbnailSize));
+                            const ImVec2 textMin(min.x + contentPadding + thumbnailSize + 10.0f, min.y + 10.0f);
+                            const ImVec2 textMax(max.x - contentPadding, max.y - 8.0f);
 
                             drawList->AddRectFilled(min, max, hovered ? cardHover : cardFill, cardRounding);
                             drawList->AddRect(min, max, hovered ? cardAccent : cardBorder, cardRounding, 0, hovered ? 1.4f : 1.0f);
-                            drawList->AddRectFilled(ImVec2(min.x, min.y), ImVec2(max.x, min.y + 4.0f), cardAccent, cardRounding);
-                            drawList->AddText(ImVec2(min.x + 12.0f, min.y + 12.0f), subtle, "Folder");
-                            drawList->AddText(ImVec2(min.x + 12.0f, min.y + 36.0f), accent, folderName.c_str());
-                            drawList->AddText(ImVec2(min.x + 12.0f, min.y + 62.0f), text, "Double-click to enter");
-                            drawList->AddText(ImVec2(min.x + 12.0f, min.y + 84.0f), subtle, relativeFolder.c_str());
+                            DrawToolbarIcon(drawList, ToolbarIconKind::Folder, iconBounds, cardAccent);
+                            drawCardTextLineString(textMin, textMax, min.y + 10.0f, folderName, accent);
+                            drawCardTextLineString(textMin, textMax, min.y + 34.0f, "Folder", subtle);
 
                             if (hovered)
                             {
@@ -5783,22 +5850,71 @@
                             const bool selected = selectedContentItem_ == static_cast<int>(index);
                             const ImVec2 min = ImGui::GetItemRectMin();
                             const ImVec2 max = ImGui::GetItemRectMax();
+                            const bool keepFallbackTile = asset.type == "Mesh" || asset.type == "Source Mesh" || asset.type == "Material" || asset.type == "Shader";
+                            const float visualSize = keepFallbackTile ? previewSize : thumbnailSize;
+                            const ImRect previewBounds(
+                                ImVec2(min.x + contentPadding, min.y + (cardHeight - visualSize) * 0.5f),
+                                ImVec2(min.x + contentPadding + visualSize, min.y + (cardHeight - visualSize) * 0.5f + visualSize));
+                            const ImVec2 textMin(min.x + contentPadding + visualSize + 10.0f, min.y + 10.0f);
+                            const ImVec2 textMax(max.x - contentPadding, max.y - 8.0f);
+                            const std::string title = asset.path.stem().generic_string().empty() ? asset.fileName : asset.path.stem().generic_string();
 
                             const ImU32 fill = selected ? cardSelected : (hovered ? cardHover : cardFill);
                             drawList->AddRectFilled(min, max, fill, cardRounding);
                             drawList->AddRect(min, max, selected ? cardAccent : cardBorder, cardRounding, 0, selected ? 1.6f : 1.0f);
-                            if (selected || hovered)
+
+                            if (asset.type == "Texture")
                             {
-                                drawList->AddRectFilled(ImVec2(min.x, min.y), ImVec2(max.x, min.y + 4.0f), cardAccent, cardRounding);
+                                ensureTextureThumbnail(asset);
+                                ImTextureID thumbnailTexture = 0;
+                                UINT thumbnailWidth = 0;
+                                UINT thumbnailHeight = 0;
+                                if (renderer_.TryGetEditorAssetThumbnailTexture(asset.relativePath, thumbnailTexture, thumbnailWidth, thumbnailHeight) && thumbnailTexture != 0)
+                                {
+                                    ImVec2 uv0(0.0f, 0.0f);
+                                    ImVec2 uv1(1.0f, 1.0f);
+                                    const float srcAspect = static_cast<float>(std::max<UINT>(thumbnailWidth, 1u)) / static_cast<float>(std::max<UINT>(thumbnailHeight, 1u));
+                                    const float dstAspect = previewSize / previewSize;
+                                    if (srcAspect > dstAspect)
+                                    {
+                                        const float visibleU = dstAspect / srcAspect;
+                                        const float padU = (1.0f - visibleU) * 0.5f;
+                                        uv0.x = padU;
+                                        uv1.x = 1.0f - padU;
+                                    }
+                                    else if (srcAspect < dstAspect)
+                                    {
+                                        const float visibleV = srcAspect / dstAspect;
+                                        const float padV = (1.0f - visibleV) * 0.5f;
+                                        uv0.y = padV;
+                                        uv1.y = 1.0f - padV;
+                                    }
+
+                                    drawList->AddImageRounded(thumbnailTexture, previewBounds.Min, previewBounds.Max, uv0, uv1, IM_COL32_WHITE, 10.0f);
+                                }
                             }
-                            drawList->AddText(ImVec2(min.x + 12.0f, min.y + 12.0f), subtle, asset.type.c_str());
-                            drawList->AddText(ImVec2(min.x + 12.0f, min.y + 36.0f), accent, asset.fileName.c_str());
+                            else if (asset.type == "Mesh" || asset.type == "Source Mesh")
+                            {
+                                drawList->AddRectFilled(previewBounds.Min, previewBounds.Max, IM_COL32(36, 43, 54, 255), 8.0f);
+                                drawList->AddRect(previewBounds.Min, previewBounds.Max, IM_COL32(89, 101, 121, 255), 8.0f, 0, 1.0f);
+                                DrawToolbarIcon(drawList, ToolbarIconKind::StaticMesh, previewBounds, subtle);
+                            }
+                            else if (asset.type == "Material" || asset.type == "Shader")
+                            {
+                                drawList->AddRectFilled(previewBounds.Min, previewBounds.Max, IM_COL32(36, 43, 54, 255), 8.0f);
+                                drawList->AddRect(previewBounds.Min, previewBounds.Max, IM_COL32(89, 101, 121, 255), 8.0f, 0, 1.0f);
+                                DrawToolbarIcon(drawList, ToolbarIconKind::Settings, previewBounds, subtle);
+                            }
+                            else if (asset.type == "Audio")
+                            {
+                                DrawToolbarIcon(drawList, ToolbarIconKind::Stats, previewBounds, subtle);
+                            }
+
+                            drawCardTextLineString(textMin, textMax, min.y + 10.0f, title, accent);
 
                             char detailsBuffer[256];
-                            std::snprintf(detailsBuffer, sizeof(detailsBuffer), "%s | %s", asset.status.c_str(), asset.sizeLabel.c_str());
-                            drawList->AddText(ImVec2(min.x + 12.0f, min.y + 62.0f), text, detailsBuffer);
-
-                            drawList->AddText(ImVec2(min.x + 12.0f, min.y + 84.0f), subtle, asset.relativePath.c_str());
+                            std::snprintf(detailsBuffer, sizeof(detailsBuffer), "%s | %s | %s", asset.type.c_str(), asset.status.c_str(), asset.sizeLabel.c_str());
+                            drawCardTextLineString(textMin, textMax, min.y + 34.0f, detailsBuffer, text);
 
                             if (hovered)
                             {

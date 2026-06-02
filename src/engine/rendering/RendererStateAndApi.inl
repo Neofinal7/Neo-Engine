@@ -1339,6 +1339,73 @@
             return true;
         }
 
+        bool UpdateEditorAssetThumbnailTexture(
+            const std::string& assetKey,
+            const std::uint8_t* pixels,
+            UINT width,
+            UINT height,
+            std::string* outError = nullptr)
+        {
+            if (assetKey.empty() || pixels == nullptr || width == 0 || height == 0)
+            {
+                if (outError != nullptr)
+                {
+                    *outError = "Invalid editor asset thumbnail payload.";
+                }
+                return false;
+            }
+
+            EditorAssetThumbnailTexture& entry = editorAssetThumbnailTextures_[assetKey];
+            if (!entry.srvAllocated)
+            {
+                sceneDescriptorAllocator_.Allocate(&entry.srvCpu, &entry.srvGpu);
+                entry.srvAllocated = true;
+                entry.textureId = static_cast<ImTextureID>(entry.srvGpu.ptr);
+            }
+
+            if (entry.texture)
+            {
+                frameUploadGarbage_[frameIndex_].push_back(entry.texture);
+                entry.texture.Reset();
+            }
+
+            std::string createError;
+            if (!CreateTextureFromPixels(pixels, width, height, true, entry.texture, entry.srvCpu, createError))
+            {
+                if (outError != nullptr)
+                {
+                    *outError = createError;
+                }
+                return false;
+            }
+
+            entry.width = width;
+            entry.height = height;
+            return true;
+        }
+
+        bool TryGetEditorAssetThumbnailTexture(
+            const std::string& assetKey,
+            ImTextureID& outTextureId,
+            UINT& outWidth,
+            UINT& outHeight) const noexcept
+        {
+            outTextureId = 0;
+            outWidth = 0;
+            outHeight = 0;
+
+            const auto it = editorAssetThumbnailTextures_.find(assetKey);
+            if (it == editorAssetThumbnailTextures_.end() || it->second.textureId == 0)
+            {
+                return false;
+            }
+
+            outTextureId = it->second.textureId;
+            outWidth = it->second.width;
+            outHeight = it->second.height;
+            return true;
+        }
+
         bool TryGetMeshLocalBounds(const std::filesystem::path& contentRoot, const std::string& assetPath, Bounds3f& outBounds) const
         {
             const std::filesystem::path resolvedPath = ResolveRuntimeMeshPath(contentRoot, assetPath);
