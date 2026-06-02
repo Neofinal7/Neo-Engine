@@ -105,7 +105,13 @@
             Scale,
             Save,
             Stats,
-            Snap
+            Snap,
+            Settings,
+            Camera,
+            StaticMesh,
+            Light,
+            Volume,
+            None
         };
 
 
@@ -282,6 +288,147 @@
                 drawList->AddCircleFilled(center, std::max(1.5f, stroke * 0.75f), color, 12);
                 break;
             }
+            case ToolbarIconKind::Settings:
+            {
+                const float outerRadius = size * 0.20f;
+                const float innerRadius = size * 0.09f;
+                const float toothBaseRadius = outerRadius + size * 0.02f;
+                const float toothTipRadius = toothBaseRadius + size * 0.08f;
+
+                for (int tooth = 0; tooth < 8; ++tooth)
+                {
+                    const float angle = static_cast<float>(tooth) * (IM_PI * 0.25f);
+                    const ImVec2 direction = ImVec2(std::cos(angle), std::sin(angle));
+                    const ImVec2 normal = ImVec2(-direction.y, direction.x);
+                    const float toothHalfWidth = size * 0.028f;
+                    const ImVec2 baseLeft = ImVec2(
+                        center.x + direction.x * toothBaseRadius + normal.x * toothHalfWidth,
+                        center.y + direction.y * toothBaseRadius + normal.y * toothHalfWidth);
+                    const ImVec2 baseRight = ImVec2(
+                        center.x + direction.x * toothBaseRadius - normal.x * toothHalfWidth,
+                        center.y + direction.y * toothBaseRadius - normal.y * toothHalfWidth);
+                    const ImVec2 tipLeft = ImVec2(
+                        center.x + direction.x * toothTipRadius + normal.x * toothHalfWidth,
+                        center.y + direction.y * toothTipRadius + normal.y * toothHalfWidth);
+                    const ImVec2 tipRight = ImVec2(
+                        center.x + direction.x * toothTipRadius - normal.x * toothHalfWidth,
+                        center.y + direction.y * toothTipRadius - normal.y * toothHalfWidth);
+                    drawList->AddQuadFilled(baseLeft, tipLeft, tipRight, baseRight, color);
+                }
+
+                drawList->AddCircle(center, outerRadius, color, 24, stroke);
+                drawList->AddCircle(center, innerRadius, color, 16, stroke);
+                drawList->AddCircleFilled(center, std::max(1.5f, stroke * 0.65f), color, 12);
+                break;
+            }
+            case ToolbarIconKind::Camera:
+            {
+                const ImVec2 bodyMin = ImVec2(center.x - size * 0.22f, center.y - size * 0.13f);
+                const ImVec2 bodyMax = ImVec2(center.x + size * 0.14f, center.y + size * 0.13f);
+                const ImVec2 topMin = ImVec2(center.x - size * 0.10f, center.y - size * 0.21f);
+                const ImVec2 topMax = ImVec2(center.x + size * 0.02f, center.y - size * 0.13f);
+                const ImVec2 lensA = ImVec2(center.x + size * 0.14f, center.y - size * 0.09f);
+                const ImVec2 lensB = ImVec2(center.x + size * 0.28f, center.y);
+                const ImVec2 lensC = ImVec2(center.x + size * 0.14f, center.y + size * 0.09f);
+
+                drawList->AddRect(bodyMin, bodyMax, color, 2.0f, 0, stroke);
+                drawList->AddRectFilled(topMin, topMax, color, 1.0f);
+                drawList->AddTriangleFilled(lensA, lensB, lensC, color);
+                drawList->AddCircle(center, size * 0.07f, color, 16, stroke);
+                break;
+            }
+            case ToolbarIconKind::StaticMesh:
+            {
+                const ImVec2 frontMin = ImVec2(center.x - size * 0.18f, center.y - size * 0.12f);
+                const ImVec2 frontMax = ImVec2(center.x + size * 0.10f, center.y + size * 0.16f);
+                const ImVec2 offset = ImVec2(size * 0.11f, -size * 0.10f);
+                const ImVec2 backMin = ImVec2(frontMin.x + offset.x, frontMin.y + offset.y);
+                const ImVec2 backMax = ImVec2(frontMax.x + offset.x, frontMax.y + offset.y);
+
+                drawList->AddRect(frontMin, frontMax, color, 0.0f, 0, stroke);
+                drawList->AddRect(backMin, backMax, color, 0.0f, 0, stroke);
+                drawList->AddLine(frontMin, backMin, color, stroke);
+                drawList->AddLine(ImVec2(frontMax.x, frontMin.y), ImVec2(backMax.x, backMin.y), color, stroke);
+                drawList->AddLine(frontMax, backMax, color, stroke);
+                drawList->AddLine(ImVec2(frontMin.x, frontMax.y), ImVec2(backMin.x, backMax.y), color, stroke);
+                break;
+            }
+            case ToolbarIconKind::Light:
+            {
+                const ImVec2 bulbCenter = ImVec2(center.x, center.y - size * 0.05f);
+                const float bulbRadius = size * 0.16f;
+                const float baseHalfWidth = size * 0.08f;
+                const float baseTop = center.y + size * 0.09f;
+                const float baseBottom = center.y + size * 0.20f;
+
+                drawList->AddCircle(bulbCenter, bulbRadius, color, 20, stroke);
+                drawList->AddLine(
+                    ImVec2(bulbCenter.x - bulbRadius * 0.42f, bulbCenter.y + bulbRadius * 0.55f),
+                    ImVec2(center.x - baseHalfWidth * 0.7f, baseTop),
+                    color,
+                    stroke);
+                drawList->AddLine(
+                    ImVec2(bulbCenter.x + bulbRadius * 0.42f, bulbCenter.y + bulbRadius * 0.55f),
+                    ImVec2(center.x + baseHalfWidth * 0.7f, baseTop),
+                    color,
+                    stroke);
+                drawList->AddRectFilled(ImVec2(center.x - baseHalfWidth, baseTop), ImVec2(center.x + baseHalfWidth, baseBottom), color, 1.0f);
+                drawList->AddLine(
+                    ImVec2(center.x - bulbRadius * 0.30f, bulbCenter.y + bulbRadius * 0.10f),
+                    ImVec2(center.x, bulbCenter.y + bulbRadius * 0.32f),
+                    color,
+                    stroke);
+                drawList->AddLine(
+                    ImVec2(center.x, bulbCenter.y + bulbRadius * 0.32f),
+                    ImVec2(center.x + bulbRadius * 0.30f, bulbCenter.y + bulbRadius * 0.10f),
+                    color,
+                    stroke);
+                break;
+            }
+            case ToolbarIconKind::Volume:
+            {
+                const float outer = size * 0.24f;
+                const float inner = size * 0.12f;
+                const ImVec2 outerMin = ImVec2(center.x - outer, center.y - outer);
+                const ImVec2 outerMax = ImVec2(center.x + outer, center.y + outer);
+                const ImVec2 innerMin = ImVec2(center.x - inner, center.y - inner);
+                const ImVec2 innerMax = ImVec2(center.x + inner, center.y + inner);
+
+                drawList->AddRect(outerMin, outerMax, color, 0.0f, 0, stroke);
+                drawList->AddRect(innerMin, innerMax, color, 0.0f, 0, stroke);
+                drawList->AddLine(outerMin, innerMin, color, stroke);
+                drawList->AddLine(ImVec2(outerMax.x, outerMin.y), ImVec2(innerMax.x, innerMin.y), color, stroke);
+                drawList->AddLine(outerMax, innerMax, color, stroke);
+                drawList->AddLine(ImVec2(outerMin.x, outerMax.y), ImVec2(innerMin.x, innerMax.y), color, stroke);
+                break;
+            }
+            case ToolbarIconKind::None:
+                break;
+            }
+        }
+
+
+        static ToolbarIconKind OutlinerIconKind(SceneNodeKind kind)
+        {
+            switch (kind)
+            {
+            case SceneNodeKind::EditorCamera:
+            case SceneNodeKind::SceneCamera:
+                return ToolbarIconKind::Camera;
+            case SceneNodeKind::PhysicsFloor:
+            case SceneNodeKind::DynamicBox:
+            case SceneNodeKind::StaticBox:
+            case SceneNodeKind::StaticMesh:
+                return ToolbarIconKind::StaticMesh;
+            case SceneNodeKind::DirectionalLight:
+            case SceneNodeKind::PointLight:
+            case SceneNodeKind::SkyAtmosphere:
+            case SceneNodeKind::SkyLight:
+                return ToolbarIconKind::Light;
+            case SceneNodeKind::PostProcessVolume:
+                return ToolbarIconKind::Volume;
+            default:
+                return ToolbarIconKind::None;
             }
         }
 
@@ -1993,7 +2140,7 @@
             const ImVec4 accentHeld = ImVec4(1.0f, 0.82f, 0.0f, 1.0f);
             const ImVec4 darkText = ImVec4(0.05f, 0.05f, 0.05f, 1.0f);
 
-            auto drawLauncherButton = [&](const char* label, const ImVec2& size, bool emphasize) -> bool
+            auto drawLauncherButton = [&](const char* label, const ImVec2& size, bool emphasize, ToolbarIconKind icon = ToolbarIconKind::None) -> bool
             {
                 ImGuiWindow* window = ImGui::GetCurrentWindow();
                 if (window->SkipItems)
@@ -2003,7 +2150,11 @@
 
                 const ImGuiID id = window->GetID(label);
                 const ImVec2 labelSize = ImGui::CalcTextSize(label, nullptr, true);
-                const ImVec2 itemSize = ImGui::CalcItemSize(size, labelSize.x + style.FramePadding.x * 2.0f, labelSize.y + style.FramePadding.y * 2.0f);
+                const bool hasIcon = icon != ToolbarIconKind::None;
+                const float iconExtent = hasIcon ? std::max(22.0f, labelSize.y + 10.0f) : 0.0f;
+                const float contentGap = hasIcon ? style.ItemInnerSpacing.x : 0.0f;
+                const float contentWidth = labelSize.x + iconExtent + contentGap;
+                const ImVec2 itemSize = ImGui::CalcItemSize(size, contentWidth + style.FramePadding.x * 2.0f, labelSize.y + style.FramePadding.y * 2.0f);
                 const ImRect bb(window->DC.CursorPos, window->DC.CursorPos + itemSize);
                 ImGui::ItemSize(itemSize, style.FramePadding.y);
                 if (!ImGui::ItemAdd(bb, id))
@@ -2025,7 +2176,22 @@
                 {
                     ImGui::PushStyleColor(ImGuiCol_Text, darkText);
                 }
-                ImGui::RenderTextClipped(bb.Min, bb.Max, label, nullptr, &labelSize, style.ButtonTextAlign, &bb);
+
+                const float availableWidth = itemSize.x - style.FramePadding.x * 2.0f;
+                const float contentStartX = bb.Min.x + style.FramePadding.x + std::max(0.0f, (availableWidth - contentWidth) * style.ButtonTextAlign.x);
+                const float iconTop = bb.Min.y + (itemSize.y - iconExtent) * 0.5f;
+                const float labelTop = bb.Min.y + (itemSize.y - labelSize.y) * 0.5f;
+                if (hasIcon)
+                {
+                    const ImRect iconBounds(
+                        ImVec2(contentStartX, iconTop),
+                        ImVec2(contentStartX + iconExtent, iconTop + iconExtent));
+                    DrawToolbarIcon(window->DrawList, icon, iconBounds, ImGui::GetColorU32(ImGuiCol_Text));
+                }
+
+                ImGui::RenderText(
+                    ImVec2(contentStartX + iconExtent + contentGap, labelTop),
+                    label);
                 if (selected)
                 {
                     ImGui::PopStyleColor();
@@ -2033,10 +2199,10 @@
                 return pressed;
             };
 
-            auto drawSidebarEntry = [&](const char* label, LauncherSection section) -> bool
+            auto drawSidebarEntry = [&](const char* label, LauncherSection section, ToolbarIconKind icon = ToolbarIconKind::None) -> bool
             {
                 const bool active = launcherSection_ == section;
-                return drawLauncherButton(label, ImVec2(-FLT_MIN, 34.0f), active);
+                return drawLauncherButton(label, ImVec2(-FLT_MIN, 34.0f), active, icon);
             };
 
             ImGui::BeginChild("##LauncherSidebar", ImVec2(sidebarWidth, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -2050,7 +2216,10 @@
             {
                 launcherSection_ = LauncherSection::CreateProject;
             }
-            if (drawSidebarEntry("Settings", LauncherSection::Settings))
+            ImGui::Dummy(ImVec2(0.0f, 20.0f));
+            ImGui::Separator();
+            ImGui::Spacing();
+            if (drawSidebarEntry("Settings", LauncherSection::Settings, ToolbarIconKind::Settings))
             {
                 launcherSection_ = LauncherSection::Settings;
             }
@@ -4349,6 +4518,7 @@
         void DrawOutlinerWindow()
         {
             ImGui::Begin("Outliner");
+            const ImGuiStyle& style = ImGui::GetStyle();
             if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
             {
                 BeginRenameSelectedGameObject();
@@ -4467,7 +4637,12 @@
                             CommitSceneNodeRename();
                         }
                     }
-                    else if (ImGui::Selectable(node->name.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick))
+                    else if (ImGui::Selectable(
+                        "##OutlinerNode",
+                        selected,
+                        static_cast<ImGuiSelectableFlags>(
+                            static_cast<int>(ImGuiSelectableFlags_AllowDoubleClick)
+                            | static_cast<int>(ImGuiSelectableFlags_SpanAvailWidth))))
                     {
                         if (IsSceneNodeSelected(nodeIndex) && PrimarySelectedSceneNodeIndex() == nodeIndex && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                         {
@@ -4479,6 +4654,32 @@
                         }
 
                         ApplySceneSelectionClick(nodeIndex, IsCtrlModifierDown(), IsShiftModifierDown());
+                    }
+                    if (!renaming)
+                    {
+                        const ImRect itemRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+                        const ToolbarIconKind icon = OutlinerIconKind(node->kind);
+                        const float iconExtent = std::max(22.0f, ImGui::GetTextLineHeight() + 8.0f);
+                        const float textOffsetX = style.FramePadding.x + (icon != ToolbarIconKind::None ? iconExtent + 8.0f : 0.0f);
+                        const ImVec2 labelSize = ImGui::CalcTextSize(node->name.c_str(), nullptr, true);
+
+                        if (icon != ToolbarIconKind::None)
+                        {
+                            const float iconTop = itemRect.Min.y + (itemRect.GetHeight() - iconExtent) * 0.5f;
+                            const ImRect iconBounds(
+                                ImVec2(itemRect.Min.x + style.FramePadding.x, iconTop),
+                                ImVec2(itemRect.Min.x + style.FramePadding.x + iconExtent, iconTop + iconExtent));
+                            DrawToolbarIcon(ImGui::GetWindowDrawList(), icon, iconBounds, ImGui::GetColorU32(ImGuiCol_Text));
+                        }
+
+                        ImGui::RenderTextClipped(
+                            ImVec2(itemRect.Min.x + textOffsetX, itemRect.Min.y),
+                            itemRect.Max,
+                            node->name.c_str(),
+                            nullptr,
+                            &labelSize,
+                            ImVec2(0.0f, 0.5f),
+                            &itemRect);
                     }
                     if (CanAssignShaderToSceneNode(nodeIndex) && ImGui::BeginDragDropTarget())
                     {
