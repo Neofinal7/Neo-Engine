@@ -2172,12 +2172,17 @@
 
             ImGui::Begin("##LauncherRoot", nullptr, launcherFlags);
             const ImVec2 launcherSize = ImGui::GetContentRegionAvail();
-            const float sidebarWidth = 240.0f;
+            const float sidebarWidth = 264.0f;
             const ImGuiStyle& style = ImGui::GetStyle();
-            const ImVec4 accent = ImVec4(1.0f, 0.88f, 0.0f, 1.0f);
-            const ImVec4 accentHot = ImVec4(1.0f, 0.93f, 0.12f, 1.0f);
-            const ImVec4 accentHeld = ImVec4(1.0f, 0.82f, 0.0f, 1.0f);
+            const ImVec4 accent = ImVec4(1.0f, 0.84f, 0.18f, 1.0f);
+            const ImVec4 accentHot = ImVec4(1.0f, 0.90f, 0.30f, 1.0f);
+            const ImVec4 accentHeld = ImVec4(0.94f, 0.74f, 0.12f, 1.0f);
             const ImVec4 darkText = ImVec4(0.05f, 0.05f, 0.05f, 1.0f);
+            const ImVec4 surface = style.Colors[ImGuiCol_Button];
+            const ImVec4 surfaceHover = style.Colors[ImGuiCol_ButtonHovered];
+            const ImVec4 surfaceActive = style.Colors[ImGuiCol_ButtonActive];
+            const ImVec4 border = style.Colors[ImGuiCol_Border];
+            const float buttonRounding = std::max(style.FrameRounding, 14.0f);
 
             auto drawLauncherButton = [&](const char* label, const ImVec2& size, bool emphasize, ToolbarIconKind icon = ToolbarIconKind::None) -> bool
             {
@@ -2190,7 +2195,7 @@
                 const ImGuiID id = window->GetID(label);
                 const ImVec2 labelSize = ImGui::CalcTextSize(label, nullptr, true);
                 const bool hasIcon = icon != ToolbarIconKind::None;
-                const float iconExtent = hasIcon ? std::max(22.0f, labelSize.y + 10.0f) : 0.0f;
+                const float iconExtent = hasIcon ? std::max(24.0f, labelSize.y + 12.0f) : 0.0f;
                 const float contentGap = hasIcon ? style.ItemInnerSpacing.x : 0.0f;
                 const float contentWidth = labelSize.x + iconExtent + contentGap;
                 const ImVec2 itemSize = ImGui::CalcItemSize(size, contentWidth + style.FramePadding.x * 2.0f, labelSize.y + style.FramePadding.y * 2.0f);
@@ -2207,17 +2212,20 @@
                 const bool selected = emphasize || (held && hovered);
                 const ImU32 backgroundColor = emphasize
                     ? ImGui::GetColorU32(held && hovered ? accentHeld : hovered ? accentHot : accent)
-                    : ImGui::GetColorU32(held && hovered ? ImGuiCol_ButtonActive : hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
+                    : ImGui::GetColorU32(held && hovered ? surfaceActive : hovered ? surfaceHover : surface);
+                ImVec4 outline = emphasize ? accent : border;
+                outline.w = emphasize ? 0.42f : (hovered ? 0.92f : 0.62f);
 
                 ImGui::RenderNavCursor(bb, id);
-                ImGui::RenderFrame(bb.Min, bb.Max, backgroundColor, true, style.FrameRounding);
+                ImGui::RenderFrame(bb.Min, bb.Max, backgroundColor, true, buttonRounding);
+                window->DrawList->AddRect(bb.Min, bb.Max, ImGui::GetColorU32(outline), buttonRounding, 0, emphasize ? 1.5f : 1.0f);
                 if (selected)
                 {
                     ImGui::PushStyleColor(ImGuiCol_Text, darkText);
                 }
 
                 const float availableWidth = itemSize.x - style.FramePadding.x * 2.0f;
-                const float contentStartX = bb.Min.x + style.FramePadding.x + std::max(0.0f, (availableWidth - contentWidth) * style.ButtonTextAlign.x);
+                const float contentStartX = bb.Min.x + style.FramePadding.x + (hasIcon ? 0.0f : std::max(0.0f, (availableWidth - contentWidth) * style.ButtonTextAlign.x));
                 const float iconTop = bb.Min.y + (itemSize.y - iconExtent) * 0.5f;
                 const float labelTop = bb.Min.y + (itemSize.y - labelSize.y) * 0.5f;
                 if (hasIcon)
@@ -2241,11 +2249,14 @@
             auto drawSidebarEntry = [&](const char* label, LauncherSection section, ToolbarIconKind icon = ToolbarIconKind::None) -> bool
             {
                 const bool active = launcherSection_ == section;
-                return drawLauncherButton(label, ImVec2(-FLT_MIN, 34.0f), active, icon);
+                return drawLauncherButton(label, ImVec2(-FLT_MIN, 42.0f), active, icon);
             };
 
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 20.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
             ImGui::BeginChild("##LauncherSidebar", ImVec2(sidebarWidth, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-            ImGui::TextDisabled("Neo Engine");
+            ImGui::TextUnformatted("Neo Engine");
+            ImGui::TextDisabled("Launcher");
             ImGui::Separator();
             if (drawSidebarEntry("Projects", LauncherSection::Projects))
             {
@@ -2265,24 +2276,26 @@
             ImGui::Spacing();
             ImGui::Separator();
             ImGui::TextDisabled("Workflow");
-            ImGui::TextWrapped("Open recent projects or create a new one from the same launcher.");
+            ImGui::TextWrapped("Open a recent project, spin up a new one, and keep launcher scaling comfortable.");
             ImGui::EndChild();
+            ImGui::PopStyleVar(2);
 
             ImGui::SameLine();
 
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 20.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
             ImGui::BeginChild("##LauncherMain", ImVec2(launcherSize.x - sidebarWidth - 8.0f, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-            ImGui::TextDisabled("Launcher");
-            ImGui::SameLine();
-            ImGui::TextWrapped("| Create, open, and manage projects");
+            ImGui::TextUnformatted("Project Launcher");
+            ImGui::TextDisabled("Create, open, and manage projects from one clean workspace.");
             ImGui::Separator();
 
             if (launcherSection_ == LauncherSection::Projects)
             {
                 ImGui::TextDisabled("Projects");
-                ImGui::TextWrapped("Open a project from the recent list or browse to a project folder on disk.");
+                ImGui::TextWrapped("Jump back into a recent project or browse to one on disk.");
                 ImGui::Spacing();
 
-                if (drawLauncherButton("Browse Project Folder", ImVec2(220.0f, 34.0f), false))
+                if (drawLauncherButton("Browse Project Folder", ImVec2(240.0f, 40.0f), false))
                 {
                     std::filesystem::path picked;
                     if (BrowseForFolderDialog(picked))
@@ -2296,7 +2309,16 @@
                 if (recentProjects_.empty())
                 {
                     ImGui::Spacing();
-                    ImGui::TextDisabled("No recent projects yet.");
+                    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 18.0f);
+                    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+                    if (ImGui::BeginChild("##LauncherEmptyState", ImVec2(-FLT_MIN, 120.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+                    {
+                        ImGui::TextDisabled("No recent projects yet.");
+                        ImGui::Spacing();
+                        ImGui::TextWrapped("Create a project to seed your workspace, or browse to an existing folder to get started.");
+                    }
+                    ImGui::EndChild();
+                    ImGui::PopStyleVar(2);
                 }
                 else
                 {
@@ -2318,27 +2340,30 @@
                             const std::string projectName = projectRoot.filename().empty() ? label : projectRoot.filename().string();
 
                             ImGui::PushID(label.c_str());
-                            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+                            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 18.0f);
                             ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
-                            if (ImGui::BeginChild("##LauncherProjectCard", ImVec2(-FLT_MIN, 82.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+                            if (ImGui::BeginChild("##LauncherProjectCard", ImVec2(-FLT_MIN, 108.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
                             {
                                 if (ImGui::BeginTable("##LauncherProjectCardLayout", 2, ImGuiTableFlags_SizingStretchProp))
                                 {
                                     ImGui::TableSetupColumn("##ProjectDetails", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-                                    ImGui::TableSetupColumn("##ProjectActions", ImGuiTableColumnFlags_WidthFixed, 132.0f);
+                                    ImGui::TableSetupColumn("##ProjectActions", ImGuiTableColumnFlags_WidthFixed, 144.0f);
                                     ImGui::TableNextRow();
 
                                     ImGui::TableSetColumnIndex(0);
+                                    ImGui::TextDisabled("Recent Project");
                                     ImGui::TextUnformatted(projectName.c_str());
+                                    ImGui::TextDisabled("%s", projectRoot.generic_string().c_str());
+                                    ImGui::Spacing();
                                     ImGui::TextDisabled("%s", label.c_str());
 
                                     ImGui::TableSetColumnIndex(1);
                                     ImGui::Dummy(ImVec2(0.0f, 2.0f));
-                                    if (drawLauncherButton("Open", ImVec2(-FLT_MIN, 28.0f), true))
+                                    if (drawLauncherButton("Open", ImVec2(-FLT_MIN, 34.0f), true))
                                     {
                                         OpenProjectFromLauncher(projectPath);
                                     }
-                                    if (drawLauncherButton("Delete", ImVec2(-FLT_MIN, 22.0f), false))
+                                    if (drawLauncherButton("Delete", ImVec2(-FLT_MIN, 28.0f), false))
                                     {
                                         DeleteProjectFromLauncher(projectPath);
                                     }
@@ -2357,42 +2382,49 @@
             {
                 const float defaultLauncherScale = 0.9f;
                 ImGui::TextDisabled("Launcher Settings");
-                ImGui::TextWrapped("Adjust the launcher UI scale.");
+                ImGui::TextWrapped("Adjust launcher density so everything feels comfortable on your display.");
                 ImGui::Spacing();
 
-                ImGui::TextUnformatted("App Scale");
-                if (DrawInspectorDefaultReset(
-                        "LauncherAppScale",
-                        InspectorFloatIsDefault(launcherUiScale_, defaultLauncherScale),
-                        "Reset app scale to the default 0.9x"))
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 18.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+                if (ImGui::BeginChild("##LauncherSettingsCard", ImVec2(-FLT_MIN, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
                 {
-                    launcherUiScale_ = defaultLauncherScale;
-                    ApplyLauncherUiScale();
-                    SaveLauncherSettings();
-                }
+                    ImGui::TextUnformatted("App Scale");
+                    if (DrawInspectorDefaultReset(
+                            "LauncherAppScale",
+                            InspectorFloatIsDefault(launcherUiScale_, defaultLauncherScale),
+                            "Reset app scale to the default 0.9x"))
+                    {
+                        launcherUiScale_ = defaultLauncherScale;
+                        ApplyLauncherUiScale();
+                        SaveLauncherSettings();
+                    }
 
-                ImGui::SetNextItemWidth(-1.0f);
-                if (ImGui::DragFloat("##LauncherAppScale", &launcherUiScale_, 0.01f, 0.5f, 1.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
-                {
-                    launcherUiScale_ = std::clamp(launcherUiScale_, 0.5f, 1.5f);
-                    ApplyLauncherUiScale();
-                    SaveLauncherSettings();
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##LauncherAppScale", &launcherUiScale_, 0.01f, 0.5f, 1.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+                    {
+                        launcherUiScale_ = std::clamp(launcherUiScale_, 0.5f, 1.5f);
+                        ApplyLauncherUiScale();
+                        SaveLauncherSettings();
+                    }
+                    ImGui::TextDisabled("Controls the overall launcher UI scale. Range: 50%% - 150%%.");
                 }
-                ImGui::TextDisabled("Controls the overall launcher UI scale. Range: 50%% - 150%%.");
+                ImGui::EndChild();
+                ImGui::PopStyleVar(2);
             }
             else
             {
                 ImGui::TextDisabled("Create Project");
-                ImGui::TextWrapped("Choose a project name and a folder. The project will be created inside that folder.");
+                ImGui::TextWrapped("Choose a project name and a folder. The launcher will scaffold the project inside that location.");
                 ImGui::Spacing();
 
                 auto drawLauncherField = [&](const char* label, const char* hint, char* buffer, size_t bufferSize)
                 {
                     ImGui::TextDisabled("%s", label);
-                    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.166810f, 0.160605f, 0.154400f, 1.0f));
-                    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.207813f, 0.199538f, 0.191266f, 1.0f));
-                    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, accent);
-                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 10.0f));
+                    ImGui::PushStyleColor(ImGuiCol_FrameBg, surface);
+                    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, surfaceHover);
+                    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, surfaceActive);
+                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.0f, 12.0f));
                     ImGui::SetNextItemWidth(-FLT_MIN);
                     ImGui::InputTextWithHint(("##" + std::string(label)).c_str(), hint, buffer, bufferSize);
                     ImGui::PopStyleVar();
@@ -2406,7 +2438,7 @@
                     ImGui::TableNextRow();
 
                     ImGui::TableSetColumnIndex(0);
-                    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+                    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 18.0f);
                     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
                     if (ImGui::BeginChild("##CreateProjectFields", ImVec2(-FLT_MIN, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
                     {
@@ -2415,7 +2447,7 @@
                         drawLauncherField("Project Folder", "Choose where the new project folder will be created", launcherProjectLocation_.data(), launcherProjectLocation_.size());
 
                         ImGui::Spacing();
-                        if (drawLauncherButton("Browse Location", ImVec2(180.0f, 34.0f), false))
+                        if (drawLauncherButton("Browse Location", ImVec2(196.0f, 40.0f), false))
                         {
                             std::filesystem::path picked;
                             if (BrowseForFolderDialog(picked))
@@ -2426,7 +2458,7 @@
                         }
 
                         ImGui::Spacing();
-                        if (drawLauncherButton("Create Project", ImVec2(-FLT_MIN, 36.0f), true))
+                        if (drawLauncherButton("Create Project", ImVec2(-FLT_MIN, 40.0f), true))
                         {
                             CreateProjectFromLauncher();
                         }
@@ -2435,7 +2467,7 @@
                     ImGui::PopStyleVar(2);
 
                     ImGui::TableSetColumnIndex(1);
-                    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+                    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 18.0f);
                     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
                     if (ImGui::BeginChild("##CreateProjectPreview", ImVec2(-FLT_MIN, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
                     {
@@ -2469,6 +2501,7 @@
             }
 
             ImGui::EndChild();
+            ImGui::PopStyleVar(2);
             ImGui::End();
         }
 
@@ -4004,6 +4037,10 @@
                 ImGui::End();
                 return;
             }
+            const ImVec4 toolbarAccent = ImVec4(1.0f, 0.84f, 0.18f, 1.0f);
+            const ImVec4 toolbarAccentHot = ImVec4(1.0f, 0.90f, 0.30f, 1.0f);
+            const ImVec4 toolbarAccentHeld = ImVec4(0.94f, 0.74f, 0.12f, 1.0f);
+            const ImVec4 toolbarDarkText = ImVec4(0.05f, 0.05f, 0.05f, 1.0f);
             auto drawToolbarIconButton = [&](const char* label, ToolbarIconKind icon, const char* tooltip, bool active, bool enabled, const ImVec2& size)
                 {
                     bool pressed = false;
@@ -4038,14 +4075,18 @@
                     bool held = false;
                     pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held, ImGuiButtonFlags_None);
                     const bool selected = active || held;
+                    const float buttonRounding = std::max(style.FrameRounding, 12.0f);
                     const ImU32 backgroundColor = selected
-                        ? ImGui::GetColorU32(held && hovered ? ImVec4(1.0f, 0.82f, 0.0f, 1.0f) : hovered ? ImVec4(1.0f, 0.93f, 0.12f, 1.0f) : ImVec4(1.0f, 0.88f, 0.0f, 1.0f))
+                        ? ImGui::GetColorU32(held && hovered ? toolbarAccentHeld : hovered ? toolbarAccentHot : toolbarAccent)
                         : ImGui::GetColorU32(held && hovered ? ImGuiCol_ButtonActive : hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
+                    ImVec4 outline = selected ? toolbarAccent : style.Colors[ImGuiCol_Border];
+                    outline.w = selected ? 0.44f : (hovered ? 0.92f : 0.62f);
                     ImGui::RenderNavCursor(bb, id);
-                    ImGui::RenderFrame(bb.Min, bb.Max, backgroundColor, true, style.FrameRounding);
+                    ImGui::RenderFrame(bb.Min, bb.Max, backgroundColor, true, buttonRounding);
+                    window->DrawList->AddRect(bb.Min, bb.Max, ImGui::GetColorU32(outline), buttonRounding, 0, selected ? 1.5f : 1.0f);
 
                     const ImU32 iconColor = selected
-                        ? ImGui::GetColorU32(ImVec4(0.05f, 0.05f, 0.05f, 1.0f))
+                        ? ImGui::GetColorU32(toolbarDarkText)
                         : ImGui::GetColorU32(ImGuiCol_Text);
                     DrawToolbarIcon(ImGui::GetWindowDrawList(), icon, bb, iconColor);
 
@@ -4094,14 +4135,18 @@
                     bool held = false;
                     pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held, ImGuiButtonFlags_None);
                     const bool selected = active || held;
+                    const float buttonRounding = std::max(style.FrameRounding, 12.0f);
                     const ImU32 backgroundColor = selected
-                        ? ImGui::GetColorU32(held && hovered ? ImVec4(1.0f, 0.82f, 0.0f, 1.0f) : hovered ? ImVec4(1.0f, 0.93f, 0.12f, 1.0f) : ImVec4(1.0f, 0.88f, 0.0f, 1.0f))
+                        ? ImGui::GetColorU32(held && hovered ? toolbarAccentHeld : hovered ? toolbarAccentHot : toolbarAccent)
                         : ImGui::GetColorU32(held && hovered ? ImGuiCol_ButtonActive : hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
+                    ImVec4 outline = selected ? toolbarAccent : style.Colors[ImGuiCol_Border];
+                    outline.w = selected ? 0.44f : (hovered ? 0.92f : 0.62f);
                     ImGui::RenderNavCursor(bb, id);
-                    ImGui::RenderFrame(bb.Min, bb.Max, backgroundColor, true, style.FrameRounding);
+                    ImGui::RenderFrame(bb.Min, bb.Max, backgroundColor, true, buttonRounding);
+                    window->DrawList->AddRect(bb.Min, bb.Max, ImGui::GetColorU32(outline), buttonRounding, 0, selected ? 1.5f : 1.0f);
                     if (selected)
                     {
-                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.05f, 0.05f, 0.05f, 1.0f));
+                        ImGui::PushStyleColor(ImGuiCol_Text, toolbarDarkText);
                     }
                     ImGui::RenderTextClipped(bb.Min, bb.Max, label, NULL, &labelSize, style.ButtonTextAlign, &bb);
                     if (selected)
@@ -4189,16 +4234,16 @@
                 ImGui::TextDisabled("| %s", projectDirty_ ? "Unsaved changes" : "Saved");
                 ImGui::Separator();
 
-                const ImVec2 toolbarButtonSize(34.0f, 34.0f);
-                const float toolbarInnerSpacing = 4.0f;
-                const float toolbarGroupSpacing = 32.0f;
+                const ImVec2 toolbarButtonSize(38.0f, 38.0f);
+                const float toolbarInnerSpacing = 6.0f;
+                const float toolbarGroupSpacing = 18.0f;
                 auto drawToolbarGroupFrame = []
                     {
-                        const ImVec2 padding(5.0f, 4.0f);
+                        const ImVec2 padding(8.0f, 7.0f);
                         const ImVec2 min = ImVec2(ImGui::GetItemRectMin().x - padding.x, ImGui::GetItemRectMin().y - padding.y);
                         const ImVec2 max = ImVec2(ImGui::GetItemRectMax().x + padding.x, ImGui::GetItemRectMax().y + padding.y);
-                        const ImU32 borderColor = ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 0.16f));
-                        ImGui::GetWindowDrawList()->AddRect(min, max, borderColor, 7.0f, 0, 1.0f);
+                        const ImU32 borderColor = ImGui::GetColorU32(ImVec4(0.26f, 0.27f, 0.30f, 0.92f));
+                        ImGui::GetWindowDrawList()->AddRect(min, max, borderColor, 14.0f, 0, 1.0f);
                     };
                 auto finishToolbarGroup = [&]
                     {
@@ -4251,7 +4296,7 @@
                     MarkProjectDirty();
                 }
                 ImGui::SameLine(0.0f, toolbarInnerSpacing);
-                ImGui::SetNextItemWidth(gizmoMode_ == GizmoMode::Rotate ? 70.0f : 64.0f);
+                ImGui::SetNextItemWidth(gizmoMode_ == GizmoMode::Rotate ? 82.0f : 76.0f);
                 float* activeSnapStep = ActiveTransformSnapStep();
                 const float snapSpeed = gizmoMode_ == GizmoMode::Rotate ? 1.0f : 0.05f;
                 const float snapMin = gizmoMode_ == GizmoMode::Rotate ? 0.1f : 0.01f;
@@ -4564,11 +4609,11 @@
                 BeginRenameSelectedGameObject();
             }
 
-            ImGui::TextDisabled("GameObjects");
+            ImGui::TextUnformatted("GameObjects");
             ImGui::SameLine();
             ImGui::TextDisabled("| %zu selected", SelectedSceneNodeCount());
             ImGui::SameLine();
-            if (ImGui::Button("+", ImVec2(24.0f, 0.0f)))
+            if (ImGui::Button("Add", ImVec2(56.0f, 30.0f)))
             {
                 ImGui::OpenPopup("##AddSceneNodePopup");
             }
@@ -4608,10 +4653,12 @@
             }
             ImGui::Separator();
             ImGui::PushItemWidth(-1.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 8.0f));
             if (ImGui::InputTextWithHint("##OutlinerSearch", "Search game objects", outlinerSearch_.data(), outlinerSearch_.size()))
             {
                 MarkProjectDirty();
             }
+            ImGui::PopStyleVar();
             ImGui::PopItemWidth();
             ImGui::Separator();
 
@@ -4744,72 +4791,79 @@
 
                 ImGui::Spacing();
                 ImGui::Separator();
-                ImGui::TextDisabled("Details");
-                const SceneNodeState* node = PrimarySelectedSceneNode();
-                if (node == nullptr)
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+                if (ImGui::BeginChild("##OutlinerDetailsCard", ImVec2(0.0f, 0.0f), true, ImGuiWindowFlags_NoScrollWithMouse))
                 {
-                    ImGui::TextDisabled("Nothing selected.");
-                    ImGui::TextWrapped("Select from the viewport or the outliner.");
+                    ImGui::TextDisabled("Details");
+                    const SceneNodeState* node = PrimarySelectedSceneNode();
+                    if (node == nullptr)
+                    {
+                        ImGui::TextDisabled("Nothing selected.");
+                        ImGui::TextWrapped("Select from the viewport or the outliner.");
+                    }
+                    else
+                    {
+                        ImGui::Text("Primary: %s", node->name.c_str());
+                        ImGui::Text("ID: %llu", static_cast<unsigned long long>(node->gameObjectId));
+                        ImGui::Text("Kind: %s", SceneNodeKindLabel(node->kind));
+                        ImGui::Text("Session: %s", SimulationStatusLabel());
+                        ImGui::Text("Tool: %s", GizmoModeLabel(gizmoMode_));
+                        if (SelectedSceneNodeCount() > 1)
+                        {
+                            ImGui::TextDisabled("Editing uses the primary selection.");
+                        }
+                        if (node->kind == SceneNodeKind::EditorCamera || node->kind == SceneNodeKind::SceneCamera)
+                        {
+                            ImGui::Text("Camera is controlled directly in the viewport.");
+                        }
+                        else if (node->kind == SceneNodeKind::PhysicsFloor)
+                        {
+                            ImGui::Text("Static collider preview.");
+                        }
+                        else if (node->kind == SceneNodeKind::DynamicBox || node->kind == SceneNodeKind::StaticBox)
+                        {
+                            ImGui::Text("Mobility: %s", NodeMobilityLabel(node->mobility));
+                            ImGui::Text("Physics: %s", node->physics.simulate ? "Simulated" : "Off");
+                        }
+                        else if (node->kind == SceneNodeKind::StaticMesh)
+                        {
+                            ImGui::Text("Imported mesh instance.");
+                            ImGui::Text("Mobility: %s", NodeMobilityLabel(node->mobility));
+                            ImGui::Text("Physics: %s", node->physics.simulate ? "Simulated" : "Off");
+                        }
+                        else if (node->kind == SceneNodeKind::DirectionalLight)
+                        {
+                            ImGui::Text("Directional light.");
+                        }
+                        else if (node->kind == SceneNodeKind::PointLight)
+                        {
+                            ImGui::Text("Point light.");
+                        }
+                        else if (node->kind == SceneNodeKind::SkyAtmosphere)
+                        {
+                            ImGui::Text("Optional sky atmosphere.");
+                        }
+                        else if (node->kind == SceneNodeKind::SkyLight)
+                        {
+                            ImGui::Text("Ambient sky light.");
+                        }
+                        else if (node->kind == SceneNodeKind::PostProcessVolume)
+                        {
+                            ImGui::Text("Post process volume.");
+                            ImGui::Text("Mode: %s", node->postProcessVolume.unbound ? "Unbound" : "Bounded");
+                            ImGui::Text("Exposure EV100: %.2f", node->postProcessVolume.exposure);
+                            ImGui::Text("Global Brightness: %.2f", node->postProcessVolume.brightness);
+                            ImGui::Text("Saturation: %.2f", node->postProcessVolume.saturation);
+                            ImGui::Text("Gamma: %.2f", node->postProcessVolume.gamma);
+                            ImGui::Text("Highlight: %.2f", node->postProcessVolume.highlight);
+                            ImGui::Text("Shadows: %.2f", node->postProcessVolume.shadows);
+                            ImGui::Text("Contrast: %.2f", node->postProcessVolume.contrast);
+                        }
+                    }
                 }
-                else
-                {
-                    ImGui::Text("Primary: %s", node->name.c_str());
-                    ImGui::Text("ID: %llu", static_cast<unsigned long long>(node->gameObjectId));
-                    ImGui::Text("Kind: %s", SceneNodeKindLabel(node->kind));
-                    ImGui::Text("Session: %s", SimulationStatusLabel());
-                    ImGui::Text("Tool: %s", GizmoModeLabel(gizmoMode_));
-                    if (SelectedSceneNodeCount() > 1)
-                    {
-                        ImGui::TextDisabled("Editing uses the primary selection.");
-                    }
-                    if (node->kind == SceneNodeKind::EditorCamera || node->kind == SceneNodeKind::SceneCamera)
-                    {
-                        ImGui::Text("Camera is controlled directly in the viewport.");
-                    }
-                    else if (node->kind == SceneNodeKind::PhysicsFloor)
-                    {
-                        ImGui::Text("Static collider preview.");
-                    }
-                    else if (node->kind == SceneNodeKind::DynamicBox || node->kind == SceneNodeKind::StaticBox)
-                    {
-                        ImGui::Text("Mobility: %s", NodeMobilityLabel(node->mobility));
-                        ImGui::Text("Physics: %s", node->physics.simulate ? "Simulated" : "Off");
-                    }
-                    else if (node->kind == SceneNodeKind::StaticMesh)
-                    {
-                        ImGui::Text("Imported mesh instance.");
-                        ImGui::Text("Mobility: %s", NodeMobilityLabel(node->mobility));
-                        ImGui::Text("Physics: %s", node->physics.simulate ? "Simulated" : "Off");
-                    }
-                    else if (node->kind == SceneNodeKind::DirectionalLight)
-                    {
-                        ImGui::Text("Directional light.");
-                    }
-                    else if (node->kind == SceneNodeKind::PointLight)
-                    {
-                        ImGui::Text("Point light.");
-                    }
-                    else if (node->kind == SceneNodeKind::SkyAtmosphere)
-                    {
-                        ImGui::Text("Optional sky atmosphere.");
-                    }
-                    else if (node->kind == SceneNodeKind::SkyLight)
-                    {
-                        ImGui::Text("Ambient sky light.");
-                    }
-                    else if (node->kind == SceneNodeKind::PostProcessVolume)
-                    {
-                        ImGui::Text("Post process volume.");
-                        ImGui::Text("Mode: %s", node->postProcessVolume.unbound ? "Unbound" : "Bounded");
-                        ImGui::Text("Exposure EV100: %.2f", node->postProcessVolume.exposure);
-                        ImGui::Text("Global Brightness: %.2f", node->postProcessVolume.brightness);
-                        ImGui::Text("Saturation: %.2f", node->postProcessVolume.saturation);
-                        ImGui::Text("Gamma: %.2f", node->postProcessVolume.gamma);
-                        ImGui::Text("Highlight: %.2f", node->postProcessVolume.highlight);
-                        ImGui::Text("Shadows: %.2f", node->postProcessVolume.shadows);
-                        ImGui::Text("Contrast: %.2f", node->postProcessVolume.contrast);
-                    }
-                }
+                ImGui::EndChild();
+                ImGui::PopStyleVar(2);
             }
             ImGui::EndChild();
             ImGui::End();
@@ -5460,12 +5514,13 @@
                 ImGuiWindowFlags_NoScrollbar |
                 ImGuiWindowFlags_NoScrollWithMouse;
 
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 14.0f));
             ImGui::Begin("##ContentDrawer", nullptr, drawerFlags);
-            ImGui::PopStyleVar(2);
+            ImGui::PopStyleVar(3);
 
-            const float splitterThickness = 4.0f;
+            const float splitterThickness = 6.0f;
             const ImVec2 splitterMin = ImGui::GetCursorScreenPos();
             ImGui::InvisibleButton("##drawerSplitter", ImVec2(-1.0f, splitterThickness));
             if (ImGui::IsItemHovered() || ImGui::IsItemActive())
@@ -5481,7 +5536,8 @@
             ImGui::GetWindowDrawList()->AddRectFilled(
                 splitterMin,
                 ImVec2(splitterMin.x + ImGui::GetWindowWidth(), splitterMin.y + splitterThickness),
-                ImGui::IsItemActive() ? IM_COL32(180, 180, 180, 255) : IM_COL32(80, 80, 80, 200));
+                ImGui::IsItemActive() ? IM_COL32(255, 214, 120, 255) : IM_COL32(84, 92, 108, 220),
+                splitterThickness * 0.5f);
 
             ImGui::TextUnformatted("Content Drawer");
             ImGui::SameLine();
@@ -5493,10 +5549,12 @@
             if (contentDrawerAnimation_ > 0.35f)
             {
                 ImGui::PushItemWidth(-1.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 8.0f));
                 if (ImGui::InputTextWithHint("##ContentSearch", "Search content", contentSearch_.data(), contentSearch_.size()))
                 {
                     MarkProjectDirty();
                 }
+                ImGui::PopStyleVar();
                 ImGui::PopItemWidth();
 
                 const std::size_t entryCount = assetDatabase_.EntryCount();
@@ -5575,6 +5633,8 @@
 
                     ImGui::BeginChild("##ContentSplit", ImVec2(0.0f, 0.0f), false);
 
+                    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14.0f);
+                    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
                     ImGui::BeginChild("##ContentFilters", ImVec2(180.0f, 0.0f), true);
                     ImGui::TextDisabled("Categories");
                     ImGui::Separator();
@@ -5601,18 +5661,21 @@
                     ImGui::TextWrapped("Cards on the right show file name, type, size, and status.");
                     ImGui::TextWrapped("Import copies files into the current project's Content folder.");
                     ImGui::EndChild();
+                    ImGui::PopStyleVar(2);
 
                     ImGui::SameLine();
 
+                    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14.0f);
+                    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
                     ImGui::BeginChild("##ContentGrid", ImVec2(0.0f, 0.0f), true);
                     ImGui::TextDisabled("Assets");
                     ImGui::SameLine();
                     ImGui::TextDisabled("(%zu visible)", visibleContentFolders_.size() + visibleContentAssets_.size());
                     ImGui::Separator();
 
-                    const float cardWidth = 220.0f;
-                    const float cardHeight = 104.0f;
-                    const float cardSpacing = 12.0f;
+                    const float cardWidth = 232.0f;
+                    const float cardHeight = 116.0f;
+                    const float cardSpacing = 14.0f;
                     const float gridWidth = ImGui::GetContentRegionAvail().x;
                     const int columns = std::max(1, static_cast<int>((gridWidth + cardSpacing) / (cardWidth + cardSpacing)));
 
@@ -5654,13 +5717,15 @@
                     else
                     {
                         ImDrawList* drawList = ImGui::GetWindowDrawList();
-                        const ImU32 cardFill = IM_COL32(46, 41, 39, 255);
-                        const ImU32 cardHover = IM_COL32(56, 52, 48, 255);
-                        const ImU32 cardSelected = IM_COL32(70, 65, 60, 255);
-                        const ImU32 cardBorder = IM_COL32(100, 92, 85, 255);
-                        const ImU32 accent = IM_COL32(216, 216, 216, 255);
+                        const ImU32 cardFill = IM_COL32(28, 33, 41, 255);
+                        const ImU32 cardHover = IM_COL32(36, 43, 54, 255);
+                        const ImU32 cardSelected = IM_COL32(45, 56, 71, 255);
+                        const ImU32 cardBorder = IM_COL32(89, 101, 121, 255);
+                        const ImU32 cardAccent = IM_COL32(255, 214, 120, 255);
+                        const ImU32 accent = IM_COL32(232, 236, 244, 255);
                         const ImU32 text = IM_COL32(216, 216, 216, 255);
-                        const ImU32 subtle = IM_COL32(195, 188, 179, 255);
+                        const ImU32 subtle = IM_COL32(166, 177, 194, 255);
+                        const float cardRounding = 14.0f;
 
                         for (std::size_t i = 0; i < visibleContentFolders_.size(); ++i)
                         {
@@ -5679,12 +5744,13 @@
                             const ImVec2 min = ImGui::GetItemRectMin();
                             const ImVec2 max = ImGui::GetItemRectMax();
 
-                            drawList->AddRectFilled(min, max, hovered ? cardHover : cardFill, 8.0f);
-                            drawList->AddRect(min, max, cardBorder, 8.0f, 0, 1.0f);
-                            drawList->AddText(ImVec2(min.x + 10.0f, min.y + 10.0f), accent, folderName.c_str());
-                            drawList->AddText(ImVec2(min.x + 10.0f, min.y + 34.0f), text, "Folder | Open");
-                            drawList->AddText(ImVec2(min.x + 10.0f, min.y + 52.0f), subtle, "Double-click to enter");
-                            drawList->AddText(ImVec2(min.x + 10.0f, min.y + 70.0f), subtle, relativeFolder.c_str());
+                            drawList->AddRectFilled(min, max, hovered ? cardHover : cardFill, cardRounding);
+                            drawList->AddRect(min, max, hovered ? cardAccent : cardBorder, cardRounding, 0, hovered ? 1.4f : 1.0f);
+                            drawList->AddRectFilled(ImVec2(min.x, min.y), ImVec2(max.x, min.y + 4.0f), cardAccent, cardRounding);
+                            drawList->AddText(ImVec2(min.x + 12.0f, min.y + 12.0f), subtle, "Folder");
+                            drawList->AddText(ImVec2(min.x + 12.0f, min.y + 36.0f), accent, folderName.c_str());
+                            drawList->AddText(ImVec2(min.x + 12.0f, min.y + 62.0f), text, "Double-click to enter");
+                            drawList->AddText(ImVec2(min.x + 12.0f, min.y + 84.0f), subtle, relativeFolder.c_str());
 
                             if (hovered)
                             {
@@ -5719,16 +5785,20 @@
                             const ImVec2 max = ImGui::GetItemRectMax();
 
                             const ImU32 fill = selected ? cardSelected : (hovered ? cardHover : cardFill);
-                            drawList->AddRectFilled(min, max, fill, 8.0f);
-                            drawList->AddRect(min, max, cardBorder, 8.0f, 0, 1.0f);
-                            drawList->AddText(ImVec2(min.x + 10.0f, min.y + 10.0f), accent, asset.fileName.c_str());
+                            drawList->AddRectFilled(min, max, fill, cardRounding);
+                            drawList->AddRect(min, max, selected ? cardAccent : cardBorder, cardRounding, 0, selected ? 1.6f : 1.0f);
+                            if (selected || hovered)
+                            {
+                                drawList->AddRectFilled(ImVec2(min.x, min.y), ImVec2(max.x, min.y + 4.0f), cardAccent, cardRounding);
+                            }
+                            drawList->AddText(ImVec2(min.x + 12.0f, min.y + 12.0f), subtle, asset.type.c_str());
+                            drawList->AddText(ImVec2(min.x + 12.0f, min.y + 36.0f), accent, asset.fileName.c_str());
 
                             char detailsBuffer[256];
-                            std::snprintf(detailsBuffer, sizeof(detailsBuffer), "%s | %s", asset.type.c_str(), asset.status.c_str());
-                            drawList->AddText(ImVec2(min.x + 10.0f, min.y + 34.0f), text, detailsBuffer);
+                            std::snprintf(detailsBuffer, sizeof(detailsBuffer), "%s | %s", asset.status.c_str(), asset.sizeLabel.c_str());
+                            drawList->AddText(ImVec2(min.x + 12.0f, min.y + 62.0f), text, detailsBuffer);
 
-                            drawList->AddText(ImVec2(min.x + 10.0f, min.y + 52.0f), subtle, asset.sizeLabel.c_str());
-                            drawList->AddText(ImVec2(min.x + 10.0f, min.y + 70.0f), subtle, asset.relativePath.c_str());
+                            drawList->AddText(ImVec2(min.x + 12.0f, min.y + 84.0f), subtle, asset.relativePath.c_str());
 
                             if (hovered)
                             {
@@ -5820,6 +5890,7 @@
                     }
 
                     ImGui::EndChild();
+                    ImGui::PopStyleVar(2);
                     ImGui::EndChild();
 
                     ImGui::Separator();
