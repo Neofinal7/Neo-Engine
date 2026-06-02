@@ -2363,6 +2363,7 @@
                             ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
                             if (ImGui::BeginChild("##LauncherProjectCard", ImVec2(-FLT_MIN, 108.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
                             {
+                                ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 18.0f);
                                 if (ImGui::BeginTable("##LauncherProjectCardLayout", 2, ImGuiTableFlags_SizingStretchProp))
                                 {
                                     ImGui::TableSetupColumn("##ProjectDetails", ImGuiTableColumnFlags_WidthStretch, 1.0f);
@@ -2377,7 +2378,7 @@
                                     ImGui::TextDisabled("%s", label.c_str());
 
                                     ImGui::TableSetColumnIndex(1);
-                                    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                                    ImGui::Dummy(ImVec2(0.0f, 0.0f));
                                     if (drawLauncherButton("Open", ImVec2(-FLT_MIN, 34.0f), true))
                                     {
                                         OpenProjectFromLauncher(projectPath);
