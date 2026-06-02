@@ -368,11 +368,11 @@
             }
             case ToolbarIconKind::Light:
             {
-                const ImVec2 bulbCenter = ImVec2(center.x, center.y - size * 0.05f);
-                const float bulbRadius = size * 0.16f;
-                const float baseHalfWidth = size * 0.08f;
-                const float baseTop = center.y + size * 0.09f;
-                const float baseBottom = center.y + size * 0.20f;
+                const ImVec2 bulbCenter = ImVec2(center.x, center.y - size * 0.04f);
+                const float bulbRadius = size * 0.20f;
+                const float baseHalfWidth = size * 0.10f;
+                const float baseTop = center.y + size * 0.12f;
+                const float baseBottom = center.y + size * 0.26f;
 
                 drawList->AddCircle(bulbCenter, bulbRadius, color, 20, stroke);
                 drawList->AddLine(
