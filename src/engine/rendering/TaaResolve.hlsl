@@ -68,8 +68,12 @@ float Luma(float3 color)
 
 float3 SampleCurrentPoint(float2 uv, int2 offsetPixels)
 {
-    float2 offsetUv = uv + (currentJitterPixels + float2(offsetPixels)) * invRenderSize;
-    return currentColorTex.SampleLevel(pointClampSampler, saturate(offsetUv), 0.0).rgb;
+    // The scene color texture has already been rasterized with the jittered
+    // projection. Sample its integer pixel neighborhood directly. Applying
+    // currentJitterPixels to the lookup again misaligns color against the
+    // depth and motion neighborhoods used by this resolve.
+    const float2 offsetUv = saturate(uv + float2(offsetPixels) * invRenderSize);
+    return currentColorTex.SampleLevel(pointClampSampler, offsetUv, 0.0).rgb;
 }
 
 float2 OffsetUv(float2 uv, int2 offsetPixels)
@@ -125,7 +129,10 @@ float3 SampleCurrentReconstructed(float2 uv)
         for (int x = -1; x <= 1; ++x)
         {
             const int2 offset = int2(x, y);
-            const float2 sampleOffset = float2(offset) + currentJitterPixels;
+            // A positive projection jitter shifts rasterized geometry by +jitter.
+            // Therefore an input tap at `offset` represents an unjittered
+            // location at `offset - jitter`.
+            const float2 sampleOffset = float2(offset) - currentJitterPixels;
             const float weight = ReconstructionWeight(sampleOffset);
             colorSum += max(SampleCurrentPoint(uv, offset), 0.0.xxx) * weight;
             weightSum += weight;

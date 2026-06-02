@@ -837,11 +837,46 @@
             sceneFrameConstants.timeSeconds[2] = sceneTimeSeconds * 2.0f;
             sceneFrameConstants.timeSeconds[3] = 1.0f;
 
-            EnsureConstantBufferCapacity(sceneFrameConstantBuffer_, sceneFrameConstantBufferMapped_, sceneFrameConstantBufferCapacity_, AlignConstantBufferSize(sizeof(SceneFrameConstants)));
-            EnsureConstantBufferCapacity(sceneLightingConstantBuffer_, sceneLightingConstantBufferMapped_, sceneLightingConstantBufferCapacity_, AlignConstantBufferSize(sizeof(LightingConstants)));
+            // The renderer permits multiple swap-chain frames to be in flight.
+            // Keep the upload data consumed by queued command lists isolated per
+            // DXGI back-buffer slot instead of rewriting one shared memory range.
+            const UINT frameUploadSlot = frameIndex_;
+            const UINT sceneFrameConstantStride = AlignConstantBufferSize(sizeof(SceneFrameConstants));
+            const UINT sceneLightingConstantStride = AlignConstantBufferSize(sizeof(LightingConstants));
             const UINT objectStride = AlignConstantBufferSize(sizeof(ObjectConstants));
-            const UINT objectCapacityBytes = std::max<UINT>(1u, static_cast<UINT>(geometryDrawItems.size())) * objectStride;
-            const bool objectConstantBufferRecreated = EnsureConstantBufferCapacity(sceneObjectConstantBuffer_, sceneObjectConstantBufferMapped_, sceneObjectConstantBufferCapacity_, objectCapacityBytes);
+            const UINT requiredObjectFrameStride = std::max<UINT>(1u, static_cast<UINT>(geometryDrawItems.size())) * objectStride;
+
+            EnsureConstantBufferCapacity(
+                sceneFrameConstantBuffer_,
+                sceneFrameConstantBufferMapped_,
+                sceneFrameConstantBufferCapacity_,
+                sceneFrameConstantStride * static_cast<UINT>(kFrameCount));
+            EnsureConstantBufferCapacity(
+                sceneLightingConstantBuffer_,
+                sceneLightingConstantBufferMapped_,
+                sceneLightingConstantBufferCapacity_,
+                sceneLightingConstantStride * static_cast<UINT>(kFrameCount));
+            EnsureConstantBufferCapacity(
+                sceneObjectConstantBuffer_,
+                sceneObjectConstantBufferMapped_,
+                sceneObjectConstantBufferCapacity_,
+                requiredObjectFrameStride * static_cast<UINT>(kFrameCount));
+
+            // Capacity can grow beyond the exact requested byte count. Derive a
+            // stable, aligned slice stride from the allocated capacity so frame
+            // regions cannot overlap if draw count changes while older work is queued.
+            const UINT objectFrameStride =
+                (sceneObjectConstantBufferCapacity_ / static_cast<UINT>(kFrameCount) / objectStride) * objectStride;
+
+            const UINT64 sceneFrameConstantOffset = static_cast<UINT64>(frameUploadSlot) * sceneFrameConstantStride;
+            const UINT64 sceneLightingConstantOffset = static_cast<UINT64>(frameUploadSlot) * sceneLightingConstantStride;
+            const UINT64 objectFrameOffset = static_cast<UINT64>(frameUploadSlot) * objectFrameStride;
+            const D3D12_GPU_VIRTUAL_ADDRESS sceneFrameConstantBufferAddress =
+                sceneFrameConstantBuffer_->GetGPUVirtualAddress() + sceneFrameConstantOffset;
+            const D3D12_GPU_VIRTUAL_ADDRESS sceneLightingConstantBufferAddress =
+                sceneLightingConstantBuffer_->GetGPUVirtualAddress() + sceneLightingConstantOffset;
+            const D3D12_GPU_VIRTUAL_ADDRESS objectBufferBaseAddress =
+                sceneObjectConstantBuffer_->GetGPUVirtualAddress() + objectFrameOffset;
 
             const UINT postProcessVolumeCapacityBytes = std::max<UINT>(
                 static_cast<UINT>(sizeof(PostProcessVolumeGpu)),
@@ -873,32 +908,28 @@
                 std::memset(scenePostProcessVolumeBufferMapped_, 0, sizeof(PostProcessVolumeGpu));
             }
 
-            const D3D12_GPU_VIRTUAL_ADDRESS objectBufferBaseAddress = sceneObjectConstantBuffer_->GetGPUVirtualAddress();
             const UINT defaultWhiteIndex = SceneSrvDescriptorIndex(defaultWhiteTextureSrv_);
             const UINT defaultBlackIndex = SceneSrvDescriptorIndex(defaultBlackTextureSrv_);
             const UINT defaultNormalIndex = SceneSrvDescriptorIndex(defaultNormalTextureSrv_);
-            if (!drawItemsValid || objectConstantsDirty || objectConstantBufferRecreated)
+            // Every frame slot needs a populated object slice. Copying only when
+            // transforms are dirty would leave freshly allocated slices undefined.
+            for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
             {
-                for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
-                {
-                    const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
-                    ObjectConstants uploadConstants = drawItem.constants;
-                    uploadConstants.textureDescriptorIndices[0] = drawItem.baseColorSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.baseColorSrv) : defaultWhiteIndex;
-                    uploadConstants.textureDescriptorIndices[1] = drawItem.normalSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.normalSrv) : defaultNormalIndex;
-                    uploadConstants.textureDescriptorIndices[2] = drawItem.metallicSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.metallicSrv) : defaultBlackIndex;
-                    uploadConstants.textureDescriptorIndices[3] = drawItem.roughnessSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.roughnessSrv) : defaultWhiteIndex;
-                    uploadConstants.textureDescriptorIndices[4] = drawItem.specularSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.specularSrv) : defaultWhiteIndex;
-                    std::memcpy(
-                        sceneObjectConstantBufferMapped_ + static_cast<std::size_t>(drawIndex) * objectStride,
-                        &uploadConstants,
-                        sizeof(ObjectConstants));
-                }
+                const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
+                ObjectConstants uploadConstants = drawItem.constants;
+                uploadConstants.textureDescriptorIndices[0] = drawItem.baseColorSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.baseColorSrv) : defaultWhiteIndex;
+                uploadConstants.textureDescriptorIndices[1] = drawItem.normalSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.normalSrv) : defaultNormalIndex;
+                uploadConstants.textureDescriptorIndices[2] = drawItem.metallicSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.metallicSrv) : defaultBlackIndex;
+                uploadConstants.textureDescriptorIndices[3] = drawItem.roughnessSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.roughnessSrv) : defaultWhiteIndex;
+                uploadConstants.textureDescriptorIndices[4] = drawItem.specularSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.specularSrv) : defaultWhiteIndex;
+                std::memcpy(
+                    sceneObjectConstantBufferMapped_ + objectFrameOffset + static_cast<UINT64>(drawIndex) * objectStride,
+                    &uploadConstants,
+                    sizeof(ObjectConstants));
             }
 
-            std::memcpy(sceneLightingConstantBufferMapped_, &lightingConstants, sizeof(lightingConstants));
-
-            std::memcpy(sceneFrameConstantBufferMapped_, &sceneFrameConstants, sizeof(sceneFrameConstants));
-            std::memcpy(sceneLightingConstantBufferMapped_, &lightingConstants, sizeof(lightingConstants));
+            std::memcpy(sceneFrameConstantBufferMapped_ + sceneFrameConstantOffset, &sceneFrameConstants, sizeof(sceneFrameConstants));
+            std::memcpy(sceneLightingConstantBufferMapped_ + sceneLightingConstantOffset, &lightingConstants, sizeof(lightingConstants));
 
             D3D12_VIEWPORT viewport{};
             viewport.TopLeftX = 0.0f;
@@ -945,7 +976,7 @@
                     commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
                     commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
                     commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                    commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
+                    commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBufferAddress);
                     commandList_->SetGraphicsRootDescriptorTable(2, sceneSrvHeap_->GetGPUDescriptorHandleForHeapStart());
 
                     GpuTimingScope geometryPassScope(*this, "Geometry");
@@ -993,7 +1024,7 @@
                         commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
                         commandList_->SetPipelineState(sceneSelectionStencilPso_.Get());
                         commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                        commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
+                        commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBufferAddress);
                         commandList_->OMSetStencilRef(1);
 
                         const GpuSubmesh* currentSubmesh = nullptr;
@@ -1030,7 +1061,7 @@
                     commandList_->OMSetRenderTargets(1, &sceneColorRtv_, FALSE, nullptr);
                     commandList_->SetGraphicsRootSignature(sceneLightingRootSignature_.Get());
                     commandList_->SetPipelineState(sceneLightingPso_.Get());
-                    commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBuffer_->GetGPUVirtualAddress());
+                    commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBufferAddress);
                     commandList_->SetGraphicsRootDescriptorTable(1, sceneGBufferAlbedoSrvGpu_);
                     commandList_->SetGraphicsRootDescriptorTable(2, sceneGBufferNormalSrvGpu_);
                     commandList_->SetGraphicsRootDescriptorTable(3, sceneGBufferMaterialSrvGpu_);
@@ -1247,7 +1278,7 @@
                     if (tonemapEnabled)
                     {
                         commandList_->SetPipelineState(sceneTonemapPso_.Get());
-                        commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBuffer_->GetGPUVirtualAddress());
+                        commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBufferAddress);
 
                         std::array<std::uint32_t, 8> tonemapConstants{};
                         tonemapConstants[0] = static_cast<std::uint32_t>(projectSettings.tonemapOperator);
@@ -1293,7 +1324,7 @@
                         commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
                         commandList_->SetPipelineState(sceneSelectionOutlinePso_.Get());
                         commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                        commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
+                        commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBufferAddress);
                         commandList_->OMSetStencilRef(1);
 
                         const GpuSubmesh* currentSubmesh = nullptr;
@@ -1330,7 +1361,7 @@
                         commandList_->RSSetScissorRects(1, &scissor);
                         commandList_->OMSetRenderTargets(1, &scenePresentationRtv_, FALSE, &sceneDsvHandle_);
                         commandList_->SetGraphicsRootSignature(sceneLineRootSignature_.Get());
-                        commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBuffer_->GetGPUVirtualAddress());
+                        commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBufferAddress);
                         if (lineVertexCount > 0)
                         {
                             GpuTimingScope lineScope(*this, "Scene Lines");
