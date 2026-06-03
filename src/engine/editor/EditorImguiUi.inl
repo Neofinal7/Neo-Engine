@@ -4040,7 +4040,7 @@
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-                ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.094173f, 0.090036f, 0.085899f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.097940f, 0.093637f, 0.089335f, 1.0f));
             }
 
             const ImGuiWindowFlags viewportFlags = viewportFullscreen_ ? fullscreenFlags : ImGuiWindowFlags_MenuBar;
@@ -4254,7 +4254,7 @@
                         const ImVec2 padding(8.0f, 7.0f);
                         const ImVec2 min = ImVec2(ImGui::GetItemRectMin().x - padding.x, ImGui::GetItemRectMin().y - padding.y);
                         const ImVec2 max = ImVec2(ImGui::GetItemRectMax().x + padding.x, ImGui::GetItemRectMax().y + padding.y);
-                        const ImU32 borderColor = ImGui::GetColorU32(ImVec4(0.26f, 0.27f, 0.30f, 0.92f));
+                        const ImU32 borderColor = ImGui::GetColorU32(ImVec4(0.270400f, 0.280800f, 0.312000f, 0.92f));
                         ImGui::GetWindowDrawList()->AddRect(min, max, borderColor, 14.0f, 0, 1.0f);
                     };
                 auto finishToolbarGroup = [&]
@@ -4474,9 +4474,9 @@
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
             const ImVec2 canvasMax(canvasPos.x + canvasSize.x, canvasPos.y + canvasSize.y);
-            const ImU32 accent = IM_COL32(235, 235, 235, 255);
-            const ImU32 subtle = IM_COL32(195, 188, 179, 255);
-            const ImU32 panelBg = IM_COL32(41, 39, 37, 255);
+            const ImU32 accent = IM_COL32(244, 244, 244, 255);
+            const ImU32 subtle = IM_COL32(203, 196, 186, 255);
+            const ImU32 panelBg = IM_COL32(43, 41, 38, 255);
 
             if (editorPreviewOpen && renderer_.ViewportTextureId() != 0)
             {
@@ -4597,12 +4597,12 @@
                 drawList->AddRectFilled(
                     statsBadgePos,
                     ImVec2(statsBadgePos.x + statsBadgeSize.x, statsBadgePos.y + statsBadgeSize.y),
-                    IM_COL32(46, 41, 39, 220),
+                    IM_COL32(48, 43, 41, 220),
                     8.0f);
                 drawList->AddRect(
                     statsBadgePos,
                     ImVec2(statsBadgePos.x + statsBadgeSize.x, statsBadgePos.y + statsBadgeSize.y),
-                    IM_COL32(100, 92, 85, 180),
+                    IM_COL32(104, 96, 88, 180),
                     8.0f,
                     0,
                     1.0f);
@@ -5403,7 +5403,7 @@
                 const ImVec2 previewMax(previewPos.x + previewSize.x, previewPos.y + previewSize.y);
 
                 UpdateMaterialPreviewCamera(deltaSeconds, ImGui::IsMouseHoveringRect(previewPos, previewMax, true));
-                drawList->AddRectFilled(previewPos, previewMax, IM_COL32(44, 40, 38, 255), 8.0f);
+                drawList->AddRectFilled(previewPos, previewMax, IM_COL32(46, 42, 40, 255), 8.0f);
                 const bool materialPreviewHovered = ImGui::IsMouseHoveringRect(previewPos, previewMax, true);
                 materialEditorPreviewRenderTimer_ = std::max(0.0f, materialEditorPreviewRenderTimer_ - deltaSeconds);
                 const bool materialPreviewInteractive =
@@ -5495,11 +5495,11 @@
                 }
                 else
                 {
-                    drawList->AddText(ImVec2(previewPos.x + 16.0f, previewPos.y + 16.0f), IM_COL32(214, 205, 197, 255), "Material preview unavailable.");
+                    drawList->AddText(ImVec2(previewPos.x + 16.0f, previewPos.y + 16.0f), IM_COL32(223, 213, 205, 255), "Material preview unavailable.");
                 }
-                drawList->AddRect(previewPos, previewMax, IM_COL32(98, 90, 82, 255), 8.0f, 0, 1.0f);
+                drawList->AddRect(previewPos, previewMax, IM_COL32(102, 94, 85, 255), 8.0f, 0, 1.0f);
 
-                drawList->AddText(ImVec2(previewPos.x + 12.0f, previewMax.y - 22.0f), IM_COL32(216, 216, 216, 255), materialPath.filename().generic_string().c_str());
+                drawList->AddText(ImVec2(previewPos.x + 12.0f, previewMax.y - 22.0f), IM_COL32(225, 225, 225, 255), materialPath.filename().generic_string().c_str());
             }
             ImGui::EndChild();
 
@@ -5562,7 +5562,7 @@
             ImGui::GetWindowDrawList()->AddRectFilled(
                 splitterMin,
                 ImVec2(splitterMin.x + ImGui::GetWindowWidth(), splitterMin.y + splitterThickness),
-                ImGui::IsItemActive() ? ImGui::GetColorU32(UiAccentColor()) : IM_COL32(84, 92, 108, 220),
+                ImGui::IsItemActive() ? ImGui::GetColorU32(UiAccentColor()) : IM_COL32(87, 96, 112, 220),
                 splitterThickness * 0.5f);
 
             if (contentDrawerAnimation_ > 0.35f)
@@ -5715,13 +5715,13 @@
                     else
                     {
                         ImDrawList* drawList = ImGui::GetWindowDrawList();
-                        const ImU32 cardHover = IM_COL32(36, 43, 54, 90);
-                        const ImU32 cardSelected = IM_COL32(45, 56, 71, 120);
-                        const ImU32 cardBorder = IM_COL32(89, 101, 121, 140);
+                        const ImU32 cardHover = IM_COL32(37, 45, 56, 90);
+                        const ImU32 cardSelected = IM_COL32(47, 58, 74, 120);
+                        const ImU32 cardBorder = IM_COL32(93, 105, 126, 140);
                         const ImU32 cardAccent = ImGui::GetColorU32(UiAccentColor());
-                        const ImU32 accent = IM_COL32(232, 236, 244, 255);
-                        const ImU32 text = IM_COL32(216, 216, 216, 255);
-                        const ImU32 subtle = IM_COL32(166, 177, 194, 255);
+                        const ImU32 accent = IM_COL32(241, 245, 254, 255);
+                        const ImU32 text = IM_COL32(225, 225, 225, 255);
+                        const ImU32 subtle = IM_COL32(173, 184, 202, 255);
                         const float cardRounding = 10.0f;
                         const float contentPadding = 8.0f;
                         const float textLineHeight = ImGui::GetTextLineHeight();
