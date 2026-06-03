@@ -87,12 +87,6 @@
             return ImVec4(0.78f, 0.56f, 0.20f, 1.0f);
         }
 
-        static ImVec4 UiAccentDarkTextColor()
-        {
-            return ImVec4(0.05f, 0.05f, 0.05f, 1.0f);
-        }
-
-
         bool DrawInspectorDefaultReset(const char* id, bool isDefault, const char* tooltip = "Changed from default. Click to reset this value.")
         {
             if (isDefault)
@@ -2216,7 +2210,6 @@
             const ImVec4 accent = UiAccentColor();
             const ImVec4 accentHot = UiAccentHotColor();
             const ImVec4 accentHeld = UiAccentHeldColor();
-            const ImVec4 darkText = UiAccentDarkTextColor();
             const ImVec4 surface = style.Colors[ImGuiCol_Button];
             const ImVec4 surfaceHover = style.Colors[ImGuiCol_ButtonHovered];
             const ImVec4 surfaceActive = style.Colors[ImGuiCol_ButtonActive];
@@ -2248,7 +2241,6 @@
                 bool hovered = false;
                 bool held = false;
                 const bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held, ImGuiButtonFlags_None);
-                const bool selected = emphasize || (held && hovered);
                 const ImU32 backgroundColor = emphasize
                     ? ImGui::GetColorU32(held && hovered ? accentHeld : hovered ? accentHot : accent)
                     : ImGui::GetColorU32(held && hovered ? surfaceActive : hovered ? surfaceHover : surface);
@@ -2258,10 +2250,6 @@
                 ImGui::RenderNavCursor(bb, id);
                 ImGui::RenderFrame(bb.Min, bb.Max, backgroundColor, true, buttonRounding);
                 window->DrawList->AddRect(bb.Min, bb.Max, ImGui::GetColorU32(outline), buttonRounding, 0, emphasize ? 1.5f : 1.0f);
-                if (selected)
-                {
-                    ImGui::PushStyleColor(ImGuiCol_Text, darkText);
-                }
 
                 const float availableWidth = itemSize.x - style.FramePadding.x * 2.0f;
                 const float contentStartX = bb.Min.x + style.FramePadding.x + (hasIcon ? 0.0f : std::max(0.0f, (availableWidth - contentWidth) * style.ButtonTextAlign.x));
@@ -2278,10 +2266,6 @@
                 ImGui::RenderText(
                     ImVec2(contentStartX + iconExtent + contentGap, labelTop),
                     label);
-                if (selected)
-                {
-                    ImGui::PopStyleColor();
-                }
                 return pressed;
             };
 
@@ -4080,7 +4064,6 @@
             const ImVec4 toolbarAccent = UiAccentColor();
             const ImVec4 toolbarAccentHot = UiAccentHotColor();
             const ImVec4 toolbarAccentHeld = UiAccentHeldColor();
-            const ImVec4 toolbarDarkText = UiAccentDarkTextColor();
             auto drawToolbarIconButton = [&](const char* label, ToolbarIconKind icon, const char* tooltip, bool active, bool enabled, const ImVec2& size)
                 {
                     bool pressed = false;
@@ -4125,10 +4108,7 @@
                     ImGui::RenderFrame(bb.Min, bb.Max, backgroundColor, true, buttonRounding);
                     window->DrawList->AddRect(bb.Min, bb.Max, ImGui::GetColorU32(outline), buttonRounding, 0, selected ? 1.5f : 1.0f);
 
-                    const ImU32 iconColor = selected
-                        ? ImGui::GetColorU32(toolbarDarkText)
-                        : ImGui::GetColorU32(ImGuiCol_Text);
-                    DrawToolbarIcon(ImGui::GetWindowDrawList(), icon, bb, iconColor);
+                    DrawToolbarIcon(ImGui::GetWindowDrawList(), icon, bb, ImGui::GetColorU32(ImGuiCol_Text));
 
                     if (hovered && tooltip != nullptr && tooltip[0] != '\0')
                     {
@@ -4184,15 +4164,7 @@
                     ImGui::RenderNavCursor(bb, id);
                     ImGui::RenderFrame(bb.Min, bb.Max, backgroundColor, true, buttonRounding);
                     window->DrawList->AddRect(bb.Min, bb.Max, ImGui::GetColorU32(outline), buttonRounding, 0, selected ? 1.5f : 1.0f);
-                    if (selected)
-                    {
-                        ImGui::PushStyleColor(ImGuiCol_Text, toolbarDarkText);
-                    }
                     ImGui::RenderTextClipped(bb.Min, bb.Max, label, NULL, &labelSize, style.ButtonTextAlign, &bb);
-                    if (selected)
-                    {
-                        ImGui::PopStyleColor();
-                    }
                     if (!enabled)
                     {
                         ImGui::EndDisabled();
@@ -4803,7 +4775,6 @@
                         const float iconExtent = std::max(22.0f, ImGui::GetTextLineHeight() + 8.0f);
                         const float textOffsetX = style.FramePadding.x + (icon != ToolbarIconKind::None ? iconExtent + 8.0f : 0.0f);
                         const ImVec2 labelSize = ImGui::CalcTextSize(node->name.c_str(), nullptr, true);
-                        const ImU32 itemTextColor = ImGui::GetColorU32(selected ? UiAccentDarkTextColor() : style.Colors[ImGuiCol_Text]);
 
                         if (icon != ToolbarIconKind::None)
                         {
@@ -4811,10 +4782,9 @@
                             const ImRect iconBounds(
                                 ImVec2(itemRect.Min.x + style.FramePadding.x, iconTop),
                                 ImVec2(itemRect.Min.x + style.FramePadding.x + iconExtent, iconTop + iconExtent));
-                            DrawToolbarIcon(ImGui::GetWindowDrawList(), icon, iconBounds, itemTextColor);
+                            DrawToolbarIcon(ImGui::GetWindowDrawList(), icon, iconBounds, ImGui::GetColorU32(ImGuiCol_Text));
                         }
 
-                        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(itemTextColor));
                         ImGui::RenderTextClipped(
                             ImVec2(itemRect.Min.x + textOffsetX, itemRect.Min.y),
                             itemRect.Max,
@@ -4823,7 +4793,6 @@
                             &labelSize,
                             ImVec2(0.0f, 0.5f),
                             &itemRect);
-                        ImGui::PopStyleColor();
                     }
                     if (CanAssignShaderToSceneNode(nodeIndex) && ImGui::BeginDragDropTarget())
                     {
