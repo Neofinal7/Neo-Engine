@@ -47,8 +47,8 @@
             const ImVec4 panelRaised = ImVec4(0.118000f, 0.127000f, 0.142000f, 1.0f);
             const ImVec4 panelHover = ImVec4(0.149000f, 0.160000f, 0.178000f, 1.0f);
             const ImVec4 panelActive = ImVec4(0.182000f, 0.195000f, 0.217000f, 1.0f);
-            const ImVec4 accent = ImVec4(1.0f, 0.840000f, 0.180000f, 1.0f);
-            const ImVec4 accentHot = ImVec4(1.0f, 0.900000f, 0.300000f, 1.0f);
+            const ImVec4 accent = ImVec4(0.880000f, 0.680000f, 0.280000f, 1.0f);
+            const ImVec4 accentHot = ImVec4(0.940000f, 0.760000f, 0.360000f, 1.0f);
             const ImVec4 dockRed = ImVec4(1.0f, 0.14f, 0.14f, 1.0f);
             const ImVec4 dockRedHot = ImVec4(1.0f, 0.28f, 0.28f, 1.0f);
             const ImVec4 textMuted = ImVec4(0.640000f, 0.680000f, 0.740000f, 1.0f);
@@ -100,7 +100,7 @@
             style.Colors[ImGuiCol_PlotLinesHovered] = accentHot;
             style.Colors[ImGuiCol_PlotHistogram] = ImVec4(0.387154f, 0.410000f, 0.450000f, 1.0f);
             style.Colors[ImGuiCol_PlotHistogramHovered] = accentHot;
-            style.Colors[ImGuiCol_TextSelectedBg] = ImVec4(1.0f, 0.88f, 0.0f, 0.35f);
+            style.Colors[ImGuiCol_TextSelectedBg] = ImVec4(accent.x, accent.y, accent.z, 0.35f);
             style.Colors[ImGuiCol_DragDropTarget] = accentHot;
             style.Colors[ImGuiCol_DockingPreview] = dockRed;
             style.Colors[ImGuiCol_DockingEmptyBg] = bg;

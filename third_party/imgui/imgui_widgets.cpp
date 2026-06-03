@@ -7490,8 +7490,8 @@ bool ImGui::Selectable(const char* label, bool selected, ImGuiSelectableFlags fl
         {
             if (selected || held)
             {
-                const ImVec4 selectColor = highlighted ? ImVec4(1.0f, 0.93f, 0.12f, 1.0f) : ImVec4(1.0f, 0.88f, 0.0f, 1.0f);
-                RenderFrame(bb.Min, bb.Max, GetColorU32(selectColor), false, 0.0f);
+                const ImU32 col = GetColorU32((held && hovered) ? ImGuiCol_HeaderActive : highlighted ? ImGuiCol_HeaderHovered : ImGuiCol_HeaderActive);
+                RenderFrame(bb.Min, bb.Max, col, false, 0.0f);
             }
             else
             {

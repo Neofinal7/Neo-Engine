@@ -72,6 +72,26 @@
             return true;
         }
 
+        static ImVec4 UiAccentColor()
+        {
+            return ImVec4(0.88f, 0.68f, 0.28f, 1.0f);
+        }
+
+        static ImVec4 UiAccentHotColor()
+        {
+            return ImVec4(0.94f, 0.76f, 0.36f, 1.0f);
+        }
+
+        static ImVec4 UiAccentHeldColor()
+        {
+            return ImVec4(0.78f, 0.56f, 0.20f, 1.0f);
+        }
+
+        static ImVec4 UiAccentDarkTextColor()
+        {
+            return ImVec4(0.05f, 0.05f, 0.05f, 1.0f);
+        }
+
 
         bool DrawInspectorDefaultReset(const char* id, bool isDefault, const char* tooltip = "Changed from default. Click to reset this value.")
         {
@@ -2193,10 +2213,10 @@
             const ImVec2 launcherSize = ImGui::GetContentRegionAvail();
             const float sidebarWidth = 264.0f;
             const ImGuiStyle& style = ImGui::GetStyle();
-            const ImVec4 accent = ImVec4(1.0f, 0.84f, 0.18f, 1.0f);
-            const ImVec4 accentHot = ImVec4(1.0f, 0.90f, 0.30f, 1.0f);
-            const ImVec4 accentHeld = ImVec4(0.94f, 0.74f, 0.12f, 1.0f);
-            const ImVec4 darkText = ImVec4(0.05f, 0.05f, 0.05f, 1.0f);
+            const ImVec4 accent = UiAccentColor();
+            const ImVec4 accentHot = UiAccentHotColor();
+            const ImVec4 accentHeld = UiAccentHeldColor();
+            const ImVec4 darkText = UiAccentDarkTextColor();
             const ImVec4 surface = style.Colors[ImGuiCol_Button];
             const ImVec4 surfaceHover = style.Colors[ImGuiCol_ButtonHovered];
             const ImVec4 surfaceActive = style.Colors[ImGuiCol_ButtonActive];
@@ -4057,10 +4077,10 @@
                 ImGui::End();
                 return;
             }
-            const ImVec4 toolbarAccent = ImVec4(1.0f, 0.84f, 0.18f, 1.0f);
-            const ImVec4 toolbarAccentHot = ImVec4(1.0f, 0.90f, 0.30f, 1.0f);
-            const ImVec4 toolbarAccentHeld = ImVec4(0.94f, 0.74f, 0.12f, 1.0f);
-            const ImVec4 toolbarDarkText = ImVec4(0.05f, 0.05f, 0.05f, 1.0f);
+            const ImVec4 toolbarAccent = UiAccentColor();
+            const ImVec4 toolbarAccentHot = UiAccentHotColor();
+            const ImVec4 toolbarAccentHeld = UiAccentHeldColor();
+            const ImVec4 toolbarDarkText = UiAccentDarkTextColor();
             auto drawToolbarIconButton = [&](const char* label, ToolbarIconKind icon, const char* tooltip, bool active, bool enabled, const ImVec2& size)
                 {
                     bool pressed = false;
@@ -4744,12 +4764,26 @@
                             CommitSceneNodeRename();
                         }
                     }
-                    else if (ImGui::Selectable(
+                    if (selected)
+                    {
+                        ImGui::PushStyleColor(ImGuiCol_Header, UiAccentColor());
+                        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, UiAccentHotColor());
+                        ImGui::PushStyleColor(ImGuiCol_HeaderActive, UiAccentHeldColor());
+                    }
+
+                    const bool outlinerPressed = !renaming && ImGui::Selectable(
                         "##OutlinerNode",
                         selected,
                         static_cast<ImGuiSelectableFlags>(
                             static_cast<int>(ImGuiSelectableFlags_AllowDoubleClick)
-                            | static_cast<int>(ImGuiSelectableFlags_SpanAvailWidth))))
+                            | static_cast<int>(ImGuiSelectableFlags_SpanAvailWidth)));
+
+                    if (selected)
+                    {
+                        ImGui::PopStyleColor(3);
+                    }
+
+                    if (outlinerPressed)
                     {
                         if (IsSceneNodeSelected(nodeIndex) && PrimarySelectedSceneNodeIndex() == nodeIndex && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                         {
@@ -4769,6 +4803,7 @@
                         const float iconExtent = std::max(22.0f, ImGui::GetTextLineHeight() + 8.0f);
                         const float textOffsetX = style.FramePadding.x + (icon != ToolbarIconKind::None ? iconExtent + 8.0f : 0.0f);
                         const ImVec2 labelSize = ImGui::CalcTextSize(node->name.c_str(), nullptr, true);
+                        const ImU32 itemTextColor = ImGui::GetColorU32(selected ? UiAccentDarkTextColor() : style.Colors[ImGuiCol_Text]);
 
                         if (icon != ToolbarIconKind::None)
                         {
@@ -4776,9 +4811,10 @@
                             const ImRect iconBounds(
                                 ImVec2(itemRect.Min.x + style.FramePadding.x, iconTop),
                                 ImVec2(itemRect.Min.x + style.FramePadding.x + iconExtent, iconTop + iconExtent));
-                            DrawToolbarIcon(ImGui::GetWindowDrawList(), icon, iconBounds, ImGui::GetColorU32(ImGuiCol_Text));
+                            DrawToolbarIcon(ImGui::GetWindowDrawList(), icon, iconBounds, itemTextColor);
                         }
 
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(itemTextColor));
                         ImGui::RenderTextClipped(
                             ImVec2(itemRect.Min.x + textOffsetX, itemRect.Min.y),
                             itemRect.Max,
@@ -4787,6 +4823,7 @@
                             &labelSize,
                             ImVec2(0.0f, 0.5f),
                             &itemRect);
+                        ImGui::PopStyleColor();
                     }
                     if (CanAssignShaderToSceneNode(nodeIndex) && ImGui::BeginDragDropTarget())
                     {
@@ -5556,7 +5593,7 @@
             ImGui::GetWindowDrawList()->AddRectFilled(
                 splitterMin,
                 ImVec2(splitterMin.x + ImGui::GetWindowWidth(), splitterMin.y + splitterThickness),
-                ImGui::IsItemActive() ? IM_COL32(255, 214, 120, 255) : IM_COL32(84, 92, 108, 220),
+                ImGui::IsItemActive() ? ImGui::GetColorU32(UiAccentColor()) : IM_COL32(84, 92, 108, 220),
                 splitterThickness * 0.5f);
 
             if (contentDrawerAnimation_ > 0.35f)
@@ -5712,7 +5749,7 @@
                         const ImU32 cardHover = IM_COL32(36, 43, 54, 90);
                         const ImU32 cardSelected = IM_COL32(45, 56, 71, 120);
                         const ImU32 cardBorder = IM_COL32(89, 101, 121, 140);
-                        const ImU32 cardAccent = IM_COL32(255, 214, 120, 255);
+                        const ImU32 cardAccent = ImGui::GetColorU32(UiAccentColor());
                         const ImU32 accent = IM_COL32(232, 236, 244, 255);
                         const ImU32 text = IM_COL32(216, 216, 216, 255);
                         const ImU32 subtle = IM_COL32(166, 177, 194, 255);
