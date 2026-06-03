@@ -49,8 +49,9 @@
             const ImVec4 panelActive = ImVec4(0.182000f, 0.195000f, 0.217000f, 1.0f);
             const ImVec4 accent = ImVec4(0.880000f, 0.680000f, 0.280000f, 1.0f);
             const ImVec4 accentHot = ImVec4(0.940000f, 0.760000f, 0.360000f, 1.0f);
-            const ImVec4 dockRed = ImVec4(1.0f, 0.14f, 0.14f, 1.0f);
-            const ImVec4 dockRedHot = ImVec4(1.0f, 0.28f, 0.28f, 1.0f);
+            const ImVec4 dockRed = ImVec4(0.620000f, 0.170000f, 0.170000f, 1.0f);
+            const ImVec4 dockRedHot = ImVec4(0.740000f, 0.270000f, 0.255000f, 1.0f);
+            const ImVec4 dockRedDim = ImVec4(0.112000f, 0.050000f, 0.054000f, 1.0f);
             const ImVec4 textMuted = ImVec4(0.640000f, 0.680000f, 0.740000f, 1.0f);
 
             style.Colors[ImGuiCol_Text] = ImVec4(0.920000f, 0.920000f, 0.920000f, 1.0f);
@@ -73,14 +74,14 @@
             style.Colors[ImGuiCol_Button] = panelRaised;
             style.Colors[ImGuiCol_ButtonHovered] = panelHover;
             style.Colors[ImGuiCol_ButtonActive] = accent;
-            style.Colors[ImGuiCol_Tab] = ImVec4(0.150000f, 0.050000f, 0.050000f, 1.0f);
+            style.Colors[ImGuiCol_Tab] = ImVec4(0.130000f, 0.056000f, 0.060000f, 1.0f);
             style.Colors[ImGuiCol_TabHovered] = dockRedHot;
             style.Colors[ImGuiCol_TabActive] = dockRed;
-            style.Colors[ImGuiCol_TabUnfocused] = ImVec4(0.120000f, 0.040000f, 0.040000f, 1.0f);
+            style.Colors[ImGuiCol_TabUnfocused] = dockRedDim;
             style.Colors[ImGuiCol_TabUnfocusedActive] = dockRed;
             style.Colors[ImGuiCol_TabSelected] = dockRed;
             style.Colors[ImGuiCol_TabSelectedOverline] = ImVec4(1.0f, 1.0f, 1.0f, 0.0f);
-            style.Colors[ImGuiCol_TabDimmed] = ImVec4(0.120000f, 0.040000f, 0.040000f, 1.0f);
+            style.Colors[ImGuiCol_TabDimmed] = dockRedDim;
             style.Colors[ImGuiCol_TabDimmedSelected] = dockRed;
             style.Colors[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(1.0f, 1.0f, 1.0f, 0.0f);
             style.Colors[ImGuiCol_Separator] = ImVec4(0.188000f, 0.199000f, 0.221000f, 1.0f);
