@@ -4374,7 +4374,7 @@
                         }
                     };
                 const bool statsPopupOpen = ImGui::IsPopupOpen("##ViewportStatsPopup", ImGuiPopupFlags_None);
-                if (drawToolbarIconButton("Stats", ToolbarIconKind::Stats, "Viewport stats", statsPopupOpen, true, ImVec2(34.0f, 34.0f)))
+                if (drawToolbarIconButton("Stats", ToolbarIconKind::Stats, "Viewport stats", statsPopupOpen, true, toolbarButtonSize))
                 {
                     ImGui::OpenPopup("##ViewportStatsPopup");
                 }
