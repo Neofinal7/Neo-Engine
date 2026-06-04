@@ -4571,6 +4571,7 @@
                 ImGui::SameLine(0.0f, toolbarInnerSpacing);
                 const auto& gpuTimings = renderer_.GpuTimings();
                 const auto& instancingStats = renderer_.CurrentInstancingStats();
+                const ImVec4 statsMetricColor(0.44f, 0.86f, 0.52f, 1.0f);
                 auto findGpuTiming = [&](std::string_view passName) -> const Dx12Renderer::GpuPassTiming*
                     {
                         for (const Dx12Renderer::GpuPassTiming& timing : gpuTimings.passes)
@@ -4605,12 +4606,20 @@
                         const auto [foundAny, totalMilliseconds] = sumGpuTimings(passNames);
                         if (foundAny)
                         {
+                            ImGui::PushStyleColor(ImGuiCol_Text, statsMetricColor);
                             ImGui::BulletText("%s: %.2f ms", label, totalMilliseconds);
+                            ImGui::PopStyleColor();
                         }
                         else
                         {
                             ImGui::BulletText("%s: n/a", label);
                         }
+                    };
+                auto drawGpuTimingValueLine = [&](const char* label, double totalMilliseconds)
+                    {
+                        ImGui::PushStyleColor(ImGuiCol_Text, statsMetricColor);
+                        ImGui::BulletText("%s: %.2f ms", label, totalMilliseconds);
+                        ImGui::PopStyleColor();
                     };
                 const bool statsPopupOpen = ImGui::IsPopupOpen("##ViewportStatsPopup", ImGuiPopupFlags_None);
                 if (drawToolbarIconButton("Stats", ToolbarIconKind::Stats, "Viewport stats", statsPopupOpen, true, toolbarButtonSize))
@@ -4652,6 +4661,7 @@
                         ? ImVec4(0.24f, 0.82f, 0.36f, 1.0f)
                         : ImVec4(0.88f, 0.22f, 0.22f, 1.0f);
                     ImGui::TextColored(instancingColor, "%s", instancingActive ? "GREEN - Working" : "RED - Not Working");
+                    ImGui::PushStyleColor(ImGuiCol_Text, statsMetricColor);
                     ImGui::BulletText(
                         "Draws: %u | Batches: %u | Instanced batches: %u | Instanced instances: %u | Max batch: %u",
                         instancingStats.drawItems,
@@ -4659,6 +4669,7 @@
                         instancingStats.instancedBatches,
                         instancingStats.instancedInstances,
                         instancingStats.maxInstancesPerBatch);
+                    ImGui::PopStyleColor();
                     if (!instancingActive)
                     {
                         ImGui::TextDisabled("This frame had no batch with more than one instance.");
@@ -4667,27 +4678,86 @@
                     ImGui::TextDisabled("GPU Frame");
                     if (gpuTimings.valid)
                     {
+                        ImGui::PushStyleColor(ImGuiCol_Text, statsMetricColor);
                         ImGui::BulletText("Frame: %.2f ms", gpuTimings.frameMilliseconds);
+                        ImGui::PopStyleColor();
                         if (gpuTimings.overflowed)
                         {
                             ImGui::TextDisabled("Query buffer overflowed; some passes were skipped.");
                         }
                         ImGui::Spacing();
-                        drawGpuTimingLine("Geometry", { "Geometry", "Scene Lines", "Overlay Lines" });
-                        drawGpuTimingLine("Lighting", { "Lighting" });
-                        drawGpuTimingLine("Anti-Aliasing", { "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend", "TAA Resolve" });
-                        drawGpuTimingLine("Post Processing", { "TAA Resolve", "Tonemap" });
+                        const auto [geometryFound, geometryMilliseconds] = sumGpuTimings({ "Geometry" });
+                        const auto [lightingFound, lightingMilliseconds] = sumGpuTimings({ "Lighting" });
+                        const auto [antiAliasingFound, antiAliasingMilliseconds] = sumGpuTimings({ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend", "TAA Resolve" });
+                        const auto [postProcessingFound, postProcessingMilliseconds] = sumGpuTimings({ "Tonemap", "Presentation Copy" });
+                        const auto [selectionOverlayFound, selectionOverlayMilliseconds] = sumGpuTimings({ "Selection Stencil", "Selection Outline", "Scene Lines", "Overlay Lines" });
+
+                        if (geometryFound)
+                        {
+                            drawGpuTimingValueLine("Geometry", geometryMilliseconds);
+                        }
+                        else
+                        {
+                            ImGui::BulletText("Geometry: n/a");
+                        }
+
+                        if (lightingFound)
+                        {
+                            drawGpuTimingValueLine("Lighting", lightingMilliseconds);
+                        }
+                        else
+                        {
+                            ImGui::BulletText("Lighting: n/a");
+                        }
+
+                        if (antiAliasingFound)
+                        {
+                            drawGpuTimingValueLine("Anti-Aliasing", antiAliasingMilliseconds);
+                        }
+                        else
+                        {
+                            ImGui::BulletText("Anti-Aliasing: n/a");
+                        }
+
+                        if (postProcessingFound)
+                        {
+                            drawGpuTimingValueLine("Post Processing", postProcessingMilliseconds);
+                        }
+                        else
+                        {
+                            ImGui::BulletText("Post Processing: n/a");
+                        }
+
+                        if (selectionOverlayFound)
+                        {
+                            drawGpuTimingValueLine("Selection / Overlay", selectionOverlayMilliseconds);
+                        }
+
+                        const double categorizedMilliseconds =
+                            geometryMilliseconds +
+                            lightingMilliseconds +
+                            antiAliasingMilliseconds +
+                            postProcessingMilliseconds +
+                            selectionOverlayMilliseconds;
+                        const double unscopedMilliseconds = std::max(0.0, gpuTimings.frameMilliseconds - categorizedMilliseconds);
+                        if (unscopedMilliseconds >= 0.01)
+                        {
+                            drawGpuTimingValueLine("Other GPU Work", unscopedMilliseconds);
+                        }
 
                         if (ImGui::TreeNode("Details"))
                         {
                             drawGpuTimingLine("Geometry pass", { "Geometry" });
+                            drawGpuTimingLine("Selection stencil", { "Selection Stencil" });
+                            drawGpuTimingLine("Selection outline", { "Selection Outline" });
                             drawGpuTimingLine("Scene lines", { "Scene Lines" });
                             drawGpuTimingLine("Overlay lines", { "Overlay Lines" });
                             drawGpuTimingLine("SMAA edge detection", { "SMAA Edge Detection" });
                             drawGpuTimingLine("SMAA blend weights", { "SMAA Blend Weights" });
                             drawGpuTimingLine("SMAA neighborhood blend", { "SMAA Neighborhood Blend" });
                             drawGpuTimingLine("TAA resolve", { "TAA Resolve" });
-                            drawGpuTimingLine("Tonemap", { "Tonemap" });
+                            drawGpuTimingLine("Tonemap / color grading", { "Tonemap" });
+                            drawGpuTimingLine("Presentation copy", { "Presentation Copy" });
                             ImGui::TreePop();
                         }
                     }
@@ -4731,7 +4801,7 @@
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
             const ImVec2 canvasMax(canvasPos.x + canvasSize.x, canvasPos.y + canvasSize.y);
-            const ImU32 accent = IM_COL32(244, 244, 244, 255);
+            const ImU32 statsAccent = IM_COL32(112, 219, 132, 255);
             const ImU32 subtle = IM_COL32(203, 196, 186, 255);
             const ImU32 panelBg = IM_COL32(43, 41, 38, 255);
 
@@ -4863,7 +4933,7 @@
                     8.0f,
                     0,
                     1.0f);
-                drawList->AddText(ImVec2(statsBadgePos.x + 12.0f, statsBadgePos.y + 6.0f), accent, statsText.c_str());
+                drawList->AddText(ImVec2(statsBadgePos.x + 12.0f, statsBadgePos.y + 6.0f), statsAccent, statsText.c_str());
             }
             ImGui::End();
         }

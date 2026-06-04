@@ -1242,6 +1242,7 @@
                         commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBufferAddress);
                         commandList_->OMSetStencilRef(1);
 
+                        GpuTimingScope selectionStencilScope(*this, "Selection Stencil");
                         const GpuSubmesh* currentSubmesh = nullptr;
                         for (const InstancedSelectionBatch& batch : selectedGeometryBatches)
                         {
@@ -1543,6 +1544,7 @@
                         commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBufferAddress);
                         commandList_->OMSetStencilRef(1);
 
+                        GpuTimingScope selectionOutlineScope(*this, "Selection Outline");
                         const GpuSubmesh* currentSubmesh = nullptr;
                         for (const InstancedSelectionBatch& batch : selectedGeometryBatches)
                         {
