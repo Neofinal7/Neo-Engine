@@ -4571,7 +4571,7 @@
                 ImGui::SameLine(0.0f, toolbarInnerSpacing);
                 const auto& gpuTimings = renderer_.GpuTimings();
                 const auto& instancingStats = renderer_.CurrentInstancingStats();
-                const ImVec4 statsMetricColor(0.44f, 0.86f, 0.52f, 1.0f);
+                const ImVec4 statsMetricColor(0.24f, 0.82f, 0.36f, 1.0f);
                 auto findGpuTiming = [&](std::string_view passName) -> const Dx12Renderer::GpuPassTiming*
                     {
                         for (const Dx12Renderer::GpuPassTiming& timing : gpuTimings.passes)
@@ -4606,8 +4606,10 @@
                         const auto [foundAny, totalMilliseconds] = sumGpuTimings(passNames);
                         if (foundAny)
                         {
+                            ImGui::BulletText("%s: ", label);
+                            ImGui::SameLine();
                             ImGui::PushStyleColor(ImGuiCol_Text, statsMetricColor);
-                            ImGui::BulletText("%s: %.2f ms", label, totalMilliseconds);
+                            ImGui::Text("%.2f ms", totalMilliseconds);
                             ImGui::PopStyleColor();
                         }
                         else
@@ -4617,8 +4619,16 @@
                     };
                 auto drawGpuTimingValueLine = [&](const char* label, double totalMilliseconds)
                     {
+                        ImGui::BulletText("%s: ", label);
+                        ImGui::SameLine();
                         ImGui::PushStyleColor(ImGuiCol_Text, statsMetricColor);
-                        ImGui::BulletText("%s: %.2f ms", label, totalMilliseconds);
+                        ImGui::Text("%.2f ms", totalMilliseconds);
+                        ImGui::PopStyleColor();
+                    };
+                auto drawGreenUint = [&](uint32_t value)
+                    {
+                        ImGui::PushStyleColor(ImGuiCol_Text, statsMetricColor);
+                        ImGui::Text("%u", value);
                         ImGui::PopStyleColor();
                     };
                 const bool statsPopupOpen = ImGui::IsPopupOpen("##ViewportStatsPopup", ImGuiPopupFlags_None);
@@ -4661,15 +4671,26 @@
                         ? ImVec4(0.24f, 0.82f, 0.36f, 1.0f)
                         : ImVec4(0.88f, 0.22f, 0.22f, 1.0f);
                     ImGui::TextColored(instancingColor, "%s", instancingActive ? "GREEN - Working" : "RED - Not Working");
-                    ImGui::PushStyleColor(ImGuiCol_Text, statsMetricColor);
-                    ImGui::BulletText(
-                        "Draws: %u | Batches: %u | Instanced batches: %u | Instanced instances: %u | Max batch: %u",
-                        instancingStats.drawItems,
-                        instancingStats.batches,
-                        instancingStats.instancedBatches,
-                        instancingStats.instancedInstances,
-                        instancingStats.maxInstancesPerBatch);
-                    ImGui::PopStyleColor();
+                    ImGui::Bullet();
+                    ImGui::Text("Draws: ");
+                    ImGui::SameLine();
+                    drawGreenUint(instancingStats.drawItems);
+                    ImGui::SameLine();
+                    ImGui::Text(" | Batches: ");
+                    ImGui::SameLine();
+                    drawGreenUint(instancingStats.batches);
+                    ImGui::SameLine();
+                    ImGui::Text(" | Instanced batches: ");
+                    ImGui::SameLine();
+                    drawGreenUint(instancingStats.instancedBatches);
+                    ImGui::SameLine();
+                    ImGui::Text(" | Instanced instances: ");
+                    ImGui::SameLine();
+                    drawGreenUint(instancingStats.instancedInstances);
+                    ImGui::SameLine();
+                    ImGui::Text(" | Max batch: ");
+                    ImGui::SameLine();
+                    drawGreenUint(instancingStats.maxInstancesPerBatch);
                     if (!instancingActive)
                     {
                         ImGui::TextDisabled("This frame had no batch with more than one instance.");
@@ -4678,8 +4699,10 @@
                     ImGui::TextDisabled("GPU Frame");
                     if (gpuTimings.valid)
                     {
+                        ImGui::BulletText("Frame: ");
+                        ImGui::SameLine();
                         ImGui::PushStyleColor(ImGuiCol_Text, statsMetricColor);
-                        ImGui::BulletText("Frame: %.2f ms", gpuTimings.frameMilliseconds);
+                        ImGui::Text("%.2f ms", gpuTimings.frameMilliseconds);
                         ImGui::PopStyleColor();
                         if (gpuTimings.overflowed)
                         {
@@ -4801,7 +4824,8 @@
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
             const ImVec2 canvasMax(canvasPos.x + canvasSize.x, canvasPos.y + canvasSize.y);
-            const ImU32 statsAccent = IM_COL32(112, 219, 132, 255);
+            const ImU32 statsAccent = IM_COL32(61, 209, 92, 255);
+            const ImU32 statsLabel = IM_COL32(255, 255, 255, 255);
             const ImU32 subtle = IM_COL32(203, 196, 186, 255);
             const ImU32 panelBg = IM_COL32(43, 41, 38, 255);
 
@@ -4888,30 +4912,49 @@
                 drawList->AddText(ImVec2(canvasPos.x + 16.0f, canvasMax.y - 24.0f), subtle, footerText.c_str());
             }
 
-            std::string statsText;
+            struct StatsBadgeSegment
+            {
+                std::string text;
+                ImU32 color;
+            };
+            std::vector<StatsBadgeSegment> statsSegments;
             switch (statsDisplayMode_)
             {
             case StatsDisplayMode::Fps:
             {
-                char buffer[64];
-                std::snprintf(buffer, sizeof(buffer), "FPS %.0f", smoothedFrameFps_);
-                statsText = buffer;
+                char valueBuffer[32];
+                std::snprintf(valueBuffer, sizeof(valueBuffer), "%.0f", smoothedFrameFps_);
+                statsSegments.push_back({ "FPS ", statsLabel });
+                statsSegments.push_back({ valueBuffer, statsAccent });
                 break;
             }
             case StatsDisplayMode::Ms:
             {
-                char buffer[64];
-                std::snprintf(buffer, sizeof(buffer), "%.2f ms", smoothedFrameMs_);
-                statsText = buffer;
+                char valueBuffer[32];
+                std::snprintf(valueBuffer, sizeof(valueBuffer), "%.2f", smoothedFrameMs_);
+                statsSegments.push_back({ valueBuffer, statsAccent });
+                statsSegments.push_back({ " ms", statsLabel });
                 break;
             }
             case StatsDisplayMode::FpsAndMs:
             {
-                char buffer[96];
-                std::snprintf(buffer, sizeof(buffer), "FPS %.0f | %.2f ms", smoothedFrameFps_, smoothedFrameMs_);
-                statsText = buffer;
+                char fpsBuffer[32];
+                std::snprintf(fpsBuffer, sizeof(fpsBuffer), "%.0f", smoothedFrameFps_);
+                char msBuffer[32];
+                std::snprintf(msBuffer, sizeof(msBuffer), "%.2f", smoothedFrameMs_);
+                statsSegments.push_back({ "FPS ", statsLabel });
+                statsSegments.push_back({ fpsBuffer, statsAccent });
+                statsSegments.push_back({ " | ", statsLabel });
+                statsSegments.push_back({ msBuffer, statsAccent });
+                statsSegments.push_back({ " ms", statsLabel });
                 break;
             }
+            }
+
+            std::string statsText;
+            for (const StatsBadgeSegment& segment : statsSegments)
+            {
+                statsText += segment.text;
             }
 
             if (showEditorOverlays_ && !statsText.empty())
@@ -4933,7 +4976,16 @@
                     8.0f,
                     0,
                     1.0f);
-                drawList->AddText(ImVec2(statsBadgePos.x + 12.0f, statsBadgePos.y + 6.0f), statsAccent, statsText.c_str());
+                float statsCursorX = statsBadgePos.x + 12.0f;
+                const float statsTextY = statsBadgePos.y + 6.0f;
+                for (const StatsBadgeSegment& segment : statsSegments)
+                {
+                    if (!segment.text.empty())
+                    {
+                        drawList->AddText(ImVec2(statsCursorX, statsTextY), segment.color, segment.text.c_str());
+                        statsCursorX += ImGui::CalcTextSize(segment.text.c_str()).x;
+                    }
+                }
             }
             ImGui::End();
         }
