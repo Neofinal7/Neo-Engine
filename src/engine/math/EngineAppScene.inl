@@ -516,6 +516,8 @@
         float customCapsuleRadius = 0.35f;
         float customCapsuleHalfHeight = 0.75f;
         std::array<float, 3> defaultScale{ 1.0f, 1.0f, 1.0f };
+        MaterialState defaultMaterial{};
+        std::string defaultMaterialPresetName{};
         std::string defaultShaderPath{};
     };
 

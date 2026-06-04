@@ -1527,6 +1527,73 @@
         }
 
 
+        void DrawSaveStaticMeshPresetPopup()
+        {
+            if (saveStaticMeshPresetPopupQueued_)
+            {
+                ImGui::OpenPopup("##SaveStaticMeshPresetPopup");
+                saveStaticMeshPresetPopupQueued_ = false;
+            }
+
+            if (!ImGui::BeginPopup("##SaveStaticMeshPresetPopup"))
+            {
+                return;
+            }
+
+            ImGui::TextDisabled(saveStaticMeshPresetSetAsMeshDefault_ ? "Save preset as mesh default" : "Save material preset");
+            ImGui::Separator();
+            if (saveStaticMeshPresetSetAsMeshDefault_)
+            {
+                ImGui::TextWrapped("This creates or updates a reusable material preset under Content/Materials and assigns it as this mesh asset's default material.");
+            }
+            else
+            {
+                ImGui::TextWrapped("This creates or updates a reusable material preset under Content/Materials without changing the mesh default unless you opt in.");
+            }
+            if (!saveStaticMeshPresetAssetPath_.empty())
+            {
+                ImGui::Spacing();
+                ImGui::Text("Mesh: %s", saveStaticMeshPresetAssetPath_.c_str());
+            }
+            ImGui::Spacing();
+            ImGui::SetNextItemWidth(280.0f);
+            ImGui::InputText("Name", saveStaticMeshPresetName_.data(), saveStaticMeshPresetName_.size());
+            if (!saveStaticMeshPresetAssetPath_.empty() && saveStaticMeshPresetAllowDefaultToggle_)
+            {
+                ImGui::Spacing();
+                ImGui::Checkbox("Set As Mesh Default", &saveStaticMeshPresetSetAsMeshDefault_);
+            }
+            ImGui::Spacing();
+            if (ImGui::Button("OK", ImVec2(120.0f, 0.0f)))
+            {
+                SaveStaticMeshDefaultMaterialPreset(
+                    saveStaticMeshPresetAssetPath_,
+                    saveStaticMeshPresetMaterial_,
+                    saveStaticMeshPresetName_.data(),
+                    saveStaticMeshPresetSetAsMeshDefault_,
+                    saveStaticMeshPresetTargetGameObjectId_);
+                saveStaticMeshPresetAssetPath_.clear();
+                saveStaticMeshPresetMaterial_ = DefaultMaterialState();
+                saveStaticMeshPresetSetAsMeshDefault_ = true;
+                saveStaticMeshPresetAllowDefaultToggle_ = true;
+                saveStaticMeshPresetTargetGameObjectId_ = kInvalidGameObjectId;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", ImVec2(120.0f, 0.0f)))
+            {
+                saveStaticMeshPresetAssetPath_.clear();
+                saveStaticMeshPresetMaterial_ = DefaultMaterialState();
+                saveStaticMeshPresetSetAsMeshDefault_ = true;
+                saveStaticMeshPresetAllowDefaultToggle_ = true;
+                saveStaticMeshPresetTargetGameObjectId_ = kInvalidGameObjectId;
+                ImGui::CloseCurrentPopup();
+            }
+
+            ImGui::EndPopup();
+        }
+
+
         bool DrawShaderPathSelector(std::string& shaderPath, const char* label, const char* comboId, bool recordSceneUndo)
         {
             bool changed = false;
@@ -1536,7 +1603,7 @@
             const char* preview = defaultPbrPreview.c_str();
             if (!shaderPath.empty() && shaderPath != defaultShaderPath)
             {
-                customPreview = "Custom (" + shaderPath + ")";
+                customPreview = MaterialAssetDisplayName(shaderPath);
                 preview = customPreview.c_str();
             }
 
@@ -1687,36 +1754,156 @@
         }
 
 
-        bool DrawMaterialShaderSelector(SceneNodeState& node)
+        bool DrawMaterialShaderSelector(MaterialState& material, const char* comboId, bool recordSceneUndo)
         {
-            return DrawShaderPathSelector(node.material.shaderPath, "Material", "##MaterialShader", true);
+            bool changed = false;
+            const std::string defaultShaderPath = DefaultShaderRelativePath();
+            const std::string defaultPbrPreview = "Default PBR";
+            std::string customPreview{};
+            const char* preview = defaultPbrPreview.c_str();
+            if (!material.shaderPath.empty() && material.shaderPath != defaultShaderPath)
+            {
+                customPreview = MaterialAssetDisplayName(material.shaderPath);
+                preview = customPreview.c_str();
+            }
+
+            ImGui::TextUnformatted("Material");
+            if (DrawInspectorDefaultReset(comboId, material.shaderPath.empty() || material.shaderPath == defaultShaderPath))
+            {
+                if (recordSceneUndo)
+                {
+                    BeginSceneEditTransaction();
+                }
+                material = DefaultMaterialState();
+                MarkProjectDirty();
+                changed = true;
+            }
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::BeginCombo(comboId, preview))
+            {
+                if (ImGui::Selectable(defaultPbrPreview.c_str(), material.shaderPath.empty() || material.shaderPath == defaultShaderPath))
+                {
+                    if (recordSceneUndo)
+                    {
+                        BeginSceneEditTransaction();
+                    }
+                    material = DefaultMaterialState();
+                    MarkProjectDirty();
+                    changed = true;
+                }
+
+                std::vector<std::pair<std::string, std::string>> shaderAssets;
+                const std::string queryLower = ToLowerAsciiCopy(shaderSearch_.data());
+                assetDatabase_.VisitEntries([&](const Neo::Core::AssetRecord& asset, std::size_t)
+                    {
+                        if (asset.type != "Material" || asset.relativePath == defaultShaderPath)
+                        {
+                            return;
+                        }
+                        if (!queryLower.empty() && asset.searchKeyLower.find(queryLower) == std::string::npos)
+                        {
+                            return;
+                        }
+                        shaderAssets.emplace_back(asset.relativePath, asset.fileName);
+                    });
+
+                std::sort(shaderAssets.begin(), shaderAssets.end(), [](const auto& left, const auto& right)
+                    {
+                        return ToLowerAsciiCopy(left.first) < ToLowerAsciiCopy(right.first);
+                    });
+
+                ImGui::Separator();
+                ImGui::TextDisabled("Custom");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                const std::string searchId = std::string(comboId) + "Search";
+                ImGui::InputTextWithHint(searchId.c_str(), "Search custom materials", shaderSearch_.data(), shaderSearch_.size());
+                ImGui::Separator();
+
+                if (shaderAssets.empty())
+                {
+                    ImGui::TextDisabled("No custom HLSL material assets found.");
+                    ImGui::TextWrapped("Use the Content Drawer or save a preset first.");
+                }
+                else
+                {
+                    for (const auto& shaderAsset : shaderAssets)
+                    {
+                        const std::string& assetShaderPath = shaderAsset.first;
+                        const bool selected = material.shaderPath == assetShaderPath;
+                        std::string itemLabel = MaterialAssetDisplayName(assetShaderPath);
+                        if (assetShaderPath != shaderAsset.second)
+                        {
+                            itemLabel += "  [";
+                            itemLabel += assetShaderPath;
+                            itemLabel += "]";
+                        }
+
+                        if (ImGui::Selectable(itemLabel.c_str(), selected))
+                        {
+                            if (recordSceneUndo)
+                            {
+                                BeginSceneEditTransaction();
+                            }
+                            material = MaterialStateForShaderAsset(material, assetShaderPath);
+                            material.shaderPath = assetShaderPath;
+                            MarkProjectDirty();
+                            changed = true;
+                        }
+                    }
+                }
+
+                ImGui::EndCombo();
+            }
+
+            if (ImGui::Button("Create Material"))
+            {
+                OpenCreateShaderPopup();
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("Stored under Content/Materials.");
+            DrawCreateShaderPopup();
+            return changed;
         }
 
 
-        bool DrawMaterialTextureSelector(SceneNodeState& node, TextureSemantic semantic)
+        bool DrawMaterialShaderSelector(SceneNodeState& node)
+        {
+            return DrawMaterialShaderSelector(node.material, "##MaterialShader", true);
+        }
+
+
+        bool DrawMaterialTextureSelector(MaterialState& material, TextureSemantic semantic, std::string_view idPrefix, bool recordSceneUndo)
         {
             bool changed = false;
-            std::string& selectedTexture = EditableMaterialTexturePath(node.material, semantic);
+            std::string& selectedTexture = EditableMaterialTexturePath(material, semantic);
             const char* label = TextureSemanticLabel(semantic);
             const char* preview = selectedTexture.empty() ? "<auto>" : selectedTexture.c_str();
+            const std::string prefix(idPrefix);
+            const std::string resetId = prefix + label + "Reset";
 
             ImGui::TextUnformatted(label);
-            if (DrawInspectorDefaultReset(label, selectedTexture.empty()))
+            if (DrawInspectorDefaultReset(resetId.c_str(), selectedTexture.empty()))
             {
-                BeginSceneEditTransaction();
+                if (recordSceneUndo)
+                {
+                    BeginSceneEditTransaction();
+                }
                 selectedTexture.clear();
                 MarkProjectDirty();
                 changed = true;
             }
             ImGui::SetNextItemWidth(-1.0f);
-            std::string comboId = std::string("##") + label;
+            std::string comboId = "##" + prefix + label;
             if (ImGui::BeginCombo(comboId.c_str(), preview))
             {
                 ImGui::TextDisabled("Pick any texture from this project's Content folder. <auto> uses material-folder or imported mesh defaults.");
                 ImGui::Separator();
                 if (ImGui::Selectable("<auto>", selectedTexture.empty()))
                 {
-                    BeginSceneEditTransaction();
+                    if (recordSceneUndo)
+                    {
+                        BeginSceneEditTransaction();
+                    }
                     selectedTexture.clear();
                     MarkProjectDirty();
                     changed = true;
@@ -1752,7 +1939,10 @@
 
                     if (ImGui::Selectable(itemLabel.c_str(), selected))
                     {
-                        BeginSceneEditTransaction();
+                        if (recordSceneUndo)
+                        {
+                            BeginSceneEditTransaction();
+                        }
                         selectedTexture = texturePath;
                         QueueTextureCompression((currentProject_.ContentPath() / std::filesystem::path(selectedTexture)).lexically_normal());
                         MarkProjectDirty();
@@ -1771,6 +1961,12 @@
         }
 
 
+        bool DrawMaterialTextureSelector(SceneNodeState& node, TextureSemantic semantic)
+        {
+            return DrawMaterialTextureSelector(node.material, semantic, "Material", true);
+        }
+
+
         void DrawHlslMaterialTextureSlot(TextureSemantic semantic) const
         {
             const char* label = TextureSemanticLabel(semantic);
@@ -1785,48 +1981,54 @@
         }
 
 
-        bool DrawMaterialControls(SceneNodeState& node)
+        bool DrawMaterialControls(MaterialState& material, std::string_view idPrefix, const char* title, bool recordSceneUndo)
         {
             bool changed = false;
+            const std::string prefix(idPrefix);
             const auto applyMaterialEdit = [&]()
                 {
-                    node.material.baseColorTint[0] = std::clamp(node.material.baseColorTint[0], 0.0f, 8.0f);
-                    node.material.baseColorTint[1] = std::clamp(node.material.baseColorTint[1], 0.0f, 8.0f);
-                    node.material.baseColorTint[2] = std::clamp(node.material.baseColorTint[2], 0.0f, 8.0f);
-                    node.material.roughnessFactor = std::clamp(node.material.roughnessFactor, 0.02f, 1.0f);
-                    node.material.metallicFactor = std::clamp(node.material.metallicFactor, 0.0f, 1.0f);
-                    node.material.specularFactor = std::clamp(node.material.specularFactor, 0.0f, 1.0f);
-                    node.material.brightness = std::clamp(node.material.brightness, 0.0f, 4.0f);
-                    node.material.saturation = std::clamp(node.material.saturation, 0.0f, 2.0f);
-                    node.material.normalStrength = std::clamp(node.material.normalStrength, 0.0f, 2.0f);
+                    material = ClampMaterialState(material);
                     MarkProjectDirty();
                 };
             ImGui::Spacing();
-            ImGui::TextDisabled("Custom Material");
+            ImGui::TextDisabled(title);
             ImGui::SameLine();
-            if (ImGui::SmallButton("Reset All##Material") && !MaterialStateIsDefault(node.material))
+            const std::string resetAllId = "Reset All##" + prefix + "Material";
+            if (ImGui::SmallButton(resetAllId.c_str()) && !MaterialStateIsDefault(material))
             {
-                BeginSceneEditTransaction();
-                node.material = DefaultMaterialState();
+                if (recordSceneUndo)
+                {
+                    BeginSceneEditTransaction();
+                }
+                material = DefaultMaterialState();
                 MarkProjectDirty();
                 changed = true;
             }
             ImGui::Separator();
-            changed = DrawMaterialShaderSelector(node) || changed;
+            const std::string shaderComboId = "##" + prefix + "Shader";
+            changed = DrawMaterialShaderSelector(material, shaderComboId.c_str(), recordSceneUndo) || changed;
             ImGui::Spacing();
             ImGui::TextDisabled("Surface");
             ImGui::TextUnformatted("Base Color / Tint");
-            if (DrawInspectorDefaultReset("MaterialBaseColorTint", InspectorFloatArrayIsDefault(node.material.baseColorTint, DefaultMaterialState().baseColorTint)))
+            const std::string baseColorResetId = prefix + "BaseColorTint";
+            if (DrawInspectorDefaultReset(baseColorResetId.c_str(), InspectorFloatArrayIsDefault(material.baseColorTint, DefaultMaterialState().baseColorTint)))
             {
-                BeginSceneEditTransaction();
-                node.material.baseColorTint = DefaultMaterialState().baseColorTint;
+                if (recordSceneUndo)
+                {
+                    BeginSceneEditTransaction();
+                }
+                material.baseColorTint = DefaultMaterialState().baseColorTint;
                 applyMaterialEdit();
                 changed = true;
             }
             ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::ColorEdit3("##MaterialBaseColorTint", node.material.baseColorTint.data(), ImGuiColorEditFlags_Float))
+            const std::string baseColorId = "##" + prefix + "BaseColorTint";
+            if (ImGui::ColorEdit3(baseColorId.c_str(), material.baseColorTint.data(), ImGuiColorEditFlags_Float))
             {
-                BeginSceneEditTransaction();
+                if (recordSceneUndo)
+                {
+                    BeginSceneEditTransaction();
+                }
                 applyMaterialEdit();
                 changed = true;
             }
@@ -1836,7 +2038,10 @@
                     ImGui::TextUnformatted(label);
                     if (DrawInspectorDefaultReset(id, InspectorFloatIsDefault(value, defaultValue)))
                     {
-                        BeginSceneEditTransaction();
+                        if (recordSceneUndo)
+                        {
+                            BeginSceneEditTransaction();
+                        }
                         value = defaultValue;
                         applyMaterialEdit();
                         sliderChanged = true;
@@ -1844,28 +2049,43 @@
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::SliderFloat(id, &value, minValue, maxValue, format, ImGuiSliderFlags_AlwaysClamp))
                     {
-                        BeginSceneEditTransaction();
+                        if (recordSceneUndo)
+                        {
+                            BeginSceneEditTransaction();
+                        }
                         applyMaterialEdit();
                         sliderChanged = true;
                     }
                     return sliderChanged;
                 };
             const MaterialState defaultMaterial = DefaultMaterialState();
-            changed = drawMaterialSlider("Roughness", "##MaterialRoughness", node.material.roughnessFactor, defaultMaterial.roughnessFactor, 0.02f, 1.0f, "%.2f") || changed;
-            changed = drawMaterialSlider("Metallic", "##MaterialMetallic", node.material.metallicFactor, defaultMaterial.metallicFactor, 0.0f, 1.0f, "%.2f") || changed;
-            changed = drawMaterialSlider("Specular", "##MaterialSpecular", node.material.specularFactor, defaultMaterial.specularFactor, 0.0f, 1.0f, "%.2f") || changed;
-            changed = drawMaterialSlider("Brightness", "##MaterialBrightness", node.material.brightness, defaultMaterial.brightness, 0.0f, 4.0f, "%.2f") || changed;
-            changed = drawMaterialSlider("Saturation", "##MaterialSaturation", node.material.saturation, defaultMaterial.saturation, 0.0f, 2.0f, "%.2f") || changed;
-            changed = drawMaterialSlider("Normal Strength", "##MaterialNormalStrength", node.material.normalStrength, defaultMaterial.normalStrength, 0.0f, 2.0f, "%.2f") || changed;
+            const std::string roughnessId = "##" + prefix + "Roughness";
+            const std::string metallicId = "##" + prefix + "Metallic";
+            const std::string specularId = "##" + prefix + "Specular";
+            const std::string brightnessId = "##" + prefix + "Brightness";
+            const std::string saturationId = "##" + prefix + "Saturation";
+            const std::string normalStrengthId = "##" + prefix + "NormalStrength";
+            changed = drawMaterialSlider("Roughness", roughnessId.c_str(), material.roughnessFactor, defaultMaterial.roughnessFactor, 0.02f, 1.0f, "%.2f") || changed;
+            changed = drawMaterialSlider("Metallic", metallicId.c_str(), material.metallicFactor, defaultMaterial.metallicFactor, 0.0f, 1.0f, "%.2f") || changed;
+            changed = drawMaterialSlider("Specular", specularId.c_str(), material.specularFactor, defaultMaterial.specularFactor, 0.0f, 1.0f, "%.2f") || changed;
+            changed = drawMaterialSlider("Brightness", brightnessId.c_str(), material.brightness, defaultMaterial.brightness, 0.0f, 4.0f, "%.2f") || changed;
+            changed = drawMaterialSlider("Saturation", saturationId.c_str(), material.saturation, defaultMaterial.saturation, 0.0f, 2.0f, "%.2f") || changed;
+            changed = drawMaterialSlider("Normal Strength", normalStrengthId.c_str(), material.normalStrength, defaultMaterial.normalStrength, 0.0f, 2.0f, "%.2f") || changed;
             ImGui::Spacing();
             ImGui::TextDisabled("Texture Bindings");
-            changed = DrawMaterialTextureSelector(node, TextureSemantic::BaseColor) || changed;
-            changed = DrawMaterialTextureSelector(node, TextureSemantic::Normal) || changed;
-            changed = DrawMaterialTextureSelector(node, TextureSemantic::Metallic) || changed;
-            changed = DrawMaterialTextureSelector(node, TextureSemantic::Roughness) || changed;
-            changed = DrawMaterialTextureSelector(node, TextureSemantic::Specular) || changed;
+            changed = DrawMaterialTextureSelector(material, TextureSemantic::BaseColor, prefix, recordSceneUndo) || changed;
+            changed = DrawMaterialTextureSelector(material, TextureSemantic::Normal, prefix, recordSceneUndo) || changed;
+            changed = DrawMaterialTextureSelector(material, TextureSemantic::Metallic, prefix, recordSceneUndo) || changed;
+            changed = DrawMaterialTextureSelector(material, TextureSemantic::Roughness, prefix, recordSceneUndo) || changed;
+            changed = DrawMaterialTextureSelector(material, TextureSemantic::Specular, prefix, recordSceneUndo) || changed;
 
             return changed;
+        }
+
+
+        bool DrawMaterialControls(SceneNodeState& node)
+        {
+            return DrawMaterialControls(node.material, "Material", "Custom Material", true);
         }
 
 
@@ -3523,9 +3743,27 @@
                     ImGui::TextDisabled("Static Mesh");
                     ImGui::Separator();
                     ImGui::Text("Asset: %s", node.assetPath.empty() ? "<unset>" : node.assetPath.c_str());
-                    ImGui::Text("Material: %s", node.material.shaderPath.empty() ? "<unset>" : node.material.shaderPath.c_str());
+                    const std::string materialDisplayName = MaterialAssetDisplayName(node.material.shaderPath);
+                    ImGui::Text("Material: %s", materialDisplayName.c_str());
 
                     DrawMaterialControls(node);
+                    if (!node.assetPath.empty())
+                    {
+                        const MeshCollisionSettings& meshSettings = MeshCollisionSettingsForAsset(node.assetPath);
+                        const std::string presetName = StaticMeshDefaultMaterialPresetName(node.assetPath, meshSettings);
+                        if (ImGui::Button("Save Preset As Mesh Default"))
+                        {
+                            OpenSaveStaticMeshPresetPopup(node.assetPath, node.material, materialDisplayName, true, false, node.gameObjectId);
+                        }
+                        ImGui::SameLine();
+                        if (ImGui::Button("Save As Material Preset"))
+                        {
+                            OpenSaveStaticMeshPresetPopup(node.assetPath, node.material, materialDisplayName, false, true, node.gameObjectId);
+                        }
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("Mesh default: %s", presetName.c_str());
+                        DrawSaveStaticMeshPresetPopup();
+                    }
                     DrawMobilityPhysicsControls(node, selectedNodeIndex);
                     ImGui::Spacing();
                     drawSectionHeader("Transform", "StaticMeshTransformResetAll", [&]
@@ -4928,7 +5166,21 @@
             ImGui::Spacing();
             ImGui::Separator();
             ImGui::TextDisabled("Defaults");
-            settingsChanged = DrawShaderPathSelector(collisionSettings.defaultShaderPath, "Default Material", "##StaticMeshDefaultShader", false) || settingsChanged;
+            const std::string presetName = StaticMeshDefaultMaterialPresetName(relativePath, collisionSettings);
+            ImGui::Text("Preset: %s", presetName.c_str());
+            if (ImGui::Button("Save Preset As Mesh Default##StaticMeshEditor"))
+            {
+                OpenSaveStaticMeshPresetPopup(relativePath, collisionSettings.defaultMaterial, presetName, true, false);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Save As Material Preset##StaticMeshEditor"))
+            {
+                OpenSaveStaticMeshPresetPopup(relativePath, collisionSettings.defaultMaterial, presetName, false, true);
+            }
+            DrawSaveStaticMeshPresetPopup();
+            settingsChanged = DrawMaterialControls(collisionSettings.defaultMaterial, "StaticMeshDefaultMaterial", "Mesh Default Material", false) || settingsChanged;
+            collisionSettings.defaultMaterial = StaticMeshDefaultMaterialForSettings(relativePath, collisionSettings);
+            collisionSettings.defaultShaderPath = collisionSettings.defaultMaterial.shaderPath;
             ImGui::TextUnformatted("Default Scale");
             ImGui::SetNextItemWidth(-1.0f);
             if (ImGui::DragFloat3("##StaticMeshDefaultScale", collisionSettings.defaultScale.data(), 0.02f, 0.05f, 100.0f, "%.2f"))

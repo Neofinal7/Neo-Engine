@@ -91,13 +91,9 @@
             node.name = NextSceneNodeName(SceneNodeKind::StaticMesh);
             node.transform = DefaultAddedNodeTransform(SceneNodeKind::StaticMesh);
             node.assetPath = assetPath;
-            node.material = DefaultMaterialState();
             const MeshCollisionSettings& meshSettings = MeshCollisionSettingsForAsset(assetPath);
+            node.material = StaticMeshDefaultMaterialForSettings(assetPath, meshSettings);
             node.transform.scale = meshSettings.defaultScale;
-            if (!meshSettings.defaultShaderPath.empty())
-            {
-                node.material.shaderPath = meshSettings.defaultShaderPath;
-            }
             node.mobility = DefaultMobility(SceneNodeKind::StaticMesh);
             node.physics = DefaultPhysicsState(SceneNodeKind::StaticMesh);
             node.gameObjectId = AllocateGameObjectId();
@@ -154,6 +150,8 @@
         MeshCollisionSettings LoadMeshCollisionSettings(const std::string& relativePath) const
         {
             MeshCollisionSettings settings{};
+            settings.defaultMaterial = DefaultMaterialState();
+            settings.defaultShaderPath = settings.defaultMaterial.shaderPath;
             std::filesystem::path settingsPath = MeshAssetSettingsPath(relativePath);
             if (settingsPath.empty())
             {
@@ -233,9 +231,55 @@
                             &settings.defaultScale[1],
                             &settings.defaultScale[2]);
                     }
-                    else if (key == "defaultShader")
+                    else if (key == "defaultMaterialPresetName")
                     {
+                        settings.defaultMaterialPresetName = value;
+                    }
+                    else if (key == "defaultMaterialShader" || key == "defaultShader")
+                    {
+                        settings.defaultMaterial.shaderPath = value;
                         settings.defaultShaderPath = value;
+                    }
+                    else if (key == "defaultMaterialBaseColorTexture")
+                    {
+                        settings.defaultMaterial.baseColorTexture = value;
+                    }
+                    else if (key == "defaultMaterialNormalTexture")
+                    {
+                        settings.defaultMaterial.normalTexture = value;
+                    }
+                    else if (key == "defaultMaterialMetallicTexture")
+                    {
+                        settings.defaultMaterial.metallicTexture = value;
+                    }
+                    else if (key == "defaultMaterialRoughnessTexture")
+                    {
+                        settings.defaultMaterial.roughnessTexture = value;
+                    }
+                    else if (key == "defaultMaterialSpecularTexture")
+                    {
+                        settings.defaultMaterial.specularTexture = value;
+                    }
+                    else if (key == "defaultMaterialBaseColorTint")
+                    {
+                        ParseStaticMeshAssetScalars(value, "%f,%f,%f",
+                            &settings.defaultMaterial.baseColorTint[0],
+                            &settings.defaultMaterial.baseColorTint[1],
+                            &settings.defaultMaterial.baseColorTint[2]);
+                    }
+                    else if (key == "defaultMaterialPbr")
+                    {
+                        ParseStaticMeshAssetScalars(value, "%f,%f,%f,%f",
+                            &settings.defaultMaterial.roughnessFactor,
+                            &settings.defaultMaterial.metallicFactor,
+                            &settings.defaultMaterial.specularFactor,
+                            &settings.defaultMaterial.normalStrength);
+                    }
+                    else if (key == "defaultMaterialTone")
+                    {
+                        ParseStaticMeshAssetScalars(value, "%f,%f",
+                            &settings.defaultMaterial.brightness,
+                            &settings.defaultMaterial.saturation);
                     }
                 }
                 catch (...)
@@ -254,6 +298,8 @@
             {
                 scale = std::max(0.05f, scale);
             }
+            settings.defaultMaterial = ClampMaterialState(settings.defaultMaterial);
+            settings.defaultShaderPath = settings.defaultMaterial.shaderPath;
             return settings;
         }
 
@@ -273,6 +319,11 @@
             {
                 return;
             }
+
+            const MaterialState defaultMaterial = ClampMaterialState(settings.defaultMaterial);
+            const std::string presetName = settings.defaultMaterialPresetName.empty()
+                ? std::string{}
+                : SanitizeAssetName(settings.defaultMaterialPresetName, DefaultStaticMeshMaterialPresetName(relativePath));
 
             file << "collisionMode=" << static_cast<int>(settings.mode) << '\n';
             file << "customBoxCenter="
@@ -294,7 +345,26 @@
                 << settings.defaultScale[0] << ','
                 << settings.defaultScale[1] << ','
                 << settings.defaultScale[2] << '\n';
-            file << "defaultShader=" << settings.defaultShaderPath << '\n';
+            file << "defaultMaterialPresetName=" << presetName << '\n';
+            file << "defaultMaterialShader=" << defaultMaterial.shaderPath << '\n';
+            file << "defaultMaterialBaseColorTexture=" << defaultMaterial.baseColorTexture << '\n';
+            file << "defaultMaterialNormalTexture=" << defaultMaterial.normalTexture << '\n';
+            file << "defaultMaterialMetallicTexture=" << defaultMaterial.metallicTexture << '\n';
+            file << "defaultMaterialRoughnessTexture=" << defaultMaterial.roughnessTexture << '\n';
+            file << "defaultMaterialSpecularTexture=" << defaultMaterial.specularTexture << '\n';
+            file << "defaultMaterialBaseColorTint="
+                << defaultMaterial.baseColorTint[0] << ','
+                << defaultMaterial.baseColorTint[1] << ','
+                << defaultMaterial.baseColorTint[2] << '\n';
+            file << "defaultMaterialPbr="
+                << defaultMaterial.roughnessFactor << ','
+                << defaultMaterial.metallicFactor << ','
+                << defaultMaterial.specularFactor << ','
+                << defaultMaterial.normalStrength << '\n';
+            file << "defaultMaterialTone="
+                << defaultMaterial.brightness << ','
+                << defaultMaterial.saturation << '\n';
+            file << "defaultShader=" << defaultMaterial.shaderPath << '\n';
         }
 
 

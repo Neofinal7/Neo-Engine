@@ -168,6 +168,427 @@
         }
 
 
+        std::filesystem::path MaterialPresetMetadataPath(const std::string& relativeShaderPath) const
+        {
+            if (!currentProject_.IsValid() || relativeShaderPath.empty())
+            {
+                return {};
+            }
+
+            return (currentProject_.ContentPath() / std::filesystem::path(relativeShaderPath + ".meta")).lexically_normal();
+        }
+
+
+        MaterialState ClampMaterialState(MaterialState material) const
+        {
+            if (material.shaderPath.empty())
+            {
+                material.shaderPath = DefaultShaderRelativePath();
+            }
+
+            material.baseColorTint[0] = std::clamp(material.baseColorTint[0], 0.0f, 8.0f);
+            material.baseColorTint[1] = std::clamp(material.baseColorTint[1], 0.0f, 8.0f);
+            material.baseColorTint[2] = std::clamp(material.baseColorTint[2], 0.0f, 8.0f);
+            material.roughnessFactor = std::clamp(material.roughnessFactor, 0.02f, 1.0f);
+            material.metallicFactor = std::clamp(material.metallicFactor, 0.0f, 1.0f);
+            material.specularFactor = std::clamp(material.specularFactor, 0.0f, 1.0f);
+            material.brightness = std::clamp(material.brightness, 0.0f, 4.0f);
+            material.saturation = std::clamp(material.saturation, 0.0f, 2.0f);
+            material.normalStrength = std::clamp(material.normalStrength, 0.0f, 2.0f);
+            return material;
+        }
+
+
+        static int ParseMaterialPresetScalars(const std::string& value, const char* format, ...)
+        {
+            va_list args;
+            va_start(args, format);
+#if defined(_MSC_VER)
+            const int parsed = vsscanf_s(value.c_str(), format, args);
+#else
+            const int parsed = std::vsscanf(value.c_str(), format, args);
+#endif
+            va_end(args);
+            return parsed;
+        }
+
+
+        bool LoadMaterialPresetState(const std::string& relativeShaderPath, MaterialState& outMaterial, std::string* outDisplayName = nullptr) const
+        {
+            const std::filesystem::path metadataPath = MaterialPresetMetadataPath(relativeShaderPath);
+            if (metadataPath.empty())
+            {
+                return false;
+            }
+
+            std::ifstream file(metadataPath);
+            if (!file)
+            {
+                return false;
+            }
+
+            MaterialState loaded = DefaultMaterialState();
+            loaded.shaderPath = relativeShaderPath;
+            std::string displayName{};
+            std::string line;
+            while (std::getline(file, line))
+            {
+                const std::size_t equals = line.find('=');
+                if (equals == std::string::npos)
+                {
+                    continue;
+                }
+
+                const std::string key = line.substr(0, equals);
+                const std::string value = line.substr(equals + 1);
+                if (key == "displayName")
+                {
+                    displayName = value;
+                }
+                else if (key == "baseColorTexture")
+                {
+                    loaded.baseColorTexture = value;
+                }
+                else if (key == "normalTexture")
+                {
+                    loaded.normalTexture = value;
+                }
+                else if (key == "metallicTexture")
+                {
+                    loaded.metallicTexture = value;
+                }
+                else if (key == "roughnessTexture")
+                {
+                    loaded.roughnessTexture = value;
+                }
+                else if (key == "specularTexture")
+                {
+                    loaded.specularTexture = value;
+                }
+                else if (key == "baseColorTint")
+                {
+                    ParseMaterialPresetScalars(value, "%f,%f,%f",
+                        &loaded.baseColorTint[0],
+                        &loaded.baseColorTint[1],
+                        &loaded.baseColorTint[2]);
+                }
+                else if (key == "materialPbr")
+                {
+                    ParseMaterialPresetScalars(value, "%f,%f,%f,%f",
+                        &loaded.roughnessFactor,
+                        &loaded.metallicFactor,
+                        &loaded.specularFactor,
+                        &loaded.normalStrength);
+                }
+                else if (key == "materialTone")
+                {
+                    ParseMaterialPresetScalars(value, "%f,%f",
+                        &loaded.brightness,
+                        &loaded.saturation);
+                }
+            }
+
+            outMaterial = ClampMaterialState(std::move(loaded));
+            outMaterial.shaderPath = relativeShaderPath;
+            if (outDisplayName != nullptr)
+            {
+                *outDisplayName = displayName;
+            }
+            return true;
+        }
+
+
+        bool SaveMaterialPresetState(const std::string& relativeShaderPath, const MaterialState& material, const std::string& displayName, std::string* outError = nullptr) const
+        {
+            const std::filesystem::path metadataPath = MaterialPresetMetadataPath(relativeShaderPath);
+            if (metadataPath.empty())
+            {
+                if (outError != nullptr)
+                {
+                    *outError = "Invalid material preset metadata path.";
+                }
+                return false;
+            }
+
+            std::error_code ec;
+            std::filesystem::create_directories(metadataPath.parent_path(), ec);
+            if (ec)
+            {
+                if (outError != nullptr)
+                {
+                    *outError = "Failed to create material preset folder: " + metadataPath.parent_path().generic_string();
+                }
+                return false;
+            }
+
+            std::ofstream file(metadataPath, std::ios::trunc);
+            if (!file)
+            {
+                if (outError != nullptr)
+                {
+                    *outError = "Failed to write material preset metadata: " + metadataPath.generic_string();
+                }
+                return false;
+            }
+
+            const MaterialState saved = ClampMaterialState(material);
+            file << "displayName=" << displayName << '\n';
+            file << "baseColorTexture=" << saved.baseColorTexture << '\n';
+            file << "normalTexture=" << saved.normalTexture << '\n';
+            file << "metallicTexture=" << saved.metallicTexture << '\n';
+            file << "roughnessTexture=" << saved.roughnessTexture << '\n';
+            file << "specularTexture=" << saved.specularTexture << '\n';
+            file << "baseColorTint="
+                << saved.baseColorTint[0] << ','
+                << saved.baseColorTint[1] << ','
+                << saved.baseColorTint[2] << '\n';
+            file << "materialPbr="
+                << saved.roughnessFactor << ','
+                << saved.metallicFactor << ','
+                << saved.specularFactor << ','
+                << saved.normalStrength << '\n';
+            file << "materialTone="
+                << saved.brightness << ','
+                << saved.saturation << '\n';
+            return true;
+        }
+
+
+        std::string MaterialAssetDisplayName(const std::string& shaderPath) const
+        {
+            if (shaderPath.empty())
+            {
+                return "<unset>";
+            }
+            if (shaderPath == DefaultShaderRelativePath())
+            {
+                return "Default PBR";
+            }
+
+            MaterialState material{};
+            std::string displayName{};
+            if (LoadMaterialPresetState(shaderPath, material, &displayName) && !displayName.empty())
+            {
+                return displayName;
+            }
+
+            return std::filesystem::path(shaderPath).stem().generic_string();
+        }
+
+
+        bool IsCustomMaterialAssetPath(const std::string& shaderPath) const
+        {
+            return !shaderPath.empty() && shaderPath != DefaultShaderRelativePath();
+        }
+
+
+        std::filesystem::path ResolveMaterialPresetSavePath(const MaterialState& sourceMaterial, const std::string& sanitizedName) const
+        {
+            const std::filesystem::path materialDirectory = currentProject_.ContentPath() / "Materials";
+            const std::filesystem::path requestedFileName = sanitizedName + ".hlsl";
+            if (IsCustomMaterialAssetPath(sourceMaterial.shaderPath))
+            {
+                const std::filesystem::path currentPath(sourceMaterial.shaderPath);
+                if (currentPath.stem().generic_string() == sanitizedName)
+                {
+                    return (currentProject_.ContentPath() / currentPath).lexically_normal();
+                }
+            }
+
+            const std::filesystem::path requestedPath = (materialDirectory / requestedFileName).lexically_normal();
+            std::error_code ec;
+            if (!std::filesystem::exists(requestedPath, ec) || ec)
+            {
+                return requestedPath;
+            }
+
+            return MakeUniquePath(materialDirectory, requestedFileName).lexically_normal();
+        }
+
+
+        bool SaveMaterialPresetAsset(const MaterialState& sourceMaterial, const std::string& requestedName, std::string& outRelativeShaderPath, std::string* outError = nullptr)
+        {
+            if (!currentProject_.IsValid())
+            {
+                if (outError != nullptr)
+                {
+                    *outError = "Open a project before saving a material preset.";
+                }
+                return false;
+            }
+
+            const std::string sanitizedName = Neo::HlslMaterialAsset::SanitizeName(requestedName.empty() ? "Material" : requestedName);
+            const std::filesystem::path absolutePath = ResolveMaterialPresetSavePath(sourceMaterial, sanitizedName);
+            const std::filesystem::path relativePath = absolutePath.lexically_relative(currentProject_.ContentPath());
+            const std::string relativeShaderPath = relativePath.generic_string();
+
+            Neo::HlslMaterialAsset::MaterialParameters parameters = Neo::HlslMaterialAsset::DefaultParameters(sanitizedName);
+            std::string writeError;
+            if (!Neo::HlslMaterialAsset::WriteDocument(absolutePath, parameters, &writeError))
+            {
+                if (outError != nullptr)
+                {
+                    *outError = writeError;
+                }
+                return false;
+            }
+
+            MaterialState savedMaterial = ClampMaterialState(sourceMaterial);
+            savedMaterial.shaderPath = relativeShaderPath;
+            if (!SaveMaterialPresetState(relativeShaderPath, savedMaterial, requestedName, &writeError))
+            {
+                if (outError != nullptr)
+                {
+                    *outError = writeError;
+                }
+                return false;
+            }
+
+            outRelativeShaderPath = relativeShaderPath;
+            return true;
+        }
+
+
+        MaterialState MaterialStateForShaderAsset(const MaterialState& currentMaterial, const std::string& shaderPath) const
+        {
+            MaterialState resolved = currentMaterial;
+            resolved.shaderPath = shaderPath;
+            MaterialState presetMaterial{};
+            if (LoadMaterialPresetState(shaderPath, presetMaterial))
+            {
+                presetMaterial.shaderPath = shaderPath;
+                return presetMaterial;
+            }
+            return ClampMaterialState(std::move(resolved));
+        }
+
+
+        SceneNodeState* SceneNodeForGameObjectId(GameObjectId gameObjectId)
+        {
+            if (gameObjectId == kInvalidGameObjectId)
+            {
+                return nullptr;
+            }
+
+            SceneNodeState* result = nullptr;
+            ForEachSceneNode(sceneRegistry_, [&](const entt::entity, SceneNodeState& node, const int)
+                {
+                    if (node.gameObjectId == gameObjectId)
+                    {
+                        result = &node;
+                    }
+                });
+            return result;
+        }
+
+
+        std::string DefaultStaticMeshMaterialPresetName(const std::string& assetPath) const
+        {
+            const std::string meshName = std::filesystem::path(assetPath).stem().generic_string();
+            return SanitizeAssetName(meshName.empty() ? "Mesh Default" : (meshName + " Default"), "Mesh Default");
+        }
+
+
+        MaterialState StaticMeshDefaultMaterialForSettings(const std::string& assetPath, const MeshCollisionSettings& settings) const
+        {
+            MaterialState material = settings.defaultMaterial;
+            if (material.shaderPath.empty())
+            {
+                material.shaderPath = settings.defaultShaderPath.empty()
+                    ? DefaultShaderRelativePath()
+                    : settings.defaultShaderPath;
+            }
+            material = MaterialStateForShaderAsset(material, material.shaderPath);
+            return ClampMaterialState(std::move(material));
+        }
+
+
+        std::string StaticMeshDefaultMaterialPresetName(const std::string& assetPath, const MeshCollisionSettings& settings) const
+        {
+            if (!settings.defaultMaterialPresetName.empty())
+            {
+                return settings.defaultMaterialPresetName;
+            }
+            if (IsCustomMaterialAssetPath(settings.defaultMaterial.shaderPath))
+            {
+                return MaterialAssetDisplayName(settings.defaultMaterial.shaderPath);
+            }
+            return DefaultStaticMeshMaterialPresetName(assetPath);
+        }
+
+
+        void OpenSaveStaticMeshPresetPopup(
+            const std::string& assetPath,
+            const MaterialState& material,
+            std::string_view suggestedName,
+            bool setAsMeshDefault,
+            bool allowDefaultToggle,
+            GameObjectId targetGameObjectId = kInvalidGameObjectId)
+        {
+            if (assetPath.empty())
+            {
+                return;
+            }
+
+            saveStaticMeshPresetAssetPath_ = assetPath;
+            saveStaticMeshPresetMaterial_ = ClampMaterialState(material);
+            const std::string fallbackName = IsCustomMaterialAssetPath(material.shaderPath)
+                ? std::filesystem::path(material.shaderPath).stem().generic_string()
+                : DefaultStaticMeshMaterialPresetName(assetPath);
+            const std::string initialName = SanitizeAssetName(
+                suggestedName.empty() ? fallbackName : std::string(suggestedName),
+                fallbackName);
+            std::snprintf(saveStaticMeshPresetName_.data(), saveStaticMeshPresetName_.size(), "%s", initialName.c_str());
+            saveStaticMeshPresetSetAsMeshDefault_ = setAsMeshDefault;
+            saveStaticMeshPresetAllowDefaultToggle_ = allowDefaultToggle;
+            saveStaticMeshPresetTargetGameObjectId_ = targetGameObjectId;
+            saveStaticMeshPresetPopupQueued_ = true;
+        }
+
+
+        void SaveStaticMeshDefaultMaterialPreset(const std::string& assetPath, const MaterialState& material, const std::string& presetName, bool setAsMeshDefault, GameObjectId targetGameObjectId)
+        {
+            if (assetPath.empty())
+            {
+                return;
+            }
+
+            std::string relativeShaderPath{};
+            std::string errorMessage{};
+            if (!SaveMaterialPresetAsset(material, presetName, relativeShaderPath, &errorMessage))
+            {
+                saveStatusMessage_ = errorMessage.empty() ? "Failed to save material preset" : errorMessage;
+                saveStatusTimer_ = 3.5f;
+                return;
+            }
+
+            MaterialState savedMaterial = MaterialStateForShaderAsset(ClampMaterialState(material), relativeShaderPath);
+            savedMaterial.shaderPath = relativeShaderPath;
+
+            if (SceneNodeState* targetNode = SceneNodeForGameObjectId(targetGameObjectId))
+            {
+                targetNode->material = savedMaterial;
+            }
+
+            MeshCollisionSettings& settings = MeshCollisionSettingsForAsset(assetPath);
+            if (setAsMeshDefault)
+            {
+                settings.defaultMaterial = savedMaterial;
+                settings.defaultShaderPath = savedMaterial.shaderPath;
+                settings.defaultMaterialPresetName = presetName;
+                SaveMeshCollisionSettings(assetPath, settings);
+            }
+
+            assetDatabase_.Refresh();
+            contentDrawerOpen_ = true;
+            contentFolder_ = "Materials";
+            std::snprintf(shaderSearch_.data(), shaderSearch_.size(), "%s", presetName.c_str());
+            saveStatusMessage_ = setAsMeshDefault ? "Saved material preset and mesh default" : "Saved material preset";
+            saveStatusTimer_ = 2.0f;
+            MarkProjectDirty();
+        }
+
+
         std::filesystem::path HlslMaterialEditorExecutablePath() const
         {
             std::array<wchar_t, MAX_PATH> moduleBuffer{};
@@ -767,7 +1188,7 @@
                 meshNode.kind = SceneNodeKind::StaticMesh;
                 meshNode.name = "Static Mesh Preview";
                 meshNode.assetPath = relativePath;
-                meshNode.material.shaderPath = collisionSettings.defaultShaderPath;
+                meshNode.material = StaticMeshDefaultMaterialForSettings(relativePath, collisionSettings);
                 CreateSceneNodeEntity(previewRegistry, std::move(meshNode));
 
                 SceneNodeState directionalLight{};
@@ -1219,6 +1640,8 @@
 
         std::array<char, 128> createLevelName_{};
 
+        std::array<char, 128> saveStaticMeshPresetName_{};
+
         std::array<char, 128> shaderSearch_{};
 
         std::filesystem::path recentProjectsFile_{};
@@ -1381,6 +1804,18 @@
         bool createFolderPopupQueued_ = false;
 
         bool createLevelPopupQueued_ = false;
+
+        bool saveStaticMeshPresetPopupQueued_ = false;
+
+        std::string saveStaticMeshPresetAssetPath_{};
+
+        MaterialState saveStaticMeshPresetMaterial_{};
+
+        bool saveStaticMeshPresetSetAsMeshDefault_ = true;
+
+        bool saveStaticMeshPresetAllowDefaultToggle_ = true;
+
+        GameObjectId saveStaticMeshPresetTargetGameObjectId_ = kInvalidGameObjectId;
 
         bool createLevelDuplicateCurrent_ = false;
 
