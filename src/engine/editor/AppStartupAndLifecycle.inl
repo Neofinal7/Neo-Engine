@@ -161,6 +161,7 @@
                 SaveAll();
             }
 
+            assetDatabase_.Shutdown();
             engineJobSystem_.Shutdown();
             renderer_.Shutdown();
             physics_.Shutdown();

@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -37,6 +38,7 @@ namespace Neo::Core
         const std::filesystem::path& Root() const noexcept;
 
         void Refresh();
+        void Shutdown();
 
         template <typename Fn>
         void VisitEntries(Fn&& fn) const
@@ -53,16 +55,23 @@ namespace Neo::Core
         std::uint64_t PendingLoads() const noexcept;
 
     private:
+        struct RefreshState
+        {
+            std::atomic<std::uint64_t> pendingLoads{ 0 };
+        };
+
         static std::string GuessAssetType(const std::filesystem::path& path);
-        void FinishRefreshJob() noexcept;
+        void FinishRefreshJob(const std::shared_ptr<RefreshState>& refreshState, bool retirePendingLoad) noexcept;
+        void CancelOutstandingRefreshJobs() noexcept;
 
         JobSystem* jobSystem_ = nullptr;
         std::filesystem::path root_;
         mutable std::mutex mutex_;
         std::vector<AssetRecord> entries_;
+        std::shared_ptr<RefreshState> activeRefreshState_{};
         std::atomic<std::uint64_t> generation_{ 0 };
-        std::atomic<std::uint64_t> pendingLoads_{ 0 };
         std::atomic<std::uint64_t> outstandingJobs_{ 0 };
         std::atomic<std::uint64_t> activeGeneration_{ 0 };
+        std::atomic<bool> shuttingDown_{ false };
     };
 }

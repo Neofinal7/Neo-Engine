@@ -73,16 +73,7 @@ namespace Neo::Core
 
     AssetDatabase::~AssetDatabase()
     {
-        for (;;)
-        {
-            const std::uint64_t outstanding = outstandingJobs_.load(std::memory_order_acquire);
-            if (outstanding == 0)
-            {
-                break;
-            }
-
-            outstandingJobs_.wait(outstanding, std::memory_order_acquire);
-        }
+        Shutdown();
     }
 
     void AssetDatabase::SetRoot(std::filesystem::path root)
@@ -97,7 +88,7 @@ namespace Neo::Core
 
     void AssetDatabase::Refresh()
     {
-        if (jobSystem_ == nullptr)
+        if (jobSystem_ == nullptr || shuttingDown_.load(std::memory_order_acquire))
         {
             return;
         }
@@ -139,33 +130,32 @@ namespace Neo::Core
         }
 
         const std::uint64_t scanGeneration = generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
+        auto refreshState = std::make_shared<RefreshState>();
+        refreshState->pendingLoads.store(discoveredEntries.size(), std::memory_order_release);
         activeGeneration_.store(scanGeneration, std::memory_order_release);
 
         {
             std::lock_guard<std::mutex> lock(mutex_);
             entries_ = discoveredEntries;
+            activeRefreshState_ = refreshState;
         }
 
-        pendingLoads_.fetch_add(discoveredEntries.size(), std::memory_order_acq_rel);
         outstandingJobs_.fetch_add(discoveredEntries.size(), std::memory_order_acq_rel);
         TaskGraph taskGraph(discoveredEntries.size());
         taskGraph.Reserve(discoveredEntries.size());
         for (std::size_t index = 0; index < discoveredEntries.size(); ++index)
         {
-            taskGraph.AddTask([this, index, path = discoveredEntries[index].path, generation = scanGeneration]()
+            taskGraph.AddTask([this, index, path = discoveredEntries[index].path, generation = scanGeneration, refreshState]()
             {
                 std::error_code ec;
                 const std::uintmax_t fileSize = std::filesystem::file_size(path, ec);
-
-                if (generation != activeGeneration_.load(std::memory_order_acquire))
-                {
-                    FinishRefreshJob();
-                    return;
-                }
+                bool retirePendingLoad = false;
 
                 {
                     std::lock_guard<std::mutex> lock(mutex_);
-                    if (index < entries_.size() && entries_[index].path == path)
+                    if (generation == activeGeneration_.load(std::memory_order_acquire)
+                        && index < entries_.size()
+                        && entries_[index].path == path)
                     {
                         AssetRecord& loadedRecord = entries_[index];
                         loadedRecord.sizeBytes = ec ? 0 : fileSize;
@@ -177,17 +167,66 @@ namespace Neo::Core
                     }
                 }
 
-                FinishRefreshJob();
+                retirePendingLoad = generation == activeGeneration_.load(std::memory_order_acquire);
+                FinishRefreshJob(refreshState, retirePendingLoad);
             });
         }
 
         taskGraph.Dispatch(*jobSystem_);
     }
 
-    void AssetDatabase::FinishRefreshJob() noexcept
+    void AssetDatabase::Shutdown()
     {
-        pendingLoads_.fetch_sub(1, std::memory_order_acq_rel);
+        const bool wasShuttingDown = shuttingDown_.exchange(true, std::memory_order_acq_rel);
+        if (!wasShuttingDown)
+        {
+            const std::uint64_t canceledGeneration = generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
+            activeGeneration_.store(canceledGeneration, std::memory_order_release);
+            std::lock_guard<std::mutex> lock(mutex_);
+            activeRefreshState_.reset();
+        }
+
+        while (outstandingJobs_.load(std::memory_order_acquire) > 0)
+        {
+            if (jobSystem_ == nullptr || jobSystem_->WorkerCount() == 0)
+            {
+                CancelOutstandingRefreshJobs();
+                break;
+            }
+
+            if (jobSystem_->TryExecuteOneJob())
+            {
+                continue;
+            }
+
+            const std::uint64_t outstanding = outstandingJobs_.load(std::memory_order_acquire);
+            if (outstanding == 0)
+            {
+                break;
+            }
+
+            outstandingJobs_.wait(outstanding, std::memory_order_acquire);
+        }
+
+        jobSystem_ = nullptr;
+    }
+
+    void AssetDatabase::FinishRefreshJob(const std::shared_ptr<RefreshState>& refreshState, bool retirePendingLoad) noexcept
+    {
+        if (retirePendingLoad && refreshState != nullptr)
+        {
+            refreshState->pendingLoads.fetch_sub(1, std::memory_order_acq_rel);
+        }
+
         outstandingJobs_.fetch_sub(1, std::memory_order_acq_rel);
+        outstandingJobs_.notify_all();
+    }
+
+    void AssetDatabase::CancelOutstandingRefreshJobs() noexcept
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        activeRefreshState_.reset();
+        outstandingJobs_.store(0, std::memory_order_release);
         outstandingJobs_.notify_all();
     }
 
@@ -204,7 +243,13 @@ namespace Neo::Core
 
     std::uint64_t AssetDatabase::PendingLoads() const noexcept
     {
-        return pendingLoads_.load(std::memory_order_acquire);
+        std::shared_ptr<RefreshState> refreshState;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            refreshState = activeRefreshState_;
+        }
+
+        return refreshState != nullptr ? refreshState->pendingLoads.load(std::memory_order_acquire) : 0;
     }
 
     std::string AssetDatabase::GuessAssetType(const std::filesystem::path& path)
