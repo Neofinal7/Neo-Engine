@@ -145,7 +145,7 @@
             // Cache physics transforms at start of frame to avoid repeated lookups during rendering
             // Reuse member buffers to avoid per-frame heap allocations
             physicsTransformsCache_.resize(sceneEntities.size());
-            physicsTransformsValid_.assign(sceneEntities.size(), false);
+            physicsTransformsValid_.assign(sceneEntities.size(), 0u);
             if (viewportMode == ViewportMode::Play)
             {
                 for (std::size_t index = 0; index < sceneEntities.size(); ++index)
@@ -157,44 +157,58 @@
                         if (physics.TryGetSceneBodyTransform(sceneEntities[index], physicsTransform))
                         {
                             physicsTransformsCache_[index] = physicsTransform;
-                            physicsTransformsValid_[index] = true;
+                            physicsTransformsValid_[index] = 1u;
                         }
                     }
                 }
             }
 
             currentNodeDisplayTransforms_.resize(sceneEntities.size());
-            currentNodeDisplayTransformsValid_.assign(sceneEntities.size(), false);
-            auto nodeDisplayTransform = [&](std::size_t index, const SceneNodeState& node) -> TransformState
+            currentNodeDisplayTransformsValid_.assign(sceneEntities.size(), 0u);
+            auto computeNodeDisplayTransform = [&](std::size_t index, const SceneNodeState& node) -> TransformState
                 {
-                    if (index < currentNodeDisplayTransformsValid_.size() && currentNodeDisplayTransformsValid_[index])
-                    {
-                        return currentNodeDisplayTransforms_[index];
-                    }
-
                     TransformState transform = node.transform;
                     if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate && viewportMode == ViewportMode::Play)
                     {
-                        // Use cached physics transform instead of querying physics world
-                        if (index < physicsTransformsValid_.size() && physicsTransformsValid_[index])
+                        // Use cached physics transform instead of querying physics world.
+                        if (index < physicsTransformsValid_.size() && physicsTransformsValid_[index] != 0u)
                         {
                             transform.position = physicsTransformsCache_[index].position;
                             transform.rotation = physicsTransformsCache_[index].rotation;
                         }
                     }
+
+                    return transform;
+                };
+            auto nodeDisplayTransform = [&](std::size_t index, const SceneNodeState& node) -> TransformState
+                {
+                    if (index < currentNodeDisplayTransformsValid_.size() && currentNodeDisplayTransformsValid_[index] != 0u)
+                    {
+                        return currentNodeDisplayTransforms_[index];
+                    }
+
+                    const TransformState transform = computeNodeDisplayTransform(index, node);
                     if (index < currentNodeDisplayTransforms_.size())
                     {
                         currentNodeDisplayTransforms_[index] = transform;
-                        currentNodeDisplayTransformsValid_[index] = true;
+                        currentNodeDisplayTransformsValid_[index] = 1u;
                     }
                     return transform;
                 };
             auto resolveNodeDisplayTransforms = [&]() -> const std::vector<TransformState>&
                 {
-                    for (std::size_t index = 0; index < sceneEntities.size(); ++index)
+                    // Transform resolution is CPU-only and can safely use the engine job system.
+                    RunRendererParallelFor(sceneEntities.size(), 128, [&](std::size_t index)
                     {
-                        (void)nodeDisplayTransform(index, nodeAt(index));
-                    }
+                        if (currentNodeDisplayTransformsValid_[index] != 0u)
+                        {
+                            return;
+                        }
+
+                        const SceneNodeState& node = nodeAt(index);
+                        currentNodeDisplayTransforms_[index] = computeNodeDisplayTransform(index, node);
+                        currentNodeDisplayTransformsValid_[index] = 1u;
+                    });
                     return currentNodeDisplayTransforms_;
                 };
 
@@ -745,14 +759,14 @@
                 cachedSceneLineScratch_ = sceneLineScratch_;
                 cachedSceneOverlayLineScratch_ = sceneOverlayLineScratch_;
                 cachedLineScratchNodes_.resize(sceneEntities.size());
-                for (std::size_t index = 0; index < sceneEntities.size(); ++index)
+                RunRendererParallelFor(sceneEntities.size(), 128, [&](std::size_t index)
                 {
                     const SceneNodeState& node = nodeAt(index);
                     cachedLineScratchNodes_[index].kind = node.kind;
                     cachedLineScratchNodes_[index].transform = node.transform;
                     cachedLineScratchNodes_[index].assetPath = node.assetPath;
                     cachedLineScratchNodes_[index].lightRange = node.light.range;
-                }
+                });
                 cachedLineScratchSelection_ = selectedSceneNodes;
                 cachedLineScratchEpoch_ = sceneDependencyEpoch_;
                 cachedLineScratchViewportMode_ = viewportMode;
@@ -761,17 +775,18 @@
 
             if (drawItemsValid && objectConstantsDirty)
             {
-                for (GeometryDrawItem& drawItem : cachedGeometryDrawItems_)
+                const std::vector<TransformState>& resolvedTransforms = resolveNodeDisplayTransforms();
+                RunRendererParallelFor(cachedGeometryDrawItems_.size(), 128, [&](std::size_t drawIndex)
                 {
+                    GeometryDrawItem& drawItem = cachedGeometryDrawItems_[drawIndex];
                     if (drawItem.sceneNodeIndex >= sceneEntities.size())
                     {
-                        continue;
+                        return;
                     }
 
-                    const TransformState currentTransform = nodeDisplayTransform(drawItem.sceneNodeIndex, nodeAt(drawItem.sceneNodeIndex));
-                    updateInstanceTransformData(drawItem.instanceData, drawItem.sceneNodeIndex, currentTransform);
-                }
-                UpdateCachedGeometryNodeTransforms(sceneRegistry, sceneEntities, resolveNodeDisplayTransforms());
+                    updateInstanceTransformData(drawItem.instanceData, drawItem.sceneNodeIndex, resolvedTransforms[drawItem.sceneNodeIndex]);
+                });
+                UpdateCachedGeometryNodeTransforms(sceneRegistry, sceneEntities, resolvedTransforms);
             }
 
             if (!drawItemsValid)

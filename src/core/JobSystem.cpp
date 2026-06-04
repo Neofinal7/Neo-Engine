@@ -2,7 +2,6 @@
 
 #include "neo/core/Platform.h"
 
-#include <chrono>
 #include <limits>
 
 namespace Neo::Core
@@ -101,24 +100,27 @@ namespace Neo::Core
         workerQueues_.clear();
         workerCount_ = 0;
         pendingJobs_.store(0, std::memory_order_release);
+        pendingJobs_.notify_all();
         workerExecutedJobs_.reset();
         workerStolenJobs_.reset();
     }
 
     void JobSystem::WaitIdle()
     {
-        while (pendingJobs_.load(std::memory_order_acquire) > 0)
+        for (;;)
         {
+            const std::uint64_t pendingJobs = pendingJobs_.load(std::memory_order_acquire);
+            if (pendingJobs == 0)
+            {
+                return;
+            }
+
             if (TryExecuteOneJob())
             {
                 continue;
             }
 
-            std::unique_lock<std::mutex> lock(idleMutex_);
-            idleCv_.wait_for(lock, std::chrono::milliseconds(1), [this]()
-            {
-                return pendingJobs_.load(std::memory_order_acquire) == 0;
-            });
+            pendingJobs_.wait(pendingJobs, std::memory_order_acquire);
         }
     }
 
@@ -244,12 +246,8 @@ namespace Neo::Core
             externalJobs_.fetch_add(1, std::memory_order_acq_rel);
         }
 
-        const std::uint64_t remaining = pendingJobs_.fetch_sub(1, std::memory_order_acq_rel) - 1;
-        if (remaining == 0)
-        {
-            std::lock_guard<std::mutex> lock(idleMutex_);
-            idleCv_.notify_one();
-        }
+        pendingJobs_.fetch_sub(1, std::memory_order_acq_rel);
+        pendingJobs_.notify_all();
 
         return true;
     }
@@ -278,6 +276,7 @@ namespace Neo::Core
 
         totalEnqueuedJobs_.fetch_add(1, std::memory_order_acq_rel);
         pendingJobs_.fetch_add(1, std::memory_order_acq_rel);
+        pendingJobs_.notify_all();
         cv_.notify_one();
     }
 

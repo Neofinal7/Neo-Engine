@@ -58,9 +58,12 @@ namespace Neo::Core
             FixedBlockPool nodePool;
             std::vector<std::unique_ptr<TaskNode, NodeDeleter>> nodes;
             std::atomic<std::size_t> remainingTasks{ 0 };
+            std::atomic<std::size_t> activeTasks{ 0 };
+            std::atomic<std::size_t> activityEpoch{ 0 };
             std::mutex mutex;
-            std::condition_variable cv;
             std::atomic<bool> complete{ false };
+            std::atomic<bool> failed{ false };
+            std::string failureMessage;
         };
 
         struct TaskDefinition
@@ -70,6 +73,8 @@ namespace Neo::Core
             std::uint32_t remainingPrerequisites = 0;
         };
 
+        void PrepareForMutation(const char* action);
+        static void MarkExecutionFailed(const std::shared_ptr<ExecutionState>& state, std::string message);
         static void ExecuteNode(const std::shared_ptr<ExecutionState>& state, TaskId index);
         static void ScheduleNode(const std::shared_ptr<ExecutionState>& state, TaskId index);
 

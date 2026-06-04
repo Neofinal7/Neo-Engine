@@ -75,9 +75,7 @@ namespace Neo::Core
         std::deque<std::function<void()>> globalJobs_;
         mutable std::mutex globalMutex_;
         mutable std::mutex wakeMutex_;
-        mutable std::mutex idleMutex_;
         std::condition_variable cv_;
-        std::condition_variable idleCv_;
         std::atomic<bool> stopping_ = false;
         std::uint32_t workerCount_ = 0;
         std::atomic<std::uint64_t> pendingJobs_ = 0;
@@ -131,10 +129,12 @@ namespace Neo::Core
 
         while (!completion->try_wait())
         {
-            if (!TryExecuteOneJob())
+            if (TryExecuteOneJob())
             {
-                std::this_thread::yield();
+                continue;
             }
+
+            completion->wait();
         }
     }
 }

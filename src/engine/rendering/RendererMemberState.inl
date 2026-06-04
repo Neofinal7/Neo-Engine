@@ -315,8 +315,6 @@
         Neo::Core::JobSystem* jobSystem_ = nullptr;
         std::uint64_t sceneDependencyEpoch_ = 1;
         std::uint64_t cachedSceneDependencyEpoch_ = 0;
-        std::atomic<bool> sceneAssetRefreshInProgress_{false};
-        std::atomic<std::uint64_t> pendingSceneDependencyEpoch_{0};
         Mat4f cachedInverseViewProj_{};
         std::array<float, 3> cachedInverseViewProjCameraPosition_{};
         float cachedInverseViewProjYaw_ = 0.0f;
@@ -348,9 +346,9 @@
 
         // Reusable buffers for per-frame transform computations to avoid heap allocations
         std::vector<TransformState> physicsTransformsCache_{};
-        std::vector<bool> physicsTransformsValid_{};
+        std::vector<std::uint8_t> physicsTransformsValid_{};
         std::vector<TransformState> currentNodeDisplayTransforms_{};
-        std::vector<bool> currentNodeDisplayTransformsValid_{};
+        std::vector<std::uint8_t> currentNodeDisplayTransformsValid_{};
 
         static constexpr UINT kGpuTimingQueriesPerFrame = 64;
         std::array<GpuFrameTimingState, kFrameCount> gpuTimingFrames_{};

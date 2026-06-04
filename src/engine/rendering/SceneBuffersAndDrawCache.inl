@@ -3,6 +3,29 @@
 // Source: EngineAppRendererPart3.inl
 // This file is included by EngineAppRendererPart3.inl. Do not compile it as a separate translation unit.
 
+        template <typename Fn>
+        void RunRendererParallelFor(std::size_t itemCount, std::size_t minParallelItems, Fn&& fn)
+        {
+            if (itemCount == 0)
+            {
+                return;
+            }
+
+            const std::uint32_t workerCount = jobSystem_ != nullptr ? jobSystem_->WorkerCount() : 0;
+            if (jobSystem_ == nullptr || workerCount == 0 || itemCount < minParallelItems)
+            {
+                for (std::size_t index = 0; index < itemCount; ++index)
+                {
+                    fn(index);
+                }
+                return;
+            }
+
+            const std::size_t targetJobCount = std::max<std::size_t>(1, static_cast<std::size_t>(workerCount) * 4);
+            const std::size_t grainSize = std::max<std::size_t>(1, (itemCount + targetJobCount - 1) / targetJobCount);
+            jobSystem_->ParallelFor(0, itemCount, grainSize, fn);
+        }
+
         void ResizeSceneVertexBuffer(
             ComPtr<ID3D12Resource>& resource,
             SceneVertex*& mappedVertices,
@@ -57,7 +80,8 @@
             const std::vector<TransformState>& renderTransforms)
         {
             cachedGeometryNodeStates_.resize(sceneEntities.size());
-            for (std::size_t index = 0; index < sceneEntities.size(); ++index)
+            // This is CPU-only cache snapshot work, so it is safe to fan out across the engine job system.
+            RunRendererParallelFor(sceneEntities.size(), 128, [&](std::size_t index)
             {
                 const SceneNodeState& node = sceneRegistry.get<const SceneNodeState>(sceneEntities[index]);
                 const TransformState& renderTransform = index < renderTransforms.size() ? renderTransforms[index] : node.transform;
@@ -78,7 +102,7 @@
                 cachedNode.brightness = node.material.brightness;
                 cachedNode.saturation = node.material.saturation;
                 cachedNode.normalStrength = node.material.normalStrength;
-            }
+            });
         }
 
         void UpdateCachedGeometryNodeTransforms(
@@ -91,10 +115,10 @@
                 return;
             }
 
-            for (std::size_t index = 0; index < sceneEntities.size(); ++index)
+            RunRendererParallelFor(sceneEntities.size(), 128, [&](std::size_t index)
             {
                 const SceneNodeState& node = sceneRegistry.get<const SceneNodeState>(sceneEntities[index]);
                 const TransformState& renderTransform = index < renderTransforms.size() ? renderTransforms[index] : node.transform;
                 cachedGeometryNodeStates_[index].transform = renderTransform;
-            }
+            });
         }

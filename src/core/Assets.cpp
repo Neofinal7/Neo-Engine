@@ -7,7 +7,6 @@
 #include <cstdio>
 #include <string_view>
 #include <system_error>
-#include <thread>
 #include <utility>
 
 namespace Neo::Core
@@ -74,9 +73,15 @@ namespace Neo::Core
 
     AssetDatabase::~AssetDatabase()
     {
-        while (outstandingJobs_.load(std::memory_order_acquire) > 0)
+        for (;;)
         {
-            std::this_thread::yield();
+            const std::uint64_t outstanding = outstandingJobs_.load(std::memory_order_acquire);
+            if (outstanding == 0)
+            {
+                break;
+            }
+
+            outstandingJobs_.wait(outstanding, std::memory_order_acquire);
         }
     }
 
@@ -141,7 +146,7 @@ namespace Neo::Core
             entries_ = discoveredEntries;
         }
 
-        pendingLoads_.store(discoveredEntries.size(), std::memory_order_release);
+        pendingLoads_.fetch_add(discoveredEntries.size(), std::memory_order_acq_rel);
         outstandingJobs_.fetch_add(discoveredEntries.size(), std::memory_order_acq_rel);
         TaskGraph taskGraph(discoveredEntries.size());
         taskGraph.Reserve(discoveredEntries.size());
@@ -154,7 +159,7 @@ namespace Neo::Core
 
                 if (generation != activeGeneration_.load(std::memory_order_acquire))
                 {
-                    outstandingJobs_.fetch_sub(1, std::memory_order_acq_rel);
+                    FinishRefreshJob();
                     return;
                 }
 
@@ -172,12 +177,18 @@ namespace Neo::Core
                     }
                 }
 
-                pendingLoads_.fetch_sub(1, std::memory_order_acq_rel);
-                outstandingJobs_.fetch_sub(1, std::memory_order_acq_rel);
+                FinishRefreshJob();
             });
         }
 
         taskGraph.Dispatch(*jobSystem_);
+    }
+
+    void AssetDatabase::FinishRefreshJob() noexcept
+    {
+        pendingLoads_.fetch_sub(1, std::memory_order_acq_rel);
+        outstandingJobs_.fetch_sub(1, std::memory_order_acq_rel);
+        outstandingJobs_.notify_all();
     }
 
     std::uint64_t AssetDatabase::Generation() const noexcept

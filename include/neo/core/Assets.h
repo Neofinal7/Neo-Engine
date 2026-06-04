@@ -54,6 +54,7 @@ namespace Neo::Core
 
     private:
         static std::string GuessAssetType(const std::filesystem::path& path);
+        void FinishRefreshJob() noexcept;
 
         JobSystem* jobSystem_ = nullptr;
         std::filesystem::path root_;

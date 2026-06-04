@@ -2,7 +2,8 @@
 
 #include "neo/core/Platform.h"
 
-#include <chrono>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace Neo::Core
@@ -14,10 +15,7 @@ namespace Neo::Core
 
     TaskGraph::TaskId TaskGraph::AddTask(TaskFn fn)
     {
-        if (execution_ != nullptr && !execution_->complete.load(std::memory_order_acquire))
-        {
-            return definitions_.size();
-        }
+        PrepareForMutation("add tasks");
 
         definitions_.push_back(TaskDefinition{ std::move(fn), {}, 0 });
         return definitions_.size() - 1;
@@ -51,6 +49,8 @@ namespace Neo::Core
 
     void TaskGraph::AddDependency(TaskId task, TaskId prerequisite)
     {
+        PrepareForMutation("add dependencies");
+
         if (task >= definitions_.size() || prerequisite >= definitions_.size() || task == prerequisite)
         {
             return;
@@ -62,6 +62,7 @@ namespace Neo::Core
 
     void TaskGraph::Reserve(std::size_t taskCount)
     {
+        PrepareForMutation("reserve task storage");
         definitions_.reserve(taskCount);
     }
 
@@ -73,6 +74,8 @@ namespace Neo::Core
 
     void TaskGraph::Dispatch(JobSystem& jobSystem)
     {
+        PrepareForMutation("dispatch a new execution");
+
         if (definitions_.empty())
         {
             execution_.reset();
@@ -96,12 +99,19 @@ namespace Neo::Core
         execution_ = state;
         definitions_.clear();
 
+        std::size_t scheduledRoots = 0;
         for (TaskId index = 0; index < state->nodes.size(); ++index)
         {
             if (state->nodes[index]->remainingPrerequisites.load(std::memory_order_acquire) == 0)
             {
                 ScheduleNode(state, index);
+                ++scheduledRoots;
             }
+        }
+
+        if (scheduledRoots == 0)
+        {
+            MarkExecutionFailed(state, "TaskGraph deadlocked before execution: no tasks were runnable. Check for cyclic or unsatisfied dependencies.");
         }
     }
 
@@ -113,21 +123,32 @@ namespace Neo::Core
             return;
         }
 
+        std::size_t observedActivity = state->activityEpoch.load(std::memory_order_acquire);
         while (!state->complete.load(std::memory_order_acquire))
         {
             if (state->jobSystem != nullptr && state->jobSystem->TryExecuteOneJob())
             {
+                observedActivity = state->activityEpoch.load(std::memory_order_acquire);
                 continue;
             }
 
-            std::unique_lock<std::mutex> lock(state->mutex);
-            state->cv.wait_for(lock, std::chrono::milliseconds(1), [state]()
-            {
-                return state->complete.load(std::memory_order_acquire);
-            });
+            state->activityEpoch.wait(observedActivity, std::memory_order_acquire);
+            observedActivity = state->activityEpoch.load(std::memory_order_acquire);
+        }
+
+        std::string failureMessage;
+        if (state->failed.load(std::memory_order_acquire))
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            failureMessage = state->failureMessage;
         }
 
         execution_.reset();
+
+        if (!failureMessage.empty())
+        {
+            throw std::runtime_error(failureMessage);
+        }
     }
 
     bool TaskGraph::IsDispatched() const noexcept
@@ -148,6 +169,55 @@ namespace Neo::Core
         }
 
         return definitions_.size();
+    }
+
+    void TaskGraph::PrepareForMutation(const char* action)
+    {
+        if (execution_ == nullptr)
+        {
+            return;
+        }
+
+        if (execution_->complete.load(std::memory_order_acquire))
+        {
+            if (execution_->failed.load(std::memory_order_acquire))
+            {
+                std::lock_guard<std::mutex> lock(execution_->mutex);
+                throw std::runtime_error(execution_->failureMessage.empty()
+                    ? "TaskGraph execution failed."
+                    : execution_->failureMessage);
+            }
+
+            execution_.reset();
+            return;
+        }
+
+        throw std::logic_error(std::string("Cannot ") + action + " while TaskGraph is executing.");
+    }
+
+    void TaskGraph::MarkExecutionFailed(const std::shared_ptr<ExecutionState>& state, std::string message)
+    {
+        if (state == nullptr)
+        {
+            return;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (state->failed.load(std::memory_order_acquire))
+            {
+                return;
+            }
+
+            state->failureMessage = std::move(message);
+            state->failed.store(true, std::memory_order_release);
+            state->complete.store(true, std::memory_order_release);
+        }
+
+        Platform::DebugPrint(state->failureMessage);
+        Platform::DebugPrint("\n");
+        state->activityEpoch.fetch_add(1, std::memory_order_acq_rel);
+        state->activityEpoch.notify_all();
     }
 
     void TaskGraph::ExecuteNode(const std::shared_ptr<ExecutionState>& state, TaskId index)
@@ -184,11 +254,26 @@ namespace Neo::Core
             }
         }
 
-        if (state->remainingTasks.fetch_sub(1, std::memory_order_acq_rel) == 1)
+        const std::size_t remainingTasks = state->remainingTasks.fetch_sub(1, std::memory_order_acq_rel) - 1;
+        const std::size_t activeTasks = state->activeTasks.fetch_sub(1, std::memory_order_acq_rel) - 1;
+        state->activityEpoch.fetch_add(1, std::memory_order_acq_rel);
+        state->activityEpoch.notify_all();
+
+        if (remainingTasks == 0)
         {
-            std::lock_guard<std::mutex> lock(state->mutex);
             state->complete.store(true, std::memory_order_release);
-            state->cv.notify_all();
+            state->activityEpoch.fetch_add(1, std::memory_order_acq_rel);
+            state->activityEpoch.notify_all();
+            return;
+        }
+
+        if (activeTasks == 0)
+        {
+            MarkExecutionFailed(
+                state,
+                "TaskGraph deadlocked during execution: "
+                    + std::to_string(remainingTasks)
+                    + " task(s) could not become runnable. Check for cyclic or unsatisfied dependencies.");
         }
     }
 
@@ -198,6 +283,10 @@ namespace Neo::Core
         {
             return;
         }
+
+        state->activeTasks.fetch_add(1, std::memory_order_acq_rel);
+        state->activityEpoch.fetch_add(1, std::memory_order_acq_rel);
+        state->activityEpoch.notify_all();
 
         if (state->jobSystem == nullptr)
         {
