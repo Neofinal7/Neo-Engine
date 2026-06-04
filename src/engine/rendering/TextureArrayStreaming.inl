@@ -192,6 +192,8 @@
 
         void ReleaseTextureCacheEntryAllocation(TextureCacheEntry& entry)
         {
+            const bool wasLoaded = entry.loaded;
+            const bool retainedDescriptor = entry.descriptorAllocated;
             entry.resource.Reset();
 
             if (entry.arrayAllocated)
@@ -209,6 +211,14 @@
             entry.mipCount = 0;
             entry.format = DXGI_FORMAT_UNKNOWN;
             entry.dirty = true;
+            if (wasLoaded)
+            {
+                textureStreamingResidentBytesDirty_ = true;
+            }
+            if (retainedDescriptor)
+            {
+                textureStreamingHasUnloadedDescriptors_ = true;
+            }
         }
 
         bool CreateTextureArraySliceView(const TextureCacheEntry& entry, std::string& outError)
@@ -354,17 +364,21 @@
             constexpr std::uint64_t kEvictTextureAfterMs = 2000u;
             constexpr std::uint64_t kReleaseDescriptorAfterMs = 10000u;
 
-            textureStreamingResidentBytes_ = 0;
-            for (const auto& [key, entry] : textureCache_)
+            if (textureStreamingResidentBytesDirty_)
             {
-                (void)key;
-                if (entry.loaded)
+                textureStreamingResidentBytes_ = 0;
+                for (const auto& [key, entry] : textureCache_)
                 {
-                    textureStreamingResidentBytes_ += entry.estimatedBytes;
+                    (void)key;
+                    if (entry.loaded)
+                    {
+                        textureStreamingResidentBytes_ += entry.estimatedBytes;
+                    }
                 }
+                textureStreamingResidentBytesDirty_ = false;
             }
 
-            if (textureStreamingResidentBytes_ <= textureStreamingBudgetBytes_)
+            if (textureStreamingResidentBytes_ <= textureStreamingBudgetBytes_ && !textureStreamingHasUnloadedDescriptors_)
             {
                 return;
             }
@@ -405,6 +419,7 @@
                 }
             }
 
+            bool hasUnloadedDescriptors = false;
             for (auto& [key, entry] : textureCache_)
             {
                 (void)key;
@@ -415,6 +430,7 @@
 
                 if (entry.lastUsedTickMs + kReleaseDescriptorAfterMs >= textureStreamingTickMs_)
                 {
+                    hasUnloadedDescriptors = true;
                     continue;
                 }
 
@@ -423,6 +439,7 @@
                 entry.srvGpu = {};
                 entry.descriptorAllocated = false;
             }
+            textureStreamingHasUnloadedDescriptors_ = hasUnloadedDescriptors;
 
             if (evictedAny)
             {

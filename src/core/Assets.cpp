@@ -5,6 +5,8 @@
 #include <array>
 #include <cctype>
 #include <cstdio>
+#include <deque>
+#include <latch>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -99,35 +101,161 @@ namespace Neo::Core
             std::error_code ec;
             if (std::filesystem::is_directory(root_, ec) && !ec)
             {
-                for (std::filesystem::recursive_directory_iterator it(root_, std::filesystem::directory_options::skip_permission_denied, ec), end;
-                     it != end && !ec;
-                     it.increment(ec))
+                const std::uint32_t workerCount = jobSystem_ != nullptr ? std::max(1u, jobSystem_->WorkerCount()) : 1u;
+                if (workerCount <= 1)
                 {
-                    if (ec)
+                    for (std::filesystem::recursive_directory_iterator it(root_, std::filesystem::directory_options::skip_permission_denied, ec), end;
+                         it != end && !ec;
+                         it.increment(ec))
                     {
-                        break;
+                        if (ec)
+                        {
+                            break;
+                        }
+
+                        const std::filesystem::directory_entry& entry = *it;
+                        if (!entry.is_regular_file(ec) || ec)
+                        {
+                            ec.clear();
+                            continue;
+                        }
+
+                        AssetRecord record{};
+                        record.path = entry.path();
+                        record.relativePath = root_.empty() ? record.path.generic_string() : record.path.lexically_relative(root_).generic_string();
+                        record.fileName = record.path.filename().generic_string();
+                        record.type = GuessAssetType(record.path);
+                        record.status = "Queued";
+                        record.sizeLabel = FormatAssetSize(0);
+                        record.searchKeyLower = BuildSearchKey(record);
+                        record.queued = true;
+                        discoveredEntries.push_back(std::move(record));
+                    }
+                }
+                else
+                {
+                    std::mutex directoryMutex;
+                    std::mutex discoveredMutex;
+                    std::deque<std::filesystem::path> pendingDirectories;
+                    pendingDirectories.push_back(root_);
+                    std::atomic<std::size_t> pendingDirectoryCount{ 1 };
+                    const std::uint32_t backgroundWorkerCount = workerCount;
+                    std::latch scanCompletion(static_cast<std::ptrdiff_t>(backgroundWorkerCount));
+
+                    auto flushEntries = [&](std::vector<AssetRecord>& localEntries)
+                    {
+                        if (localEntries.empty())
+                        {
+                            return;
+                        }
+
+                        std::lock_guard<std::mutex> lock(discoveredMutex);
+                        discoveredEntries.insert(
+                            discoveredEntries.end(),
+                            std::make_move_iterator(localEntries.begin()),
+                            std::make_move_iterator(localEntries.end()));
+                        localEntries.clear();
+                    };
+
+                    auto scanWorker = [&]()
+                    {
+                        std::vector<AssetRecord> localEntries;
+                        localEntries.reserve(128);
+
+                        while (true)
+                        {
+                            std::filesystem::path directory;
+                            bool hasDirectory = false;
+                            {
+                                std::lock_guard<std::mutex> lock(directoryMutex);
+                                if (!pendingDirectories.empty())
+                                {
+                                    directory = std::move(pendingDirectories.front());
+                                    pendingDirectories.pop_front();
+                                    hasDirectory = true;
+                                }
+                            }
+
+                            if (!hasDirectory)
+                            {
+                                if (pendingDirectoryCount.load(std::memory_order_acquire) == 0)
+                                {
+                                    break;
+                                }
+
+                                std::this_thread::yield();
+                                continue;
+                            }
+
+                            std::error_code dirEc;
+                            for (std::filesystem::directory_iterator it(directory, std::filesystem::directory_options::skip_permission_denied, dirEc), end;
+                                 it != end && !dirEc;
+                                 it.increment(dirEc))
+                            {
+                                const std::filesystem::directory_entry& entry = *it;
+                                if (entry.is_directory(dirEc) && !dirEc)
+                                {
+                                    std::lock_guard<std::mutex> lock(directoryMutex);
+                                    pendingDirectories.push_back(entry.path());
+                                    pendingDirectoryCount.fetch_add(1, std::memory_order_acq_rel);
+                                    continue;
+                                }
+
+                                if (!entry.is_regular_file(dirEc) || dirEc)
+                                {
+                                    dirEc.clear();
+                                    continue;
+                                }
+
+                                AssetRecord record{};
+                                record.path = entry.path();
+                                record.relativePath = root_.empty() ? record.path.generic_string() : record.path.lexically_relative(root_).generic_string();
+                                record.fileName = record.path.filename().generic_string();
+                                record.type = GuessAssetType(record.path);
+                                record.status = "Queued";
+                                record.sizeLabel = FormatAssetSize(0);
+                                record.searchKeyLower = BuildSearchKey(record);
+                                record.queued = true;
+                                localEntries.push_back(std::move(record));
+
+                                if (localEntries.size() >= 128)
+                                {
+                                    flushEntries(localEntries);
+                                }
+                            }
+
+                            pendingDirectoryCount.fetch_sub(1, std::memory_order_acq_rel);
+                        }
+
+                        flushEntries(localEntries);
+                    };
+
+                    for (std::uint32_t workerIndex = 0; workerIndex < backgroundWorkerCount; ++workerIndex)
+                    {
+                        jobSystem_->Enqueue([&scanWorker, &scanCompletion]()
+                        {
+                            scanWorker();
+                            scanCompletion.count_down();
+                        });
                     }
 
-                    const std::filesystem::directory_entry& entry = *it;
-                    if (!entry.is_regular_file(ec) || ec)
+                    while (!scanCompletion.try_wait())
                     {
-                        ec.clear();
-                        continue;
-                    }
+                        if (jobSystem_->TryExecuteOneJob())
+                        {
+                            continue;
+                        }
 
-                    AssetRecord record{};
-                    record.path = entry.path();
-                    record.relativePath = root_.empty() ? record.path.generic_string() : record.path.lexically_relative(root_).generic_string();
-                    record.fileName = record.path.filename().generic_string();
-                    record.type = GuessAssetType(record.path);
-                    record.status = "Queued";
-                    record.sizeLabel = FormatAssetSize(0);
-                    record.searchKeyLower = BuildSearchKey(record);
-                    record.queued = true;
-                    discoveredEntries.push_back(std::move(record));
+                        std::this_thread::yield();
+                    }
                 }
             }
         }
+
+        std::sort(discoveredEntries.begin(), discoveredEntries.end(), [](const AssetRecord& lhs, const AssetRecord& rhs)
+        {
+            return lhs.relativePath < rhs.relativePath;
+        });
 
         const std::uint64_t scanGeneration = generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
         auto refreshState = std::make_shared<RefreshState>();

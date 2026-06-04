@@ -764,6 +764,250 @@
             return (currentProject_.ContentPath() / std::filesystem::path(contentFolder_)).lexically_normal();
         }
 
+        void PumpMaterialEditorPreviewReload()
+        {
+            if (!materialEditorPreviewReloadPending_ || !materialEditorPreviewReloadFuture_.valid())
+            {
+                return;
+            }
+
+            if (materialEditorPreviewReloadFuture_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            {
+                return;
+            }
+
+            MaterialEditorPreviewDocumentReloadResult result = materialEditorPreviewReloadFuture_.get();
+            materialEditorPreviewReloadPending_ = false;
+            if (result.materialPath != ResolveAssetPath(currentProject_.ContentPath(), materialEditorAssetPath_))
+            {
+                return;
+            }
+
+            if (result.loaded)
+            {
+                materialEditorParameters_ = result.parameters;
+                materialEditorPreviewTimestamp_ = result.lastWriteTime;
+                materialEditorPreviewTimestampValid_ = result.hasTimestamp;
+                materialEditorStatus_.clear();
+            }
+            else if (!result.error.empty())
+            {
+                materialEditorStatus_ = result.error;
+            }
+        }
+
+        void QueueMaterialEditorPreviewReload(const std::filesystem::path& materialPath)
+        {
+            if (materialPath.empty() || materialEditorPreviewReloadPending_)
+            {
+                return;
+            }
+
+            if (materialGraphEditorSession_
+                && materialGraphEditorSession_->IsOpen()
+                && materialGraphEditorSession_->MaterialPath() == std::filesystem::absolute(materialPath))
+            {
+                return;
+            }
+
+            std::error_code previewEc;
+            const std::filesystem::file_time_type currentWriteTime = std::filesystem::last_write_time(materialPath, previewEc);
+            if (previewEc)
+            {
+                return;
+            }
+
+            if (materialEditorPreviewTimestampValid_ && currentWriteTime == materialEditorPreviewTimestamp_)
+            {
+                return;
+            }
+
+            auto buildReloadResult = [materialPath]()
+                {
+                    MaterialEditorPreviewDocumentReloadResult result{};
+                    result.materialPath = materialPath;
+                    std::error_code writeEc;
+                    result.lastWriteTime = std::filesystem::last_write_time(materialPath, writeEc);
+                    result.hasTimestamp = !writeEc;
+                    result.parameters = Neo::HlslMaterialAsset::DefaultParameters(materialPath.stem().generic_string());
+                    result.loaded = Neo::HlslMaterialAsset::LoadDocument(materialPath, result.parameters, &result.error);
+                    return result;
+                };
+
+            if (engineJobSystem_.WorkerCount() > 0)
+            {
+                materialEditorPreviewReloadPending_ = true;
+                materialEditorPreviewReloadFuture_ = engineJobSystem_.EnqueueFuture(buildReloadResult);
+                return;
+            }
+
+            MaterialEditorPreviewDocumentReloadResult result = buildReloadResult();
+            if (result.loaded)
+            {
+                materialEditorParameters_ = result.parameters;
+                materialEditorPreviewTimestamp_ = result.lastWriteTime;
+                materialEditorPreviewTimestampValid_ = result.hasTimestamp;
+                materialEditorStatus_.clear();
+            }
+            else if (!result.error.empty())
+            {
+                materialEditorStatus_ = result.error;
+            }
+        }
+
+        void QueueContentTextureThumbnailJob(const Neo::Core::AssetRecord& asset)
+        {
+            if (asset.type != "Texture")
+            {
+                return;
+            }
+
+            ContentTextureThumbnailCacheEntry& cacheEntry = contentTextureThumbnailCache_[asset.relativePath];
+            if (cacheEntry.jobPending)
+            {
+                return;
+            }
+
+            std::error_code thumbnailEc;
+            const std::filesystem::file_time_type currentWriteTime = std::filesystem::last_write_time(asset.path, thumbnailEc);
+            if (thumbnailEc)
+            {
+                cacheEntry.loadFailed = true;
+                cacheEntry.error = "Failed to stat texture thumbnail source.";
+                return;
+            }
+
+            if (cacheEntry.resolvedPath == asset.path
+                && cacheEntry.hasTimestamp
+                && cacheEntry.lastWriteTime == currentWriteTime
+                && !cacheEntry.loadFailed
+                && !cacheEntry.uploadPending)
+            {
+                return;
+            }
+
+            auto decodeThumbnail = [asset]()
+                {
+                    ContentTextureThumbnailJobResult result{};
+                    result.resolvedPath = asset.path;
+                    std::error_code writeEc;
+                    result.lastWriteTime = std::filesystem::last_write_time(asset.path, writeEc);
+                    result.hasTimestamp = !writeEc;
+                    const std::string extension = ToLowerAsciiCopy(asset.path.extension().generic_string());
+                    result.loaded = extension == ".dds"
+                        ? LoadDdsDxt1TopMipRgba8ForProcessing(asset.path, result.pixels, result.width, result.height, result.error)
+                        : LoadImageRgba8ForProcessing(asset.path, result.pixels, result.width, result.height, result.error);
+                    if (result.loaded)
+                    {
+                        DownsampleToMaxDimension(result.pixels, result.width, result.height, 96);
+                    }
+                    return result;
+                };
+
+            if (engineJobSystem_.WorkerCount() > 0)
+            {
+                cacheEntry.jobPending = true;
+                cacheEntry.pendingJob = engineJobSystem_.EnqueueFuture(decodeThumbnail);
+                return;
+            }
+
+            ContentTextureThumbnailJobResult result = decodeThumbnail();
+            cacheEntry.resolvedPath = result.resolvedPath;
+            cacheEntry.lastWriteTime = result.lastWriteTime;
+            cacheEntry.hasTimestamp = result.hasTimestamp;
+            cacheEntry.loadFailed = !result.loaded;
+            cacheEntry.error = result.error;
+            cacheEntry.width = result.width;
+            cacheEntry.height = result.height;
+            cacheEntry.pendingPixels = std::move(result.pixels);
+            cacheEntry.uploadPending = result.loaded;
+        }
+
+        void FinalizeContentTextureThumbnailJob(const Neo::Core::AssetRecord& asset)
+        {
+            if (asset.type != "Texture")
+            {
+                return;
+            }
+
+            ContentTextureThumbnailCacheEntry& cacheEntry = contentTextureThumbnailCache_[asset.relativePath];
+            if (cacheEntry.jobPending
+                && cacheEntry.pendingJob.valid()
+                && cacheEntry.pendingJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+            {
+                ContentTextureThumbnailJobResult result = cacheEntry.pendingJob.get();
+                cacheEntry.jobPending = false;
+                cacheEntry.resolvedPath = result.resolvedPath;
+                cacheEntry.lastWriteTime = result.lastWriteTime;
+                cacheEntry.hasTimestamp = result.hasTimestamp;
+                cacheEntry.loadFailed = !result.loaded;
+                cacheEntry.error = result.error;
+                cacheEntry.width = result.width;
+                cacheEntry.height = result.height;
+                cacheEntry.pendingPixels = std::move(result.pixels);
+                cacheEntry.uploadPending = result.loaded;
+            }
+
+            if (!cacheEntry.uploadPending || cacheEntry.pendingPixels.empty())
+            {
+                return;
+            }
+
+            std::string thumbnailError;
+            if (!renderer_.UpdateEditorAssetThumbnailTexture(asset.relativePath, cacheEntry.pendingPixels.data(), cacheEntry.width, cacheEntry.height, &thumbnailError))
+            {
+                cacheEntry.loadFailed = true;
+                cacheEntry.error = thumbnailError;
+            }
+            else
+            {
+                cacheEntry.loadFailed = false;
+                cacheEntry.error.clear();
+            }
+
+            cacheEntry.pendingPixels.clear();
+            cacheEntry.uploadPending = false;
+        }
+
+        bool NeedsEditorFramePreparation() const
+        {
+            if (!currentProject_.IsValid())
+            {
+                return false;
+            }
+
+            const bool contentPreparationNeeded = contentDrawerAnimation_ > 0.35f;
+            const bool materialPreparationNeeded = materialEditorOpen_ && !materialEditorAssetPath_.empty();
+            return contentPreparationNeeded || materialPreparationNeeded;
+        }
+
+        void PrepareEditorFrameData()
+        {
+            if (!currentProject_.IsValid())
+            {
+                return;
+            }
+
+            if (contentDrawerAnimation_ > 0.35f)
+            {
+                const std::filesystem::path contentRoot = currentProject_.ContentPath();
+                std::filesystem::path currentFolderPath = CurrentContentFolderPath();
+                std::error_code folderEc;
+                if (!contentRoot.empty()
+                    && (!std::filesystem::exists(currentFolderPath, folderEc) || !std::filesystem::is_directory(currentFolderPath, folderEc)))
+                {
+                    currentFolderPath = contentRoot;
+                }
+
+                RefreshVisibleContentEntriesIfNeeded(contentRoot, currentFolderPath);
+            }
+
+            if (materialEditorOpen_ && !materialEditorAssetPath_.empty())
+            {
+                QueueMaterialEditorPreviewReload(ResolveAssetPath(currentProject_.ContentPath(), materialEditorAssetPath_));
+            }
+        }
+
 
         std::string& EditableMaterialTexturePath(MaterialState& material, TextureSemantic semantic) const
         {
@@ -827,163 +1071,224 @@
         const StaticMeshPreviewData& StaticMeshPreviewForAsset(const std::string& relativePath)
         {
             const std::string key = MeshAssetSettingsKey(relativePath);
-            const auto existing = staticMeshPreviewCache_.find(key);
-            if (existing != staticMeshPreviewCache_.end())
-            {
-                return existing->second;
-            }
-
-            StaticMeshPreviewData preview{};
+            StaticMeshPreviewCacheEntry& cacheEntry = staticMeshPreviewCache_[key];
             const std::filesystem::path meshPath = ResolveRuntimeMeshPath(currentProject_.ContentPath(), relativePath);
-            Neo::Assets::ImportedModel importedModel;
-            std::string errorMessage;
-            if (!Neo::Assets::LoadModel(meshPath, importedModel, errorMessage))
-            {
-                preview.error = errorMessage.empty() ? "Failed to load mesh preview." : errorMessage;
-                return staticMeshPreviewCache_.emplace(key, std::move(preview)).first->second;
-            }
-
-            constexpr std::size_t kMaxPreviewEdges = 12000;
-            constexpr std::size_t kMaxPreviewTriangles = 6000;
-            for (const Neo::Assets::ImportedSubmesh& submesh : importedModel.submeshes)
-            {
-                if (submesh.vertices.empty() || submesh.indices.size() < 3)
+            auto buildPreviewData = [meshPath]() -> StaticMeshPreviewBuildResult
                 {
-                    continue;
-                }
+                    StaticMeshPreviewBuildResult result{};
+                    result.resolvedPath = meshPath;
+                    std::error_code writeEc;
+                    result.lastWriteTime = std::filesystem::last_write_time(meshPath, writeEc);
+                    result.hasTimestamp = !writeEc;
 
-                std::vector<Vec3f> positions;
-                positions.reserve(submesh.vertices.size());
-                std::vector<Vec3f> normals;
-                normals.reserve(submesh.vertices.size());
-                for (const Neo::Assets::ImportedVertex& vertex : submesh.vertices)
-                {
-                    Vec3f position{ vertex.position[0], vertex.position[1], vertex.position[2] };
-                    positions.push_back(position);
-                    normals.push_back(Normalize(Vec3f{ vertex.normal[0], vertex.normal[1], vertex.normal[2] }));
-                    ExpandBounds(preview.bounds, position);
-                }
-
-                const std::size_t triangleCount = submesh.indices.size() / 3;
-                struct PositionKey
-                {
-                    int x = 0;
-                    int y = 0;
-                    int z = 0;
-
-                    bool operator==(const PositionKey& other) const
+                    Neo::Assets::ImportedModel importedModel;
+                    std::string errorMessage;
+                    if (!Neo::Assets::LoadModel(meshPath, importedModel, errorMessage))
                     {
-                        return x == other.x && y == other.y && z == other.z;
-                    }
-                };
-
-                struct PositionKeyHash
-                {
-                    std::size_t operator()(const PositionKey& key) const
-                    {
-                        std::size_t hash = 1469598103934665603ull;
-                        auto mix = [&](int value)
-                            {
-                                hash ^= static_cast<std::size_t>(value);
-                                hash *= 1099511628211ull;
-                            };
-                        mix(key.x);
-                        mix(key.y);
-                        mix(key.z);
-                        return hash;
-                    }
-                };
-
-                auto makePositionKey = [](const Vec3f& position) -> PositionKey
-                    {
-                        constexpr float kPositionWeldScale = 10000.0f;
-                        return PositionKey{
-                            static_cast<int>(std::lround(position.x * kPositionWeldScale)),
-                            static_cast<int>(std::lround(position.y * kPositionWeldScale)),
-                            static_cast<int>(std::lround(position.z * kPositionWeldScale)) };
-                    };
-
-                std::unordered_map<PositionKey, Vec3f, PositionKeyHash> weldedNormalSums;
-                weldedNormalSums.reserve(positions.size());
-                for (std::size_t triangle = 0; triangle + 2 < submesh.indices.size(); triangle += 3)
-                {
-                    const std::uint32_t i0 = submesh.indices[triangle + 0];
-                    const std::uint32_t i1 = submesh.indices[triangle + 1];
-                    const std::uint32_t i2 = submesh.indices[triangle + 2];
-                    if (i0 >= positions.size() || i1 >= positions.size() || i2 >= positions.size())
-                    {
-                        continue;
+                        result.preview.error = errorMessage.empty() ? "Failed to load mesh preview." : errorMessage;
+                        return result;
                     }
 
-                    const Vec3f edge01 = positions[i1] - positions[i0];
-                    const Vec3f edge02 = positions[i2] - positions[i0];
-                    const Vec3f faceNormal = Normalize(Cross(edge01, edge02));
-                    if (LengthSquared(faceNormal) <= 0.000001f)
+                    constexpr std::size_t kMaxPreviewEdges = 12000;
+                    constexpr std::size_t kMaxPreviewTriangles = 6000;
+                    for (const Neo::Assets::ImportedSubmesh& submesh : importedModel.submeshes)
                     {
-                        continue;
-                    }
-
-                    weldedNormalSums[makePositionKey(positions[i0])] += faceNormal;
-                    weldedNormalSums[makePositionKey(positions[i1])] += faceNormal;
-                    weldedNormalSums[makePositionKey(positions[i2])] += faceNormal;
-                }
-
-                std::vector<Vec3f> smoothNormals;
-                smoothNormals.reserve(positions.size());
-                for (std::size_t vertexIndex = 0; vertexIndex < positions.size(); ++vertexIndex)
-                {
-                    Vec3f normal = normals[vertexIndex];
-                    const auto normalIt = weldedNormalSums.find(makePositionKey(positions[vertexIndex]));
-                    if (normalIt != weldedNormalSums.end())
-                    {
-                        const Vec3f weldedNormal = Normalize(normalIt->second);
-                        if (LengthSquared(weldedNormal) > 0.000001f)
+                        if (submesh.vertices.empty() || submesh.indices.size() < 3)
                         {
-                            normal = weldedNormal;
+                            continue;
+                        }
+
+                        std::vector<Vec3f> positions;
+                        positions.reserve(submesh.vertices.size());
+                        std::vector<Vec3f> normals;
+                        normals.reserve(submesh.vertices.size());
+                        for (const Neo::Assets::ImportedVertex& vertex : submesh.vertices)
+                        {
+                            Vec3f position{ vertex.position[0], vertex.position[1], vertex.position[2] };
+                            positions.push_back(position);
+                            normals.push_back(Normalize(Vec3f{ vertex.normal[0], vertex.normal[1], vertex.normal[2] }));
+                            ExpandBounds(result.preview.bounds, position);
+                        }
+
+                        struct PositionKey
+                        {
+                            int x = 0;
+                            int y = 0;
+                            int z = 0;
+
+                            bool operator==(const PositionKey& other) const
+                            {
+                                return x == other.x && y == other.y && z == other.z;
+                            }
+                        };
+
+                        struct PositionKeyHash
+                        {
+                            std::size_t operator()(const PositionKey& key) const
+                            {
+                                std::size_t hash = 1469598103934665603ull;
+                                auto mix = [&](int value)
+                                    {
+                                        hash ^= static_cast<std::size_t>(value);
+                                        hash *= 1099511628211ull;
+                                    };
+                                mix(key.x);
+                                mix(key.y);
+                                mix(key.z);
+                                return hash;
+                            }
+                        };
+
+                        auto makePositionKey = [](const Vec3f& position) -> PositionKey
+                            {
+                                constexpr float kPositionWeldScale = 10000.0f;
+                                return PositionKey{
+                                    static_cast<int>(std::lround(position.x * kPositionWeldScale)),
+                                    static_cast<int>(std::lround(position.y * kPositionWeldScale)),
+                                    static_cast<int>(std::lround(position.z * kPositionWeldScale)) };
+                            };
+
+                        std::unordered_map<PositionKey, Vec3f, PositionKeyHash> weldedNormalSums;
+                        weldedNormalSums.reserve(positions.size());
+                        for (std::size_t triangle = 0; triangle + 2 < submesh.indices.size(); triangle += 3)
+                        {
+                            const std::uint32_t i0 = submesh.indices[triangle + 0];
+                            const std::uint32_t i1 = submesh.indices[triangle + 1];
+                            const std::uint32_t i2 = submesh.indices[triangle + 2];
+                            if (i0 >= positions.size() || i1 >= positions.size() || i2 >= positions.size())
+                            {
+                                continue;
+                            }
+
+                            const Vec3f edge01 = positions[i1] - positions[i0];
+                            const Vec3f edge02 = positions[i2] - positions[i0];
+                            const Vec3f faceNormal = Normalize(Cross(edge01, edge02));
+                            if (LengthSquared(faceNormal) <= 0.000001f)
+                            {
+                                continue;
+                            }
+
+                            weldedNormalSums[makePositionKey(positions[i0])] += faceNormal;
+                            weldedNormalSums[makePositionKey(positions[i1])] += faceNormal;
+                            weldedNormalSums[makePositionKey(positions[i2])] += faceNormal;
+                        }
+
+                        std::vector<Vec3f> smoothNormals;
+                        smoothNormals.reserve(positions.size());
+                        for (std::size_t vertexIndex = 0; vertexIndex < positions.size(); ++vertexIndex)
+                        {
+                            Vec3f normal = normals[vertexIndex];
+                            const auto normalIt = weldedNormalSums.find(makePositionKey(positions[vertexIndex]));
+                            if (normalIt != weldedNormalSums.end())
+                            {
+                                const Vec3f weldedNormal = Normalize(normalIt->second);
+                                if (LengthSquared(weldedNormal) > 0.000001f)
+                                {
+                                    normal = weldedNormal;
+                                }
+                            }
+                            smoothNormals.push_back(normal);
+                        }
+
+                        const std::size_t triangleCount = submesh.indices.size() / 3;
+                        const std::size_t triangleStride = std::max<std::size_t>(1, triangleCount / std::max<std::size_t>(1, kMaxPreviewTriangles));
+                        for (std::size_t triangle = 0; triangle + 2 < submesh.indices.size(); triangle += 3 * triangleStride)
+                        {
+                            const std::uint32_t i0 = submesh.indices[triangle + 0];
+                            const std::uint32_t i1 = submesh.indices[triangle + 1];
+                            const std::uint32_t i2 = submesh.indices[triangle + 2];
+                            if (i0 >= positions.size() || i1 >= positions.size() || i2 >= positions.size())
+                            {
+                                continue;
+                            }
+
+                            if (result.preview.triangles.size() < kMaxPreviewTriangles)
+                            {
+                                const Vec3f edge01 = positions[i1] - positions[i0];
+                                const Vec3f edge02 = positions[i2] - positions[i0];
+                                const Vec3f faceNormal = Normalize(Cross(edge01, edge02));
+                                Vec3f n0 = LengthSquared(smoothNormals[i0]) > 0.000001f ? smoothNormals[i0] : faceNormal;
+                                Vec3f n1 = LengthSquared(smoothNormals[i1]) > 0.000001f ? smoothNormals[i1] : faceNormal;
+                                Vec3f n2 = LengthSquared(smoothNormals[i2]) > 0.000001f ? smoothNormals[i2] : faceNormal;
+                                result.preview.triangles.push_back(StaticMeshPreviewData::Triangle{
+                                    positions[i0],
+                                    positions[i1],
+                                    positions[i2],
+                                    n0,
+                                    n1,
+                                    n2 });
+                            }
+
+                            if (result.preview.edges.size() < kMaxPreviewEdges)
+                            {
+                                result.preview.edges.emplace_back(positions[i0], positions[i1]);
+                                result.preview.edges.emplace_back(positions[i1], positions[i2]);
+                                result.preview.edges.emplace_back(positions[i2], positions[i0]);
+                            }
                         }
                     }
-                    smoothNormals.push_back(normal);
-                }
 
-                const std::size_t triangleStride = std::max<std::size_t>(1, triangleCount / std::max<std::size_t>(1, kMaxPreviewTriangles));
-                for (std::size_t triangle = 0; triangle + 2 < submesh.indices.size(); triangle += 3 * triangleStride)
+                    result.preview.loaded = result.preview.bounds.valid;
+                    if (!result.preview.loaded && result.preview.error.empty())
+                    {
+                        result.preview.error = "No preview geometry loaded.";
+                    }
+                    return result;
+                };
+
+            if (cacheEntry.jobPending)
+            {
+                if (cacheEntry.pendingJob.valid()
+                    && cacheEntry.pendingJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
                 {
-                    const std::uint32_t i0 = submesh.indices[triangle + 0];
-                    const std::uint32_t i1 = submesh.indices[triangle + 1];
-                    const std::uint32_t i2 = submesh.indices[triangle + 2];
-                    if (i0 >= positions.size() || i1 >= positions.size() || i2 >= positions.size())
-                    {
-                        continue;
-                    }
-
-                    if (preview.triangles.size() < kMaxPreviewTriangles)
-                    {
-                        const Vec3f edge01 = positions[i1] - positions[i0];
-                        const Vec3f edge02 = positions[i2] - positions[i0];
-                        const Vec3f faceNormal = Normalize(Cross(edge01, edge02));
-                        Vec3f n0 = LengthSquared(smoothNormals[i0]) > 0.000001f ? smoothNormals[i0] : faceNormal;
-                        Vec3f n1 = LengthSquared(smoothNormals[i1]) > 0.000001f ? smoothNormals[i1] : faceNormal;
-                        Vec3f n2 = LengthSquared(smoothNormals[i2]) > 0.000001f ? smoothNormals[i2] : faceNormal;
-                        preview.triangles.push_back(StaticMeshPreviewData::Triangle{
-                            positions[i0],
-                            positions[i1],
-                            positions[i2],
-                            n0,
-                            n1,
-                            n2 });
-                    }
-
-                    if (preview.edges.size() < kMaxPreviewEdges)
-                    {
-                        preview.edges.emplace_back(positions[i0], positions[i1]);
-                        preview.edges.emplace_back(positions[i1], positions[i2]);
-                        preview.edges.emplace_back(positions[i2], positions[i0]);
-                    }
+                    StaticMeshPreviewBuildResult result = cacheEntry.pendingJob.get();
+                    cacheEntry.resolvedPath = result.resolvedPath;
+                    cacheEntry.lastWriteTime = result.lastWriteTime;
+                    cacheEntry.hasTimestamp = result.hasTimestamp;
+                    cacheEntry.preview = std::move(result.preview);
+                    cacheEntry.jobPending = false;
+                }
+                else if (!cacheEntry.preview.loaded && cacheEntry.preview.error.empty())
+                {
+                    cacheEntry.preview.error = "Loading preview...";
                 }
             }
 
-            preview.loaded = preview.bounds.valid;
-            return staticMeshPreviewCache_.emplace(key, std::move(preview)).first->second;
+            std::error_code writeEc;
+            const std::filesystem::file_time_type currentWriteTime = std::filesystem::last_write_time(meshPath, writeEc);
+            const bool upToDate = !writeEc
+                && cacheEntry.resolvedPath == meshPath
+                && cacheEntry.hasTimestamp
+                && cacheEntry.lastWriteTime == currentWriteTime
+                && !cacheEntry.jobPending;
+            if (upToDate)
+            {
+                return cacheEntry.preview;
+            }
+
+            if (cacheEntry.jobPending)
+            {
+                return cacheEntry.preview;
+            }
+
+            if (engineJobSystem_.WorkerCount() > 0)
+            {
+                cacheEntry.preview = {};
+                cacheEntry.preview.error = "Loading preview...";
+                cacheEntry.jobPending = true;
+                cacheEntry.pendingJob = engineJobSystem_.EnqueueFuture([buildPreviewData]()
+                {
+                    return buildPreviewData();
+                });
+                return cacheEntry.preview;
+            }
+
+            StaticMeshPreviewBuildResult result = buildPreviewData();
+            cacheEntry.resolvedPath = result.resolvedPath;
+            cacheEntry.lastWriteTime = result.lastWriteTime;
+            cacheEntry.hasTimestamp = result.hasTimestamp;
+            cacheEntry.preview = std::move(result.preview);
+            return cacheEntry.preview;
         }
 
         const Neo::HlslMaterialAsset::MaterialParameters& ResolveStaticMeshPreviewMaterialParameters(
@@ -1696,12 +2001,23 @@
             std::uint64_t specularRevision = 0;
             std::uint64_t environmentRevision = 0;
         };
+        struct MaterialEditorPreviewDocumentReloadResult
+        {
+            std::filesystem::path materialPath{};
+            std::filesystem::file_time_type lastWriteTime{};
+            bool hasTimestamp = false;
+            bool loaded = false;
+            Neo::HlslMaterialAsset::MaterialParameters parameters{};
+            std::string error{};
+        };
         HWND materialGraphEditorWindow_ = nullptr;
         std::unique_ptr<HlslMaterialEditorSession> materialGraphEditorSession_{};
         Neo::HlslMaterialAsset::MaterialParameters materialEditorParameters_{};
         std::string materialEditorStatus_{};
         std::filesystem::file_time_type materialEditorPreviewTimestamp_{};
         bool materialEditorPreviewTimestampValid_ = false;
+        std::future<MaterialEditorPreviewDocumentReloadResult> materialEditorPreviewReloadFuture_{};
+        bool materialEditorPreviewReloadPending_ = false;
         std::unordered_map<std::string, MaterialPreviewTextureCache> materialEditorPreviewTextures_{};
         MaterialPreviewFrameCache materialEditorPreviewFrameCache_{};
         struct StaticMeshPreviewMaterialCache
@@ -1732,6 +2048,17 @@
 
         std::vector<std::pair<std::size_t, Neo::Core::AssetRecord>> visibleContentAssets_{};
 
+        struct ContentTextureThumbnailJobResult
+        {
+            std::filesystem::path resolvedPath{};
+            std::filesystem::file_time_type lastWriteTime{};
+            bool hasTimestamp = false;
+            bool loaded = false;
+            std::vector<std::uint8_t> pixels{};
+            UINT width = 0;
+            UINT height = 0;
+            std::string error{};
+        };
         struct ContentTextureThumbnailCacheEntry
         {
             std::filesystem::path resolvedPath{};
@@ -1740,6 +2067,11 @@
             bool loadFailed = false;
             UINT width = 0;
             UINT height = 0;
+            std::future<ContentTextureThumbnailJobResult> pendingJob{};
+            bool jobPending = false;
+            bool uploadPending = false;
+            std::vector<std::uint8_t> pendingPixels{};
+            std::string error{};
         };
         std::unordered_map<std::string, ContentTextureThumbnailCacheEntry> contentTextureThumbnailCache_{};
 
@@ -1757,7 +2089,23 @@
 
         std::unordered_map<std::string, MeshCollisionSettings> meshCollisionSettings_{};
 
-        std::unordered_map<std::string, StaticMeshPreviewData> staticMeshPreviewCache_{};
+        struct StaticMeshPreviewBuildResult
+        {
+            std::filesystem::path resolvedPath{};
+            std::filesystem::file_time_type lastWriteTime{};
+            bool hasTimestamp = false;
+            StaticMeshPreviewData preview{};
+        };
+        struct StaticMeshPreviewCacheEntry
+        {
+            std::filesystem::path resolvedPath{};
+            std::filesystem::file_time_type lastWriteTime{};
+            bool hasTimestamp = false;
+            bool jobPending = false;
+            std::future<StaticMeshPreviewBuildResult> pendingJob{};
+            StaticMeshPreviewData preview{};
+        };
+        std::unordered_map<std::string, StaticMeshPreviewCacheEntry> staticMeshPreviewCache_{};
 
         entt::registry sceneRegistry_ = []()
         {

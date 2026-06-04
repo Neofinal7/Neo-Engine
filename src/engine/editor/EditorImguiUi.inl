@@ -5744,27 +5744,12 @@
                 materialEditorPreviewTimestampValid_ = !ec;
             }
 
+            PumpMaterialEditorPreviewReload();
             if (!materialGraphEditorSession_
                 || !materialGraphEditorSession_->IsOpen()
                 || materialGraphEditorSession_->MaterialPath() != absoluteMaterialPath)
             {
-                std::error_code previewEc;
-                const std::filesystem::file_time_type currentWriteTime = std::filesystem::last_write_time(materialPath, previewEc);
-                if (!previewEc && (!materialEditorPreviewTimestampValid_ || currentWriteTime != materialEditorPreviewTimestamp_))
-                {
-                    Neo::HlslMaterialAsset::MaterialParameters previewParameters = materialEditorParameters_;
-                    std::string previewErrorMessage;
-                    if (Neo::HlslMaterialAsset::LoadDocument(materialPath, previewParameters, &previewErrorMessage))
-                    {
-                        materialEditorParameters_ = previewParameters;
-                        materialEditorPreviewTimestamp_ = currentWriteTime;
-                        materialEditorPreviewTimestampValid_ = true;
-                    }
-                    else if (!previewErrorMessage.empty())
-                    {
-                        materialEditorStatus_ = previewErrorMessage;
-                    }
-                }
+                QueueMaterialEditorPreviewReload(materialPath);
             }
 
             const float contentHeight = ImGui::GetContentRegionAvail().y;
@@ -6267,65 +6252,6 @@
                                 }
                                 drawList->PopClipRect();
                             };
-                        auto ensureTextureThumbnail = [&](const Neo::Core::AssetRecord& asset)
-                            {
-                                if (asset.type != "Texture")
-                                {
-                                    return;
-                                }
-
-                                ContentTextureThumbnailCacheEntry& cacheEntry = contentTextureThumbnailCache_[asset.relativePath];
-                                std::error_code thumbnailEc;
-                                const std::filesystem::file_time_type currentWriteTime = std::filesystem::last_write_time(asset.path, thumbnailEc);
-                                if (thumbnailEc)
-                                {
-                                    cacheEntry.loadFailed = true;
-                                    return;
-                                }
-
-                                if (cacheEntry.resolvedPath == asset.path
-                                    && cacheEntry.hasTimestamp
-                                    && cacheEntry.lastWriteTime == currentWriteTime
-                                    && !cacheEntry.loadFailed)
-                                {
-                                    return;
-                                }
-
-                                std::vector<std::uint8_t> pixels;
-                                UINT width = 0;
-                                UINT height = 0;
-                                std::string thumbnailError;
-                                const std::string extension = ToLowerAsciiCopy(asset.path.extension().generic_string());
-                                const bool loaded = extension == ".dds"
-                                    ? LoadDdsDxt1TopMipRgba8ForProcessing(asset.path, pixels, width, height, thumbnailError)
-                                    : LoadImageRgba8ForProcessing(asset.path, pixels, width, height, thumbnailError);
-                                if (!loaded)
-                                {
-                                    cacheEntry.resolvedPath = asset.path;
-                                    cacheEntry.lastWriteTime = currentWriteTime;
-                                    cacheEntry.hasTimestamp = true;
-                                    cacheEntry.loadFailed = true;
-                                    return;
-                                }
-
-                                DownsampleToMaxDimension(pixels, width, height, 96);
-                                if (!renderer_.UpdateEditorAssetThumbnailTexture(asset.relativePath, pixels.data(), width, height, &thumbnailError))
-                                {
-                                    cacheEntry.resolvedPath = asset.path;
-                                    cacheEntry.lastWriteTime = currentWriteTime;
-                                    cacheEntry.hasTimestamp = true;
-                                    cacheEntry.loadFailed = true;
-                                    return;
-                                }
-
-                                cacheEntry.resolvedPath = asset.path;
-                                cacheEntry.lastWriteTime = currentWriteTime;
-                                cacheEntry.hasTimestamp = true;
-                                cacheEntry.loadFailed = false;
-                                cacheEntry.width = width;
-                                cacheEntry.height = height;
-                            };
-
                         for (std::size_t i = 0; i < visibleContentFolders_.size(); ++i)
                         {
                             const std::string& relativeFolder = visibleContentFolders_[i].first;
@@ -6412,7 +6338,8 @@
 
                             if (asset.type == "Texture")
                             {
-                                ensureTextureThumbnail(asset);
+                                QueueContentTextureThumbnailJob(asset);
+                                FinalizeContentTextureThumbnailJob(asset);
                                 ImTextureID thumbnailTexture = 0;
                                 UINT thumbnailWidth = 0;
                                 UINT thumbnailHeight = 0;

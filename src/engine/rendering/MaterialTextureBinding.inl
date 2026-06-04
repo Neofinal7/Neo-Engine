@@ -114,9 +114,28 @@
             entry.dirty = false;
             entry.srgb = srgb;
             entry.error.clear();
+            textureStreamingResidentBytesDirty_ = true;
             textureAssetValidationDirty_ = false;
             RegisterSceneDependencyChange();
             return true;
+        }
+
+        D3D12_GPU_DESCRIPTOR_HANDLE TryResolveLoadedTextureHandle(const std::filesystem::path& texturePath, bool srgb) const
+        {
+            if (texturePath.empty())
+            {
+                return {};
+            }
+
+            const std::filesystem::path loadedPath = ResolveOptimizedTexturePath(texturePath);
+            const std::string key = NormalizeAssetKey(loadedPath) + (srgb ? "|srgb" : "|linear");
+            const auto it = textureCache_.find(key);
+            if (it == textureCache_.end() || !it->second.loaded)
+            {
+                return {};
+            }
+
+            return it->second.srvGpu;
         }
 
         D3D12_GPU_DESCRIPTOR_HANDLE DefaultTextureForSemantic(TextureSemantic semantic) const
@@ -202,6 +221,43 @@
             return it->second.srvGpu;
         }
 
+        D3D12_GPU_DESCRIPTOR_HANDLE TryResolveMaterialTextureCached(
+            const std::filesystem::path& contentRoot,
+            const std::filesystem::path& meshPath,
+            const CachedMeshMaterial* material,
+            TextureSemantic semantic,
+            bool srgb) const
+        {
+            if (material == nullptr)
+            {
+                return DefaultTextureForSemantic(semantic);
+            }
+
+            std::filesystem::path candidate;
+            switch (semantic)
+            {
+            case TextureSemantic::BaseColor:
+                candidate = material->baseColorTexture;
+                break;
+            case TextureSemantic::Normal:
+                candidate = material->normalTexture;
+                break;
+            case TextureSemantic::Metallic:
+                candidate = material->metallicTexture;
+                break;
+            case TextureSemantic::Roughness:
+                candidate = material->roughnessTexture;
+                break;
+            case TextureSemantic::Specular:
+                candidate = material->specularTexture;
+                break;
+            }
+
+            const std::filesystem::path resolvedPath = ResolveImportedTexturePath(contentRoot, meshPath, candidate);
+            D3D12_GPU_DESCRIPTOR_HANDLE handle = TryResolveLoadedTextureHandle(resolvedPath, srgb);
+            return handle.ptr != 0 ? handle : DefaultTextureForSemantic(semantic);
+        }
+
         D3D12_GPU_DESCRIPTOR_HANDLE ResolveExplicitMaterialTexture(
             const std::filesystem::path& contentRoot,
             const MaterialState& material,
@@ -224,6 +280,22 @@
             const std::string key = NormalizeAssetKey(loadedPath) + (srgb ? "|srgb" : "|linear");
             const auto it = textureCache_.find(key);
             return it != textureCache_.end() ? it->second.srvGpu : D3D12_GPU_DESCRIPTOR_HANDLE{};
+        }
+
+        D3D12_GPU_DESCRIPTOR_HANDLE TryResolveExplicitMaterialTextureCached(
+            const std::filesystem::path& contentRoot,
+            const MaterialState& material,
+            TextureSemantic semantic,
+            bool srgb) const
+        {
+            const std::string& texturePath = MaterialTexturePathForSemantic(material, semantic);
+            if (texturePath.empty())
+            {
+                return {};
+            }
+
+            const std::filesystem::path resolvedPath = ResolveProjectAssetPath(contentRoot, texturePath);
+            return resolvedPath.empty() ? D3D12_GPU_DESCRIPTOR_HANDLE{} : TryResolveLoadedTextureHandle(resolvedPath, srgb);
         }
 
         D3D12_GPU_DESCRIPTOR_HANDLE ResolveNodeTexture(
@@ -289,6 +361,40 @@
                 stem = stem.substr(4);
             }
             return stem;
+        }
+
+        D3D12_GPU_DESCRIPTOR_HANDLE TryResolveShaderTextureOverrideCached(
+            const std::filesystem::path& contentRoot,
+            const std::string& shaderPath,
+            TextureSemantic semantic,
+            bool srgb) const
+        {
+            if (contentRoot.empty() || shaderPath.empty())
+            {
+                return {};
+            }
+
+            const std::string textureFolderName = MaterialTextureFolderNameFromShader(shaderPath);
+            if (textureFolderName.empty())
+            {
+                return {};
+            }
+
+            const std::string needle = TextureSemanticSearchNeedle(semantic);
+            if (needle.empty())
+            {
+                return {};
+            }
+
+            const std::filesystem::path textureDirectory = contentRoot / "Textures" / textureFolderName;
+            const std::string overrideCacheKey = NormalizeAssetKey(textureDirectory) + "|" + needle;
+            const auto overrideCacheIt = shaderTextureOverrideCache_.find(overrideCacheKey);
+            if (overrideCacheIt == shaderTextureOverrideCache_.end() || !overrideCacheIt->second.found)
+            {
+                return {};
+            }
+
+            return TryResolveLoadedTextureHandle(overrideCacheIt->second.resolvedPath, srgb);
         }
 
         D3D12_GPU_DESCRIPTOR_HANDLE ResolveShaderTextureOverride(
@@ -409,4 +515,35 @@
             const std::filesystem::path& resolvedPath = candidates.front();
             shaderTextureOverrideCache_[overrideCacheKey] = ShaderTextureOverrideCacheEntry{ resolvedPath, directoryWriteTime, hasDirectoryTimestamp, true, textureStreamingTickMs_ };
             return tryLoadCachedPath(shaderTextureOverrideCache_[overrideCacheKey]);
+        }
+
+        D3D12_GPU_DESCRIPTOR_HANDLE TryResolveNodeTextureCached(
+            const std::filesystem::path& contentRoot,
+            const std::filesystem::path& meshPath,
+            const CachedMeshMaterial* meshMaterial,
+            const MaterialState& material,
+            TextureSemantic semantic,
+            bool srgb) const
+        {
+            if (!material.shaderPath.empty())
+            {
+                D3D12_GPU_DESCRIPTOR_HANDLE shaderHandle = TryResolveShaderTextureOverrideCached(contentRoot, material.shaderPath, semantic, srgb);
+                if (shaderHandle.ptr != 0)
+                {
+                    return shaderHandle;
+                }
+            }
+
+            D3D12_GPU_DESCRIPTOR_HANDLE explicitHandle = TryResolveExplicitMaterialTextureCached(contentRoot, material, semantic, srgb);
+            if (explicitHandle.ptr != 0)
+            {
+                return explicitHandle;
+            }
+
+            if (meshMaterial != nullptr)
+            {
+                return TryResolveMaterialTextureCached(contentRoot, meshPath, meshMaterial, semantic, srgb);
+            }
+
+            return DefaultTextureForSemantic(semantic);
         }

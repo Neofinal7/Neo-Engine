@@ -86,9 +86,94 @@
         }
     };
 
+    class EngineJoltJobSystem final : public JobSystemWithBarrier
+    {
+    public:
+        void Initialize(Neo::Core::JobSystem& engineJobSystem, uint maxBarriers)
+        {
+            engineJobSystem_ = &engineJobSystem;
+            maxConcurrency_ = std::max(1, static_cast<int>(engineJobSystem.WorkerCount()) + 1);
+            Init(maxBarriers);
+        }
+
+        int GetMaxConcurrency() const override
+        {
+            return maxConcurrency_;
+        }
+
+        JobHandle CreateJob(const char* inName, ColorArg inColor, const JobFunction& inJobFunction, uint32 inNumDependencies) override
+        {
+            auto* job = new EngineJoltJob(inName, inColor, this, inJobFunction, inNumDependencies);
+            JobHandle handle(job);
+            if (inNumDependencies == 0)
+            {
+                QueueJob(job);
+            }
+            return handle;
+        }
+
+    protected:
+        void QueueJob(Job* inJob) override
+        {
+            QueueJobs(&inJob, 1);
+        }
+
+        void QueueJobs(Job** inJobs, uint inNumJobs) override
+        {
+            if (engineJobSystem_ == nullptr || inJobs == nullptr || inNumJobs == 0)
+            {
+                return;
+            }
+
+            for (uint index = 0; index < inNumJobs; ++index)
+            {
+                Job* job = inJobs[index];
+                if (job == nullptr)
+                {
+                    continue;
+                }
+
+                job->AddRef();
+                engineJobSystem_->Enqueue([job]()
+                {
+                    job->Execute();
+                    job->Release();
+                });
+            }
+        }
+
+        void FreeJob(Job* inJob) override
+        {
+            delete static_cast<EngineJoltJob*>(inJob);
+        }
+
+    private:
+        class EngineJoltJob final : public Job
+        {
+        public:
+            EngineJoltJob(const char* inName, ColorArg inColor, JobSystem* inJobSystem, const JobFunction& inJobFunction, uint32 inNumDependencies)
+                : Job(inName, inColor, inJobSystem, inJobFunction, inNumDependencies)
+            {
+            }
+        };
+
+        Neo::Core::JobSystem* engineJobSystem_ = nullptr;
+        int maxConcurrency_ = 1;
+    };
+
     class PhysicsWorld
     {
     public:
+        void SetJobSystem(Neo::Core::JobSystem* jobSystem)
+        {
+            if (initialized_)
+            {
+                return;
+            }
+
+            engineJobSystem_ = jobSystem;
+        }
+
         void Initialize()
         {
             if (initialized_)
@@ -108,10 +193,20 @@
             typesRegistered_ = true;
 
             tempAllocator_ = std::make_unique<TempAllocatorImpl>(10 * 1024 * 1024);
-            jobSystem_ = std::make_unique<JobSystemThreadPool>(
-                cMaxPhysicsJobs,
-                cMaxPhysicsBarriers,
-                static_cast<int>(GetPhysicsThreadCount()));
+            if (engineJobSystem_ != nullptr && engineJobSystem_->WorkerCount() > 0)
+            {
+                sharedJobSystem_ = std::make_unique<EngineJoltJobSystem>();
+                sharedJobSystem_->Initialize(*engineJobSystem_, cMaxPhysicsBarriers);
+                physicsJobSystem_ = sharedJobSystem_.get();
+            }
+            else
+            {
+                fallbackJobSystem_ = std::make_unique<JobSystemThreadPool>(
+                    cMaxPhysicsJobs,
+                    cMaxPhysicsBarriers,
+                    static_cast<int>(GetPhysicsThreadCount()));
+                physicsJobSystem_ = fallbackJobSystem_.get();
+            }
 
             physicsSystem_.Init(
                 kPhysicsMaxBodies,
@@ -149,6 +244,9 @@
                 factoryCreated_ = false;
             }
 
+            physicsJobSystem_ = nullptr;
+            sharedJobSystem_.reset();
+            fallbackJobSystem_.reset();
             initialized_ = false;
         }
 
@@ -164,7 +262,7 @@
 
             while (accumulator_ >= kPhysicsFixedDelta && substepsThisFrame_ < kPhysicsMaxSubsteps)
             {
-                physicsSystem_.Update(kPhysicsFixedDelta, 1, tempAllocator_.get(), jobSystem_.get());
+                physicsSystem_.Update(kPhysicsFixedDelta, 1, tempAllocator_.get(), physicsJobSystem_);
                 accumulator_ -= kPhysicsFixedDelta;
                 ++substepsThisFrame_;
             }
@@ -183,7 +281,22 @@
             ClearSceneBodies();
             sceneBodyEntities_.clear();
 
-            BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
+            struct PreparedSceneBody
+            {
+                entt::entity entity = entt::null;
+                ShapeRefC shape{};
+                TransformState transform{};
+                PhysicsState physics{};
+                ObjectLayer objectLayer = PhysicsLayers::NON_MOVING;
+                bool dynamicBody = false;
+                bool valid = false;
+            };
+
+            std::vector<entt::entity> candidateEntities;
+            std::vector<SceneNodeState> candidateNodes;
+            std::vector<MeshCollisionSettings> candidateMeshCollision;
+            std::vector<std::filesystem::path> candidateMeshPaths;
+
             ForEachSceneNode(sceneRegistry, [&](const entt::entity entity, const SceneNodeState& node, const int)
             {
                 sceneBodyEntities_.push_back(entity);
@@ -199,13 +312,39 @@
                     return;
                 }
 
-                ShapeRefC bodyShape = CreateSceneBodyShape(contentRoot, node, meshCollision);
-                if (bodyShape == nullptr)
+                candidateEntities.push_back(entity);
+                candidateNodes.push_back(node);
+                candidateMeshCollision.push_back(meshCollision);
+                candidateMeshPaths.push_back(node.kind == SceneNodeKind::StaticMesh
+                    ? ResolveRuntimeMeshPath(contentRoot, node.assetPath)
+                    : std::filesystem::path{});
+            });
+
+            std::vector<std::filesystem::path> uniqueCollisionMeshPaths;
+            uniqueCollisionMeshPaths.reserve(candidateMeshPaths.size());
+            std::unordered_set<std::string> seenCollisionMeshKeys;
+            for (const std::filesystem::path& meshPath : candidateMeshPaths)
+            {
+                if (meshPath.empty())
                 {
-                    return;
+                    continue;
                 }
 
-                const bool dynamicBody = hasSimulatedBody;
+                const std::string key = NormalizeCollisionMeshKey(meshPath);
+                if (seenCollisionMeshKeys.insert(key).second)
+                {
+                    uniqueCollisionMeshPaths.push_back(meshPath);
+                }
+            }
+            PrepareCollisionMeshes(uniqueCollisionMeshPaths);
+
+            std::vector<PreparedSceneBody> preparedBodies(candidateEntities.size());
+            RunPhysicsParallelFor(candidateEntities.size(), 32, [&](std::size_t index)
+            {
+                const SceneNodeState& node = candidateNodes[index];
+                const MeshCollisionSettings& meshCollision = candidateMeshCollision[index];
+                const std::filesystem::path& meshPath = candidateMeshPaths[index];
+                const bool dynamicBody = IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate;
                 ObjectLayer objectLayer = dynamicBody ? PhysicsLayers::MOVING : PhysicsLayers::NON_MOVING;
                 if (node.kind == SceneNodeKind::StaticMesh
                     && dynamicBody
@@ -214,30 +353,57 @@
                     objectLayer = PhysicsLayers::NO_COLLISION;
                 }
 
-                BodyCreationSettings bodySettings(
-                    bodyShape,
-                    RVec3(node.transform.position[0], node.transform.position[1], node.transform.position[2]),
-                    ToPhysicsRotation(node.transform.rotation),
-                    dynamicBody ? EMotionType::Dynamic : EMotionType::Static,
-                    objectLayer);
-
-                bodySettings.mFriction = node.physics.friction;
-                bodySettings.mRestitution = node.physics.restitution;
-                if (dynamicBody)
+                const CollisionMeshCacheEntry* collisionMesh = meshPath.empty() ? nullptr : FindCollisionMeshCacheEntry(meshPath);
+                ShapeRefC bodyShape = CreateSceneBodyShape(node, meshCollision, meshPath, collisionMesh);
+                if (bodyShape == nullptr)
                 {
-                    bodySettings.mLinearDamping = std::max(0.0f, node.physics.linearDamping);
-                    bodySettings.mAngularDamping = std::max(0.0f, node.physics.angularDamping);
-                    bodySettings.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
-                    bodySettings.mMassPropertiesOverride.mMass = std::max(0.001f, node.physics.mass);
+                    return;
                 }
 
-                const BodyID bodyId = bodyInterface.CreateAndAddBody(bodySettings, dynamicBody ? EActivation::Activate : EActivation::DontActivate);
-                if (dynamicBody)
+                PreparedSceneBody& prepared = preparedBodies[index];
+                prepared.entity = candidateEntities[index];
+                prepared.shape = bodyShape;
+                prepared.transform = node.transform;
+                prepared.physics = node.physics;
+                prepared.objectLayer = objectLayer;
+                prepared.dynamicBody = dynamicBody;
+                prepared.valid = true;
+            });
+
+            BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
+            for (const PreparedSceneBody& prepared : preparedBodies)
+            {
+                if (!prepared.valid || prepared.entity == entt::null || prepared.shape == nullptr)
+                {
+                    continue;
+                }
+
+                BodyCreationSettings bodySettings(
+                    prepared.shape,
+                    RVec3(prepared.transform.position[0], prepared.transform.position[1], prepared.transform.position[2]),
+                    ToPhysicsRotation(prepared.transform.rotation),
+                    prepared.dynamicBody ? EMotionType::Dynamic : EMotionType::Static,
+                    prepared.objectLayer);
+
+                bodySettings.mFriction = prepared.physics.friction;
+                bodySettings.mRestitution = prepared.physics.restitution;
+                if (prepared.dynamicBody)
+                {
+                    bodySettings.mLinearDamping = std::max(0.0f, prepared.physics.linearDamping);
+                    bodySettings.mAngularDamping = std::max(0.0f, prepared.physics.angularDamping);
+                    bodySettings.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
+                    bodySettings.mMassPropertiesOverride.mMass = std::max(0.001f, prepared.physics.mass);
+                }
+
+                const BodyID bodyId = bodyInterface.CreateAndAddBody(
+                    bodySettings,
+                    prepared.dynamicBody ? EActivation::Activate : EActivation::DontActivate);
+                if (prepared.dynamicBody)
                 {
                     bodyInterface.SetLinearAndAngularVelocity(bodyId, Vec3::sZero(), Vec3::sZero());
                 }
-                sceneBodies_.emplace(entt::to_integral(entity), bodyId);
-            });
+                sceneBodies_.emplace(entt::to_integral(prepared.entity), bodyId);
+            }
 
             physicsSystem_.OptimizeBroadPhase();
             accumulator_ = 0.0f;
@@ -284,22 +450,42 @@
                 return false;
             }
 
-            const BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
-            const RVec3 position = bodyInterface.GetPosition(*bodyId);
-            const Vec3 rotationRadians = bodyInterface.GetRotation(*bodyId).GetEulerAngles();
-            outTransform.position =
+            return TryReadBodyTransform(*bodyId, outTransform);
+        }
+
+        void GatherSceneBodyTransforms(
+            const std::vector<entt::entity>& entities,
+            std::vector<TransformState>& outTransforms,
+            std::vector<std::uint8_t>& outValid) const
+        {
+            outTransforms.resize(entities.size());
+            outValid.assign(entities.size(), 0u);
+            if (!initialized_ || entities.empty())
             {
-                static_cast<float>(position.GetX()),
-                static_cast<float>(position.GetY()),
-                static_cast<float>(position.GetZ())
-            };
-            outTransform.rotation =
+                return;
+            }
+
+            std::vector<const BodyID*> bodyIds(entities.size(), nullptr);
+            for (std::size_t index = 0; index < entities.size(); ++index)
             {
-                RadiansToDegrees(rotationRadians.GetX()),
-                RadiansToDegrees(rotationRadians.GetY()),
-                RadiansToDegrees(rotationRadians.GetZ())
-            };
-            return true;
+                bodyIds[index] = FindBodyId(entities[index]);
+            }
+
+            RunPhysicsParallelFor(entities.size(), 64, [&](std::size_t index)
+            {
+                const BodyID* bodyId = bodyIds[index];
+                if (bodyId == nullptr)
+                {
+                    return;
+                }
+
+                TransformState transform{};
+                if (TryReadBodyTransform(*bodyId, transform))
+                {
+                    outTransforms[index] = transform;
+                    outValid[index] = 1u;
+                }
+            });
         }
 
         Vec3 GetSceneBodyVelocity(entt::entity entity) const
@@ -469,6 +655,54 @@
             return sceneBodyEntities_[static_cast<std::size_t>(sceneNodeIndex)];
         }
 
+        template <typename Fn>
+        void RunPhysicsParallelFor(std::size_t itemCount, std::size_t minParallelItems, Fn&& fn) const
+        {
+            if (itemCount == 0)
+            {
+                return;
+            }
+
+            if (engineJobSystem_ == nullptr || engineJobSystem_->WorkerCount() == 0 || itemCount < minParallelItems)
+            {
+                for (std::size_t index = 0; index < itemCount; ++index)
+                {
+                    fn(index);
+                }
+                return;
+            }
+
+            const std::size_t targetJobCount = std::max<std::size_t>(1, static_cast<std::size_t>(engineJobSystem_->WorkerCount()) * 4);
+            const std::size_t grainSize = std::max<std::size_t>(1, (itemCount + targetJobCount - 1) / targetJobCount);
+            engineJobSystem_->ParallelFor(0, itemCount, grainSize, std::forward<Fn>(fn));
+        }
+
+        bool TryReadBodyTransform(const BodyID& bodyId, TransformState& outTransform) const
+        {
+            BodyLockRead lock(physicsSystem_.GetBodyLockInterface(), bodyId);
+            if (!lock.Succeeded())
+            {
+                return false;
+            }
+
+            const Body& body = lock.GetBody();
+            const RVec3 position = body.GetPosition();
+            const Vec3 rotationRadians = body.GetRotation().GetEulerAngles();
+            outTransform.position =
+            {
+                static_cast<float>(position.GetX()),
+                static_cast<float>(position.GetY()),
+                static_cast<float>(position.GetZ())
+            };
+            outTransform.rotation =
+            {
+                RadiansToDegrees(rotationRadians.GetX()),
+                RadiansToDegrees(rotationRadians.GetY()),
+                RadiansToDegrees(rotationRadians.GetZ())
+            };
+            return true;
+        }
+
         static std::string MeshCollisionKey(const std::string& assetPath)
         {
             return ToLowerAsciiCopy(std::filesystem::path(assetPath).lexically_normal().generic_string());
@@ -561,10 +795,152 @@
                 ((bounds.min.z + bounds.max.z) * 0.5f) * transform.scale[2]);
         }
 
+        struct CollisionMeshSubmeshData
+        {
+            std::vector<Vec3f> positions{};
+            std::vector<std::uint32_t> indices{};
+        };
+
+        struct CollisionMeshCacheEntry
+        {
+            std::filesystem::path absolutePath{};
+            std::filesystem::file_time_type lastWriteTime{};
+            Bounds3f bounds{};
+            std::vector<CollisionMeshSubmeshData> submeshes{};
+            std::string error{};
+            bool loaded = false;
+            bool hasTimestamp = false;
+        };
+
+        static std::string NormalizeCollisionMeshKey(const std::filesystem::path& meshPath)
+        {
+            return ToLowerAsciiCopy(meshPath.lexically_normal().generic_string());
+        }
+
+        static CollisionMeshCacheEntry LoadCollisionMeshCacheEntry(const std::filesystem::path& meshPath)
+        {
+            CollisionMeshCacheEntry entry{};
+            entry.absolutePath = meshPath;
+
+            std::error_code ec;
+            entry.lastWriteTime = std::filesystem::last_write_time(meshPath, ec);
+            if (ec)
+            {
+                entry.error = "Failed to stat collision mesh: " + meshPath.generic_string();
+                return entry;
+            }
+
+            entry.hasTimestamp = true;
+            Neo::Assets::ImportedModel importedModel;
+            std::string errorMessage;
+            if (!Neo::Assets::LoadModel(meshPath, importedModel, errorMessage))
+            {
+                entry.error = errorMessage.empty() ? ("Failed to load collision mesh: " + meshPath.generic_string()) : std::move(errorMessage);
+                return entry;
+            }
+
+            entry.submeshes.reserve(importedModel.submeshes.size());
+            for (const Neo::Assets::ImportedSubmesh& importedSubmesh : importedModel.submeshes)
+            {
+                if (importedSubmesh.vertices.empty() || importedSubmesh.indices.size() < 3)
+                {
+                    continue;
+                }
+
+                CollisionMeshSubmeshData& submesh = entry.submeshes.emplace_back();
+                submesh.positions.reserve(importedSubmesh.vertices.size());
+                submesh.indices = importedSubmesh.indices;
+                for (const Neo::Assets::ImportedVertex& vertex : importedSubmesh.vertices)
+                {
+                    const Vec3f position{ vertex.position[0], vertex.position[1], vertex.position[2] };
+                    submesh.positions.push_back(position);
+                    ExpandBounds(entry.bounds, position);
+                }
+            }
+
+            entry.loaded = !entry.submeshes.empty();
+            if (!entry.loaded && entry.error.empty())
+            {
+                entry.error = "Collision mesh contains no triangle data: " + meshPath.generic_string();
+            }
+            return entry;
+        }
+
+        const CollisionMeshCacheEntry* FindCollisionMeshCacheEntry(const std::filesystem::path& meshPath) const
+        {
+            if (meshPath.empty())
+            {
+                return nullptr;
+            }
+
+            const auto it = collisionMeshCache_.find(NormalizeCollisionMeshKey(meshPath));
+            return it != collisionMeshCache_.end() ? &it->second : nullptr;
+        }
+
+        void PrepareCollisionMeshes(const std::vector<std::filesystem::path>& meshPaths)
+        {
+            if (meshPaths.empty())
+            {
+                return;
+            }
+
+            struct LoadedCollisionMesh
+            {
+                std::string key{};
+                CollisionMeshCacheEntry entry{};
+            };
+
+            std::vector<std::filesystem::path> pendingPaths;
+            std::vector<std::string> pendingKeys;
+            pendingPaths.reserve(meshPaths.size());
+            pendingKeys.reserve(meshPaths.size());
+            for (const std::filesystem::path& meshPath : meshPaths)
+            {
+                if (meshPath.empty())
+                {
+                    continue;
+                }
+
+                const std::string key = NormalizeCollisionMeshKey(meshPath);
+                bool upToDate = false;
+                if (const auto existing = collisionMeshCache_.find(key); existing != collisionMeshCache_.end() && existing->second.hasTimestamp)
+                {
+                    std::error_code ec;
+                    const std::filesystem::file_time_type currentWriteTime = std::filesystem::last_write_time(meshPath, ec);
+                    upToDate = !ec && existing->second.lastWriteTime == currentWriteTime && existing->second.loaded;
+                }
+
+                if (upToDate)
+                {
+                    continue;
+                }
+
+                pendingPaths.push_back(meshPath);
+                pendingKeys.push_back(key);
+            }
+
+            if (pendingPaths.empty())
+            {
+                return;
+            }
+
+            std::vector<LoadedCollisionMesh> loadedMeshes(pendingPaths.size());
+            RunPhysicsParallelFor(pendingPaths.size(), 4, [&](std::size_t index)
+            {
+                loadedMeshes[index].key = pendingKeys[index];
+                loadedMeshes[index].entry = LoadCollisionMeshCacheEntry(pendingPaths[index]);
+            });
+
+            for (LoadedCollisionMesh& loadedMesh : loadedMeshes)
+            {
+                collisionMeshCache_[loadedMesh.key] = std::move(loadedMesh.entry);
+            }
+        }
+
         static ShapeRefC CreateStaticMeshBoxShape(
-            const std::filesystem::path& meshPath,
             const SceneNodeState& node,
-            const MeshCollisionSettings& settings)
+            const MeshCollisionSettings& settings,
+            const CollisionMeshCacheEntry* collisionMesh)
         {
             if (settings.mode == MeshCollisionMode::CustomBox)
             {
@@ -609,48 +985,33 @@
                     ToPhysicsRotation(settings.customShapeRotation));
             }
 
-            Bounds3f bounds{};
-            Neo::Assets::ImportedModel importedModel;
-            std::string errorMessage;
-            if (Neo::Assets::LoadModel(meshPath, importedModel, errorMessage))
-            {
-                for (const Neo::Assets::ImportedSubmesh& submesh : importedModel.submeshes)
-                {
-                    for (const Neo::Assets::ImportedVertex& vertex : submesh.vertices)
-                    {
-                        ExpandBounds(bounds, Vec3f{ vertex.position[0], vertex.position[1], vertex.position[2] });
-                    }
-                }
-            }
-
+            const Bounds3f bounds = collisionMesh != nullptr ? collisionMesh->bounds : Bounds3f{};
             return CreateTranslatedBoxShapeRef(ScaledBoxHalfExtent(bounds, node.transform), ScaledBoxCenter(bounds, node.transform));
         }
 
-        static ShapeRefC CreateStaticMeshComplexShape(const std::filesystem::path& meshPath, const SceneNodeState& node)
+        static ShapeRefC CreateStaticMeshComplexShape(const SceneNodeState& node, const CollisionMeshCacheEntry* collisionMesh)
         {
-            Neo::Assets::ImportedModel importedModel;
-            std::string errorMessage;
-            if (!Neo::Assets::LoadModel(meshPath, importedModel, errorMessage))
+            if (collisionMesh == nullptr || !collisionMesh->loaded)
             {
                 return {};
             }
 
             MeshShapeSettings meshSettings;
-            for (const Neo::Assets::ImportedSubmesh& submesh : importedModel.submeshes)
+            for (const CollisionMeshSubmeshData& submesh : collisionMesh->submeshes)
             {
-                if (submesh.vertices.empty() || submesh.indices.size() < 3)
+                if (submesh.positions.empty() || submesh.indices.size() < 3)
                 {
                     continue;
                 }
 
                 const uint32 baseVertex = static_cast<uint32>(meshSettings.mTriangleVertices.size());
-                meshSettings.mTriangleVertices.reserve(meshSettings.mTriangleVertices.size() + submesh.vertices.size());
-                for (const Neo::Assets::ImportedVertex& vertex : submesh.vertices)
+                meshSettings.mTriangleVertices.reserve(meshSettings.mTriangleVertices.size() + submesh.positions.size());
+                for (const Vec3f& sourcePosition : submesh.positions)
                 {
                     const Vec3 position(
-                        vertex.position[0] * node.transform.scale[0],
-                        vertex.position[1] * node.transform.scale[1],
-                        vertex.position[2] * node.transform.scale[2]);
+                        sourcePosition.x * node.transform.scale[0],
+                        sourcePosition.y * node.transform.scale[1],
+                        sourcePosition.z * node.transform.scale[2]);
                     Float3 storedPosition{};
                     position.StoreFloat3(&storedPosition);
                     meshSettings.mTriangleVertices.push_back(storedPosition);
@@ -678,9 +1039,10 @@
         }
 
         static ShapeRefC CreateSceneBodyShape(
-            const std::filesystem::path& contentRoot,
             const SceneNodeState& node,
-            const MeshCollisionSettings& meshCollision)
+            const MeshCollisionSettings& meshCollision,
+            const std::filesystem::path& meshPath,
+            const CollisionMeshCacheEntry* collisionMesh)
         {
             if (node.kind == SceneNodeKind::StaticMesh && !node.assetPath.empty())
             {
@@ -689,17 +1051,16 @@
                     return {};
                 }
 
-                const std::filesystem::path meshPath = ResolveRuntimeMeshPath(contentRoot, node.assetPath);
                 if (meshCollision.mode == MeshCollisionMode::ComplexMesh && !node.physics.simulate)
                 {
-                    ShapeRefC complexShape = CreateStaticMeshComplexShape(meshPath, node);
+                    ShapeRefC complexShape = CreateStaticMeshComplexShape(node, collisionMesh);
                     if (complexShape != nullptr)
                     {
                         return complexShape;
                     }
                 }
 
-                return CreateStaticMeshBoxShape(meshPath, node, meshCollision);
+                return CreateStaticMeshBoxShape(node, meshCollision, collisionMesh);
             }
 
             return CreateBoxShapeRef(Vec3(
@@ -713,11 +1074,15 @@
         ObjectLayerPairFilterImpl objectLayerPairFilter_;
         PhysicsSystem physicsSystem_;
         std::unique_ptr<TempAllocatorImpl> tempAllocator_;
-        std::unique_ptr<JobSystemThreadPool> jobSystem_;
+        Neo::Core::JobSystem* engineJobSystem_ = nullptr;
+        std::unique_ptr<EngineJoltJobSystem> sharedJobSystem_;
+        std::unique_ptr<JobSystemThreadPool> fallbackJobSystem_;
+        JPH::JobSystem* physicsJobSystem_ = nullptr;
         bool initialized_ = false;
         bool factoryCreated_ = false;
         bool typesRegistered_ = false;
         std::unordered_map<entt::id_type, BodyID> sceneBodies_{};
+        std::unordered_map<std::string, CollisionMeshCacheEntry> collisionMeshCache_{};
         std::vector<entt::entity> sceneBodyEntities_{};
         float accumulator_ = 0.0f;
         int substepsThisFrame_ = 0;

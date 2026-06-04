@@ -45,26 +45,20 @@
                 allowResourceShrink);
             EnsureDefaultTextures();
             EnsureBuiltInMeshes();
-            constexpr std::uint64_t kIdleSceneAssetRefreshIntervalMs = 1000u;
-            // Only refresh assets when actual asset dependencies changed (new shader compiled,
-            // texture invalidated, viewport resized) OR on the periodic hot-reload timer.
-            // Camera/transform changes do NOT require re-running EnsureSceneAssets — doing so
-            // was causing EnsureTextureLoaded, ResolveGeometryPipeline, and
-            // ResolveShaderTextureOverride (all of which involve filesystem syscalls) to fire
-            // on every frame while the camera was moving or any scene field differed.
-            const bool shouldRefreshSceneAssets = (cachedSceneDependencyEpoch_ != sceneDependencyEpoch_)
-                || textureStreamingTickMs_ >= nextSceneAssetRefreshTickMs_;
+            ConsumeSceneAssetHotReloadPollResult();
+            // Only refresh assets when scene dependencies actually changed. Idle hot-reload
+            // probing now runs asynchronously so camera movement no longer pays a periodic
+            // render-thread filesystem polling hitch.
+            const bool shouldRefreshSceneAssets = cachedSceneDependencyEpoch_ != sceneDependencyEpoch_;
             if (shouldRefreshSceneAssets)
             {
-                // Keep scene asset refresh on the render thread. EnsureSceneAssets can
-                // compile PSOs, allocate descriptors, create resources, and record copy /
-                // barrier commands onto the frame command list. Running that work from a
-                // worker thread races the main thread's frame recording and can leave the
-                // command list in an invalid state that later fails at Close().
+                // Keep the actual refresh on the render thread. The background hot-reload
+                // probe only detects disk changes; resource creation and command-list work
+                // still stay thread-affine here.
                 EnsureSceneAssets(sceneRegistry, contentRoot);
                 cachedSceneDependencyEpoch_ = sceneDependencyEpoch_;
-                nextSceneAssetRefreshTickMs_ = textureStreamingTickMs_ + kIdleSceneAssetRefreshIntervalMs;
             }
+            QueueSceneAssetHotReloadPollIfNeeded();
 
             if (sceneWidth_ == 0
                 || sceneHeight_ == 0
@@ -148,19 +142,16 @@
             physicsTransformsValid_.assign(sceneEntities.size(), 0u);
             if (viewportMode == ViewportMode::Play)
             {
-                for (std::size_t index = 0; index < sceneEntities.size(); ++index)
+                std::vector<entt::entity> physicsEntities(sceneEntities.size(), static_cast<entt::entity>(entt::null));
+                RunRendererParallelFor(sceneEntities.size(), 128, [&](std::size_t index)
                 {
                     const SceneNodeState& node = nodeAt(index);
                     if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate)
                     {
-                        TransformState physicsTransform = node.transform;
-                        if (physics.TryGetSceneBodyTransform(sceneEntities[index], physicsTransform))
-                        {
-                            physicsTransformsCache_[index] = physicsTransform;
-                            physicsTransformsValid_[index] = 1u;
-                        }
+                        physicsEntities[index] = sceneEntities[index];
                     }
-                }
+                });
+                physics.GatherSceneBodyTransforms(physicsEntities, physicsTransformsCache_, physicsTransformsValid_);
             }
 
             currentNodeDisplayTransforms_.resize(sceneEntities.size());
@@ -371,74 +362,60 @@
             const UINT defaultBlackIndex = SceneSrvDescriptorIndex(defaultBlackTextureSrv_);
             const UINT defaultNormalIndex = SceneSrvDescriptorIndex(defaultNormalTextureSrv_);
 
-            auto addDirectionalLight = [&](const SceneNodeState& node, const TransformState& transform)
+            auto buildDirectionalLight = [&](const SceneNodeState& node, const TransformState& transform, DirectionalLightGpu& outLight)
                 {
-                    if (directionalLightCount >= kMaxDirectionalLights)
-                    {
-                        return;
-                    }
-
                     const Vec3f direction = Normalize(TransformVector(Vec3f{ 0.0f, 0.0f, 1.0f }, ComposeRotationMatrix(transform.rotation)));
-                    DirectionalLightGpu& light = lightingConstants.directionalLights[directionalLightCount++];
-                    light.direction[0] = -direction.x;
-                    light.direction[1] = -direction.y;
-                    light.direction[2] = -direction.z;
-                    light.direction[3] = 0.0f;
-                    light.colorIntensity[0] = node.directionalLight.color[0];
-                    light.colorIntensity[1] = node.directionalLight.color[1];
-                    light.colorIntensity[2] = node.directionalLight.color[2];
-                    light.colorIntensity[3] = std::max(node.directionalLight.intensity, 0.0f);
-                    light.tuning[0] = std::max(node.directionalLight.specularSoftness, 0.0f);
-                    light.tuning[1] = 0.01f;
-                    light.tuning[2] = std::max(node.directionalLight.diffuseStrength, 0.0f);
-                    light.tuning[3] = std::max(node.directionalLight.specularStrength, 0.0f);
-                    light.sun[0] = std::max(node.directionalLight.sunIntensity, 0.0f);
-                    light.sun[1] = std::clamp(node.directionalLight.sunSize, 0.0001f, 2.0f);
-                    light.sun[2] = std::max(node.directionalLight.sunDiskSharpness, 0.0f);
-                    light.sun[3] = 0.0f;
+                    outLight.direction[0] = -direction.x;
+                    outLight.direction[1] = -direction.y;
+                    outLight.direction[2] = -direction.z;
+                    outLight.direction[3] = 0.0f;
+                    outLight.colorIntensity[0] = node.directionalLight.color[0];
+                    outLight.colorIntensity[1] = node.directionalLight.color[1];
+                    outLight.colorIntensity[2] = node.directionalLight.color[2];
+                    outLight.colorIntensity[3] = std::max(node.directionalLight.intensity, 0.0f);
+                    outLight.tuning[0] = std::max(node.directionalLight.specularSoftness, 0.0f);
+                    outLight.tuning[1] = 0.01f;
+                    outLight.tuning[2] = std::max(node.directionalLight.diffuseStrength, 0.0f);
+                    outLight.tuning[3] = std::max(node.directionalLight.specularStrength, 0.0f);
+                    outLight.sun[0] = std::max(node.directionalLight.sunIntensity, 0.0f);
+                    outLight.sun[1] = std::clamp(node.directionalLight.sunSize, 0.0001f, 2.0f);
+                    outLight.sun[2] = std::max(node.directionalLight.sunDiskSharpness, 0.0f);
+                    outLight.sun[3] = 0.0f;
                 };
 
-            auto addPointLight = [&](const SceneNodeState& node, const TransformState& transform)
+            auto buildPointLight = [&](const SceneNodeState& node, const TransformState& transform, PointLightGpu& outLight)
                 {
-                    if (pointLightCount >= kMaxPointLights)
-                    {
-                        return;
-                    }
-
-                    PointLightGpu& light = lightingConstants.pointLights[pointLightCount++];
-                    light.positionRange[0] = transform.position[0];
-                    light.positionRange[1] = transform.position[1];
-                    light.positionRange[2] = transform.position[2];
-                    light.positionRange[3] = std::max(node.light.range, 0.1f);
-                    light.colorIntensity[0] = node.light.color[0];
-                    light.colorIntensity[1] = node.light.color[1];
-                    light.colorIntensity[2] = node.light.color[2];
-                    light.colorIntensity[3] = std::max(node.light.intensity, 0.0f);
-                    light.tuning[0] = std::max(node.light.sourceRadius, 0.01f);
-                    light.tuning[1] = std::max(node.light.falloff, 0.01f);
-                    light.tuning[2] = std::max(node.light.diffuseStrength, 0.0f);
-                    light.tuning[3] = std::max(node.light.specularStrength, 0.0f);
+                    outLight.positionRange[0] = transform.position[0];
+                    outLight.positionRange[1] = transform.position[1];
+                    outLight.positionRange[2] = transform.position[2];
+                    outLight.positionRange[3] = std::max(node.light.range, 0.1f);
+                    outLight.colorIntensity[0] = node.light.color[0];
+                    outLight.colorIntensity[1] = node.light.color[1];
+                    outLight.colorIntensity[2] = node.light.color[2];
+                    outLight.colorIntensity[3] = std::max(node.light.intensity, 0.0f);
+                    outLight.tuning[0] = std::max(node.light.sourceRadius, 0.01f);
+                    outLight.tuning[1] = std::max(node.light.falloff, 0.01f);
+                    outLight.tuning[2] = std::max(node.light.diffuseStrength, 0.0f);
+                    outLight.tuning[3] = std::max(node.light.specularStrength, 0.0f);
                 };
 
-            auto addPostProcessVolume = [&](const SceneNodeState& node, const TransformState& transform)
+            auto buildPostProcessVolume = [&](const SceneNodeState& node, const TransformState& transform, PostProcessVolumeGpu& outVolume)
                 {
-                    PostProcessVolumeGpu volume{};
-                    volume.centerExposure[0] = transform.position[0];
-                    volume.centerExposure[1] = transform.position[1];
-                    volume.centerExposure[2] = transform.position[2];
-                    volume.centerExposure[3] = PostProcessExposureScaleFromEv100(node.postProcessVolume.exposure);
-                    volume.extentUnbound[0] = std::max(std::fabs(transform.scale[0]) * 0.5f, 0.001f);
-                    volume.extentUnbound[1] = std::max(std::fabs(transform.scale[1]) * 0.5f, 0.001f);
-                    volume.extentUnbound[2] = std::max(std::fabs(transform.scale[2]) * 0.5f, 0.001f);
-                    volume.extentUnbound[3] = node.postProcessVolume.unbound ? 1.0f : 0.0f;
-                    volume.gradingPrimary[0] = node.postProcessVolume.saturation;
-                    volume.gradingPrimary[1] = node.postProcessVolume.gamma;
-                    volume.gradingPrimary[2] = node.postProcessVolume.highlight;
-                    volume.gradingPrimary[3] = node.postProcessVolume.shadows;
-                    volume.gradingSecondary[0] = node.postProcessVolume.contrast;
-                    volume.gradingSecondary[1] = node.postProcessVolume.brightness;
-                    PackPostProcessVolumeGpu(node.postProcessVolume, volume);
-                    postProcessVolumeData.push_back(volume);
+                    outVolume.centerExposure[0] = transform.position[0];
+                    outVolume.centerExposure[1] = transform.position[1];
+                    outVolume.centerExposure[2] = transform.position[2];
+                    outVolume.centerExposure[3] = PostProcessExposureScaleFromEv100(node.postProcessVolume.exposure);
+                    outVolume.extentUnbound[0] = std::max(std::fabs(transform.scale[0]) * 0.5f, 0.001f);
+                    outVolume.extentUnbound[1] = std::max(std::fabs(transform.scale[1]) * 0.5f, 0.001f);
+                    outVolume.extentUnbound[2] = std::max(std::fabs(transform.scale[2]) * 0.5f, 0.001f);
+                    outVolume.extentUnbound[3] = node.postProcessVolume.unbound ? 1.0f : 0.0f;
+                    outVolume.gradingPrimary[0] = node.postProcessVolume.saturation;
+                    outVolume.gradingPrimary[1] = node.postProcessVolume.gamma;
+                    outVolume.gradingPrimary[2] = node.postProcessVolume.highlight;
+                    outVolume.gradingPrimary[3] = node.postProcessVolume.shadows;
+                    outVolume.gradingSecondary[0] = node.postProcessVolume.contrast;
+                    outVolume.gradingSecondary[1] = node.postProcessVolume.brightness;
+                    PackPostProcessVolumeGpu(node.postProcessVolume, outVolume);
                 };
 
             auto makeObjectConstants = [&](
@@ -501,6 +478,198 @@
                 {
                     return handle.ptr != 0 && handle.ptr != DefaultTextureForSemantic(semantic).ptr;
                 };
+            const std::vector<TransformState>& resolvedNodeDisplayTransforms = resolveNodeDisplayTransforms();
+
+            struct SceneTraversalBuildResult
+            {
+                std::vector<GeometryDrawItem> drawItems{};
+                bool hasDirectionalLight = false;
+                DirectionalLightGpu directionalLight{};
+                bool hasPointLight = false;
+                PointLightGpu pointLight{};
+                bool hasPostProcessVolume = false;
+                PostProcessVolumeGpu postProcessVolume{};
+                bool hasSkyAtmosphere = false;
+                std::array<float, 4> skyZenith{};
+                std::array<float, 4> skyHorizon{};
+                std::array<float, 4> skyGround{};
+                std::array<float, 4> atmosphereParams{};
+                std::array<float, 4> atmosphereBlendParams{};
+                bool hasSkyLight = false;
+                std::array<float, 4> skyLight{};
+                std::array<float, 4> skyLightGround{};
+            };
+
+            std::vector<SceneTraversalBuildResult> traversalBuildResults(sceneEntities.size());
+            RunRendererParallelFor(sceneEntities.size(), 64, [&](std::size_t index)
+            {
+                const SceneNodeState& node = nodeAt(index);
+                const TransformState& transform = resolvedNodeDisplayTransforms[index];
+                SceneTraversalBuildResult& buildResult = traversalBuildResults[index];
+
+                switch (node.kind)
+                {
+                case SceneNodeKind::PhysicsFloor:
+                case SceneNodeKind::DynamicBox:
+                case SceneNodeKind::StaticBox:
+                {
+                    if (!drawItemsValid)
+                    {
+                        GeometryDrawItem drawItem{};
+                        drawItem.pipelineState = TryResolveGeometryPipelineCached(contentRoot, node.material.shaderPath);
+                        if (drawItem.pipelineState == nullptr)
+                        {
+                            drawItem.pipelineState = defaultGeometryPso_.Get();
+                        }
+                        drawItem.submesh = &cubeMesh_;
+                        drawItem.sceneNodeIndex = index;
+                        drawItem.baseColorSrv = TryResolveNodeTextureCached(contentRoot, {}, nullptr, node.material, TextureSemantic::BaseColor, true);
+                        drawItem.normalSrv = TryResolveNodeTextureCached(contentRoot, {}, nullptr, node.material, TextureSemantic::Normal, false);
+                        drawItem.metallicSrv = TryResolveNodeTextureCached(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
+                        drawItem.roughnessSrv = TryResolveNodeTextureCached(contentRoot, {}, nullptr, node.material, TextureSemantic::Roughness, false);
+                        drawItem.specularSrv = TryResolveNodeTextureCached(contentRoot, {}, nullptr, node.material, TextureSemantic::Specular, false);
+                        const bool hasBaseColorTexture = isAuthoredTexture(drawItem.baseColorSrv, TextureSemantic::BaseColor);
+                        const bool hasMetallicTexture = isAuthoredTexture(drawItem.metallicSrv, TextureSemantic::Metallic);
+                        const bool hasRoughnessTexture = isAuthoredTexture(drawItem.roughnessSrv, TextureSemantic::Roughness);
+                        const bool hasSpecularTexture = isAuthoredTexture(drawItem.specularSrv, TextureSemantic::Specular);
+                        if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
+                        if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
+                        if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultWhiteTextureSrv_; }
+                        if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
+                        if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
+                        drawItem.instanceData = makeInstanceData(index, transform);
+                        drawItem.constants = makeObjectConstants(index, nullptr, drawItem.baseColorSrv, drawItem.normalSrv, drawItem.metallicSrv, drawItem.roughnessSrv, drawItem.specularSrv, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
+                        buildResult.drawItems.push_back(drawItem);
+                    }
+                    break;
+                }
+
+                case SceneNodeKind::StaticMesh:
+                {
+                    if (!drawItemsValid)
+                    {
+                        const std::filesystem::path meshPath = ResolveRuntimeMeshPath(contentRoot, node.assetPath);
+                        const MeshCacheEntry* meshEntry = FindMeshCacheEntry(meshPath);
+                        if (meshEntry != nullptr && meshEntry->loaded)
+                        {
+                            ID3D12PipelineState* geometryPipeline = TryResolveGeometryPipelineCached(contentRoot, node.material.shaderPath);
+                            if (geometryPipeline == nullptr)
+                            {
+                                geometryPipeline = defaultGeometryPso_.Get();
+                            }
+
+                            buildResult.drawItems.reserve(meshEntry->submeshes.size());
+                            for (const GpuSubmesh& submesh : meshEntry->submeshes)
+                            {
+                                const CachedMeshMaterial* meshMaterial = nullptr;
+                                if (submesh.materialIndex < meshEntry->materials.size())
+                                {
+                                    meshMaterial = &meshEntry->materials[submesh.materialIndex];
+                                }
+
+                                GeometryDrawItem drawItem{};
+                                drawItem.pipelineState = geometryPipeline;
+                                drawItem.submesh = &submesh;
+                                drawItem.sceneNodeIndex = index;
+                                drawItem.baseColorSrv = TryResolveNodeTextureCached(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::BaseColor, true);
+                                drawItem.normalSrv = TryResolveNodeTextureCached(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Normal, false);
+                                drawItem.metallicSrv = TryResolveNodeTextureCached(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Metallic, false);
+                                drawItem.roughnessSrv = TryResolveNodeTextureCached(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Roughness, false);
+                                drawItem.specularSrv = TryResolveNodeTextureCached(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Specular, false);
+                                const bool hasBaseColorTexture = isAuthoredTexture(drawItem.baseColorSrv, TextureSemantic::BaseColor);
+                                const bool hasMetallicTexture = isAuthoredTexture(drawItem.metallicSrv, TextureSemantic::Metallic);
+                                const bool hasRoughnessTexture = isAuthoredTexture(drawItem.roughnessSrv, TextureSemantic::Roughness);
+                                const bool hasSpecularTexture = isAuthoredTexture(drawItem.specularSrv, TextureSemantic::Specular);
+                                if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
+                                if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
+                                if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultWhiteTextureSrv_; }
+                                if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
+                                if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
+                                drawItem.instanceData = makeInstanceData(index, transform);
+                                drawItem.constants = makeObjectConstants(index, meshMaterial, drawItem.baseColorSrv, drawItem.normalSrv, drawItem.metallicSrv, drawItem.roughnessSrv, drawItem.specularSrv, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
+                                buildResult.drawItems.push_back(drawItem);
+                            }
+                        }
+                    }
+                    break;
+                }
+
+                case SceneNodeKind::DirectionalLight:
+                    buildDirectionalLight(node, transform, buildResult.directionalLight);
+                    buildResult.hasDirectionalLight = true;
+                    break;
+
+                case SceneNodeKind::PointLight:
+                    buildPointLight(node, transform, buildResult.pointLight);
+                    buildResult.hasPointLight = true;
+                    break;
+
+                case SceneNodeKind::SkyAtmosphere:
+                    buildResult.hasSkyAtmosphere = true;
+                    buildResult.skyZenith = { node.light.color[0], node.light.color[1], node.light.color[2], std::max(node.light.intensity, 0.0f) };
+                    buildResult.skyHorizon = { node.sky.horizonColor[0], node.sky.horizonColor[1], node.sky.horizonColor[2], 1.0f };
+                    buildResult.skyGround = { node.sky.groundColor[0], node.sky.groundColor[1], node.sky.groundColor[2], 1.0f };
+                    buildResult.atmosphereParams = { std::max(node.sky.density, 0.01f), std::max(node.sky.haze, 0.0f), std::max(node.sky.sunsetStrength, 0.0f), std::max(node.sky.nightStrength, 0.0f) };
+                    buildResult.atmosphereBlendParams = { std::max(node.sky.twilightRange, 0.01f), std::max(node.sky.nightRange, 0.01f), std::max(node.sky.sunTintStrength, 0.0f), 0.0f };
+                    break;
+
+                case SceneNodeKind::SkyLight:
+                    buildResult.hasSkyLight = true;
+                    buildResult.skyLight = { node.skyLight.color[0], node.skyLight.color[1], node.skyLight.color[2], std::max(node.skyLight.intensity, 0.0f) };
+                    buildResult.skyLightGround = { node.skyLight.groundColor[0], node.skyLight.groundColor[1], node.skyLight.groundColor[2], 1.0f };
+                    break;
+
+                case SceneNodeKind::PostProcessVolume:
+                    buildPostProcessVolume(node, transform, buildResult.postProcessVolume);
+                    buildResult.hasPostProcessVolume = true;
+                    break;
+
+                default:
+                    break;
+                }
+            });
+
+            if (!drawItemsValid)
+            {
+                for (SceneTraversalBuildResult& buildResult : traversalBuildResults)
+                {
+                    cachedGeometryDrawItems_.insert(
+                        cachedGeometryDrawItems_.end(),
+                        std::make_move_iterator(buildResult.drawItems.begin()),
+                        std::make_move_iterator(buildResult.drawItems.end()));
+                }
+            }
+
+            for (const SceneTraversalBuildResult& buildResult : traversalBuildResults)
+            {
+                if (buildResult.hasDirectionalLight && directionalLightCount < kMaxDirectionalLights)
+                {
+                    lightingConstants.directionalLights[directionalLightCount++] = buildResult.directionalLight;
+                }
+                if (buildResult.hasPointLight && pointLightCount < kMaxPointLights)
+                {
+                    lightingConstants.pointLights[pointLightCount++] = buildResult.pointLight;
+                }
+                if (buildResult.hasSkyAtmosphere)
+                {
+                    std::memcpy(lightingConstants.skyZenith, buildResult.skyZenith.data(), sizeof(lightingConstants.skyZenith));
+                    std::memcpy(lightingConstants.skyHorizon, buildResult.skyHorizon.data(), sizeof(lightingConstants.skyHorizon));
+                    std::memcpy(lightingConstants.skyGround, buildResult.skyGround.data(), sizeof(lightingConstants.skyGround));
+                    std::memcpy(lightingConstants.atmosphereParams, buildResult.atmosphereParams.data(), sizeof(lightingConstants.atmosphereParams));
+                    std::memcpy(lightingConstants.atmosphereBlendParams, buildResult.atmosphereBlendParams.data(), sizeof(lightingConstants.atmosphereBlendParams));
+                    hasSkyAtmosphere = buildResult.skyZenith[3] > 0.0f;
+                }
+                if (buildResult.hasSkyLight)
+                {
+                    std::memcpy(lightingConstants.skyLight, buildResult.skyLight.data(), sizeof(lightingConstants.skyLight));
+                    std::memcpy(lightingConstants.skyLightGround, buildResult.skyLightGround.data(), sizeof(lightingConstants.skyLightGround));
+                    hasSkyLight = hasSkyLight || buildResult.skyLight[3] > 0.0f;
+                }
+                if (buildResult.hasPostProcessVolume)
+                {
+                    postProcessVolumeData.push_back(buildResult.postProcessVolume);
+                }
+            }
 
             for (std::size_t i = 0; i < sceneEntities.size(); ++i)
             {
@@ -532,149 +701,16 @@
                 switch (node.kind)
                 {
                 case SceneNodeKind::PhysicsFloor:
-                {
-                    if (!drawItemsValid)
-                    {
-                        ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
-                        GeometryDrawItem drawItem{};
-                        drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
-                        drawItem.submesh = &cubeMesh_;
-                        drawItem.sceneNodeIndex = i;
-                        drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::BaseColor, true);
-                        drawItem.normalSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Normal, false);
-                        drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
-                        drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Roughness, false);
-                        drawItem.specularSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Specular, false);
-                        const bool hasBaseColorTexture = isAuthoredTexture(drawItem.baseColorSrv, TextureSemantic::BaseColor);
-                        const bool hasMetallicTexture = isAuthoredTexture(drawItem.metallicSrv, TextureSemantic::Metallic);
-                        const bool hasRoughnessTexture = isAuthoredTexture(drawItem.roughnessSrv, TextureSemantic::Roughness);
-                        const bool hasSpecularTexture = isAuthoredTexture(drawItem.specularSrv, TextureSemantic::Specular);
-                        if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
-                        if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
-                        if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultWhiteTextureSrv_; }
-                        if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
-                        if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                        drawItem.instanceData = makeInstanceData(i, getRenderTransform());
-                        drawItem.constants = makeObjectConstants(i, nullptr, drawItem.baseColorSrv, drawItem.normalSrv, drawItem.metallicSrv, drawItem.roughnessSrv, drawItem.specularSrv, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
-                        cachedGeometryDrawItems_.push_back(drawItem);
-                    }
                     break;
-                }
 
                 case SceneNodeKind::DynamicBox:
-                {
-                    if (!drawItemsValid)
-                    {
-                        ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
-                        GeometryDrawItem drawItem{};
-                        drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
-                        drawItem.submesh = &cubeMesh_;
-                        drawItem.sceneNodeIndex = i;
-                        drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::BaseColor, true);
-                        drawItem.normalSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Normal, false);
-                        drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
-                        drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Roughness, false);
-                        drawItem.specularSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Specular, false);
-                        const bool hasBaseColorTexture = isAuthoredTexture(drawItem.baseColorSrv, TextureSemantic::BaseColor);
-                        const bool hasMetallicTexture = isAuthoredTexture(drawItem.metallicSrv, TextureSemantic::Metallic);
-                        const bool hasRoughnessTexture = isAuthoredTexture(drawItem.roughnessSrv, TextureSemantic::Roughness);
-                        const bool hasSpecularTexture = isAuthoredTexture(drawItem.specularSrv, TextureSemantic::Specular);
-                        if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
-                        if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
-                        if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultWhiteTextureSrv_; }
-                        if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
-                        if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                        drawItem.instanceData = makeInstanceData(i, getRenderTransform());
-                        drawItem.constants = makeObjectConstants(i, nullptr, drawItem.baseColorSrv, drawItem.normalSrv, drawItem.metallicSrv, drawItem.roughnessSrv, drawItem.specularSrv, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
-                        cachedGeometryDrawItems_.push_back(drawItem);
-                    }
                     break;
-                }
 
                 case SceneNodeKind::StaticBox:
-                {
-                    if (!drawItemsValid)
-                    {
-                        ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
-                        GeometryDrawItem drawItem{};
-                        drawItem.pipelineState = geometryPipeline != nullptr ? geometryPipeline : defaultGeometryPso_.Get();
-                        drawItem.submesh = &cubeMesh_;
-                        drawItem.sceneNodeIndex = i;
-                        drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::BaseColor, true);
-                        drawItem.normalSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Normal, false);
-                        drawItem.metallicSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Metallic, false);
-                        drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Roughness, false);
-                        drawItem.specularSrv = ResolveNodeTexture(contentRoot, {}, nullptr, node.material, TextureSemantic::Specular, false);
-                        const bool hasBaseColorTexture = isAuthoredTexture(drawItem.baseColorSrv, TextureSemantic::BaseColor);
-                        const bool hasMetallicTexture = isAuthoredTexture(drawItem.metallicSrv, TextureSemantic::Metallic);
-                        const bool hasRoughnessTexture = isAuthoredTexture(drawItem.roughnessSrv, TextureSemantic::Roughness);
-                        const bool hasSpecularTexture = isAuthoredTexture(drawItem.specularSrv, TextureSemantic::Specular);
-                        if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
-                        if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
-                        if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultWhiteTextureSrv_; }
-                        if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
-                        if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                        drawItem.instanceData = makeInstanceData(i, getRenderTransform());
-                        drawItem.constants = makeObjectConstants(i, nullptr, drawItem.baseColorSrv, drawItem.normalSrv, drawItem.metallicSrv, drawItem.roughnessSrv, drawItem.specularSrv, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
-                        cachedGeometryDrawItems_.push_back(drawItem);
-                    }
                     break;
-                }
 
                 case SceneNodeKind::StaticMesh:
-                {
-                    const bool needsMeshEntry = !drawItemsValid || (selected && !lineScratchValid);
-                    if (needsMeshEntry)
-                    {
-                        const std::filesystem::path meshPath = ResolveRuntimeMeshPath(contentRoot, node.assetPath);
-                        EnsureMeshLoaded(meshPath);
-                        MeshCacheEntry* meshEntry = FindMeshCacheEntry(meshPath);
-                        if (meshEntry != nullptr && meshEntry->loaded)
-                        {
-                            if (!drawItemsValid)
-                            {
-                                ID3D12PipelineState* geometryPipeline = ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
-                                if (geometryPipeline == nullptr)
-                                {
-                                    geometryPipeline = defaultGeometryPso_.Get();
-                                }
-
-                                for (const GpuSubmesh& submesh : meshEntry->submeshes)
-                                {
-                                    const CachedMeshMaterial* meshMaterial = nullptr;
-                                    if (submesh.materialIndex < meshEntry->materials.size())
-                                    {
-                                        meshMaterial = &meshEntry->materials[submesh.materialIndex];
-                                    }
-
-                                    GeometryDrawItem drawItem{};
-                                    drawItem.pipelineState = geometryPipeline;
-                                    drawItem.submesh = &submesh;
-                                    drawItem.sceneNodeIndex = i;
-                                    drawItem.baseColorSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::BaseColor, true);
-                                    drawItem.normalSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Normal, false);
-                                    drawItem.metallicSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Metallic, false);
-                                    drawItem.roughnessSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Roughness, false);
-                                    drawItem.specularSrv = ResolveNodeTexture(contentRoot, meshPath, meshMaterial, node.material, TextureSemantic::Specular, false);
-                                    const bool hasBaseColorTexture = isAuthoredTexture(drawItem.baseColorSrv, TextureSemantic::BaseColor);
-                                    const bool hasMetallicTexture = isAuthoredTexture(drawItem.metallicSrv, TextureSemantic::Metallic);
-                                    const bool hasRoughnessTexture = isAuthoredTexture(drawItem.roughnessSrv, TextureSemantic::Roughness);
-                                    const bool hasSpecularTexture = isAuthoredTexture(drawItem.specularSrv, TextureSemantic::Specular);
-
-                                    if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
-                                    if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
-                                    if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultWhiteTextureSrv_; }
-                                    if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
-                                    if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                                    drawItem.instanceData = makeInstanceData(i, getRenderTransform());
-                                    drawItem.constants = makeObjectConstants(i, meshMaterial, drawItem.baseColorSrv, drawItem.normalSrv, drawItem.metallicSrv, drawItem.roughnessSrv, drawItem.specularSrv, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
-                                    cachedGeometryDrawItems_.push_back(drawItem);
-                                }
-                            }
-                        }
-                    }
                     break;
-                }
 
                 case SceneNodeKind::SceneCamera:
                     if (showEditorOverlays && !lineScratchValid)
@@ -684,7 +720,6 @@
                     break;
 
                 case SceneNodeKind::DirectionalLight:
-                    addDirectionalLight(node, getRenderTransform());
                     if (showEditorOverlays && !lineScratchValid)
                     {
                         AppendDirectionalLightGlyph(sceneLineScratch_, getRenderTransform(), viewProj, selected ? selectionColor : directionalLightColor);
@@ -692,7 +727,6 @@
                     break;
 
                 case SceneNodeKind::PointLight:
-                    addPointLight(node, getRenderTransform());
                     if (showEditorOverlays && !lineScratchValid)
                     {
                         AppendPointLightGlyph(sceneLineScratch_, getRenderTransform(), node.light.range, viewProj, selected ? selectionColor : pointLightColor);
@@ -700,27 +734,6 @@
                     break;
 
                 case SceneNodeKind::SkyAtmosphere:
-                    lightingConstants.skyZenith[0] = node.light.color[0];
-                    lightingConstants.skyZenith[1] = node.light.color[1];
-                    lightingConstants.skyZenith[2] = node.light.color[2];
-                    lightingConstants.skyZenith[3] = std::max(node.light.intensity, 0.0f);
-                    lightingConstants.skyHorizon[0] = node.sky.horizonColor[0];
-                    lightingConstants.skyHorizon[1] = node.sky.horizonColor[1];
-                    lightingConstants.skyHorizon[2] = node.sky.horizonColor[2];
-                    lightingConstants.skyHorizon[3] = 1.0f;
-                    lightingConstants.skyGround[0] = node.sky.groundColor[0];
-                    lightingConstants.skyGround[1] = node.sky.groundColor[1];
-                    lightingConstants.skyGround[2] = node.sky.groundColor[2];
-                    lightingConstants.skyGround[3] = 1.0f;
-                    lightingConstants.atmosphereParams[0] = std::max(node.sky.density, 0.01f);
-                    lightingConstants.atmosphereParams[1] = std::max(node.sky.haze, 0.0f);
-                    lightingConstants.atmosphereParams[2] = std::max(node.sky.sunsetStrength, 0.0f);
-                    lightingConstants.atmosphereParams[3] = std::max(node.sky.nightStrength, 0.0f);
-                    lightingConstants.atmosphereBlendParams[0] = std::max(node.sky.twilightRange, 0.01f);
-                    lightingConstants.atmosphereBlendParams[1] = std::max(node.sky.nightRange, 0.01f);
-                    lightingConstants.atmosphereBlendParams[2] = std::max(node.sky.sunTintStrength, 0.0f);
-                    lightingConstants.atmosphereBlendParams[3] = 0.0f;
-                    hasSkyAtmosphere = lightingConstants.skyZenith[3] > 0.0f;
                     if (showEditorOverlays && !lineScratchValid)
                     {
                         AppendDirectionalLightGlyph(sceneLineScratch_, getRenderTransform(), viewProj, selected ? selectionColor : MakeColor(0.40f, 0.66f, 1.0f, 1.0f));
@@ -728,20 +741,10 @@
                     break;
 
                 case SceneNodeKind::SkyLight:
-                    lightingConstants.skyLight[0] = node.skyLight.color[0];
-                    lightingConstants.skyLight[1] = node.skyLight.color[1];
-                    lightingConstants.skyLight[2] = node.skyLight.color[2];
-                    lightingConstants.skyLight[3] = std::max(node.skyLight.intensity, 0.0f);
-                    lightingConstants.skyLightGround[0] = node.skyLight.groundColor[0];
-                    lightingConstants.skyLightGround[1] = node.skyLight.groundColor[1];
-                    lightingConstants.skyLightGround[2] = node.skyLight.groundColor[2];
-                    lightingConstants.skyLightGround[3] = 1.0f;
-                    hasSkyLight = hasSkyLight || lightingConstants.skyLight[3] > 0.0f;
                     break;
 
                 case SceneNodeKind::PostProcessVolume:
                 {
-                    addPostProcessVolume(node, getRenderTransform());
                     if (showEditorOverlays && !lineScratchValid)
                     {
                         AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, getModelMatrix(), viewProj, selected ? selectionColor : postProcessVolumeColor);

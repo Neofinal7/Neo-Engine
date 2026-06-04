@@ -153,44 +153,454 @@
             return entry.pipelineState.Get();
         }
 
+        ID3D12PipelineState* TryResolveGeometryPipelineCached(const std::filesystem::path& contentRoot, const std::string& shaderPath) const
+        {
+            const std::filesystem::path resolvedShaderPath = ResolveProjectAssetPath(contentRoot, shaderPath);
+            if (resolvedShaderPath.empty())
+            {
+                return defaultGeometryPso_.Get();
+            }
+
+            const auto it = shaderCache_.find(NormalizeAssetKey(resolvedShaderPath));
+            if (it == shaderCache_.end() || it->second.pipelineState == nullptr)
+            {
+                return defaultGeometryPso_.Get();
+            }
+
+            return it->second.pipelineState.Get();
+        }
+
+        static SceneAssetHotReloadProbe StatSceneAssetHotReloadProbe(const std::filesystem::path& path)
+        {
+            SceneAssetHotReloadProbe probe{};
+            probe.path = path.lexically_normal();
+            std::error_code ec;
+            probe.exists = !probe.path.empty() && std::filesystem::exists(probe.path, ec) && !ec;
+            if (!probe.exists)
+            {
+                return probe;
+            }
+
+            probe.lastWriteTime = std::filesystem::last_write_time(probe.path, ec);
+            probe.hasTimestamp = !ec;
+            return probe;
+        }
+
+        static bool SceneAssetHotReloadProbeChanged(const SceneAssetHotReloadProbe& lhs, const SceneAssetHotReloadProbe& rhs)
+        {
+            if (lhs.exists != rhs.exists)
+            {
+                return true;
+            }
+            if (lhs.hasTimestamp != rhs.hasTimestamp)
+            {
+                return true;
+            }
+            if (lhs.hasTimestamp && lhs.lastWriteTime != rhs.lastWriteTime)
+            {
+                return true;
+            }
+            return false;
+        }
+
+        void ConsumeSceneAssetHotReloadPollResult()
+        {
+            if (!sceneAssetHotReloadPollPending_ || !sceneAssetHotReloadPollFuture_.valid())
+            {
+                return;
+            }
+
+            if (sceneAssetHotReloadPollFuture_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            {
+                return;
+            }
+
+            SceneAssetHotReloadPollResult result = sceneAssetHotReloadPollFuture_.get();
+            sceneAssetHotReloadPollPending_ = false;
+            if (result.changed)
+            {
+                RegisterSceneDependencyChange();
+            }
+        }
+
+        void QueueSceneAssetHotReloadPollIfNeeded()
+        {
+            constexpr std::uint64_t kSceneAssetHotReloadPollIntervalMs = 1000u;
+            if (sceneAssetHotReloadPollPending_
+                || trackedSceneAssetHotReloadProbes_.empty()
+                || textureStreamingTickMs_ < nextSceneAssetHotReloadPollTickMs_)
+            {
+                return;
+            }
+
+            nextSceneAssetHotReloadPollTickMs_ = textureStreamingTickMs_ + kSceneAssetHotReloadPollIntervalMs;
+            if (jobSystem_ == nullptr || jobSystem_->WorkerCount() == 0)
+            {
+                bool changed = false;
+                for (const SceneAssetHotReloadProbe& probe : trackedSceneAssetHotReloadProbes_)
+                {
+                    if (SceneAssetHotReloadProbeChanged(probe, StatSceneAssetHotReloadProbe(probe.path)))
+                    {
+                        changed = true;
+                        break;
+                    }
+                }
+
+                if (changed)
+                {
+                    RegisterSceneDependencyChange();
+                }
+                return;
+            }
+
+            const std::vector<SceneAssetHotReloadProbe> trackedProbes = trackedSceneAssetHotReloadProbes_;
+            sceneAssetHotReloadPollPending_ = true;
+            sceneAssetHotReloadPollFuture_ = jobSystem_->EnqueueFuture([trackedProbes]()
+            {
+                SceneAssetHotReloadPollResult result{};
+                for (const SceneAssetHotReloadProbe& probe : trackedProbes)
+                {
+                    if (SceneAssetHotReloadProbeChanged(probe, StatSceneAssetHotReloadProbe(probe.path)))
+                    {
+                        result.changed = true;
+                        break;
+                    }
+                }
+                return result;
+            });
+        }
+
         void EnsureSceneAssets(const entt::registry& sceneRegistry, const std::filesystem::path& contentRoot)
         {
+            struct PlannedSceneAssetNode
+            {
+                bool staticMesh = false;
+                std::filesystem::path resolvedShaderPath{};
+                std::filesystem::path meshPath{};
+                std::array<std::filesystem::path, 5> explicitTexturePaths{};
+            };
+
+            struct PreparedShaderCompile
+            {
+                std::string cacheKey{};
+                std::filesystem::path resolvedShaderPath{};
+                std::filesystem::file_time_type lastWriteTime{};
+                CompiledShader compiledShader{};
+                std::string error{};
+                bool hasTimestamp = false;
+                bool reuseExistingPipeline = false;
+            };
+
+            struct TextureLoadRequest
+            {
+                std::filesystem::path resolvedPath{};
+                bool srgb = false;
+            };
+
             const bool validateTextures = textureAssetValidationDirty_;
-            ForEachSceneNode(sceneRegistry, [&](const entt::entity, const SceneNodeState& node, const int)
+            std::vector<entt::entity> materialEntities;
+            materialEntities.reserve(static_cast<std::size_t>(SceneNodeCount(sceneRegistry)));
+            ForEachSceneNode(sceneRegistry, [&](const entt::entity entity, const SceneNodeState& node, const int)
                 {
-                    if (!IsMaterialMeshNodeKind(node.kind))
+                    if (IsMaterialMeshNodeKind(node.kind))
                     {
-                        return;
-                    }
-
-                    ResolveGeometryPipeline(contentRoot, node.material.shaderPath);
-
-                    if (!validateTextures || node.kind != SceneNodeKind::StaticMesh)
-                    {
-                        return;
-                    }
-
-                    const std::filesystem::path meshPath = ResolveRuntimeMeshPath(contentRoot, node.assetPath);
-                    if (!EnsureMeshLoaded(meshPath))
-                    {
-                        return;
-                    }
-
-                    MeshCacheEntry* meshEntry = FindMeshCacheEntry(meshPath);
-                    if (meshEntry == nullptr || !meshEntry->loaded)
-                    {
-                        return;
-                    }
-
-                    for (const CachedMeshMaterial& material : meshEntry->materials)
-                    {
-                        ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::BaseColor, true);
-                        ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Normal, false);
-                        ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Metallic, false);
-                        ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Roughness, false);
-                        ResolveMaterialTexture(contentRoot, meshPath, &material, TextureSemantic::Specular, false);
+                        materialEntities.push_back(entity);
                     }
                 });
+
+            std::vector<PlannedSceneAssetNode> plannedNodes(materialEntities.size());
+            RunRendererParallelFor(materialEntities.size(), 64, [&](std::size_t index)
+                {
+                    const SceneNodeState& node = sceneRegistry.get<const SceneNodeState>(materialEntities[index]);
+                    PlannedSceneAssetNode& plannedNode = plannedNodes[index];
+                    plannedNode.staticMesh = node.kind == SceneNodeKind::StaticMesh;
+                    plannedNode.resolvedShaderPath = ResolveProjectAssetPath(contentRoot, node.material.shaderPath);
+                    if (plannedNode.staticMesh)
+                    {
+                        plannedNode.meshPath = ResolveRuntimeMeshPath(contentRoot, node.assetPath);
+                    }
+
+                    plannedNode.explicitTexturePaths[0] = ResolveProjectAssetPath(contentRoot, node.material.baseColorTexture);
+                    plannedNode.explicitTexturePaths[1] = ResolveProjectAssetPath(contentRoot, node.material.normalTexture);
+                    plannedNode.explicitTexturePaths[2] = ResolveProjectAssetPath(contentRoot, node.material.metallicTexture);
+                    plannedNode.explicitTexturePaths[3] = ResolveProjectAssetPath(contentRoot, node.material.roughnessTexture);
+                    plannedNode.explicitTexturePaths[4] = ResolveProjectAssetPath(contentRoot, node.material.specularTexture);
+                });
+
+            std::vector<std::filesystem::path> uniqueShaderPaths;
+            std::vector<std::filesystem::path> uniqueMeshPaths;
+            uniqueShaderPaths.reserve(plannedNodes.size());
+            uniqueMeshPaths.reserve(plannedNodes.size());
+            std::unordered_set<std::string> seenShaderKeys;
+            std::unordered_set<std::string> seenMeshKeys;
+            for (const PlannedSceneAssetNode& plannedNode : plannedNodes)
+            {
+                if (!plannedNode.resolvedShaderPath.empty())
+                {
+                    const std::string shaderKey = NormalizeAssetKey(plannedNode.resolvedShaderPath);
+                    if (seenShaderKeys.insert(shaderKey).second)
+                    {
+                        uniqueShaderPaths.push_back(plannedNode.resolvedShaderPath);
+                    }
+                }
+
+                if (validateTextures && plannedNode.staticMesh && !plannedNode.meshPath.empty())
+                {
+                    const std::string meshKey = NormalizeAssetKey(plannedNode.meshPath);
+                    if (seenMeshKeys.insert(meshKey).second)
+                    {
+                        uniqueMeshPaths.push_back(plannedNode.meshPath);
+                    }
+                }
+            }
+
+            std::vector<std::future<PreparedShaderCompile>> shaderCompileFutures;
+            std::vector<PreparedShaderCompile> preparedShaders;
+            preparedShaders.reserve(uniqueShaderPaths.size());
+            shaderCompileFutures.reserve(uniqueShaderPaths.size());
+            const bool compileShadersInParallel =
+                jobSystem_ != nullptr
+                && jobSystem_->WorkerCount() > 0
+                && uniqueShaderPaths.size() > 1;
+
+            auto prepareShaderCompile = [this](const std::filesystem::path& resolvedShaderPath, const std::string& cacheKey, bool existingHasTimestamp, const std::filesystem::file_time_type& existingLastWriteTime, bool existingHasPipeline)
+                {
+                    PreparedShaderCompile prepared{};
+                    prepared.cacheKey = cacheKey;
+                    prepared.resolvedShaderPath = resolvedShaderPath;
+                    if (resolvedShaderPath.empty())
+                    {
+                        return prepared;
+                    }
+
+                    std::error_code ec;
+                    prepared.lastWriteTime = std::filesystem::last_write_time(resolvedShaderPath, ec);
+                    if (ec)
+                    {
+                        prepared.error = "Failed to stat shader: " + resolvedShaderPath.generic_string();
+                        return prepared;
+                    }
+
+                    prepared.hasTimestamp = true;
+                    if (existingHasTimestamp && existingHasPipeline && existingLastWriteTime == prepared.lastWriteTime)
+                    {
+                        prepared.reuseExistingPipeline = true;
+                        return prepared;
+                    }
+
+                    std::ifstream file(resolvedShaderPath, std::ios::binary);
+                    if (!file)
+                    {
+                        prepared.error = "Failed to open shader: " + resolvedShaderPath.generic_string();
+                        return prepared;
+                    }
+
+                    const std::string userShaderSource((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+                    const std::string fullShaderSource = BuildMaterialPixelShaderSource(userShaderSource);
+                    prepared.compiledShader = CompileShaderDxil(fullShaderSource, resolvedShaderPath.string().c_str(), "main", "ps_6_6", &prepared.error);
+                    return prepared;
+                };
+
+            for (const std::filesystem::path& resolvedShaderPath : uniqueShaderPaths)
+            {
+                const std::string shaderKey = NormalizeAssetKey(resolvedShaderPath);
+                ShaderCacheEntry& entry = shaderCache_[shaderKey];
+                if (!entry.dirty)
+                {
+                    continue;
+                }
+
+                const bool existingHasTimestamp = entry.hasTimestamp;
+                const std::filesystem::file_time_type existingLastWriteTime = entry.lastWriteTime;
+                const bool existingHasPipeline = entry.pipelineState != nullptr;
+                if (compileShadersInParallel)
+                {
+                    shaderCompileFutures.push_back(jobSystem_->EnqueueFuture([=, this]()
+                    {
+                        return prepareShaderCompile(
+                            resolvedShaderPath,
+                            shaderKey,
+                            existingHasTimestamp,
+                            existingLastWriteTime,
+                            existingHasPipeline);
+                    }));
+                }
+                else
+                {
+                    preparedShaders.push_back(prepareShaderCompile(
+                        resolvedShaderPath,
+                        shaderKey,
+                        existingHasTimestamp,
+                        existingLastWriteTime,
+                        existingHasPipeline));
+                }
+            }
+
+            for (std::future<PreparedShaderCompile>& future : shaderCompileFutures)
+            {
+                preparedShaders.push_back(future.get());
+            }
+
+            for (PreparedShaderCompile& preparedShader : preparedShaders)
+            {
+                ShaderCacheEntry& entry = shaderCache_[preparedShader.cacheKey];
+                entry.absolutePath = preparedShader.resolvedShaderPath;
+                entry.lastValidatedFrame = textureStreamingTickMs_;
+                entry.dirty = false;
+                if (preparedShader.hasTimestamp)
+                {
+                    entry.lastWriteTime = preparedShader.lastWriteTime;
+                    entry.hasTimestamp = true;
+                }
+
+                if (preparedShader.reuseExistingPipeline && entry.pipelineState != nullptr)
+                {
+                    entry.error.clear();
+                    continue;
+                }
+
+                if (preparedShader.compiledShader.bytecode == nullptr)
+                {
+                    entry.compiled = false;
+                    entry.error = preparedShader.error;
+                    continue;
+                }
+
+                entry.pipelineState = CreateGeometryPipelineState(preparedShader.compiledShader);
+                entry.compiled = true;
+                entry.error.clear();
+                RegisterSceneDependencyChange();
+            }
+
+            std::vector<TextureLoadRequest> resolvedTextureRequests;
+            resolvedTextureRequests.reserve(plannedNodes.size() * 5);
+            std::vector<std::filesystem::path> textureOverrideDirectories;
+            textureOverrideDirectories.reserve(plannedNodes.size());
+            for (const PlannedSceneAssetNode& plannedNode : plannedNodes)
+            {
+                if (!plannedNode.resolvedShaderPath.empty())
+                {
+                    const std::string textureFolderName = MaterialTextureFolderNameFromShader(plannedNode.resolvedShaderPath.generic_string());
+                    if (!textureFolderName.empty())
+                    {
+                        textureOverrideDirectories.push_back((contentRoot / "Textures" / textureFolderName).lexically_normal());
+                    }
+                }
+
+                if (!validateTextures)
+                {
+                    break;
+                }
+
+                static constexpr std::array<bool, 5> kTextureSrgbFlags{ true, false, false, false, false };
+                for (std::size_t textureIndex = 0; textureIndex < plannedNode.explicitTexturePaths.size(); ++textureIndex)
+                {
+                    if (!plannedNode.explicitTexturePaths[textureIndex].empty())
+                    {
+                        resolvedTextureRequests.push_back(TextureLoadRequest{
+                            plannedNode.explicitTexturePaths[textureIndex],
+                            kTextureSrgbFlags[textureIndex] });
+                    }
+                }
+            }
+
+            for (const std::filesystem::path& meshPath : uniqueMeshPaths)
+            {
+                EnsureMeshLoaded(meshPath);
+            }
+
+            if (validateTextures && !uniqueMeshPaths.empty())
+            {
+                std::vector<std::vector<TextureLoadRequest>> meshTextureRequests(uniqueMeshPaths.size());
+                RunRendererParallelFor(uniqueMeshPaths.size(), 8, [&](std::size_t meshIndex)
+                    {
+                        const MeshCacheEntry* meshEntry = FindMeshCacheEntry(uniqueMeshPaths[meshIndex]);
+                        if (meshEntry == nullptr || !meshEntry->loaded)
+                        {
+                            return;
+                        }
+
+                        std::vector<TextureLoadRequest>& requests = meshTextureRequests[meshIndex];
+                        requests.reserve(meshEntry->materials.size() * 5);
+                        for (const CachedMeshMaterial& material : meshEntry->materials)
+                        {
+                            const std::filesystem::path baseColorPath = ResolveImportedTexturePath(contentRoot, uniqueMeshPaths[meshIndex], material.baseColorTexture);
+                            const std::filesystem::path normalPath = ResolveImportedTexturePath(contentRoot, uniqueMeshPaths[meshIndex], material.normalTexture);
+                            const std::filesystem::path metallicPath = ResolveImportedTexturePath(contentRoot, uniqueMeshPaths[meshIndex], material.metallicTexture);
+                            const std::filesystem::path roughnessPath = ResolveImportedTexturePath(contentRoot, uniqueMeshPaths[meshIndex], material.roughnessTexture);
+                            const std::filesystem::path specularPath = ResolveImportedTexturePath(contentRoot, uniqueMeshPaths[meshIndex], material.specularTexture);
+                            if (!baseColorPath.empty()) { requests.push_back(TextureLoadRequest{ baseColorPath, true }); }
+                            if (!normalPath.empty()) { requests.push_back(TextureLoadRequest{ normalPath, false }); }
+                            if (!metallicPath.empty()) { requests.push_back(TextureLoadRequest{ metallicPath, false }); }
+                            if (!roughnessPath.empty()) { requests.push_back(TextureLoadRequest{ roughnessPath, false }); }
+                            if (!specularPath.empty()) { requests.push_back(TextureLoadRequest{ specularPath, false }); }
+                        }
+                    });
+
+                for (std::vector<TextureLoadRequest>& requests : meshTextureRequests)
+                {
+                    resolvedTextureRequests.insert(
+                        resolvedTextureRequests.end(),
+                        std::make_move_iterator(requests.begin()),
+                        std::make_move_iterator(requests.end()));
+                }
+            }
+
+            std::unordered_set<std::string> seenTextureKeys;
+            for (const TextureLoadRequest& request : resolvedTextureRequests)
+            {
+                if (request.resolvedPath.empty())
+                {
+                    continue;
+                }
+
+                const std::filesystem::path loadPath = ResolveOptimizedTexturePath(request.resolvedPath);
+                const std::string key = NormalizeAssetKey(loadPath) + (request.srgb ? "|srgb" : "|linear");
+                if (!seenTextureKeys.insert(key).second)
+                {
+                    continue;
+                }
+
+                (void)EnsureTextureLoaded(request.resolvedPath, request.srgb);
+            }
+
+            trackedSceneAssetHotReloadProbes_.clear();
+            trackedSceneAssetHotReloadProbes_.reserve(uniqueShaderPaths.size() + uniqueMeshPaths.size() + resolvedTextureRequests.size() + textureOverrideDirectories.size());
+            std::unordered_set<std::string> seenProbeKeys;
+            auto appendProbe = [&](const std::filesystem::path& path)
+            {
+                if (path.empty())
+                {
+                    return;
+                }
+
+                const std::string key = NormalizeAssetKey(path);
+                if (!seenProbeKeys.insert(key).second)
+                {
+                    return;
+                }
+
+                trackedSceneAssetHotReloadProbes_.push_back(StatSceneAssetHotReloadProbe(path));
+            };
+            for (const std::filesystem::path& shaderPath : uniqueShaderPaths)
+            {
+                appendProbe(shaderPath);
+            }
+            for (const std::filesystem::path& meshPath : uniqueMeshPaths)
+            {
+                appendProbe(meshPath);
+            }
+            for (const TextureLoadRequest& request : resolvedTextureRequests)
+            {
+                appendProbe(ResolveOptimizedTexturePath(request.resolvedPath));
+            }
+            for (const std::filesystem::path& directoryPath : textureOverrideDirectories)
+            {
+                appendProbe(directoryPath);
+            }
+            sceneAssetHotReloadPollPending_ = false;
+            sceneAssetHotReloadPollFuture_ = {};
+            nextSceneAssetHotReloadPollTickMs_ = textureStreamingTickMs_ + 1000u;
 
             if (validateTextures)
             {

@@ -299,6 +299,19 @@
             std::uint64_t lastValidatedFrame = 0;
         };
 
+        struct SceneAssetHotReloadProbe
+        {
+            std::filesystem::path path{};
+            std::filesystem::file_time_type lastWriteTime{};
+            bool exists = false;
+            bool hasTimestamp = false;
+        };
+
+        struct SceneAssetHotReloadPollResult
+        {
+            bool changed = false;
+        };
+
         struct SmaaPipelineVariant
         {
             ComPtr<ID3D12PipelineState> edgeDetectionPso;

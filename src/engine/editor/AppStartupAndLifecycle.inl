@@ -30,6 +30,7 @@
                 Neo::Core::Platform::DebugPrint("Neo Engine startup\n");
                 renderer_.Initialize(hwnd_, clientWidth_, clientHeight_);
                 renderer_.SetJobSystem(&engineJobSystem_);
+                physics_.SetJobSystem(&engineJobSystem_);
                 physics_.Initialize();
                 if (launchOptions_.hostMode == Neo::EngineAppHostMode::Launcher)
                 {
@@ -68,6 +69,24 @@
                     frameArena_.BeginFrame();
                     const Neo::Core::FrameInfo frameInfo = framePipeline_.BeginFrame();
                     const float deltaSeconds = static_cast<float>(frameInfo.deltaSeconds);
+                    std::future<void> editorPrepFuture{};
+                    const bool needsEditorPrep = NeedsEditorFramePreparation();
+                    const bool runEditorPrepAsync = needsEditorPrep && engineJobSystem_.WorkerCount() > 0;
+
+                    framePipeline_.RunStage("EditorPrep", [this, &editorPrepFuture, runEditorPrepAsync, needsEditorPrep]()
+                        {
+                            if (runEditorPrepAsync)
+                            {
+                                editorPrepFuture = engineJobSystem_.EnqueueFuture([this]()
+                                {
+                                    PrepareEditorFrameData();
+                                });
+                            }
+                            else if (needsEditorPrep)
+                            {
+                                PrepareEditorFrameData();
+                            }
+                        });
 
                     framePipeline_.RunStage("Physics", [this, deltaSeconds]()
                         {
@@ -77,8 +96,13 @@
                             }
                         });
 
-                    framePipeline_.RunStage("Editor", [this, deltaSeconds]()
+                    framePipeline_.RunStage("Editor", [this, deltaSeconds, &editorPrepFuture]()
                         {
+                            PumpMaterialEditorPreviewReload();
+                            if (editorPrepFuture.valid())
+                            {
+                                editorPrepFuture.get();
+                            }
                             renderer_.BeginFrame();
                             BuildUi(deltaSeconds);
                             renderer_.EndFrame(projectSettings_.vsyncEnabled);
