@@ -145,6 +145,59 @@
             return true;
         }
 
+        bool EnsureUploadBufferCapacity(
+            ComPtr<ID3D12Resource>& resource,
+            std::uint8_t*& mappedBytes,
+            UINT& capacityBytes,
+            UINT requiredBytes)
+        {
+            if (requiredBytes <= capacityBytes && resource != nullptr && mappedBytes != nullptr)
+            {
+                return false;
+            }
+
+            const UINT newCapacity = std::max(requiredBytes, capacityBytes == 0 ? 256u : capacityBytes * 2u);
+            if (newCapacity <= capacityBytes && resource != nullptr && mappedBytes != nullptr)
+            {
+                return false;
+            }
+
+            if (resource != nullptr)
+            {
+                frameUploadGarbage_[frameIndex_].push_back(resource);
+            }
+            resource.Reset();
+            mappedBytes = nullptr;
+
+            D3D12_HEAP_PROPERTIES heapProps{};
+            heapProps.Type = D3D12_HEAP_TYPE_UPLOAD;
+
+            D3D12_RESOURCE_DESC resourceDesc{};
+            resourceDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            resourceDesc.Width = newCapacity;
+            resourceDesc.Height = 1;
+            resourceDesc.DepthOrArraySize = 1;
+            resourceDesc.MipLevels = 1;
+            resourceDesc.SampleDesc.Count = 1;
+            resourceDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &resourceDesc,
+                    D3D12_RESOURCE_STATE_GENERIC_READ,
+                    nullptr,
+                    IID_PPV_ARGS(&resource)),
+                "Failed to create scene upload buffer.");
+
+            void* mapped = nullptr;
+            ThrowIfFailed(resource->Map(0, nullptr, &mapped), "Failed to map scene upload buffer.");
+            mappedBytes = static_cast<std::uint8_t*>(mapped);
+            capacityBytes = newCapacity;
+            return true;
+        }
+
         std::string NormalizeAssetKey(const std::filesystem::path& path) const
         {
             return ToLowerAsciiCopy(path.lexically_normal().generic_string());

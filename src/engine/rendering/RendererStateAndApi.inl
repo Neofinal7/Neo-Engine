@@ -331,11 +331,15 @@
             float matrix[16]{};
         };
 
-        struct ObjectConstants
+        struct GeometryInstanceData
         {
             float model[16]{};
-            float normalMatrix[16]{};
+            float normalMatrix[12]{};
             float prevModel[16]{};
+        };
+
+        struct ObjectConstants
+        {
             std::array<std::uint32_t, 8> textureDescriptorIndices{};
             float materialBaseColor[4]{ 1.0f, 1.0f, 1.0f, 1.0f };
             float materialPbr[4]{ 1.0f, 1.0f, 1.0f, 1.0f };
@@ -385,7 +389,24 @@
             D3D12_GPU_DESCRIPTOR_HANDLE metallicSrv{};
             D3D12_GPU_DESCRIPTOR_HANDLE roughnessSrv{};
             D3D12_GPU_DESCRIPTOR_HANDLE specularSrv{};
+            GeometryInstanceData instanceData{};
             ObjectConstants constants{};
+        };
+
+        struct InstancedGeometryBatch
+        {
+            ID3D12PipelineState* pipelineState = nullptr;
+            const GpuSubmesh* submesh = nullptr;
+            ObjectConstants constants{};
+            UINT firstInstance = 0;
+            UINT instanceCount = 0;
+        };
+
+        struct InstancedSelectionBatch
+        {
+            const GpuSubmesh* submesh = nullptr;
+            UINT firstInstance = 0;
+            UINT instanceCount = 0;
         };
 
         struct GpuPassTiming
@@ -401,6 +422,16 @@
             std::vector<GpuPassTiming> passes{};
             bool valid = false;
             bool overflowed = false;
+        };
+
+        struct InstancingStats
+        {
+            UINT drawItems = 0;
+            UINT batches = 0;
+            UINT instancedBatches = 0;
+            UINT totalInstances = 0;
+            UINT instancedInstances = 0;
+            UINT maxInstancesPerBatch = 0;
         };
 
         struct GpuTimingSection
@@ -475,6 +506,11 @@
         const GpuFrameTimings& GpuTimings() const noexcept
         {
             return gpuTimings_;
+        }
+
+        const InstancingStats& CurrentInstancingStats() const noexcept
+        {
+            return instancingStats_;
         }
 
         UINT RecordGpuTimestamp(GpuFrameTimingState& frameTiming)
@@ -826,9 +862,15 @@
             sceneMotionTexture_.Reset();
             sceneFrameConstantBuffer_.Reset();
             sceneObjectConstantBuffer_.Reset();
+            sceneGeometryInstanceBuffer_.Reset();
+            sceneSelectionInstanceBuffer_.Reset();
             sceneLightingConstantBuffer_.Reset();
             scenePostProcessVolumeBuffer_.Reset();
             ReleaseRenderGraphTransientTextures();
+            sceneGeometryInstanceBufferMapped_ = nullptr;
+            sceneSelectionInstanceBufferMapped_ = nullptr;
+            sceneGeometryInstanceBufferCapacity_ = 0;
+            sceneSelectionInstanceBufferCapacity_ = 0;
             scenePostProcessVolumeBufferMapped_ = nullptr;
             scenePostProcessVolumeBufferCapacity_ = 0;
             ShutdownGpuTiming();

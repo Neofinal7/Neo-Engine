@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdarg>
 #include <cstdio>
+#include <sstream>
 #include <stdexcept>
 #include <system_error>
 #include <unordered_set>
@@ -19,7 +20,13 @@ namespace Neo::Engine::Internal
     {
         if (FAILED(hr))
         {
-            throw std::runtime_error(message);
+            std::ostringstream stream;
+            stream << (message != nullptr ? message : "Operation failed.")
+                << " HRESULT=0x"
+                << std::hex
+                << std::uppercase
+                << static_cast<unsigned long>(hr);
+            throw std::runtime_error(stream.str());
         }
     }
 

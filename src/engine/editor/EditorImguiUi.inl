@@ -4570,6 +4570,7 @@
                 }
                 ImGui::SameLine(0.0f, toolbarInnerSpacing);
                 const auto& gpuTimings = renderer_.GpuTimings();
+                const auto& instancingStats = renderer_.CurrentInstancingStats();
                 auto findGpuTiming = [&](std::string_view passName) -> const Dx12Renderer::GpuPassTiming*
                     {
                         for (const Dx12Renderer::GpuPassTiming& timing : gpuTimings.passes)
@@ -4643,6 +4644,24 @@
                             statsDisplayMode_ = StatsDisplayMode::FpsAndMs;
                             MarkProjectDirty();
                         }
+                    }
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("Instancing");
+                    const bool instancingActive = instancingStats.instancedBatches > 0;
+                    const ImVec4 instancingColor = instancingActive
+                        ? ImVec4(0.24f, 0.82f, 0.36f, 1.0f)
+                        : ImVec4(0.88f, 0.22f, 0.22f, 1.0f);
+                    ImGui::TextColored(instancingColor, "%s", instancingActive ? "GREEN - Working" : "RED - Not Working");
+                    ImGui::BulletText(
+                        "Draws: %u | Batches: %u | Instanced batches: %u | Instanced instances: %u | Max batch: %u",
+                        instancingStats.drawItems,
+                        instancingStats.batches,
+                        instancingStats.instancedBatches,
+                        instancingStats.instancedInstances,
+                        instancingStats.maxInstancesPerBatch);
+                    if (!instancingActive)
+                    {
+                        ImGui::TextDisabled("This frame had no batch with more than one instance.");
                     }
                     ImGui::Spacing();
                     ImGui::TextDisabled("GPU Frame");

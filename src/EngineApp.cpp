@@ -31,6 +31,7 @@
 #include <mmsystem.h>
 #include <DirectXMath.h>
 #include <d3d12.h>
+#include <d3d12sdklayers.h>
 #include <d3d12shader.h>
 #include <dxcapi.h>
 #include <dxgi.h>

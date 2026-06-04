@@ -16,9 +16,6 @@ cbuffer SceneFrameConstants : register(b0)
 
 cbuffer ObjectConstants : register(b1)
 {
-    float4x4 model;
-    float4x4 normalMatrix;
-    float4x4 prevModel;
     uint4 textureDescriptorIndices0;
     uint4 textureDescriptorIndices1;
     float4 materialBaseColor;

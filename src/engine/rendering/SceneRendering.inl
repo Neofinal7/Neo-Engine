@@ -353,6 +353,9 @@
             bool hasSkyLight = false;
             std::vector<PostProcessVolumeGpu> postProcessVolumeData{};
             postProcessVolumeData.reserve(sceneEntities.size());
+            const UINT defaultWhiteIndex = SceneSrvDescriptorIndex(defaultWhiteTextureSrv_);
+            const UINT defaultBlackIndex = SceneSrvDescriptorIndex(defaultBlackTextureSrv_);
+            const UINT defaultNormalIndex = SceneSrvDescriptorIndex(defaultNormalTextureSrv_);
 
             auto addDirectionalLight = [&](const SceneNodeState& node, const TransformState& transform)
                 {
@@ -426,23 +429,24 @@
 
             auto makeObjectConstants = [&](
                 std::size_t sceneNodeIndex,
-                const TransformState& transform,
                 const CachedMeshMaterial* meshMaterial,
+                D3D12_GPU_DESCRIPTOR_HANDLE baseColorSrv,
+                D3D12_GPU_DESCRIPTOR_HANDLE normalSrv,
+                D3D12_GPU_DESCRIPTOR_HANDLE metallicSrv,
+                D3D12_GPU_DESCRIPTOR_HANDLE roughnessSrv,
+                D3D12_GPU_DESCRIPTOR_HANDLE specularSrv,
                 bool hasBaseColorTexture,
                 bool hasMetallicTexture,
                 bool hasRoughnessTexture,
                 bool hasSpecularTexture)
                 {
                     const SceneNodeState& node = nodeAt(sceneNodeIndex);
-                    const Mat4f model = ComposeTransform(transform);
-                    const Mat4f previousModel =
-                        sceneNodeIndex < previousSceneObjectModels_.size() && sceneNodeIndex < previousSceneObjectModelsValid_.size() && previousSceneObjectModelsValid_[sceneNodeIndex]
-                        ? previousSceneObjectModels_[sceneNodeIndex]
-                        : model;
                     ObjectConstants constants{};
-                    ToColumnMajorMatrix(model, constants.model);
-                    ToColumnMajorMatrix(ComposeNormalTransform(transform), constants.normalMatrix);
-                    ToColumnMajorMatrix(previousModel, constants.prevModel);
+                    constants.textureDescriptorIndices[0] = baseColorSrv.ptr != 0 ? SceneSrvDescriptorIndex(baseColorSrv) : defaultWhiteIndex;
+                    constants.textureDescriptorIndices[1] = normalSrv.ptr != 0 ? SceneSrvDescriptorIndex(normalSrv) : defaultNormalIndex;
+                    constants.textureDescriptorIndices[2] = metallicSrv.ptr != 0 ? SceneSrvDescriptorIndex(metallicSrv) : defaultBlackIndex;
+                    constants.textureDescriptorIndices[3] = roughnessSrv.ptr != 0 ? SceneSrvDescriptorIndex(roughnessSrv) : defaultWhiteIndex;
+                    constants.textureDescriptorIndices[4] = specularSrv.ptr != 0 ? SceneSrvDescriptorIndex(specularSrv) : defaultWhiteIndex;
                     const std::array<float, 4> meshBaseColor = meshMaterial != nullptr ? meshMaterial->baseColorFactor : std::array<float, 4>{ 1.0f, 1.0f, 1.0f, 1.0f };
                     constants.materialBaseColor[0] = meshBaseColor[0] * node.material.baseColorTint[0];
                     constants.materialBaseColor[1] = meshBaseColor[1] * node.material.baseColorTint[1];
@@ -460,16 +464,24 @@
                     constants.materialTextureFlags[3] = hasBaseColorTexture ? 1.0f : 0.0f;
                     return constants;
                 };
-            auto updateObjectTransformConstants = [&](ObjectConstants& constants, std::size_t sceneNodeIndex, const TransformState& transform)
+            auto makeInstanceData = [&](std::size_t sceneNodeIndex, const TransformState& transform)
                 {
                     const Mat4f model = ComposeTransform(transform);
                     const Mat4f previousModel =
                         sceneNodeIndex < previousSceneObjectModels_.size() && sceneNodeIndex < previousSceneObjectModelsValid_.size() && previousSceneObjectModelsValid_[sceneNodeIndex]
                         ? previousSceneObjectModels_[sceneNodeIndex]
                         : model;
-                    ToColumnMajorMatrix(model, constants.model);
-                    ToColumnMajorMatrix(ComposeNormalTransform(transform), constants.normalMatrix);
-                    ToColumnMajorMatrix(previousModel, constants.prevModel);
+                    GeometryInstanceData instanceData{};
+                    ToColumnMajorMatrix(model, instanceData.model);
+                    float fullNormalMatrix[16]{};
+                    ToColumnMajorMatrix(ComposeNormalTransform(transform), fullNormalMatrix);
+                    std::memcpy(instanceData.normalMatrix, fullNormalMatrix, sizeof(instanceData.normalMatrix));
+                    ToColumnMajorMatrix(previousModel, instanceData.prevModel);
+                    return instanceData;
+                };
+            auto updateInstanceTransformData = [&](GeometryInstanceData& instanceData, std::size_t sceneNodeIndex, const TransformState& transform)
+                {
+                    instanceData = makeInstanceData(sceneNodeIndex, transform);
                 };
             auto isAuthoredTexture = [&](D3D12_GPU_DESCRIPTOR_HANDLE handle, TextureSemantic semantic)
                 {
@@ -528,7 +540,8 @@
                         if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                        drawItem.constants = makeObjectConstants(i, getRenderTransform(), nullptr, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
+                        drawItem.instanceData = makeInstanceData(i, getRenderTransform());
+                        drawItem.constants = makeObjectConstants(i, nullptr, drawItem.baseColorSrv, drawItem.normalSrv, drawItem.metallicSrv, drawItem.roughnessSrv, drawItem.specularSrv, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
                     break;
@@ -557,7 +570,8 @@
                         if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                        drawItem.constants = makeObjectConstants(i, getRenderTransform(), nullptr, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
+                        drawItem.instanceData = makeInstanceData(i, getRenderTransform());
+                        drawItem.constants = makeObjectConstants(i, nullptr, drawItem.baseColorSrv, drawItem.normalSrv, drawItem.metallicSrv, drawItem.roughnessSrv, drawItem.specularSrv, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
                     break;
@@ -586,7 +600,8 @@
                         if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                        drawItem.constants = makeObjectConstants(i, getRenderTransform(), nullptr, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
+                        drawItem.instanceData = makeInstanceData(i, getRenderTransform());
+                        drawItem.constants = makeObjectConstants(i, nullptr, drawItem.baseColorSrv, drawItem.normalSrv, drawItem.metallicSrv, drawItem.roughnessSrv, drawItem.specularSrv, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
                         cachedGeometryDrawItems_.push_back(drawItem);
                     }
                     break;
@@ -637,7 +652,8 @@
                                     if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultWhiteTextureSrv_; }
                                     if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                                     if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                                    drawItem.constants = makeObjectConstants(i, getRenderTransform(), meshMaterial, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
+                                    drawItem.instanceData = makeInstanceData(i, getRenderTransform());
+                                    drawItem.constants = makeObjectConstants(i, meshMaterial, drawItem.baseColorSrv, drawItem.normalSrv, drawItem.metallicSrv, drawItem.roughnessSrv, drawItem.specularSrv, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
                                     cachedGeometryDrawItems_.push_back(drawItem);
                                 }
                             }
@@ -753,7 +769,7 @@
                     }
 
                     const TransformState currentTransform = nodeDisplayTransform(drawItem.sceneNodeIndex, nodeAt(drawItem.sceneNodeIndex));
-                    updateObjectTransformConstants(drawItem.constants, drawItem.sceneNodeIndex, currentTransform);
+                    updateInstanceTransformData(drawItem.instanceData, drawItem.sceneNodeIndex, currentTransform);
                 }
                 UpdateCachedGeometryNodeTransforms(sceneRegistry, sceneEntities, resolveNodeDisplayTransforms());
             }
@@ -766,15 +782,166 @@
             }
 
             const std::vector<GeometryDrawItem>& geometryDrawItems = cachedGeometryDrawItems_;
+            std::vector<GeometryInstanceData> geometryInstances{};
+            std::vector<InstancedGeometryBatch> geometryBatches{};
+            geometryInstances.reserve(geometryDrawItems.size());
+            geometryBatches.reserve(geometryDrawItems.size());
+
+            const auto compareObjectConstants = [](const ObjectConstants& lhs, const ObjectConstants& rhs)
+                {
+                    return std::memcmp(&lhs, &rhs, sizeof(ObjectConstants));
+                };
+            const auto sameBatchKey = [&](const GeometryDrawItem& lhs, const GeometryDrawItem& rhs)
+                {
+                    return lhs.pipelineState == rhs.pipelineState
+                        && lhs.submesh == rhs.submesh
+                        && compareObjectConstants(lhs.constants, rhs.constants) == 0;
+                };
+
+            std::vector<std::size_t> geometryDrawOrder{};
+            geometryDrawOrder.reserve(geometryDrawItems.size());
+            for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
+            {
+                if (geometryDrawItems[drawIndex].pipelineState != nullptr && geometryDrawItems[drawIndex].submesh != nullptr)
+                {
+                    geometryDrawOrder.push_back(drawIndex);
+                }
+            }
+
+            std::sort(
+                geometryDrawOrder.begin(),
+                geometryDrawOrder.end(),
+                [&](std::size_t lhsIndex, std::size_t rhsIndex)
+                {
+                    const GeometryDrawItem& lhs = geometryDrawItems[lhsIndex];
+                    const GeometryDrawItem& rhs = geometryDrawItems[rhsIndex];
+                    const std::uintptr_t lhsPipeline = reinterpret_cast<std::uintptr_t>(lhs.pipelineState);
+                    const std::uintptr_t rhsPipeline = reinterpret_cast<std::uintptr_t>(rhs.pipelineState);
+                    if (lhsPipeline != rhsPipeline)
+                    {
+                        return lhsPipeline < rhsPipeline;
+                    }
+
+                    const std::uintptr_t lhsSubmesh = reinterpret_cast<std::uintptr_t>(lhs.submesh);
+                    const std::uintptr_t rhsSubmesh = reinterpret_cast<std::uintptr_t>(rhs.submesh);
+                    if (lhsSubmesh != rhsSubmesh)
+                    {
+                        return lhsSubmesh < rhsSubmesh;
+                    }
+
+                    const int constantCompare = compareObjectConstants(lhs.constants, rhs.constants);
+                    if (constantCompare != 0)
+                    {
+                        return constantCompare < 0;
+                    }
+
+                    return lhs.sceneNodeIndex < rhs.sceneNodeIndex;
+                });
+
+            for (std::size_t sortedIndex = 0; sortedIndex < geometryDrawOrder.size(); ++sortedIndex)
+            {
+                const GeometryDrawItem& drawItem = geometryDrawItems[geometryDrawOrder[sortedIndex]];
+                const UINT firstInstance = static_cast<UINT>(geometryInstances.size());
+                geometryInstances.push_back(drawItem.instanceData);
+
+                if (!geometryBatches.empty())
+                {
+                    InstancedGeometryBatch& previousBatch = geometryBatches.back();
+                    const GeometryDrawItem& previousDrawItem = geometryDrawItems[geometryDrawOrder[sortedIndex - 1]];
+                    if (sameBatchKey(previousDrawItem, drawItem))
+                    {
+                        ++previousBatch.instanceCount;
+                        continue;
+                    }
+                }
+
+                InstancedGeometryBatch batch{};
+                batch.pipelineState = drawItem.pipelineState;
+                batch.submesh = drawItem.submesh;
+                batch.constants = drawItem.constants;
+                batch.firstInstance = firstInstance;
+                batch.instanceCount = 1;
+                geometryBatches.push_back(batch);
+            }
+
+            std::vector<GeometryInstanceData> selectedGeometryInstances{};
+            std::vector<InstancedSelectionBatch> selectedGeometryBatches{};
+            selectedGeometryInstances.reserve(geometryDrawItems.size());
+            selectedGeometryBatches.reserve(geometryDrawItems.size());
+
+            std::vector<std::size_t> selectedDrawOrder{};
+            selectedDrawOrder.reserve(geometryDrawItems.size());
+            for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
+            {
+                const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
+                if (drawItem.submesh == nullptr
+                    || drawItem.sceneNodeIndex >= selectedSceneNodes.size()
+                    || !selectedSceneNodes[drawItem.sceneNodeIndex])
+                {
+                    continue;
+                }
+
+                selectedDrawOrder.push_back(drawIndex);
+            }
+
+            std::sort(
+                selectedDrawOrder.begin(),
+                selectedDrawOrder.end(),
+                [&](std::size_t lhsIndex, std::size_t rhsIndex)
+                {
+                    const GeometryDrawItem& lhs = geometryDrawItems[lhsIndex];
+                    const GeometryDrawItem& rhs = geometryDrawItems[rhsIndex];
+                    const std::uintptr_t lhsSubmesh = reinterpret_cast<std::uintptr_t>(lhs.submesh);
+                    const std::uintptr_t rhsSubmesh = reinterpret_cast<std::uintptr_t>(rhs.submesh);
+                    if (lhsSubmesh != rhsSubmesh)
+                    {
+                        return lhsSubmesh < rhsSubmesh;
+                    }
+
+                    return lhs.sceneNodeIndex < rhs.sceneNodeIndex;
+                });
+
+            for (std::size_t sortedIndex = 0; sortedIndex < selectedDrawOrder.size(); ++sortedIndex)
+            {
+                const GeometryDrawItem& drawItem = geometryDrawItems[selectedDrawOrder[sortedIndex]];
+                const UINT firstInstance = static_cast<UINT>(selectedGeometryInstances.size());
+                selectedGeometryInstances.push_back(drawItem.instanceData);
+
+                if (!selectedGeometryBatches.empty())
+                {
+                    InstancedSelectionBatch& previousBatch = selectedGeometryBatches.back();
+                    const GeometryDrawItem& previousDrawItem = geometryDrawItems[selectedDrawOrder[sortedIndex - 1]];
+                    if (previousDrawItem.submesh == drawItem.submesh)
+                    {
+                        ++previousBatch.instanceCount;
+                        continue;
+                    }
+                }
+
+                InstancedSelectionBatch batch{};
+                batch.submesh = drawItem.submesh;
+                batch.firstInstance = firstInstance;
+                batch.instanceCount = 1;
+                selectedGeometryBatches.push_back(batch);
+            }
+
+            instancingStats_ = {};
+            instancingStats_.drawItems = static_cast<UINT>(geometryDrawItems.size());
+            instancingStats_.batches = static_cast<UINT>(geometryBatches.size());
+            instancingStats_.totalInstances = static_cast<UINT>(geometryInstances.size());
+            for (const InstancedGeometryBatch& batch : geometryBatches)
+            {
+                instancingStats_.maxInstancesPerBatch = std::max(instancingStats_.maxInstancesPerBatch, batch.instanceCount);
+                if (batch.instanceCount > 1)
+                {
+                    ++instancingStats_.instancedBatches;
+                    instancingStats_.instancedInstances += batch.instanceCount;
+                }
+            }
+
             const std::vector<SceneVertex>& sceneLines = lineScratchValid ? cachedSceneLineScratch_ : sceneLineScratch_;
             const std::vector<SceneVertex>& sceneOverlayLines = lineScratchValid ? cachedSceneOverlayLineScratch_ : sceneOverlayLineScratch_;
-            const bool hasSelectedMeshGeometry = std::any_of(
-                geometryDrawItems.begin(),
-                geometryDrawItems.end(),
-                [&](const GeometryDrawItem& drawItem)
-                {
-                    return drawItem.sceneNodeIndex < selectedSceneNodes.size() && selectedSceneNodes[drawItem.sceneNodeIndex];
-                });
+            const bool hasSelectedMeshGeometry = !selectedGeometryBatches.empty();
 
             const UINT lineVertexCount = static_cast<UINT>(sceneLines.size());
             const UINT overlayLineVertexCount = static_cast<UINT>(sceneOverlayLines.size());
@@ -844,7 +1011,10 @@
             const UINT sceneFrameConstantStride = AlignConstantBufferSize(sizeof(SceneFrameConstants));
             const UINT sceneLightingConstantStride = AlignConstantBufferSize(sizeof(LightingConstants));
             const UINT objectStride = AlignConstantBufferSize(sizeof(ObjectConstants));
-            const UINT requiredObjectFrameStride = std::max<UINT>(1u, static_cast<UINT>(geometryDrawItems.size())) * objectStride;
+            const UINT instanceStride = static_cast<UINT>(sizeof(GeometryInstanceData));
+            const UINT requiredObjectFrameStride = std::max<UINT>(1u, static_cast<UINT>(geometryBatches.size())) * objectStride;
+            const UINT requiredGeometryInstanceFrameStride = std::max<UINT>(1u, static_cast<UINT>(geometryInstances.size())) * instanceStride;
+            const UINT requiredSelectionInstanceFrameStride = std::max<UINT>(1u, static_cast<UINT>(selectedGeometryInstances.size())) * instanceStride;
 
             EnsureConstantBufferCapacity(
                 sceneFrameConstantBuffer_,
@@ -861,22 +1031,42 @@
                 sceneObjectConstantBufferMapped_,
                 sceneObjectConstantBufferCapacity_,
                 requiredObjectFrameStride * static_cast<UINT>(kFrameCount));
+            EnsureUploadBufferCapacity(
+                sceneGeometryInstanceBuffer_,
+                sceneGeometryInstanceBufferMapped_,
+                sceneGeometryInstanceBufferCapacity_,
+                requiredGeometryInstanceFrameStride * static_cast<UINT>(kFrameCount));
+            EnsureUploadBufferCapacity(
+                sceneSelectionInstanceBuffer_,
+                sceneSelectionInstanceBufferMapped_,
+                sceneSelectionInstanceBufferCapacity_,
+                requiredSelectionInstanceFrameStride * static_cast<UINT>(kFrameCount));
 
             // Capacity can grow beyond the exact requested byte count. Derive a
             // stable, aligned slice stride from the allocated capacity so frame
             // regions cannot overlap if draw count changes while older work is queued.
             const UINT objectFrameStride =
                 (sceneObjectConstantBufferCapacity_ / static_cast<UINT>(kFrameCount) / objectStride) * objectStride;
+            const UINT geometryInstanceFrameStride =
+                (sceneGeometryInstanceBufferCapacity_ / static_cast<UINT>(kFrameCount) / instanceStride) * instanceStride;
+            const UINT selectionInstanceFrameStride =
+                (sceneSelectionInstanceBufferCapacity_ / static_cast<UINT>(kFrameCount) / instanceStride) * instanceStride;
 
             const UINT64 sceneFrameConstantOffset = static_cast<UINT64>(frameUploadSlot) * sceneFrameConstantStride;
             const UINT64 sceneLightingConstantOffset = static_cast<UINT64>(frameUploadSlot) * sceneLightingConstantStride;
             const UINT64 objectFrameOffset = static_cast<UINT64>(frameUploadSlot) * objectFrameStride;
+            const UINT64 geometryInstanceFrameOffset = static_cast<UINT64>(frameUploadSlot) * geometryInstanceFrameStride;
+            const UINT64 selectionInstanceFrameOffset = static_cast<UINT64>(frameUploadSlot) * selectionInstanceFrameStride;
             const D3D12_GPU_VIRTUAL_ADDRESS sceneFrameConstantBufferAddress =
                 sceneFrameConstantBuffer_->GetGPUVirtualAddress() + sceneFrameConstantOffset;
             const D3D12_GPU_VIRTUAL_ADDRESS sceneLightingConstantBufferAddress =
                 sceneLightingConstantBuffer_->GetGPUVirtualAddress() + sceneLightingConstantOffset;
             const D3D12_GPU_VIRTUAL_ADDRESS objectBufferBaseAddress =
                 sceneObjectConstantBuffer_->GetGPUVirtualAddress() + objectFrameOffset;
+            const D3D12_GPU_VIRTUAL_ADDRESS geometryInstanceBufferBaseAddress =
+                sceneGeometryInstanceBuffer_->GetGPUVirtualAddress() + geometryInstanceFrameOffset;
+            const D3D12_GPU_VIRTUAL_ADDRESS selectionInstanceBufferBaseAddress =
+                sceneSelectionInstanceBuffer_->GetGPUVirtualAddress() + selectionInstanceFrameOffset;
 
             const UINT postProcessVolumeCapacityBytes = std::max<UINT>(
                 static_cast<UINT>(sizeof(PostProcessVolumeGpu)),
@@ -908,28 +1098,48 @@
                 std::memset(scenePostProcessVolumeBufferMapped_, 0, sizeof(PostProcessVolumeGpu));
             }
 
-            const UINT defaultWhiteIndex = SceneSrvDescriptorIndex(defaultWhiteTextureSrv_);
-            const UINT defaultBlackIndex = SceneSrvDescriptorIndex(defaultBlackTextureSrv_);
-            const UINT defaultNormalIndex = SceneSrvDescriptorIndex(defaultNormalTextureSrv_);
-            // Every frame slot needs a populated object slice. Copying only when
-            // transforms are dirty would leave freshly allocated slices undefined.
-            for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
+            for (std::size_t batchIndex = 0; batchIndex < geometryBatches.size(); ++batchIndex)
             {
-                const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
-                ObjectConstants uploadConstants = drawItem.constants;
-                uploadConstants.textureDescriptorIndices[0] = drawItem.baseColorSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.baseColorSrv) : defaultWhiteIndex;
-                uploadConstants.textureDescriptorIndices[1] = drawItem.normalSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.normalSrv) : defaultNormalIndex;
-                uploadConstants.textureDescriptorIndices[2] = drawItem.metallicSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.metallicSrv) : defaultBlackIndex;
-                uploadConstants.textureDescriptorIndices[3] = drawItem.roughnessSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.roughnessSrv) : defaultWhiteIndex;
-                uploadConstants.textureDescriptorIndices[4] = drawItem.specularSrv.ptr != 0 ? SceneSrvDescriptorIndex(drawItem.specularSrv) : defaultWhiteIndex;
                 std::memcpy(
-                    sceneObjectConstantBufferMapped_ + objectFrameOffset + static_cast<UINT64>(drawIndex) * objectStride,
-                    &uploadConstants,
+                    sceneObjectConstantBufferMapped_ + objectFrameOffset + static_cast<UINT64>(batchIndex) * objectStride,
+                    &geometryBatches[batchIndex].constants,
                     sizeof(ObjectConstants));
+            }
+
+            if (!geometryInstances.empty())
+            {
+                std::memcpy(
+                    sceneGeometryInstanceBufferMapped_ + geometryInstanceFrameOffset,
+                    geometryInstances.data(),
+                    geometryInstances.size() * sizeof(GeometryInstanceData));
+            }
+            else if (sceneGeometryInstanceBufferMapped_ != nullptr)
+            {
+                std::memset(sceneGeometryInstanceBufferMapped_ + geometryInstanceFrameOffset, 0, sizeof(GeometryInstanceData));
+            }
+
+            if (!selectedGeometryInstances.empty())
+            {
+                std::memcpy(
+                    sceneSelectionInstanceBufferMapped_ + selectionInstanceFrameOffset,
+                    selectedGeometryInstances.data(),
+                    selectedGeometryInstances.size() * sizeof(GeometryInstanceData));
+            }
+            else if (sceneSelectionInstanceBufferMapped_ != nullptr)
+            {
+                std::memset(sceneSelectionInstanceBufferMapped_ + selectionInstanceFrameOffset, 0, sizeof(GeometryInstanceData));
             }
 
             std::memcpy(sceneFrameConstantBufferMapped_ + sceneFrameConstantOffset, &sceneFrameConstants, sizeof(sceneFrameConstants));
             std::memcpy(sceneLightingConstantBufferMapped_ + sceneLightingConstantOffset, &lightingConstants, sizeof(lightingConstants));
+
+            sceneGeometryInstanceVbv_.BufferLocation = geometryInstanceBufferBaseAddress;
+            sceneGeometryInstanceVbv_.StrideInBytes = sizeof(GeometryInstanceData);
+            sceneGeometryInstanceVbv_.SizeInBytes = static_cast<UINT>(geometryInstances.size() * sizeof(GeometryInstanceData));
+
+            sceneSelectionInstanceVbv_.BufferLocation = selectionInstanceBufferBaseAddress;
+            sceneSelectionInstanceVbv_.StrideInBytes = sizeof(GeometryInstanceData);
+            sceneSelectionInstanceVbv_.SizeInBytes = static_cast<UINT>(selectedGeometryInstances.size() * sizeof(GeometryInstanceData));
 
             D3D12_VIEWPORT viewport{};
             viewport.TopLeftX = 0.0f;
@@ -983,29 +1193,34 @@
                     ID3D12PipelineState* currentPipelineState = nullptr;
                     const GpuSubmesh* currentSubmesh = nullptr;
 
-                    for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
+                    for (std::size_t batchIndex = 0; batchIndex < geometryBatches.size(); ++batchIndex)
                     {
-                        const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
-                        if (drawItem.pipelineState == nullptr || drawItem.submesh == nullptr)
+                        const InstancedGeometryBatch& batch = geometryBatches[batchIndex];
+                        if (batch.pipelineState == nullptr || batch.submesh == nullptr || batch.instanceCount == 0)
                         {
                             continue;
                         }
 
-                        if (drawItem.pipelineState != currentPipelineState)
+                        if (batch.pipelineState != currentPipelineState)
                         {
-                            commandList_->SetPipelineState(drawItem.pipelineState);
-                            currentPipelineState = drawItem.pipelineState;
+                            commandList_->SetPipelineState(batch.pipelineState);
+                            currentPipelineState = batch.pipelineState;
                         }
 
-                        if (drawItem.submesh != currentSubmesh)
+                        if (batch.submesh != currentSubmesh)
                         {
-                            commandList_->IASetVertexBuffers(0, 1, &drawItem.submesh->vertexBufferView);
-                            commandList_->IASetIndexBuffer(&drawItem.submesh->indexBufferView);
-                            currentSubmesh = drawItem.submesh;
+                            const D3D12_VERTEX_BUFFER_VIEW vertexBuffers[] =
+                            {
+                                batch.submesh->vertexBufferView,
+                                sceneGeometryInstanceVbv_
+                            };
+                            commandList_->IASetVertexBuffers(0, static_cast<UINT>(std::size(vertexBuffers)), vertexBuffers);
+                            commandList_->IASetIndexBuffer(&batch.submesh->indexBufferView);
+                            currentSubmesh = batch.submesh;
                         }
 
-                        commandList_->SetGraphicsRootConstantBufferView(1, objectBufferBaseAddress + static_cast<UINT64>(drawIndex) * objectStride);
-                        commandList_->DrawIndexedInstanced(drawItem.submesh->indexCount, 1, 0, 0, 0);
+                        commandList_->SetGraphicsRootConstantBufferView(1, objectBufferBaseAddress + static_cast<UINT64>(batchIndex) * objectStride);
+                        commandList_->DrawIndexedInstanced(batch.submesh->indexCount, batch.instanceCount, 0, 0, batch.firstInstance);
                     }
                 });
             graph.WriteRenderTarget(geometryPass, resources.gbufferAlbedo);
@@ -1028,25 +1243,26 @@
                         commandList_->OMSetStencilRef(1);
 
                         const GpuSubmesh* currentSubmesh = nullptr;
-                        for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
+                        for (const InstancedSelectionBatch& batch : selectedGeometryBatches)
                         {
-                            const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
-                            if (drawItem.submesh == nullptr
-                                || drawItem.sceneNodeIndex >= selectedSceneNodes.size()
-                                || !selectedSceneNodes[drawItem.sceneNodeIndex])
+                            if (batch.submesh == nullptr || batch.instanceCount == 0)
                             {
                                 continue;
                             }
 
-                            if (drawItem.submesh != currentSubmesh)
+                            if (batch.submesh != currentSubmesh)
                             {
-                                commandList_->IASetVertexBuffers(0, 1, &drawItem.submesh->vertexBufferView);
-                                commandList_->IASetIndexBuffer(&drawItem.submesh->indexBufferView);
-                                currentSubmesh = drawItem.submesh;
+                                const D3D12_VERTEX_BUFFER_VIEW vertexBuffers[] =
+                                {
+                                    batch.submesh->vertexBufferView,
+                                    sceneSelectionInstanceVbv_
+                                };
+                                commandList_->IASetVertexBuffers(0, static_cast<UINT>(std::size(vertexBuffers)), vertexBuffers);
+                                commandList_->IASetIndexBuffer(&batch.submesh->indexBufferView);
+                                currentSubmesh = batch.submesh;
                             }
 
-                            commandList_->SetGraphicsRootConstantBufferView(1, objectBufferBaseAddress + static_cast<UINT64>(drawIndex) * objectStride);
-                            commandList_->DrawIndexedInstanced(drawItem.submesh->indexCount, 1, 0, 0, 0);
+                            commandList_->DrawIndexedInstanced(batch.submesh->indexCount, batch.instanceCount, 0, 0, batch.firstInstance);
                         }
                     });
                 graph.WriteDepth(selectionStencilPass, resources.sceneDepth);
@@ -1328,25 +1544,26 @@
                         commandList_->OMSetStencilRef(1);
 
                         const GpuSubmesh* currentSubmesh = nullptr;
-                        for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
+                        for (const InstancedSelectionBatch& batch : selectedGeometryBatches)
                         {
-                            const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
-                            if (drawItem.submesh == nullptr
-                                || drawItem.sceneNodeIndex >= selectedSceneNodes.size()
-                                || !selectedSceneNodes[drawItem.sceneNodeIndex])
+                            if (batch.submesh == nullptr || batch.instanceCount == 0)
                             {
                                 continue;
                             }
 
-                            if (drawItem.submesh != currentSubmesh)
+                            if (batch.submesh != currentSubmesh)
                             {
-                                commandList_->IASetVertexBuffers(0, 1, &drawItem.submesh->vertexBufferView);
-                                commandList_->IASetIndexBuffer(&drawItem.submesh->indexBufferView);
-                                currentSubmesh = drawItem.submesh;
+                                const D3D12_VERTEX_BUFFER_VIEW vertexBuffers[] =
+                                {
+                                    batch.submesh->vertexBufferView,
+                                    sceneSelectionInstanceVbv_
+                                };
+                                commandList_->IASetVertexBuffers(0, static_cast<UINT>(std::size(vertexBuffers)), vertexBuffers);
+                                commandList_->IASetIndexBuffer(&batch.submesh->indexBufferView);
+                                currentSubmesh = batch.submesh;
                             }
 
-                            commandList_->SetGraphicsRootConstantBufferView(1, objectBufferBaseAddress + static_cast<UINT64>(drawIndex) * objectStride);
-                            commandList_->DrawIndexedInstanced(drawItem.submesh->indexCount, 1, 0, 0, 0);
+                            commandList_->DrawIndexedInstanced(batch.submesh->indexCount, batch.instanceCount, 0, 0, batch.firstInstance);
                         }
                     });
                 graph.WriteRenderTarget(selectionOutlinePass, resources.scenePresentation);

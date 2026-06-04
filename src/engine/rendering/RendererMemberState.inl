@@ -108,6 +108,8 @@
         ComPtr<ID3D12Resource> sceneMotionTexture_;
         ComPtr<ID3D12Resource> sceneFrameConstantBuffer_;
         ComPtr<ID3D12Resource> sceneObjectConstantBuffer_;
+        ComPtr<ID3D12Resource> sceneGeometryInstanceBuffer_;
+        ComPtr<ID3D12Resource> sceneSelectionInstanceBuffer_;
         ComPtr<ID3D12Resource> sceneLightingConstantBuffer_;
         ComPtr<ID3D12Resource> scenePostProcessVolumeBuffer_;
         ComPtr<ID3D12Resource> defaultWhiteTexture_;
@@ -117,6 +119,8 @@
         ComPtr<ID3D12Resource> sceneOverlayLineVertexBuffer_;
         std::uint8_t* sceneFrameConstantBufferMapped_ = nullptr;
         std::uint8_t* sceneObjectConstantBufferMapped_ = nullptr;
+        std::uint8_t* sceneGeometryInstanceBufferMapped_ = nullptr;
+        std::uint8_t* sceneSelectionInstanceBufferMapped_ = nullptr;
         std::uint8_t* sceneLightingConstantBufferMapped_ = nullptr;
         std::uint8_t* scenePostProcessVolumeBufferMapped_ = nullptr;
         SceneVertex* sceneLineMapped_ = nullptr;
@@ -124,12 +128,16 @@
         UINT sceneRtvDescriptorSize_ = 0;
         UINT sceneFrameConstantBufferCapacity_ = 0;
         UINT sceneObjectConstantBufferCapacity_ = 0;
+        UINT sceneGeometryInstanceBufferCapacity_ = 0;
+        UINT sceneSelectionInstanceBufferCapacity_ = 0;
         UINT sceneLightingConstantBufferCapacity_ = 0;
         UINT scenePostProcessVolumeBufferCapacity_ = 0;
         UINT sceneLineVertexCapacity_ = 0;
         UINT sceneOverlayLineVertexCapacity_ = 0;
         D3D12_VERTEX_BUFFER_VIEW sceneLineVbv_{};
         D3D12_VERTEX_BUFFER_VIEW sceneOverlayLineVbv_{};
+        D3D12_VERTEX_BUFFER_VIEW sceneGeometryInstanceVbv_{};
+        D3D12_VERTEX_BUFFER_VIEW sceneSelectionInstanceVbv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneColorRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE scenePresentationRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferAlbedoRtv_{};
@@ -352,4 +360,5 @@
         UINT64 gpuTimestampFrequency_ = 0;
         bool gpuTimingEnabled_ = false;
         GpuFrameTimings gpuTimings_{};
+        InstancingStats instancingStats_{};
     };

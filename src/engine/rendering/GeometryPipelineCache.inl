@@ -13,6 +13,17 @@
                 { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, sizeof(float) * 3, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
                 { "TANGENT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, sizeof(float) * 6, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
                 { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, sizeof(float) * 10, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                { "INSTANCE_MODEL", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 0, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+                { "INSTANCE_MODEL", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 4, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+                { "INSTANCE_MODEL", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 8, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+                { "INSTANCE_MODEL", 3, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 12, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+                { "INSTANCE_NORMAL", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 16, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+                { "INSTANCE_NORMAL", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 20, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+                { "INSTANCE_NORMAL", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 24, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+                { "INSTANCE_PREV_MODEL", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 28, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+                { "INSTANCE_PREV_MODEL", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 32, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+                { "INSTANCE_PREV_MODEL", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 36, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+                { "INSTANCE_PREV_MODEL", 3, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 40, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
             };
 
             D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc{};
@@ -44,8 +55,35 @@
             psoDesc.SampleDesc.Count = 1;
 
             ComPtr<ID3D12PipelineState> pipelineState;
-            ThrowIfFailed(device_->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&pipelineState)),
-                "Failed to create geometry pipeline state.");
+            const HRESULT hr = device_->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&pipelineState));
+            if (FAILED(hr))
+            {
+                char message[512]{};
+                std::snprintf(
+                    message,
+                    std::size(message),
+                    "Failed to create geometry pipeline state. HRESULT=0x%08lX",
+                    static_cast<unsigned long>(hr));
+
+                ComPtr<ID3D12InfoQueue> infoQueue;
+                if (device_ != nullptr && SUCCEEDED(device_.As(&infoQueue)) && infoQueue->GetNumStoredMessages() > 0)
+                {
+                    const UINT64 messageIndex = infoQueue->GetNumStoredMessages() - 1;
+                    SIZE_T messageLength = 0;
+                    if (SUCCEEDED(infoQueue->GetMessage(messageIndex, nullptr, &messageLength)) && messageLength > 0)
+                    {
+                        std::vector<std::uint8_t> messageBytes(messageLength);
+                        auto* d3dMessage = reinterpret_cast<D3D12_MESSAGE*>(messageBytes.data());
+                        if (SUCCEEDED(infoQueue->GetMessage(messageIndex, d3dMessage, &messageLength))
+                            && d3dMessage->pDescription != nullptr)
+                        {
+                            throw std::runtime_error(std::string(message) + "\n" + d3dMessage->pDescription);
+                        }
+                    }
+                }
+
+                throw std::runtime_error(message);
+            }
             return pipelineState;
         }
 
