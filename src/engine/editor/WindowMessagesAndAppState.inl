@@ -1813,6 +1813,11 @@
                 }
                 return 0;
 
+            case WM_ERASEBKGND:
+                // DX12 redraws the full client area, so letting Win32 erase it
+                // first can produce a visible whole-window flash.
+                return 1;
+
             case WM_PAINT:
             {
                 PAINTSTRUCT ps{};

@@ -989,6 +989,11 @@
                 return;
             }
 
+            if (width_ == width && height_ == height)
+            {
+                return;
+            }
+
             width_ = width;
             height_ = height;
 

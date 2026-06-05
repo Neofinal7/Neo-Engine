@@ -137,7 +137,9 @@
 
             WNDCLASSEXW windowClass{};
             windowClass.cbSize = sizeof(windowClass);
-            windowClass.style = CS_HREDRAW | CS_VREDRAW;
+            // Let DX12 own presentation without Win32 forcing full client-area
+            // invalidation on size/style changes.
+            windowClass.style = 0;
             windowClass.lpfnWndProc = &EngineAppImpl::WndProc;
             windowClass.hInstance = instance;
             windowClass.hCursor = LoadCursor(nullptr, IDC_ARROW);
@@ -159,7 +161,7 @@
                 0,
                 kClassName,
                 L"Neo Engine",
-                WS_OVERLAPPEDWINDOW,
+                WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
                 rect.right - rect.left,
