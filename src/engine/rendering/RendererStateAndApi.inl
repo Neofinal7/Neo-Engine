@@ -37,6 +37,40 @@
                 outGpu->ptr += static_cast<UINT64>(index) * static_cast<UINT64>(descriptorSize_);
             }
 
+            void AllocateCpu(D3D12_CPU_DESCRIPTOR_HANDLE* outCpu)
+            {
+                if (freeList_.empty())
+                {
+                    throw std::runtime_error("CPU descriptor heap is full.");
+                }
+
+                const UINT index = freeList_.back();
+                freeList_.pop_back();
+                allocated_[index] = 1;
+                *outCpu = heap_->GetCPUDescriptorHandleForHeapStart();
+                outCpu->ptr += static_cast<SIZE_T>(index) * static_cast<SIZE_T>(descriptorSize_);
+            }
+
+            void ReserveFirst(UINT count)
+            {
+                if (count > allocated_.size())
+                {
+                    throw std::runtime_error("Invalid descriptor reserve size.");
+                }
+
+                for (UINT index = 0; index < count; ++index)
+                {
+                    allocated_[index] = 1;
+                }
+
+                freeList_.erase(
+                    std::remove_if(freeList_.begin(), freeList_.end(), [count](UINT index)
+                        {
+                            return index < count;
+                        }),
+                    freeList_.end());
+            }
+
             void AllocateRange(UINT count, D3D12_CPU_DESCRIPTOR_HANDLE* outCpu, D3D12_GPU_DESCRIPTOR_HANDLE* outGpu)
             {
                 if (count == 0 || count > allocated_.size())
@@ -861,9 +895,6 @@
             sceneGBufferAlbedoTexture_.Reset();
             sceneGBufferNormalTexture_.Reset();
             sceneGBufferMaterialTexture_.Reset();
-            sceneSmaaEdgesTexture_.Reset();
-            sceneSmaaBlendTexture_.Reset();
-            sceneSmaaOutputTexture_.Reset();
             sceneSmaaAreaTexture_.Reset();
             sceneSmaaSearchTexture_.Reset();
             sceneTaaHistoryTextureA_.Reset();
@@ -948,7 +979,6 @@
             scenePresentationTextureId_ = 0;
             sceneColorDisplaySrvAllocated_ = false;
             scenePresentationDisplaySrvAllocated_ = false;
-            sceneSmaaDisplaySrvAllocated_ = false;
             scenePostProcessVolumeDisplaySrvAllocated_ = false;
             sceneAaResolvedThisFrame_ = false;
             sceneAaResolvedSrvGpu_ = {};

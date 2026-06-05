@@ -37,6 +37,9 @@
             D3D12_GPU_DESCRIPTOR_HANDLE uavGpu{};
             D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
             D3D12_CPU_DESCRIPTOR_HANDLE dsv{};
+            DXGI_FORMAT srvFormat = DXGI_FORMAT_UNKNOWN;
+            DXGI_FORMAT rtvFormat = DXGI_FORMAT_UNKNOWN;
+            DXGI_FORMAT dsvFormat = DXGI_FORMAT_UNKNOWN;
         };
 
         struct RenderGraphTextureHandle
@@ -57,6 +60,7 @@
             D3D12_RESOURCE_STATES currentState = D3D12_RESOURCE_STATE_COMMON;
             bool srvAllocated = false;
             bool uavAllocated = false;
+            bool rtvAllocated = false;
         };
 
         class FrameRenderGraph
@@ -206,12 +210,14 @@
 
             void Execute()
             {
+                const std::vector<UINT> executionOrder = BuildExecutionOrder();
                 std::vector<D3D12_RESOURCE_BARRIER> barriers;
                 std::vector<RenderGraphAccess> previousAccess(textures_.size(), RenderGraphAccess::ShaderRead);
                 std::vector<bool> hasPreviousAccess(textures_.size(), false);
 
-                for (PassRecord& pass : passes_)
+                for (UINT passIndex : executionOrder)
                 {
+                    PassRecord& pass = passes_[passIndex];
                     barriers.clear();
 
                     for (const TextureUse& use : pass.uses)
@@ -321,6 +327,90 @@
                 }
             }
 
+            std::vector<UINT> BuildExecutionOrder() const
+            {
+                std::vector<std::vector<UINT>> edges(passes_.size());
+                std::vector<UINT> indegree(passes_.size(), 0);
+                std::vector<std::vector<UINT>> lastUsers(textures_.size());
+                std::vector<UINT> lastWriter(textures_.size(), std::numeric_limits<UINT>::max());
+
+                auto addDependency = [&](UINT before, UINT after)
+                {
+                    if (before == after || before == std::numeric_limits<UINT>::max())
+                    {
+                        return;
+                    }
+
+                    std::vector<UINT>& passEdges = edges[before];
+                    if (std::find(passEdges.begin(), passEdges.end(), after) == passEdges.end())
+                    {
+                        passEdges.push_back(after);
+                        ++indegree[after];
+                    }
+                };
+
+                auto isWriteAccess = [](RenderGraphAccess access)
+                {
+                    return access == RenderGraphAccess::RenderTarget
+                        || access == RenderGraphAccess::DepthWrite
+                        || access == RenderGraphAccess::UnorderedAccess
+                        || access == RenderGraphAccess::CopyDest;
+                };
+
+                for (UINT passIndex = 0; passIndex < static_cast<UINT>(passes_.size()); ++passIndex)
+                {
+                    for (const TextureUse& use : passes_[passIndex].uses)
+                    {
+                        if (use.textureIndex >= textures_.size())
+                        {
+                            continue;
+                        }
+
+                        if (isWriteAccess(use.access))
+                        {
+                            for (UINT userPass : lastUsers[use.textureIndex])
+                            {
+                                addDependency(userPass, passIndex);
+                            }
+                            lastWriter[use.textureIndex] = passIndex;
+                        }
+                        else
+                        {
+                            addDependency(lastWriter[use.textureIndex], passIndex);
+                        }
+
+                        lastUsers[use.textureIndex].push_back(passIndex);
+                    }
+                }
+
+                std::vector<UINT> order;
+                order.reserve(passes_.size());
+                std::vector<bool> queued(passes_.size(), false);
+
+                for (UINT scan = 0; scan < static_cast<UINT>(passes_.size()); ++scan)
+                {
+                    for (UINT passIndex = 0; passIndex < static_cast<UINT>(passes_.size()); ++passIndex)
+                    {
+                        if (!queued[passIndex] && indegree[passIndex] == 0)
+                        {
+                            queued[passIndex] = true;
+                            order.push_back(passIndex);
+                            for (UINT dependent : edges[passIndex])
+                            {
+                                --indegree[dependent];
+                            }
+                        }
+                    }
+                }
+
+                if (order.size() != passes_.size())
+                {
+                    throw std::runtime_error("Render graph contains a cyclic pass dependency.");
+                }
+
+                return order;
+            }
+
             Dx12Renderer& renderer_;
             std::vector<TextureRecord> textures_{};
             std::vector<PassRecord> passes_{};
@@ -335,9 +425,6 @@
             RenderGraphTextureHandle gbufferNormal{};
             RenderGraphTextureHandle gbufferMaterial{};
             RenderGraphTextureHandle motion{};
-            RenderGraphTextureHandle smaaEdges{};
-            RenderGraphTextureHandle smaaBlend{};
-            RenderGraphTextureHandle smaaOutput{};
             RenderGraphTextureHandle taaHistoryA{};
             RenderGraphTextureHandle taaHistoryB{};
             RenderGraphTextureHandle taaMetadataA{};
@@ -348,32 +435,40 @@
 
         SceneGraphResources ImportSceneGraphResources(FrameRenderGraph& graph)
         {
-            auto importTexture = [&](std::string_view name, ID3D12Resource* resource, D3D12_RESOURCE_STATES& state, D3D12_GPU_DESCRIPTOR_HANDLE srvGpu, D3D12_CPU_DESCRIPTOR_HANDLE rtv = {}, D3D12_CPU_DESCRIPTOR_HANDLE dsv = {})
+            auto importTexture = [&](std::string_view name,
+                ID3D12Resource* resource,
+                D3D12_RESOURCE_STATES& state,
+                D3D12_GPU_DESCRIPTOR_HANDLE srvGpu,
+                D3D12_CPU_DESCRIPTOR_HANDLE rtv = {},
+                D3D12_CPU_DESCRIPTOR_HANDLE dsv = {},
+                DXGI_FORMAT srvFormat = DXGI_FORMAT_UNKNOWN,
+                DXGI_FORMAT rtvFormat = DXGI_FORMAT_UNKNOWN,
+                DXGI_FORMAT dsvFormat = DXGI_FORMAT_UNKNOWN)
             {
                 RenderGraphTextureViews views{};
                 views.srvGpu = srvGpu;
                 views.rtv = rtv;
                 views.dsv = dsv;
+                views.srvFormat = srvFormat;
+                views.rtvFormat = rtvFormat;
+                views.dsvFormat = dsvFormat;
                 return graph.ImportTexture(name, resource, state, views);
             };
 
             SceneGraphResources resources{};
-            resources.sceneColor = importTexture("SceneColor", sceneColorTexture_.Get(), sceneColorState_, sceneColorSceneSrvGpu_, sceneColorRtv_);
-            resources.scenePresentation = importTexture("ScenePresentation", scenePresentationTexture_.Get(), scenePresentationState_, scenePresentationSrvGpu_, scenePresentationRtv_);
-            resources.sceneDepth = importTexture("SceneDepth", sceneDepthTexture_.Get(), sceneDepthState_, sceneDepthSrvGpu_, {}, sceneDsvHandle_);
-            resources.gbufferAlbedo = importTexture("GBufferAlbedo", sceneGBufferAlbedoTexture_.Get(), sceneGBufferAlbedoState_, sceneGBufferAlbedoSrvGpu_, sceneGBufferAlbedoRtv_);
-            resources.gbufferNormal = importTexture("GBufferNormal", sceneGBufferNormalTexture_.Get(), sceneGBufferNormalState_, sceneGBufferNormalSrvGpu_, sceneGBufferNormalRtv_);
-            resources.gbufferMaterial = importTexture("GBufferMaterial", sceneGBufferMaterialTexture_.Get(), sceneGBufferMaterialState_, sceneGBufferMaterialSrvGpu_, sceneGBufferMaterialRtv_);
-            resources.motion = importTexture("Motion", sceneMotionTexture_.Get(), sceneMotionState_, sceneMotionSrvGpu_, sceneMotionRtv_);
-            resources.smaaEdges = importTexture("SmaaEdges", sceneSmaaEdgesTexture_.Get(), sceneSmaaEdgesState_, sceneSmaaEdgesSrvGpu_, sceneSmaaEdgesRtv_);
-            resources.smaaBlend = importTexture("SmaaBlend", sceneSmaaBlendTexture_.Get(), sceneSmaaBlendState_, sceneSmaaBlendSrvGpu_, sceneSmaaBlendRtv_);
-            resources.smaaOutput = importTexture("SmaaOutput", sceneSmaaOutputTexture_.Get(), sceneSmaaOutputState_, sceneSmaaOutputSrvGpu_, sceneSmaaOutputRtv_);
-            resources.taaHistoryA = importTexture("TaaHistoryA", sceneTaaHistoryTextureA_.Get(), sceneTaaHistoryStateA_, sceneTaaHistorySrvGpuA_, sceneTaaHistoryRtvA_);
-            resources.taaHistoryB = importTexture("TaaHistoryB", sceneTaaHistoryTextureB_.Get(), sceneTaaHistoryStateB_, sceneTaaHistorySrvGpuB_, sceneTaaHistoryRtvB_);
-            resources.taaMetadataA = importTexture("TaaMetadataA", sceneTaaMetadataTextureA_.Get(), sceneTaaMetadataStateA_, sceneTaaMetadataSrvGpuA_, sceneTaaMetadataRtvA_);
-            resources.taaMetadataB = importTexture("TaaMetadataB", sceneTaaMetadataTextureB_.Get(), sceneTaaMetadataStateB_, sceneTaaMetadataSrvGpuB_, sceneTaaMetadataRtvB_);
-            resources.taaDepthA = importTexture("TaaDepthA", sceneTaaDepthTextureA_.Get(), sceneTaaDepthStateA_, sceneTaaDepthSrvGpuA_, sceneTaaDepthRtvA_);
-            resources.taaDepthB = importTexture("TaaDepthB", sceneTaaDepthTextureB_.Get(), sceneTaaDepthStateB_, sceneTaaDepthSrvGpuB_, sceneTaaDepthRtvB_);
+            resources.sceneColor = importTexture("SceneColor", sceneColorTexture_.Get(), sceneColorState_, sceneColorSceneSrvGpu_, sceneColorRtv_, {}, kSceneColorFormat, kSceneColorFormat);
+            resources.scenePresentation = importTexture("ScenePresentation", scenePresentationTexture_.Get(), scenePresentationState_, scenePresentationSrvGpu_, scenePresentationRtv_, {}, kScenePresentationFormat, kScenePresentationFormat);
+            resources.sceneDepth = importTexture("SceneDepth", sceneDepthTexture_.Get(), sceneDepthState_, sceneDepthSrvGpu_, {}, sceneDsvHandle_, kSceneDepthSrvFormat, DXGI_FORMAT_UNKNOWN, kSceneDepthStencilFormat);
+            resources.gbufferAlbedo = importTexture("GBufferAlbedo", sceneGBufferAlbedoTexture_.Get(), sceneGBufferAlbedoState_, sceneGBufferAlbedoSrvGpu_, sceneGBufferAlbedoRtv_, {}, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM);
+            resources.gbufferNormal = importTexture("GBufferNormal", sceneGBufferNormalTexture_.Get(), sceneGBufferNormalState_, sceneGBufferNormalSrvGpu_, sceneGBufferNormalRtv_, {}, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM);
+            resources.gbufferMaterial = importTexture("GBufferMaterial", sceneGBufferMaterialTexture_.Get(), sceneGBufferMaterialState_, sceneGBufferMaterialSrvGpu_, sceneGBufferMaterialRtv_, {}, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM);
+            resources.motion = importTexture("Motion", sceneMotionTexture_.Get(), sceneMotionState_, sceneMotionSrvGpu_, sceneMotionRtv_, {}, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT);
+            resources.taaHistoryA = importTexture("TaaHistoryA", sceneTaaHistoryTextureA_.Get(), sceneTaaHistoryStateA_, sceneTaaHistorySrvGpuA_, sceneTaaHistoryRtvA_, {}, kSceneColorFormat, kSceneColorFormat);
+            resources.taaHistoryB = importTexture("TaaHistoryB", sceneTaaHistoryTextureB_.Get(), sceneTaaHistoryStateB_, sceneTaaHistorySrvGpuB_, sceneTaaHistoryRtvB_, {}, kSceneColorFormat, kSceneColorFormat);
+            resources.taaMetadataA = importTexture("TaaMetadataA", sceneTaaMetadataTextureA_.Get(), sceneTaaMetadataStateA_, sceneTaaMetadataSrvGpuA_, sceneTaaMetadataRtvA_, {}, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT);
+            resources.taaMetadataB = importTexture("TaaMetadataB", sceneTaaMetadataTextureB_.Get(), sceneTaaMetadataStateB_, sceneTaaMetadataSrvGpuB_, sceneTaaMetadataRtvB_, {}, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT);
+            resources.taaDepthA = importTexture("TaaDepthA", sceneTaaDepthTextureA_.Get(), sceneTaaDepthStateA_, sceneTaaDepthSrvGpuA_, sceneTaaDepthRtvA_, {}, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_FLOAT);
+            resources.taaDepthB = importTexture("TaaDepthB", sceneTaaDepthTextureB_.Get(), sceneTaaDepthStateB_, sceneTaaDepthSrvGpuB_, sceneTaaDepthRtvB_, {}, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_FLOAT);
             return resources;
         }
 
@@ -389,6 +484,10 @@
                 {
                     sceneDescriptorAllocator_.Free(entry.views.uavCpu);
                 }
+                if (entry.rtvAllocated)
+                {
+                    sceneRtvDescriptorAllocator_.Free(entry.views.rtv);
+                }
             }
             renderGraphTransientTextures_.clear();
         }
@@ -399,6 +498,7 @@
             RenderGraphTextureCacheEntry& entry = renderGraphTransientTextures_[key];
             const bool needsSrv = true;
             const bool needsUav = (desc.flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) != 0;
+            const bool needsRtv = (desc.flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) != 0;
             const bool recreateResource = entry.resource == nullptr
                 || entry.desc.width != desc.width
                 || entry.desc.height != desc.height
@@ -416,6 +516,12 @@
             {
                 sceneDescriptorAllocator_.Allocate(&entry.views.uavCpu, &entry.views.uavGpu);
                 entry.uavAllocated = true;
+            }
+
+            if (needsRtv && !entry.rtvAllocated)
+            {
+                sceneRtvDescriptorAllocator_.AllocateCpu(&entry.views.rtv);
+                entry.rtvAllocated = true;
             }
 
             if (recreateResource)
@@ -458,6 +564,11 @@
                     uavDesc.Format = desc.format;
                     uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
                     device_->CreateUnorderedAccessView(entry.resource.Get(), nullptr, &uavDesc, entry.views.uavCpu);
+                }
+
+                if (needsRtv)
+                {
+                    device_->CreateRenderTargetView(entry.resource.Get(), nullptr, entry.views.rtv);
                 }
 
                 entry.desc = desc;

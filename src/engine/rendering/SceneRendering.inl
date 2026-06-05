@@ -1212,26 +1212,27 @@
             FrameRenderGraph graph(*this);
             const SceneGraphResources resources = ImportSceneGraphResources(graph);
 
-            UINT geometryPass = graph.AddPass("Geometry", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+            UINT geometryPass = graph.AddPass("Geometry", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                 {
                     const D3D12_CPU_DESCRIPTOR_HANDLE geometryRtvs[] =
                     {
-                        sceneGBufferAlbedoRtv_,
-                        sceneGBufferNormalRtv_,
-                        sceneGBufferMaterialRtv_,
-                        sceneMotionRtv_
+                        localGraph.Rtv(resources.gbufferAlbedo),
+                        localGraph.Rtv(resources.gbufferNormal),
+                        localGraph.Rtv(resources.gbufferMaterial),
+                        localGraph.Rtv(resources.motion)
                     };
                     constexpr float kClearMotion[4]{ 0.0f, 0.0f, 0.0f, 0.0f };
                     ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
+                    const D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthDsv = localGraph.Dsv(resources.sceneDepth);
 
                     commandList_->RSSetViewports(1, &viewport);
                     commandList_->RSSetScissorRects(1, &scissor);
-                    commandList_->OMSetRenderTargets(static_cast<UINT>(std::size(geometryRtvs)), geometryRtvs, FALSE, &sceneDsvHandle_);
-                    commandList_->ClearRenderTargetView(sceneGBufferAlbedoRtv_, clearColor_.data(), 0, nullptr);
-                    commandList_->ClearRenderTargetView(sceneGBufferNormalRtv_, kClearNormal_.data(), 0, nullptr);
-                    commandList_->ClearRenderTargetView(sceneGBufferMaterialRtv_, kClearMaterial_.data(), 0, nullptr);
-                    commandList_->ClearRenderTargetView(sceneMotionRtv_, kClearMotion, 0, nullptr);
-                    commandList_->ClearDepthStencilView(sceneDsvHandle_, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 0.0f, 0, 0, nullptr);
+                    commandList_->OMSetRenderTargets(static_cast<UINT>(std::size(geometryRtvs)), geometryRtvs, FALSE, &sceneDepthDsv);
+                    commandList_->ClearRenderTargetView(localGraph.Rtv(resources.gbufferAlbedo), clearColor_.data(), 0, nullptr);
+                    commandList_->ClearRenderTargetView(localGraph.Rtv(resources.gbufferNormal), kClearNormal_.data(), 0, nullptr);
+                    commandList_->ClearRenderTargetView(localGraph.Rtv(resources.gbufferMaterial), kClearMaterial_.data(), 0, nullptr);
+                    commandList_->ClearRenderTargetView(localGraph.Rtv(resources.motion), kClearMotion, 0, nullptr);
+                    commandList_->ClearDepthStencilView(sceneDepthDsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 0.0f, 0, 0, nullptr);
                     commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
                     commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
                     commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1280,11 +1281,12 @@
 
             if (hasSelectedMeshGeometry && sceneSelectionStencilPso_ != nullptr)
             {
-                UINT selectionStencilPass = graph.AddPass("Selection Stencil", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+                UINT selectionStencilPass = graph.AddPass("Selection Stencil", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                     {
                         commandList_->RSSetViewports(1, &viewport);
                         commandList_->RSSetScissorRects(1, &scissor);
-                        commandList_->OMSetRenderTargets(0, nullptr, FALSE, &sceneDsvHandle_);
+                        const D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthDsv = localGraph.Dsv(resources.sceneDepth);
+                        commandList_->OMSetRenderTargets(0, nullptr, FALSE, &sceneDepthDsv);
                         commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
                         commandList_->SetPipelineState(sceneSelectionStencilPso_.Get());
                         commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1318,20 +1320,21 @@
                 graph.WriteDepth(selectionStencilPass, resources.sceneDepth);
             }
 
-            UINT lightingPass = graph.AddPass("Lighting", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+            UINT lightingPass = graph.AddPass("Lighting", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                 {
                     ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
                     commandList_->RSSetViewports(1, &fullScreenViewport);
                     commandList_->RSSetScissorRects(1, &scissor);
                     commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
-                    commandList_->OMSetRenderTargets(1, &sceneColorRtv_, FALSE, nullptr);
+                    const D3D12_CPU_DESCRIPTOR_HANDLE sceneColorRtv = localGraph.Rtv(resources.sceneColor);
+                    commandList_->OMSetRenderTargets(1, &sceneColorRtv, FALSE, nullptr);
                     commandList_->SetGraphicsRootSignature(sceneLightingRootSignature_.Get());
                     commandList_->SetPipelineState(sceneLightingPso_.Get());
                     commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBufferAddress);
-                    commandList_->SetGraphicsRootDescriptorTable(1, sceneGBufferAlbedoSrvGpu_);
-                    commandList_->SetGraphicsRootDescriptorTable(2, sceneGBufferNormalSrvGpu_);
-                    commandList_->SetGraphicsRootDescriptorTable(3, sceneGBufferMaterialSrvGpu_);
-                    commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
+                    commandList_->SetGraphicsRootDescriptorTable(1, localGraph.Srv(resources.gbufferAlbedo));
+                    commandList_->SetGraphicsRootDescriptorTable(2, localGraph.Srv(resources.gbufferNormal));
+                    commandList_->SetGraphicsRootDescriptorTable(3, localGraph.Srv(resources.gbufferMaterial));
+                    commandList_->SetGraphicsRootDescriptorTable(4, localGraph.Srv(resources.sceneDepth));
                     commandList_->SetGraphicsRootDescriptorTable(5, scenePostProcessVolumeSrvGpu_);
                     commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                     GpuTimingScope lightingScope(*this, "Lighting");
@@ -1362,7 +1365,28 @@
                     && sceneSmaaSearchSrvGpu_.ptr != 0;
                 if (smaaReady)
                 {
-                    UINT smaaEdgePass = graph.AddPass("SMAA Edge Detection", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+                    RenderGraphTextureDesc smaaEdgesDesc{};
+                    smaaEdgesDesc.width = sceneWidth_;
+                    smaaEdgesDesc.height = sceneHeight_;
+                    smaaEdgesDesc.format = DXGI_FORMAT_R8G8_UNORM;
+                    smaaEdgesDesc.flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+                    smaaEdgesDesc.initialState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+                    smaaEdgesDesc.clearValue.Format = DXGI_FORMAT_R8G8_UNORM;
+                    smaaEdgesDesc.hasClearValue = true;
+
+                    RenderGraphTextureDesc smaaBlendDesc = smaaEdgesDesc;
+                    smaaBlendDesc.format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                    smaaBlendDesc.clearValue.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+
+                    RenderGraphTextureDesc smaaOutputDesc = smaaEdgesDesc;
+                    smaaOutputDesc.format = kSceneColorFormat;
+                    smaaOutputDesc.clearValue.Format = kSceneColorFormat;
+
+                    const RenderGraphTextureHandle smaaEdges = graph.CreateTransientTexture("SmaaEdges", smaaEdgesDesc);
+                    const RenderGraphTextureHandle smaaBlend = graph.CreateTransientTexture("SmaaBlend", smaaBlendDesc);
+                    const RenderGraphTextureHandle smaaOutput = graph.CreateTransientTexture("SmaaOutput", smaaOutputDesc);
+
+                    UINT smaaEdgePass = graph.AddPass("SMAA Edge Detection", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                         {
                             static constexpr float kClearSmaaBuffer[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
                             ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
@@ -1378,17 +1402,18 @@
                             commandList_->SetGraphicsRootSignature(sceneSmaaRootSignature_.Get());
                             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                             commandList_->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(smaaConstants.size()), smaaConstants.data(), 0);
-                            commandList_->OMSetRenderTargets(1, &sceneSmaaEdgesRtv_, FALSE, nullptr);
-                            commandList_->ClearRenderTargetView(sceneSmaaEdgesRtv_, kClearSmaaBuffer, 0, nullptr);
+                            const D3D12_CPU_DESCRIPTOR_HANDLE smaaEdgesRtv = localGraph.Rtv(smaaEdges);
+                            commandList_->OMSetRenderTargets(1, &smaaEdgesRtv, FALSE, nullptr);
+                            commandList_->ClearRenderTargetView(smaaEdgesRtv, kClearSmaaBuffer, 0, nullptr);
                             commandList_->SetPipelineState(smaaVariant.edgeDetectionPso.Get());
-                            commandList_->SetGraphicsRootDescriptorTable(1, sceneColorSceneSrvGpu_);
+                            commandList_->SetGraphicsRootDescriptorTable(1, localGraph.Srv(resources.sceneColor));
                             GpuTimingScope edgeScope(*this, "SMAA Edge Detection");
                             commandList_->DrawInstanced(3, 1, 0, 0);
                         });
                     graph.ReadTexture(smaaEdgePass, resources.sceneColor);
-                    graph.WriteRenderTarget(smaaEdgePass, resources.smaaEdges);
+                    graph.WriteRenderTarget(smaaEdgePass, smaaEdges);
 
-                    UINT smaaBlendPass = graph.AddPass("SMAA Blend Weights", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+                    UINT smaaBlendPass = graph.AddPass("SMAA Blend Weights", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                         {
                             static constexpr float kClearSmaaBuffer[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
                             ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
@@ -1404,19 +1429,20 @@
                             commandList_->SetGraphicsRootSignature(sceneSmaaRootSignature_.Get());
                             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                             commandList_->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(smaaConstants.size()), smaaConstants.data(), 0);
-                            commandList_->OMSetRenderTargets(1, &sceneSmaaBlendRtv_, FALSE, nullptr);
-                            commandList_->ClearRenderTargetView(sceneSmaaBlendRtv_, kClearSmaaBuffer, 0, nullptr);
+                            const D3D12_CPU_DESCRIPTOR_HANDLE smaaBlendRtv = localGraph.Rtv(smaaBlend);
+                            commandList_->OMSetRenderTargets(1, &smaaBlendRtv, FALSE, nullptr);
+                            commandList_->ClearRenderTargetView(smaaBlendRtv, kClearSmaaBuffer, 0, nullptr);
                             commandList_->SetPipelineState(smaaVariant.blendWeightsPso.Get());
-                            commandList_->SetGraphicsRootDescriptorTable(1, sceneSmaaEdgesSrvGpu_);
+                            commandList_->SetGraphicsRootDescriptorTable(1, localGraph.Srv(smaaEdges));
                             commandList_->SetGraphicsRootDescriptorTable(2, sceneSmaaAreaSrvGpu_);
                             commandList_->SetGraphicsRootDescriptorTable(3, sceneSmaaSearchSrvGpu_);
                             GpuTimingScope blendScope(*this, "SMAA Blend Weights");
                             commandList_->DrawInstanced(3, 1, 0, 0);
                         });
-                    graph.ReadTexture(smaaBlendPass, resources.smaaEdges);
-                    graph.WriteRenderTarget(smaaBlendPass, resources.smaaBlend);
+                    graph.ReadTexture(smaaBlendPass, smaaEdges);
+                    graph.WriteRenderTarget(smaaBlendPass, smaaBlend);
 
-                    UINT smaaNeighborhoodPass = graph.AddPass("SMAA Neighborhood Blend", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+                    UINT smaaNeighborhoodPass = graph.AddPass("SMAA Neighborhood Blend", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                         {
                             ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
                             std::array<float, 8> smaaConstants{};
@@ -1431,20 +1457,20 @@
                             commandList_->SetGraphicsRootSignature(sceneSmaaRootSignature_.Get());
                             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                             commandList_->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(smaaConstants.size()), smaaConstants.data(), 0);
-                            commandList_->OMSetRenderTargets(1, &sceneSmaaOutputRtv_, FALSE, nullptr);
+                            const D3D12_CPU_DESCRIPTOR_HANDLE smaaOutputRtv = localGraph.Rtv(smaaOutput);
+                            commandList_->OMSetRenderTargets(1, &smaaOutputRtv, FALSE, nullptr);
                             commandList_->SetPipelineState(smaaVariant.neighborhoodBlendPso.Get());
-                            commandList_->SetGraphicsRootDescriptorTable(1, sceneColorSceneSrvGpu_);
-                            commandList_->SetGraphicsRootDescriptorTable(2, sceneSmaaBlendSrvGpu_);
+                            commandList_->SetGraphicsRootDescriptorTable(1, localGraph.Srv(resources.sceneColor));
+                            commandList_->SetGraphicsRootDescriptorTable(2, localGraph.Srv(smaaBlend));
                             GpuTimingScope neighborhoodScope(*this, "SMAA Neighborhood Blend");
                             commandList_->DrawInstanced(3, 1, 0, 0);
-                            sceneSmaaResolvedThisFrame_ = true;
                             sceneAaResolvedThisFrame_ = true;
-                            sceneAaResolvedSrvGpu_ = sceneSmaaOutputSrvGpu_;
+                            sceneAaResolvedSrvGpu_ = localGraph.Srv(smaaOutput);
                         });
                     graph.ReadTexture(smaaNeighborhoodPass, resources.sceneColor);
-                    graph.ReadTexture(smaaNeighborhoodPass, resources.smaaBlend);
-                    graph.WriteRenderTarget(smaaNeighborhoodPass, resources.smaaOutput);
-                    aaSource = resources.smaaOutput;
+                    graph.ReadTexture(smaaNeighborhoodPass, smaaBlend);
+                    graph.WriteRenderTarget(smaaNeighborhoodPass, smaaOutput);
+                    aaSource = smaaOutput;
                 }
             }
             else if (projectSettings.antiAliasingMode == AntiAliasingMode::Taa)
@@ -1464,15 +1490,14 @@
                     const RenderGraphTextureHandle metadataRead = writeHistoryA ? resources.taaMetadataB : resources.taaMetadataA;
                     const RenderGraphTextureHandle depthWrite = writeHistoryA ? resources.taaDepthA : resources.taaDepthB;
                     const RenderGraphTextureHandle depthRead = writeHistoryA ? resources.taaDepthB : resources.taaDepthA;
-                    const D3D12_GPU_DESCRIPTOR_HANDLE historyWriteSrv = writeHistoryA ? sceneTaaHistorySrvGpuA_ : sceneTaaHistorySrvGpuB_;
 
-                    UINT taaPass = graph.AddPass("TAA Resolve", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+                    UINT taaPass = graph.AddPass("TAA Resolve", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                         {
                             const D3D12_CPU_DESCRIPTOR_HANDLE historyWriteRtvs[] =
                             {
-                                writeHistoryA ? sceneTaaHistoryRtvA_ : sceneTaaHistoryRtvB_,
-                                writeHistoryA ? sceneTaaMetadataRtvA_ : sceneTaaMetadataRtvB_,
-                                writeHistoryA ? sceneTaaDepthRtvA_ : sceneTaaDepthRtvB_
+                                localGraph.Rtv(historyWrite),
+                                localGraph.Rtv(metadataWrite),
+                                localGraph.Rtv(depthWrite)
                             };
                             ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
                             std::array<float, 52> taaConstants{};
@@ -1504,17 +1529,17 @@
                             commandList_->SetGraphicsRootSignature(sceneTaaRootSignature_.Get());
                             commandList_->SetPipelineState(sceneTaaResolvePso_.Get());
                             commandList_->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(taaConstants.size()), taaConstants.data(), 0);
-                            commandList_->SetGraphicsRootDescriptorTable(1, sceneColorSceneSrvGpu_);
-                            commandList_->SetGraphicsRootDescriptorTable(2, writeHistoryA ? sceneTaaHistorySrvGpuB_ : sceneTaaHistorySrvGpuA_);
-                            commandList_->SetGraphicsRootDescriptorTable(3, sceneMotionSrvGpu_);
-                            commandList_->SetGraphicsRootDescriptorTable(4, sceneDepthSrvGpu_);
-                            commandList_->SetGraphicsRootDescriptorTable(5, writeHistoryA ? sceneTaaMetadataSrvGpuB_ : sceneTaaMetadataSrvGpuA_);
-                            commandList_->SetGraphicsRootDescriptorTable(6, writeHistoryA ? sceneTaaDepthSrvGpuB_ : sceneTaaDepthSrvGpuA_);
+                            commandList_->SetGraphicsRootDescriptorTable(1, localGraph.Srv(resources.sceneColor));
+                            commandList_->SetGraphicsRootDescriptorTable(2, localGraph.Srv(historyRead));
+                            commandList_->SetGraphicsRootDescriptorTable(3, localGraph.Srv(resources.motion));
+                            commandList_->SetGraphicsRootDescriptorTable(4, localGraph.Srv(resources.sceneDepth));
+                            commandList_->SetGraphicsRootDescriptorTable(5, localGraph.Srv(metadataRead));
+                            commandList_->SetGraphicsRootDescriptorTable(6, localGraph.Srv(depthRead));
                             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                             GpuTimingScope taaScope(*this, "TAA Resolve");
                             commandList_->DrawInstanced(3, 1, 0, 0);
                             sceneAaResolvedThisFrame_ = true;
-                            sceneAaResolvedSrvGpu_ = historyWriteSrv;
+                            sceneAaResolvedSrvGpu_ = localGraph.Srv(historyWrite);
                             sceneTaaHistoryValid_ = true;
                             sceneTaaHistoryWriteToA_ = !sceneTaaHistoryWriteToA_;
                         });
@@ -1537,7 +1562,8 @@
                     commandList_->RSSetViewports(1, &viewport);
                     commandList_->RSSetScissorRects(1, &scissor);
                     commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
-                    commandList_->OMSetRenderTargets(1, &scenePresentationRtv_, FALSE, nullptr);
+                    const D3D12_CPU_DESCRIPTOR_HANDLE scenePresentationRtv = localGraph.Rtv(resources.scenePresentation);
+                    commandList_->OMSetRenderTargets(1, &scenePresentationRtv, FALSE, nullptr);
                     commandList_->SetGraphicsRootSignature(sceneTonemapRootSignature_.Get());
                     commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
@@ -1560,7 +1586,7 @@
                         std::memcpy(&tonemapConstants[5], &acesShoulder, sizeof(float));
                         commandList_->SetGraphicsRoot32BitConstants(1, static_cast<UINT>(tonemapConstants.size()), tonemapConstants.data(), 0);
                         commandList_->SetGraphicsRootDescriptorTable(2, localGraph.Srv(aaSource));
-                        commandList_->SetGraphicsRootDescriptorTable(3, sceneDepthSrvGpu_);
+                        commandList_->SetGraphicsRootDescriptorTable(3, localGraph.Srv(resources.sceneDepth));
                         commandList_->SetGraphicsRootDescriptorTable(4, scenePostProcessVolumeSrvGpu_);
                         GpuTimingScope tonemapScope(*this, "Tonemap");
                         commandList_->DrawInstanced(3, 1, 0, 0);
@@ -1582,11 +1608,13 @@
 
             if (hasSelectedMeshGeometry && sceneSelectionOutlinePso_ != nullptr)
             {
-                UINT selectionOutlinePass = graph.AddPass("Selection Outline", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+                UINT selectionOutlinePass = graph.AddPass("Selection Outline", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                     {
+                        const D3D12_CPU_DESCRIPTOR_HANDLE scenePresentationRtv = localGraph.Rtv(resources.scenePresentation);
+                        const D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthDsv = localGraph.Dsv(resources.sceneDepth);
                         commandList_->RSSetViewports(1, &viewport);
                         commandList_->RSSetScissorRects(1, &scissor);
-                        commandList_->OMSetRenderTargets(1, &scenePresentationRtv_, FALSE, &sceneDsvHandle_);
+                        commandList_->OMSetRenderTargets(1, &scenePresentationRtv, FALSE, &sceneDepthDsv);
                         commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
                         commandList_->SetPipelineState(sceneSelectionOutlinePso_.Get());
                         commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1623,11 +1651,13 @@
 
             if (lineVertexCount > 0 || overlayLineVertexCount > 0)
             {
-                UINT linesPass = graph.AddPass("Scene Lines", RenderGraphPassType::Graphics, [&](FrameRenderGraph&)
+                UINT linesPass = graph.AddPass("Scene Lines", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                     {
+                        const D3D12_CPU_DESCRIPTOR_HANDLE scenePresentationRtv = localGraph.Rtv(resources.scenePresentation);
+                        const D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthDsv = localGraph.Dsv(resources.sceneDepth);
                         commandList_->RSSetViewports(1, &viewport);
                         commandList_->RSSetScissorRects(1, &scissor);
-                        commandList_->OMSetRenderTargets(1, &scenePresentationRtv_, FALSE, &sceneDsvHandle_);
+                        commandList_->OMSetRenderTargets(1, &scenePresentationRtv, FALSE, &sceneDepthDsv);
                         commandList_->SetGraphicsRootSignature(sceneLineRootSignature_.Get());
                         commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBufferAddress);
                         if (lineVertexCount > 0)

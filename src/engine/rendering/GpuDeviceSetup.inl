@@ -163,6 +163,8 @@
             ThrowIfFailed(device_->CreateDescriptorHeap(&sceneRtvHeapDesc, IID_PPV_ARGS(&sceneRtvHeap_)),
                 "Failed to create scene RTV descriptor heap.");
             sceneRtvDescriptorSize_ = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+            sceneRtvDescriptorAllocator_.Initialize(sceneRtvHeap_.Get(), sceneRtvDescriptorSize_, kSceneRtvDescriptorCount);
+            sceneRtvDescriptorAllocator_.ReserveFirst(kScenePermanentRtvDescriptorCount);
 
             ThrowIfFailed(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_)),
                 "Failed to create fence.");

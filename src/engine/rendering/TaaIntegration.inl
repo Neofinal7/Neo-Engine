@@ -3,7 +3,6 @@
 
         void ResetAntialiasingState()
         {
-            sceneSmaaResolvedThisFrame_ = false;
             sceneAaResolvedThisFrame_ = false;
             sceneAaResolvedSrvGpu_ = {};
         }

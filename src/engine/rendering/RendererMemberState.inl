@@ -58,6 +58,7 @@
         std::array<float, 4> kClearMaterial_{ 0.0f, 0.5f, 0.0f, 1.0f };
         DescriptorAllocator descriptorAllocator_{};
         DescriptorAllocator sceneDescriptorAllocator_{};
+        DescriptorAllocator sceneRtvDescriptorAllocator_{};
         UINT sceneSrvDescriptorSize_ = 0;
         bool imguiContextCreated_ = false;
         bool imguiWin32Initialized_ = false;
@@ -94,9 +95,6 @@
         ComPtr<ID3D12Resource> sceneGBufferAlbedoTexture_;
         ComPtr<ID3D12Resource> sceneGBufferNormalTexture_;
         ComPtr<ID3D12Resource> sceneGBufferMaterialTexture_;
-        ComPtr<ID3D12Resource> sceneSmaaEdgesTexture_;
-        ComPtr<ID3D12Resource> sceneSmaaBlendTexture_;
-        ComPtr<ID3D12Resource> sceneSmaaOutputTexture_;
         ComPtr<ID3D12Resource> sceneSmaaAreaTexture_;
         ComPtr<ID3D12Resource> sceneSmaaSearchTexture_;
         ComPtr<ID3D12Resource> sceneTaaHistoryTextureA_;
@@ -144,9 +142,6 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferNormalRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferMaterialRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneMotionRtv_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaEdgesRtv_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaBlendRtv_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaOutputRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistoryRtvA_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistoryRtvB_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaMetadataRtvA_{};
@@ -159,15 +154,10 @@
         D3D12_CPU_DESCRIPTOR_HANDLE scenePresentationSrvCpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE scenePresentationSrvGpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSrvCpu_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaSrvCpu_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaSrvGpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferAlbedoSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferNormalSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferMaterialSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthSrvCpu_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaEdgesSrvCpu_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaBlendSrvCpu_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaOutputSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaAreaSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaSearchSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistorySrvCpuA_{};
@@ -185,9 +175,6 @@
         D3D12_GPU_DESCRIPTOR_HANDLE sceneGBufferNormalSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneGBufferMaterialSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneDepthSrvGpu_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaEdgesSrvGpu_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaBlendSrvGpu_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaOutputSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaAreaSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaSearchSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaHistorySrvGpuA_{};
@@ -204,9 +191,7 @@
         D3D12_GPU_DESCRIPTOR_HANDLE defaultNormalTextureSrv_{};
         bool sceneColorDisplaySrvAllocated_ = false;
         bool scenePresentationDisplaySrvAllocated_ = false;
-        bool sceneSmaaDisplaySrvAllocated_ = false;
         bool scenePostProcessVolumeDisplaySrvAllocated_ = false;
-        bool sceneSmaaResolvedThisFrame_ = false;
         bool sceneAaResolvedThisFrame_ = false;
         D3D12_GPU_DESCRIPTOR_HANDLE sceneAaResolvedSrvGpu_{};
         bool sceneTaaHistoryValid_ = false;
@@ -261,9 +246,6 @@
         D3D12_RESOURCE_STATES sceneGBufferAlbedoState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         D3D12_RESOURCE_STATES sceneGBufferNormalState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         D3D12_RESOURCE_STATES sceneGBufferMaterialState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        D3D12_RESOURCE_STATES sceneSmaaEdgesState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        D3D12_RESOURCE_STATES sceneSmaaBlendState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        D3D12_RESOURCE_STATES sceneSmaaOutputState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         D3D12_RESOURCE_STATES sceneTaaHistoryStateA_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         D3D12_RESOURCE_STATES sceneTaaHistoryStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         D3D12_RESOURCE_STATES sceneTaaMetadataStateA_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
