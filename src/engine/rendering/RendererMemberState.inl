@@ -356,7 +356,7 @@
         std::vector<TransformState> currentNodeDisplayTransforms_{};
         std::vector<std::uint8_t> currentNodeDisplayTransformsValid_{};
 
-        static constexpr UINT kGpuTimingQueriesPerFrame = 64;
+        static constexpr UINT kGpuTimingQueriesPerFrame = 128;
         std::array<GpuFrameTimingState, kFrameCount> gpuTimingFrames_{};
         ComPtr<ID3D12QueryHeap> gpuTimingQueryHeap_;
         ComPtr<ID3D12Resource> gpuTimingReadbackBuffer_;

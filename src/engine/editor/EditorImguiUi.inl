@@ -4572,31 +4572,22 @@
                 const auto& gpuTimings = renderer_.GpuTimings();
                 const auto& instancingStats = renderer_.CurrentInstancingStats();
                 const ImVec4 statsMetricColor(0.24f, 0.82f, 0.36f, 1.0f);
-                auto findGpuTiming = [&](std::string_view passName) -> const Dx12Renderer::GpuPassTiming*
-                    {
-                        for (const Dx12Renderer::GpuPassTiming& timing : gpuTimings.passes)
-                        {
-                            if (timing.name == passName)
-                            {
-                                return &timing;
-                            }
-                        }
-                        return nullptr;
-                    };
                 auto sumGpuTimings = [&](std::initializer_list<std::string_view> passNames) -> std::pair<bool, double>
                     {
                         double totalMilliseconds = 0.0;
                         bool foundAny = false;
                         for (const std::string_view passName : passNames)
                         {
-                            const Dx12Renderer::GpuPassTiming* timing = findGpuTiming(passName);
-                            if (timing == nullptr)
+                            for (const Dx12Renderer::GpuPassTiming& timing : gpuTimings.passes)
                             {
-                                continue;
-                            }
+                                if (timing.name != passName)
+                                {
+                                    continue;
+                                }
 
-                            totalMilliseconds += timing->milliseconds;
-                            foundAny = true;
+                                totalMilliseconds += timing.milliseconds;
+                                foundAny = true;
+                            }
                         }
 
                         return { foundAny, totalMilliseconds };
@@ -4636,6 +4627,7 @@
                 {
                     ImGui::OpenPopup("##ViewportStatsPopup");
                 }
+                ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f), ImGuiCond_Always);
                 if (ImGui::BeginPopup("##ViewportStatsPopup"))
                 {
                     ImGui::TextDisabled("Choose a stat to show");
@@ -4704,69 +4696,40 @@
                         ImGui::PushStyleColor(ImGuiCol_Text, statsMetricColor);
                         ImGui::Text("%.2f ms", gpuTimings.frameMilliseconds);
                         ImGui::PopStyleColor();
-                        if (gpuTimings.overflowed)
-                        {
-                            ImGui::TextDisabled("Query buffer overflowed; some passes were skipped.");
-                        }
+                        ImGui::TextDisabled("%s", gpuTimings.overflowed ? "Query buffer overflowed; some passes were skipped." : "Query buffer OK");
                         ImGui::Spacing();
-                        const auto [geometryFound, geometryMilliseconds] = sumGpuTimings({ "Geometry" });
-                        const auto [lightingFound, lightingMilliseconds] = sumGpuTimings({ "Lighting" });
-                        const auto [antiAliasingFound, antiAliasingMilliseconds] = sumGpuTimings({ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend", "TAA Resolve" });
-                        const auto [postProcessingFound, postProcessingMilliseconds] = sumGpuTimings({ "Tonemap", "Presentation Copy" });
-                        const auto [selectionOverlayFound, selectionOverlayMilliseconds] = sumGpuTimings({ "Selection Stencil", "Selection Outline", "Scene Lines", "Overlay Lines" });
+                        const double geometryMilliseconds = sumGpuTimings({ "Geometry" }).second;
+                        const double lightingMilliseconds = sumGpuTimings({ "Lighting" }).second;
+                        const double antiAliasingMilliseconds = sumGpuTimings({ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend", "TAA Resolve" }).second;
+                        const double postProcessingMilliseconds = sumGpuTimings({ "Tonemap", "Presentation Copy" }).second;
+                        const double selectionOverlayMilliseconds = sumGpuTimings({ "Selection Stencil", "Selection Outline", "Scene Lines", "Overlay Lines" }).second;
+                        const double frameSetupMilliseconds = sumGpuTimings({ "Frame Setup / Clear" }).second;
+                        const double renderGraphBarriersMilliseconds = sumGpuTimings({ "Render Graph Barriers" }).second;
+                        const double editorUiMilliseconds = sumGpuTimings({ "Editor UI" }).second;
+                        const double presentTransitionMilliseconds = sumGpuTimings({ "Present Transition" }).second;
 
-                        if (geometryFound)
-                        {
-                            drawGpuTimingValueLine("Geometry", geometryMilliseconds);
-                        }
-                        else
-                        {
-                            ImGui::BulletText("Geometry: n/a");
-                        }
-
-                        if (lightingFound)
-                        {
-                            drawGpuTimingValueLine("Lighting", lightingMilliseconds);
-                        }
-                        else
-                        {
-                            ImGui::BulletText("Lighting: n/a");
-                        }
-
-                        if (antiAliasingFound)
-                        {
-                            drawGpuTimingValueLine("Anti-Aliasing", antiAliasingMilliseconds);
-                        }
-                        else
-                        {
-                            ImGui::BulletText("Anti-Aliasing: n/a");
-                        }
-
-                        if (postProcessingFound)
-                        {
-                            drawGpuTimingValueLine("Post Processing", postProcessingMilliseconds);
-                        }
-                        else
-                        {
-                            ImGui::BulletText("Post Processing: n/a");
-                        }
-
-                        if (selectionOverlayFound)
-                        {
-                            drawGpuTimingValueLine("Selection / Overlay", selectionOverlayMilliseconds);
-                        }
+                        drawGpuTimingLine("Geometry", { "Geometry" });
+                        drawGpuTimingLine("Lighting", { "Lighting" });
+                        drawGpuTimingLine("Anti-Aliasing", { "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend", "TAA Resolve" });
+                        drawGpuTimingLine("Post Processing", { "Tonemap", "Presentation Copy" });
+                        drawGpuTimingLine("Selection / Overlay", { "Selection Stencil", "Selection Outline", "Scene Lines", "Overlay Lines" });
+                        drawGpuTimingLine("Frame Setup / Clear", { "Frame Setup / Clear" });
+                        drawGpuTimingLine("Render Graph Barriers", { "Render Graph Barriers" });
+                        drawGpuTimingLine("Editor UI", { "Editor UI" });
+                        drawGpuTimingLine("Present Transition", { "Present Transition" });
 
                         const double categorizedMilliseconds =
                             geometryMilliseconds +
                             lightingMilliseconds +
                             antiAliasingMilliseconds +
                             postProcessingMilliseconds +
-                            selectionOverlayMilliseconds;
+                            selectionOverlayMilliseconds +
+                            frameSetupMilliseconds +
+                            renderGraphBarriersMilliseconds +
+                            editorUiMilliseconds +
+                            presentTransitionMilliseconds;
                         const double unscopedMilliseconds = std::max(0.0, gpuTimings.frameMilliseconds - categorizedMilliseconds);
-                        if (unscopedMilliseconds >= 0.01)
-                        {
-                            drawGpuTimingValueLine("Other GPU Work", unscopedMilliseconds);
-                        }
+                        drawGpuTimingValueLine("Unattributed", unscopedMilliseconds);
 
                         if (ImGui::TreeNode("Details"))
                         {
@@ -4781,6 +4744,11 @@
                             drawGpuTimingLine("TAA resolve", { "TAA Resolve" });
                             drawGpuTimingLine("Tonemap / color grading", { "Tonemap" });
                             drawGpuTimingLine("Presentation copy", { "Presentation Copy" });
+                            drawGpuTimingLine("Frame setup / clear", { "Frame Setup / Clear" });
+                            drawGpuTimingLine("Render graph barriers", { "Render Graph Barriers" });
+                            drawGpuTimingLine("Editor UI", { "Editor UI" });
+                            drawGpuTimingLine("Present transition", { "Present Transition" });
+                            drawGpuTimingValueLine("Unattributed", unscopedMilliseconds);
                             ImGui::TreePop();
                         }
                     }

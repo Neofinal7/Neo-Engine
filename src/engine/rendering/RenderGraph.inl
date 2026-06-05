@@ -241,6 +241,7 @@
 
                     if (!barriers.empty())
                     {
+                        GpuTimingScope barrierScope(renderer_, "Render Graph Barriers");
                         renderer_.commandList_->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
                     }
 
@@ -264,6 +265,7 @@
 
                 if (!barriers.empty())
                 {
+                    GpuTimingScope barrierScope(renderer_, "Render Graph Barriers");
                     renderer_.commandList_->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
                 }
 

@@ -1046,17 +1046,20 @@
                 BeginGpuFrameTiming();
             }
 
-            const D3D12_RESOURCE_BARRIER barrierToRenderTarget = TransitionBarrier(
-                renderTargets_[frameIndex_].Get(),
-                renderTargetStates_[frameIndex_],
-                D3D12_RESOURCE_STATE_RENDER_TARGET);
-            commandList_->ResourceBarrier(1, &barrierToRenderTarget);
-            renderTargetStates_[frameIndex_] = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            {
+                GpuTimingScope frameSetupScope(*this, "Frame Setup / Clear");
+                const D3D12_RESOURCE_BARRIER barrierToRenderTarget = TransitionBarrier(
+                    renderTargets_[frameIndex_].Get(),
+                    renderTargetStates_[frameIndex_],
+                    D3D12_RESOURCE_STATE_RENDER_TARGET);
+                commandList_->ResourceBarrier(1, &barrierToRenderTarget);
+                renderTargetStates_[frameIndex_] = D3D12_RESOURCE_STATE_RENDER_TARGET;
 
-            BindCurrentBackBuffer();
+                BindCurrentBackBuffer();
 
-            const D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle = GetCurrentRtvHandle();
-            commandList_->ClearRenderTargetView(rtvHandle, clearColor_.data(), 0, nullptr);
+                const D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle = GetCurrentRtvHandle();
+                commandList_->ClearRenderTargetView(rtvHandle, clearColor_.data(), 0, nullptr);
+            }
 
             ImGui_ImplWin32_NewFrame();
             ImGui_ImplDX12_NewFrame();
@@ -1071,14 +1074,20 @@
             BindCurrentBackBuffer();
             ID3D12DescriptorHeap* descriptorHeaps[] = { srvHeap_.Get() };
             commandList_->SetDescriptorHeaps(1, descriptorHeaps);
-            ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), commandList_.Get());
+            {
+                GpuTimingScope editorUiScope(*this, "Editor UI");
+                ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), commandList_.Get());
+            }
 
-            const D3D12_RESOURCE_BARRIER barrierToPresent = TransitionBarrier(
-                renderTargets_[frameIndex_].Get(),
-                renderTargetStates_[frameIndex_],
-                D3D12_RESOURCE_STATE_PRESENT);
-            commandList_->ResourceBarrier(1, &barrierToPresent);
-            renderTargetStates_[frameIndex_] = D3D12_RESOURCE_STATE_PRESENT;
+            {
+                GpuTimingScope presentTransitionScope(*this, "Present Transition");
+                const D3D12_RESOURCE_BARRIER barrierToPresent = TransitionBarrier(
+                    renderTargets_[frameIndex_].Get(),
+                    renderTargetStates_[frameIndex_],
+                    D3D12_RESOURCE_STATE_PRESENT);
+                commandList_->ResourceBarrier(1, &barrierToPresent);
+                renderTargetStates_[frameIndex_] = D3D12_RESOURCE_STATE_PRESENT;
+            }
 
             if (gpuTimingEnabled_)
             {
