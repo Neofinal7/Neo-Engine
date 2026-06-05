@@ -964,29 +964,45 @@
             const UINT lineVertexCount = static_cast<UINT>(sceneLines.size());
             const UINT overlayLineVertexCount = static_cast<UINT>(sceneOverlayLines.size());
 
-            if (lineVertexCount > sceneLineVertexCapacity_)
+            const UINT requiredLineVertexCapacity = std::max<UINT>(1u, lineVertexCount) * static_cast<UINT>(kFrameCount);
+            const UINT requiredOverlayLineVertexCapacity = std::max<UINT>(1u, overlayLineVertexCount) * static_cast<UINT>(kFrameCount);
+
+            if (requiredLineVertexCapacity > sceneLineVertexCapacity_)
             {
-                ResizeSceneVertexBuffer(sceneLineVertexBuffer_, sceneLineMapped_, sceneLineVertexCapacity_, lineVertexCount);
+                ResizeSceneVertexBuffer(sceneLineVertexBuffer_, sceneLineMapped_, sceneLineVertexCapacity_, requiredLineVertexCapacity);
             }
-            if (overlayLineVertexCount > sceneOverlayLineVertexCapacity_)
+            if (requiredOverlayLineVertexCapacity > sceneOverlayLineVertexCapacity_)
             {
-                ResizeSceneVertexBuffer(sceneOverlayLineVertexBuffer_, sceneOverlayLineMapped_, sceneOverlayLineVertexCapacity_, overlayLineVertexCount);
+                ResizeSceneVertexBuffer(sceneOverlayLineVertexBuffer_, sceneOverlayLineMapped_, sceneOverlayLineVertexCapacity_, requiredOverlayLineVertexCapacity);
             }
 
-            if (!lineScratchValid && lineVertexCount > 0)
+            const UINT lineFrameVertexCapacity = std::max<UINT>(1u, sceneLineVertexCapacity_ / static_cast<UINT>(kFrameCount));
+            const UINT overlayLineFrameVertexCapacity = std::max<UINT>(1u, sceneOverlayLineVertexCapacity_ / static_cast<UINT>(kFrameCount));
+            const UINT64 lineFrameOffsetVertices = static_cast<UINT64>(frameIndex_) * static_cast<UINT64>(lineFrameVertexCapacity);
+            const UINT64 overlayLineFrameOffsetVertices = static_cast<UINT64>(frameIndex_) * static_cast<UINT64>(overlayLineFrameVertexCapacity);
+
+            if (lineVertexCount > 0)
             {
-                std::memcpy(sceneLineMapped_, sceneLines.data(), static_cast<std::size_t>(lineVertexCount) * sizeof(SceneVertex));
+                std::memcpy(
+                    sceneLineMapped_ + lineFrameOffsetVertices,
+                    sceneLines.data(),
+                    static_cast<std::size_t>(lineVertexCount) * sizeof(SceneVertex));
             }
-            if (!lineScratchValid && overlayLineVertexCount > 0)
+            if (overlayLineVertexCount > 0)
             {
-                std::memcpy(sceneOverlayLineMapped_, sceneOverlayLines.data(), static_cast<std::size_t>(overlayLineVertexCount) * sizeof(SceneVertex));
+                std::memcpy(
+                    sceneOverlayLineMapped_ + overlayLineFrameOffsetVertices,
+                    sceneOverlayLines.data(),
+                    static_cast<std::size_t>(overlayLineVertexCount) * sizeof(SceneVertex));
             }
 
-            sceneLineVbv_.BufferLocation = sceneLineVertexBuffer_->GetGPUVirtualAddress();
+            sceneLineVbv_.BufferLocation =
+                sceneLineVertexBuffer_->GetGPUVirtualAddress() + lineFrameOffsetVertices * sizeof(SceneVertex);
             sceneLineVbv_.StrideInBytes = sizeof(SceneVertex);
             sceneLineVbv_.SizeInBytes = lineVertexCount * static_cast<UINT>(sizeof(SceneVertex));
 
-            sceneOverlayLineVbv_.BufferLocation = sceneOverlayLineVertexBuffer_->GetGPUVirtualAddress();
+            sceneOverlayLineVbv_.BufferLocation =
+                sceneOverlayLineVertexBuffer_->GetGPUVirtualAddress() + overlayLineFrameOffsetVertices * sizeof(SceneVertex);
             sceneOverlayLineVbv_.StrideInBytes = sizeof(SceneVertex);
             sceneOverlayLineVbv_.SizeInBytes = overlayLineVertexCount * static_cast<UINT>(sizeof(SceneVertex));
 
@@ -1086,22 +1102,31 @@
             const D3D12_GPU_VIRTUAL_ADDRESS selectionInstanceBufferBaseAddress =
                 sceneSelectionInstanceBuffer_->GetGPUVirtualAddress() + selectionInstanceFrameOffset;
 
-            const UINT postProcessVolumeCapacityBytes = std::max<UINT>(
+            const UINT postProcessVolumeFrameBytes = std::max<UINT>(
                 static_cast<UINT>(sizeof(PostProcessVolumeGpu)),
                 static_cast<UINT>(postProcessVolumeData.size() * sizeof(PostProcessVolumeGpu)));
-            const bool postProcessVolumeBufferRecreated = EnsureConstantBufferCapacity(
+            const UINT postProcessVolumeCapacityBytes = postProcessVolumeFrameBytes * static_cast<UINT>(kFrameCount);
+            EnsureConstantBufferCapacity(
                 scenePostProcessVolumeBuffer_,
                 scenePostProcessVolumeBufferMapped_,
                 scenePostProcessVolumeBufferCapacity_,
                 postProcessVolumeCapacityBytes);
-            if (postProcessVolumeBufferRecreated || scenePostProcessVolumeSrvGpu_.ptr == 0)
+            const UINT postProcessVolumeFrameStrideBytes =
+                std::max<UINT>(static_cast<UINT>(sizeof(PostProcessVolumeGpu)),
+                    (scenePostProcessVolumeBufferCapacity_ / static_cast<UINT>(kFrameCount) / static_cast<UINT>(sizeof(PostProcessVolumeGpu)))
+                    * static_cast<UINT>(sizeof(PostProcessVolumeGpu)));
+            const UINT postProcessVolumeFirstElement =
+                (frameUploadSlot * postProcessVolumeFrameStrideBytes) / static_cast<UINT>(sizeof(PostProcessVolumeGpu));
+            const UINT postProcessVolumeElementCount =
+                std::max<UINT>(1u, postProcessVolumeFrameStrideBytes / static_cast<UINT>(sizeof(PostProcessVolumeGpu)));
+            if (scenePostProcessVolumeBuffer_ != nullptr)
             {
                 D3D12_SHADER_RESOURCE_VIEW_DESC postProcessVolumeSrvDesc{};
                 postProcessVolumeSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
                 postProcessVolumeSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
                 postProcessVolumeSrvDesc.Format = DXGI_FORMAT_UNKNOWN;
-                postProcessVolumeSrvDesc.Buffer.FirstElement = 0;
-                postProcessVolumeSrvDesc.Buffer.NumElements = std::max<UINT>(1u, scenePostProcessVolumeBufferCapacity_ / sizeof(PostProcessVolumeGpu));
+                postProcessVolumeSrvDesc.Buffer.FirstElement = postProcessVolumeFirstElement;
+                postProcessVolumeSrvDesc.Buffer.NumElements = postProcessVolumeElementCount;
                 postProcessVolumeSrvDesc.Buffer.StructureByteStride = sizeof(PostProcessVolumeGpu);
                 postProcessVolumeSrvDesc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_NONE;
                 device_->CreateShaderResourceView(scenePostProcessVolumeBuffer_.Get(), &postProcessVolumeSrvDesc, scenePostProcessVolumeSrvCpu_);
@@ -1109,11 +1134,17 @@
 
             if (!postProcessVolumeData.empty())
             {
-                std::memcpy(scenePostProcessVolumeBufferMapped_, postProcessVolumeData.data(), postProcessVolumeData.size() * sizeof(PostProcessVolumeGpu));
+                std::memcpy(
+                    scenePostProcessVolumeBufferMapped_ + static_cast<UINT64>(frameUploadSlot) * postProcessVolumeFrameStrideBytes,
+                    postProcessVolumeData.data(),
+                    postProcessVolumeData.size() * sizeof(PostProcessVolumeGpu));
             }
             else if (scenePostProcessVolumeBufferMapped_ != nullptr)
             {
-                std::memset(scenePostProcessVolumeBufferMapped_, 0, sizeof(PostProcessVolumeGpu));
+                std::memset(
+                    scenePostProcessVolumeBufferMapped_ + static_cast<UINT64>(frameUploadSlot) * postProcessVolumeFrameStrideBytes,
+                    0,
+                    sizeof(PostProcessVolumeGpu));
             }
 
             for (std::size_t batchIndex = 0; batchIndex < geometryBatches.size(); ++batchIndex)

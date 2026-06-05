@@ -589,8 +589,8 @@
             createLinePso(false, sceneOverlayLinePso_);
             CreateSmaaPipelines();
 
-            ResizeSceneVertexBuffer(sceneLineVertexBuffer_, sceneLineMapped_, sceneLineVertexCapacity_, kSceneVertexCapacity);
-            ResizeSceneVertexBuffer(sceneOverlayLineVertexBuffer_, sceneOverlayLineMapped_, sceneOverlayLineVertexCapacity_, kSceneVertexCapacity);
+            ResizeSceneVertexBuffer(sceneLineVertexBuffer_, sceneLineMapped_, sceneLineVertexCapacity_, kSceneVertexCapacity * static_cast<UINT>(kFrameCount));
+            ResizeSceneVertexBuffer(sceneOverlayLineVertexBuffer_, sceneOverlayLineMapped_, sceneOverlayLineVertexCapacity_, kSceneVertexCapacity * static_cast<UINT>(kFrameCount));
             sceneLineScratch_.reserve(4096);
             sceneOverlayLineScratch_.reserve(1536);
         }
