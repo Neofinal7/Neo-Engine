@@ -237,7 +237,6 @@
         std::array<D3D12_RESOURCE_STATES, kFrameCount> renderTargetStates_
         {
             D3D12_RESOURCE_STATE_PRESENT,
-            D3D12_RESOURCE_STATE_PRESENT,
             D3D12_RESOURCE_STATE_PRESENT
         };
         D3D12_RESOURCE_STATES sceneColorState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
