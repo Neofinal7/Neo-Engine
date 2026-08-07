@@ -341,6 +341,37 @@
         }
 
 
+        bool IsSdlKeyDown(SDL_Scancode scancode) const
+        {
+            int keyCount = 0;
+            const bool* keyboardState = SDL_GetKeyboardState(&keyCount);
+            return keyboardState != nullptr
+                && static_cast<int>(scancode) < keyCount
+                && keyboardState[scancode];
+        }
+
+
+        bool IsMainWindowFocused() const
+        {
+            return window_ != nullptr && SDL_GetKeyboardFocus() == window_;
+        }
+
+
+        bool BeginCameraMouseCapture()
+        {
+            return window_ != nullptr && SDL_SetWindowRelativeMouseMode(window_, true);
+        }
+
+
+        void EndCameraMouseCapture()
+        {
+            if (window_ != nullptr)
+            {
+                SDL_SetWindowRelativeMouseMode(window_, false);
+            }
+        }
+
+
         bool IsSimulationPaused() const
         {
             return viewportMode_ == ViewportMode::Play && simulationPaused_;
@@ -381,8 +412,8 @@
 
         void UpdateViewportCamera(float deltaSeconds, bool viewportHovered)
         {
-            const bool windowFocused = GetForegroundWindow() == hwnd_;
-            const bool rightMouseDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+            const bool windowFocused = IsMainWindowFocused();
+            const bool rightMouseDown = rightMouseDown_;
 
             if (!viewportCameraActive_)
             {
@@ -391,36 +422,31 @@
                     return;
                 }
 
+                if (!BeginCameraMouseCapture())
+                {
+                    return;
+                }
                 viewportCameraActive_ = true;
-                SetCapture(hwnd_);
-                GetCursorPos(&viewportCameraAnchorScreen_);
             }
 
             if (!windowFocused || !rightMouseDown)
             {
                 viewportCameraActive_ = false;
-                if (GetCapture() == hwnd_)
-                {
-                    ReleaseCapture();
-                }
+                EndCameraMouseCapture();
                 return;
             }
 
-            POINT currentCursorScreen{};
-            GetCursorPos(&currentCursorScreen);
-
-            const float mouseDeltaX = static_cast<float>(currentCursorScreen.x - viewportCameraAnchorScreen_.x);
-            const float mouseDeltaY = static_cast<float>(currentCursorScreen.y - viewportCameraAnchorScreen_.y);
+            const float mouseDeltaX = relativeMouseDeltaX_;
+            const float mouseDeltaY = relativeMouseDeltaY_;
 
             if (std::fabs(mouseDeltaX) > 0.0f || std::fabs(mouseDeltaY) > 0.0f)
             {
                 camera_.yawDegrees += mouseDeltaX * camera_.lookSensitivity;
                 camera_.pitchDegrees = std::clamp(camera_.pitchDegrees - mouseDeltaY * camera_.lookSensitivity, -89.0f, 89.0f);
-                SetCursorPos(viewportCameraAnchorScreen_.x, viewportCameraAnchorScreen_.y);
             }
 
-            const bool fastMove = (GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0 || (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0;
-            const bool slowMove = (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0 || (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
+            const bool fastMove = IsSdlKeyDown(SDL_SCANCODE_LSHIFT) || IsSdlKeyDown(SDL_SCANCODE_RSHIFT);
+            const bool slowMove = IsSdlKeyDown(SDL_SCANCODE_LALT) || IsSdlKeyDown(SDL_SCANCODE_RALT);
 
             float movementSpeed = camera_.moveSpeed;
             if (fastMove)
@@ -445,27 +471,27 @@
             const Vec3f up = worldUp;
 
             Vec3f movement{};
-            if ((GetAsyncKeyState('W') & 0x8000) != 0)
+            if (IsSdlKeyDown(SDL_SCANCODE_W))
             {
                 movement += forward;
             }
-            if ((GetAsyncKeyState('S') & 0x8000) != 0)
+            if (IsSdlKeyDown(SDL_SCANCODE_S))
             {
                 movement -= forward;
             }
-            if ((GetAsyncKeyState('D') & 0x8000) != 0)
+            if (IsSdlKeyDown(SDL_SCANCODE_D))
             {
                 movement += right;
             }
-            if ((GetAsyncKeyState('A') & 0x8000) != 0)
+            if (IsSdlKeyDown(SDL_SCANCODE_A))
             {
                 movement -= right;
             }
-            if ((GetAsyncKeyState('E') & 0x8000) != 0)
+            if (IsSdlKeyDown(SDL_SCANCODE_E))
             {
                 movement += up;
             }
-            if ((GetAsyncKeyState('Q') & 0x8000) != 0)
+            if (IsSdlKeyDown(SDL_SCANCODE_Q))
             {
                 movement -= up;
             }
@@ -516,8 +542,8 @@
 
         void UpdateStaticMeshPreviewCamera(float deltaSeconds, bool previewHovered)
         {
-            const bool windowFocused = GetForegroundWindow() == hwnd_;
-            const bool rightMouseDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+            const bool windowFocused = IsMainWindowFocused();
+            const bool rightMouseDown = rightMouseDown_;
 
             if (!staticMeshPreviewCameraActive_)
             {
@@ -526,35 +552,30 @@
                     return;
                 }
 
+                if (!BeginCameraMouseCapture())
+                {
+                    return;
+                }
                 staticMeshPreviewCameraActive_ = true;
-                SetCapture(hwnd_);
-                GetCursorPos(&staticMeshPreviewCameraAnchorScreen_);
             }
 
             if (!windowFocused || !rightMouseDown)
             {
                 staticMeshPreviewCameraActive_ = false;
-                if (GetCapture() == hwnd_)
-                {
-                    ReleaseCapture();
-                }
+                EndCameraMouseCapture();
                 return;
             }
 
-            POINT currentCursorScreen{};
-            GetCursorPos(&currentCursorScreen);
-
-            const float mouseDeltaX = static_cast<float>(currentCursorScreen.x - staticMeshPreviewCameraAnchorScreen_.x);
-            const float mouseDeltaY = static_cast<float>(currentCursorScreen.y - staticMeshPreviewCameraAnchorScreen_.y);
+            const float mouseDeltaX = relativeMouseDeltaX_;
+            const float mouseDeltaY = relativeMouseDeltaY_;
             if (std::fabs(mouseDeltaX) > 0.0f || std::fabs(mouseDeltaY) > 0.0f)
             {
                 staticMeshEditorCamera_.yawDegrees += mouseDeltaX * staticMeshEditorCamera_.lookSensitivity;
                 staticMeshEditorCamera_.pitchDegrees = std::clamp(staticMeshEditorCamera_.pitchDegrees - mouseDeltaY * staticMeshEditorCamera_.lookSensitivity, -89.0f, 89.0f);
-                SetCursorPos(staticMeshPreviewCameraAnchorScreen_.x, staticMeshPreviewCameraAnchorScreen_.y);
             }
 
-            const bool fastMove = (GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0 || (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0;
-            const bool slowMove = (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0 || (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
+            const bool fastMove = IsSdlKeyDown(SDL_SCANCODE_LSHIFT) || IsSdlKeyDown(SDL_SCANCODE_RSHIFT);
+            const bool slowMove = IsSdlKeyDown(SDL_SCANCODE_LALT) || IsSdlKeyDown(SDL_SCANCODE_RALT);
             float movementSpeed = staticMeshEditorCamera_.moveSpeed;
             if (fastMove)
             {
@@ -577,12 +598,12 @@
             right = Normalize(right);
 
             Vec3f movement{};
-            if ((GetAsyncKeyState('W') & 0x8000) != 0) { movement += forward; }
-            if ((GetAsyncKeyState('S') & 0x8000) != 0) { movement -= forward; }
-            if ((GetAsyncKeyState('D') & 0x8000) != 0) { movement += right; }
-            if ((GetAsyncKeyState('A') & 0x8000) != 0) { movement -= right; }
-            if ((GetAsyncKeyState('E') & 0x8000) != 0) { movement += worldUp; }
-            if ((GetAsyncKeyState('Q') & 0x8000) != 0) { movement -= worldUp; }
+            if (IsSdlKeyDown(SDL_SCANCODE_W)) { movement += forward; }
+            if (IsSdlKeyDown(SDL_SCANCODE_S)) { movement -= forward; }
+            if (IsSdlKeyDown(SDL_SCANCODE_D)) { movement += right; }
+            if (IsSdlKeyDown(SDL_SCANCODE_A)) { movement -= right; }
+            if (IsSdlKeyDown(SDL_SCANCODE_E)) { movement += worldUp; }
+            if (IsSdlKeyDown(SDL_SCANCODE_Q)) { movement -= worldUp; }
 
             if (LengthSquared(movement) > 0.0001f)
             {
@@ -598,8 +619,8 @@
 
         void UpdateMaterialPreviewCamera(float deltaSeconds, bool previewHovered)
         {
-            const bool windowFocused = GetForegroundWindow() == hwnd_;
-            const bool rightMouseDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+            const bool windowFocused = IsMainWindowFocused();
+            const bool rightMouseDown = rightMouseDown_;
             const float scrollDelta = ImGui::GetIO().MouseWheel;
 
             if (!materialEditorPreviewCameraActive_)
@@ -611,48 +632,40 @@
 
                 if (rightMouseDown)
                 {
+                    if (!BeginCameraMouseCapture())
+                    {
+                        return;
+                    }
                     materialEditorPreviewCameraActive_ = true;
-                    SetCapture(hwnd_);
-                    GetCursorPos(&materialEditorPreviewCameraAnchorScreen_);
                 }
             }
 
             if (!windowFocused)
             {
                 materialEditorPreviewCameraActive_ = false;
-                if (GetCapture() == hwnd_)
-                {
-                    ReleaseCapture();
-                }
+                EndCameraMouseCapture();
                 return;
             }
 
             if (!rightMouseDown)
             {
                 materialEditorPreviewCameraActive_ = false;
-                if (GetCapture() == hwnd_)
-                {
-                    ReleaseCapture();
-                }
+                EndCameraMouseCapture();
             }
 
             if (materialEditorPreviewCameraActive_ && rightMouseDown)
             {
-                POINT currentCursorScreen{};
-                GetCursorPos(&currentCursorScreen);
-
-                const float mouseDeltaX = static_cast<float>(currentCursorScreen.x - materialEditorPreviewCameraAnchorScreen_.x);
-                const float mouseDeltaY = static_cast<float>(currentCursorScreen.y - materialEditorPreviewCameraAnchorScreen_.y);
+                const float mouseDeltaX = relativeMouseDeltaX_;
+                const float mouseDeltaY = relativeMouseDeltaY_;
                 if (std::fabs(mouseDeltaX) > 0.0f || std::fabs(mouseDeltaY) > 0.0f)
                 {
                     materialEditorPreviewCamera_.yawDegrees += mouseDeltaX * materialEditorPreviewCamera_.lookSensitivity;
                     materialEditorPreviewCamera_.pitchDegrees = std::clamp(materialEditorPreviewCamera_.pitchDegrees - mouseDeltaY * materialEditorPreviewCamera_.lookSensitivity, -89.0f, 89.0f);
-                    SetCursorPos(materialEditorPreviewCameraAnchorScreen_.x, materialEditorPreviewCameraAnchorScreen_.y);
                 }
             }
 
-            const bool fastMove = (GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0 || (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0;
-            const bool slowMove = (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0 || (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
+            const bool fastMove = IsSdlKeyDown(SDL_SCANCODE_LSHIFT) || IsSdlKeyDown(SDL_SCANCODE_RSHIFT);
+            const bool slowMove = IsSdlKeyDown(SDL_SCANCODE_LALT) || IsSdlKeyDown(SDL_SCANCODE_RALT);
             float movementSpeed = materialEditorPreviewCamera_.moveSpeed;
             if (fastMove)
             {
@@ -675,12 +688,12 @@
             right = Normalize(right);
 
             Vec3f movement{};
-            if ((GetAsyncKeyState('W') & 0x8000) != 0) { movement += forward; }
-            if ((GetAsyncKeyState('S') & 0x8000) != 0) { movement -= forward; }
-            if ((GetAsyncKeyState('D') & 0x8000) != 0) { movement += right; }
-            if ((GetAsyncKeyState('A') & 0x8000) != 0) { movement -= right; }
-            if ((GetAsyncKeyState('E') & 0x8000) != 0) { movement += worldUp; }
-            if ((GetAsyncKeyState('Q') & 0x8000) != 0) { movement -= worldUp; }
+            if (IsSdlKeyDown(SDL_SCANCODE_W)) { movement += forward; }
+            if (IsSdlKeyDown(SDL_SCANCODE_S)) { movement -= forward; }
+            if (IsSdlKeyDown(SDL_SCANCODE_D)) { movement += right; }
+            if (IsSdlKeyDown(SDL_SCANCODE_A)) { movement -= right; }
+            if (IsSdlKeyDown(SDL_SCANCODE_E)) { movement += worldUp; }
+            if (IsSdlKeyDown(SDL_SCANCODE_Q)) { movement -= worldUp; }
 
             if (LengthSquared(movement) > 0.0001f)
             {

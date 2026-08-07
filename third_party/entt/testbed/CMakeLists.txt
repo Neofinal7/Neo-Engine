@@ -2,19 +2,17 @@
 
 include(FetchContent)
 
-# Fetch SDL3
-
-FetchContent_Declare(
-    SDL3
-    GIT_REPOSITORY https://github.com/libsdl-org/SDL
-    GIT_TAG release-3.2.10
-    GIT_SHALLOW 1
-)
-
-option(SDL_STATIC "Enable SDL static library" ON)
-option(SDL_SHARED "Disable SDL shared library" OFF)
-
-FetchContent_MakeAvailable(SDL3)
+# Reuse Neo Engine's vendored SDL3 instead of creating another nested clone.
+if(NOT TARGET SDL3::SDL3)
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+    set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+    set(SDL_UNINSTALL OFF CACHE BOOL "" FORCE)
+    add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../SDL3 ${CMAKE_BINARY_DIR}/neo-sdl3 EXCLUDE_FROM_ALL)
+endif()
 
 # Fetch ImGui
 

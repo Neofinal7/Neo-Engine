@@ -4,13 +4,26 @@
 #include <array>
 #include <algorithm>
 #include <cctype>
+#include <string>
 #include <string_view>
 
-#include <Windows.h>
-#include <shellapi.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
 
 namespace
 {
+    std::filesystem::path PathFromUtf8(std::string_view text)
+    {
+        std::u8string encoded;
+        encoded.reserve(text.size());
+        for (const char character : text)
+        {
+            encoded.push_back(static_cast<char8_t>(character));
+        }
+        return std::filesystem::path(encoded);
+    }
+
+
     bool IsProjectManifestPath(const std::filesystem::path& path)
     {
         std::string extension = path.extension().generic_string();
@@ -21,33 +34,25 @@ namespace
         return extension == ".project" || extension == ".neo-project";
     }
 
-    std::filesystem::path ParseProjectPathFromCommandLine()
+    std::filesystem::path ParseProjectPathFromCommandLine(int argumentCount, char** argumentValues)
     {
-        int argumentCount = 0;
-        LPWSTR* argumentValues = CommandLineToArgvW(GetCommandLineW(), &argumentCount);
-        if (argumentValues == nullptr)
-        {
-            return {};
-        }
-
         std::filesystem::path projectPath;
         for (int index = 1; index < argumentCount; ++index)
         {
-            const std::wstring_view argument(argumentValues[index]);
-            if (argument == L"--project" && index + 1 < argumentCount)
+            const std::string_view argument(argumentValues[index] != nullptr ? argumentValues[index] : "");
+            if (argument == "--project" && index + 1 < argumentCount)
             {
-                projectPath = std::filesystem::path(argumentValues[index + 1]);
+                projectPath = PathFromUtf8(argumentValues[index + 1]);
                 ++index;
                 continue;
             }
 
-            if (!argument.empty() && argument.front() != L'-' && projectPath.empty())
+            if (!argument.empty() && argument.front() != '-' && projectPath.empty())
             {
-                projectPath = std::filesystem::path(argumentValues[index]);
+                projectPath = PathFromUtf8(argument);
             }
         }
 
-        LocalFree(argumentValues);
         return projectPath;
     }
 
@@ -97,14 +102,14 @@ namespace
 
     int Fail(const std::string& message, const char* title)
     {
-        MessageBoxA(nullptr, message.c_str(), title, MB_OK | MB_ICONERROR);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, message.c_str(), nullptr);
         return -1;
     }
 }
 
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
+int main(int argc, char** argv)
 {
-    std::filesystem::path projectPath = ParseProjectPathFromCommandLine();
+    std::filesystem::path projectPath = ParseProjectPathFromCommandLine(argc, argv);
     if (projectPath.empty())
     {
         projectPath = FindAdjacentProjectFile();

@@ -27,7 +27,6 @@
 #include <vector>
 #include <thread>
 
-#include <Windows.h>
 #include <mmsystem.h>
 #include <DirectXMath.h>
 #include <d3d12.h>
@@ -43,7 +42,7 @@
 
 #include <imgui.h>
 #include <imgui_impl_dx12.h>
-#include <imgui_impl_win32.h>
+#include <imgui_impl_sdl3.h>
 #include <imgui_internal.h>
 #include <ImGuizmo.h>
 #include <entt/entt.hpp>
@@ -88,8 +87,6 @@ JPH_SUPPRESS_WARNINGS
 using Microsoft::WRL::ComPtr;
 using namespace JPH;
 
-extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
-
 namespace
 {
     using namespace Neo::Engine::Internal;
@@ -110,9 +107,9 @@ namespace
 
 namespace Neo
 {
-    int EngineApp::Run(HINSTANCE instance, int showCommand, const EngineAppLaunchOptions& options)
+    int EngineApp::Run(const EngineAppLaunchOptions& options)
     {
         EngineAppImpl app(options);
-        return app.Run(instance, showCommand);
+        return app.Run();
     }
 }

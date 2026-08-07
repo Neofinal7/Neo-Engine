@@ -1290,7 +1290,7 @@
             }
 
             std::filesystem::path targetFolder;
-            if (!PickFolderDialog(hwnd_, targetFolder))
+            if (!PickFolderDialog(nativeWindow_, targetFolder))
             {
                 return false;
             }

@@ -284,13 +284,17 @@
 
         bool IsCtrlModifierDown() const
         {
-            return (GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0 || (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0;
+            const bool* keyboardState = SDL_GetKeyboardState(nullptr);
+            return keyboardState != nullptr
+                && (keyboardState[SDL_SCANCODE_LCTRL] || keyboardState[SDL_SCANCODE_RCTRL]);
         }
 
 
         bool IsShiftModifierDown() const
         {
-            return (GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0 || (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0;
+            const bool* keyboardState = SDL_GetKeyboardState(nullptr);
+            return keyboardState != nullptr
+                && (keyboardState[SDL_SCANCODE_LSHIFT] || keyboardState[SDL_SCANCODE_RSHIFT]);
         }
 
 

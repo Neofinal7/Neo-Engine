@@ -2,8 +2,6 @@
 
 #include <filesystem>
 
-#include <Windows.h>
-
 namespace Neo
 {
     enum class EngineAppHostMode
@@ -21,6 +19,6 @@ namespace Neo
     class EngineApp
     {
     public:
-        int Run(HINSTANCE instance, int showCommand, const EngineAppLaunchOptions& options = {});
+        int Run(const EngineAppLaunchOptions& options = {});
     };
 }

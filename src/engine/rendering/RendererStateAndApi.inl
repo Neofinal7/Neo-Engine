@@ -811,14 +811,29 @@
             jobSystem_ = jobSystem;
         }
 
-        void Initialize(HWND hwnd, UINT width, UINT height)
+        void Initialize(SDL_Window* sdlWindow, UINT width, UINT height)
         {
             if (initialized_)
             {
                 return;
             }
 
-            hwnd_ = hwnd;
+            sdlWindow_ = sdlWindow;
+            if (sdlWindow_ == nullptr)
+            {
+                throw std::runtime_error("Cannot initialize the renderer without an SDL window.");
+            }
+
+            const SDL_PropertiesID windowProperties = SDL_GetWindowProperties(sdlWindow_);
+            nativeWindow_ = static_cast<HWND>(SDL_GetPointerProperty(
+                windowProperties,
+                SDL_PROP_WINDOW_WIN32_HWND_POINTER,
+                nullptr));
+            if (nativeWindow_ == nullptr)
+            {
+                throw std::runtime_error("SDL did not expose a Win32 window handle for the Direct3D 12 swap chain.");
+            }
+
             width_ = width;
             height_ = height;
 
@@ -865,10 +880,10 @@
                 imguiDx12Initialized_ = false;
             }
 
-            if (imguiWin32Initialized_)
+            if (imguiSdl3Initialized_)
             {
-                ImGui_ImplWin32_Shutdown();
-                imguiWin32Initialized_ = false;
+                ImGui_ImplSDL3_Shutdown();
+                imguiSdl3Initialized_ = false;
             }
 
             if (imguiContextCreated_)
@@ -1065,6 +1080,8 @@
             cachedLineScratchEpoch_ = std::numeric_limits<std::uint64_t>::max();
             cachedInverseViewProjValid_ = false;
             initialized_ = false;
+            nativeWindow_ = nullptr;
+            sdlWindow_ = nullptr;
         }
 
         void HandleResize(UINT width, UINT height)
@@ -1111,12 +1128,6 @@
             return initialized_ && width_ > 0 && height_ > 0;
         }
 
-        bool HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
-        {
-            return ImGui::GetCurrentContext() != nullptr
-                && ImGui_ImplWin32_WndProcHandler(hwnd, msg, wParam, lParam) != 0;
-        }
-
         void BeginFrame()
         {
             WaitForCurrentFrame();
@@ -1148,7 +1159,7 @@
                 commandList_->ClearRenderTargetView(rtvHandle, clearColor_.data(), 0, nullptr);
             }
 
-            ImGui_ImplWin32_NewFrame();
+            ImGui_ImplSDL3_NewFrame();
             ImGui_ImplDX12_NewFrame();
             ImGui::NewFrame();
         }

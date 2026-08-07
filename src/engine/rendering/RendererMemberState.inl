@@ -33,7 +33,8 @@
             float normalStrength = 1.0f;
         };
 
-        HWND hwnd_ = nullptr;
+        SDL_Window* sdlWindow_ = nullptr;
+        HWND nativeWindow_ = nullptr;
         UINT width_ = 0;
         UINT height_ = 0;
         bool initialized_ = false;
@@ -61,7 +62,7 @@
         DescriptorAllocator sceneRtvDescriptorAllocator_{};
         UINT sceneSrvDescriptorSize_ = 0;
         bool imguiContextCreated_ = false;
-        bool imguiWin32Initialized_ = false;
+        bool imguiSdl3Initialized_ = false;
         bool imguiDx12Initialized_ = false;
         bool allowTearing_ = false;
         bool sceneVrs1Supported_ = false;

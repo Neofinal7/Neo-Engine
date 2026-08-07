@@ -200,14 +200,14 @@
             ThrowIfFailed(
                 factory_->CreateSwapChainForHwnd(
                     commandQueue_.Get(),
-                    hwnd_,
+                    nativeWindow_,
                     &swapChainDesc,
                     nullptr,
                     nullptr,
                     &swapChain1),
                 "Failed to create swap chain.");
 
-            ThrowIfFailed(factory_->MakeWindowAssociation(hwnd_, DXGI_MWA_NO_ALT_ENTER), "Failed to configure DXGI window association.");
+            ThrowIfFailed(factory_->MakeWindowAssociation(nativeWindow_, DXGI_MWA_NO_ALT_ENTER), "Failed to configure DXGI window association.");
             ThrowIfFailed(swapChain1.As(&swapChain_), "Failed to acquire IDXGISwapChain3 interface.");
             frameIndex_ = swapChain_->GetCurrentBackBufferIndex();
         }
@@ -259,11 +259,11 @@
             ImGui::StyleColorsDark();
             ApplyImGuiTheme();
 
-            if (!ImGui_ImplWin32_Init(hwnd_))
+            if (!ImGui_ImplSDL3_InitForD3D(sdlWindow_))
             {
-                throw std::runtime_error("Failed to initialize ImGui Win32 backend.");
+                throw std::runtime_error("Failed to initialize ImGui SDL3 backend.");
             }
-            imguiWin32Initialized_ = true;
+            imguiSdl3Initialized_ = true;
 
             ImGui_ImplDX12_InitInfo initInfo{};
             initInfo.Device = device_.Get();

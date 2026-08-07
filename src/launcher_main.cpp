@@ -1,9 +1,11 @@
 #include "neo/EngineApp.h"
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
+#include <SDL3/SDL_main.h>
+
+int main(int, char**)
 {
     Neo::EngineApp app;
     Neo::EngineAppLaunchOptions options{};
     options.hostMode = Neo::EngineAppHostMode::Launcher;
-    return app.Run(instance, showCommand, options);
+    return app.Run(options);
 }

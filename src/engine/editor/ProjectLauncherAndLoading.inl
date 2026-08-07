@@ -198,18 +198,17 @@
 
             if (launchOptions_.startupProjectPath.empty())
             {
-                MessageBoxA(
-                    nullptr,
-                    "Launch a project from NeoLauncher.exe or double-click a project's .exe file.",
+                ShowEngineMessageBox(
+                    SDL_MESSAGEBOX_INFORMATION,
                     "Neo Engine Editor",
-                    MB_OK | MB_ICONINFORMATION);
+                    "Launch a project from NeoLauncher.exe or double-click a project's .exe file.");
                 return false;
             }
 
             std::string errorMessage;
             if (!currentProject_.Open(launchOptions_.startupProjectPath, &errorMessage))
             {
-                MessageBoxA(nullptr, errorMessage.c_str(), "Open Project Failed", MB_OK | MB_ICONERROR);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Open Project Failed", errorMessage.c_str());
                 return false;
             }
 
@@ -344,14 +343,14 @@
             std::string errorMessage;
             if (!currentProject_.SaveManifest(&errorMessage))
             {
-                MessageBoxA(hwnd_, errorMessage.c_str(), "Project Setup Failed", MB_OK | MB_ICONERROR);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Project Setup Failed", errorMessage.c_str());
                 return false;
             }
 
             const std::filesystem::path projectHostPath = Neo::Core::Platform::ExecutableDirectory() / "NeoProjectHost.exe";
             if (!currentProject_.SyncProjectExecutable(projectHostPath, &errorMessage))
             {
-                MessageBoxA(hwnd_, errorMessage.c_str(), "Project Setup Failed", MB_OK | MB_ICONERROR);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Project Setup Failed", errorMessage.c_str());
                 return false;
             }
 
@@ -364,7 +363,7 @@
             std::string errorMessage;
             if (!Neo::Core::Platform::LaunchProcess(currentProject_.ProjectExecutablePath(), L"", &errorMessage))
             {
-                MessageBoxA(hwnd_, errorMessage.c_str(), "Launch Project Failed", MB_OK | MB_ICONERROR);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Launch Project Failed", errorMessage.c_str());
                 return false;
             }
 
@@ -384,7 +383,7 @@
             const std::string locationText = launcherProjectLocation_.data();
             if (locationText.empty())
             {
-                MessageBoxA(hwnd_, "Choose a project folder before creating a project.", "Create Project Failed", MB_OK | MB_ICONWARNING);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_WARNING, "Create Project Failed", "Choose a project folder before creating a project.");
                 return false;
             }
 
@@ -399,7 +398,7 @@
             const std::string projectName = launcherProjectName_.data();
             if (!currentProject_.Create(projectRoot, projectName, &errorMessage))
             {
-                MessageBoxA(hwnd_, errorMessage.c_str(), "Create Project Failed", MB_OK | MB_ICONERROR);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Create Project Failed", errorMessage.c_str());
                 return false;
             }
 
@@ -429,14 +428,14 @@
                         }),
                     recentProjects_.end());
                 SaveRecentProjects();
-                MessageBoxA(hwnd_, "That project no longer exists on disk.", "Open Project Failed", MB_OK | MB_ICONWARNING);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_WARNING, "Open Project Failed", "That project no longer exists on disk.");
                 return false;
             }
 
             std::string errorMessage;
             if (!currentProject_.Open(resolvedProjectPath, &errorMessage))
             {
-                MessageBoxA(hwnd_, errorMessage.c_str(), "Open Project Failed", MB_OK | MB_ICONERROR);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Open Project Failed", errorMessage.c_str());
                 return false;
             }
 
@@ -629,12 +628,12 @@
         {
             if (!currentProject_.IsValid())
             {
-                MessageBoxA(hwnd_, "Open a project before importing files.", "Import Files", MB_OK | MB_ICONWARNING);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_WARNING, "Import Files", "Open a project before importing files.");
                 return false;
             }
 
             std::vector<std::filesystem::path> sourceFiles;
-            if (!PickFilesDialog(hwnd_, sourceFiles))
+                if (!PickFilesDialog(nativeWindow_, sourceFiles))
             {
                 return false;
             }
@@ -644,7 +643,7 @@
             std::filesystem::create_directories(importDirectory, ec);
             if (ec)
             {
-                MessageBoxA(hwnd_, "Failed to create the current Content folder.", "Import Files", MB_OK | MB_ICONERROR);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Import Files", "Failed to create the current Content folder.");
                 return false;
             }
 
@@ -720,7 +719,7 @@
                 || !std::filesystem::is_regular_file(resolvedProjectPath, validationEc)
                 || validationEc)
             {
-                MessageBoxA(hwnd_, "The selected entry is not a valid project manifest.", "Delete Project Failed", MB_OK | MB_ICONWARNING);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_WARNING, "Delete Project Failed", "The selected entry is not a valid project manifest.");
                 return false;
             }
 
@@ -731,14 +730,13 @@
                 || !std::filesystem::is_directory(projectRoot, validationEc)
                 || validationEc)
             {
-                MessageBoxA(hwnd_, "The project folder is not safe to delete.", "Delete Project Failed", MB_OK | MB_ICONWARNING);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_WARNING, "Delete Project Failed", "The project folder is not safe to delete.");
                 return false;
             }
             const std::string projectLabel = projectRoot.filename().generic_string();
             const std::string message = "Delete project " + projectLabel + "?\n\nThis will remove the project folder from disk.";
 
-            const int response = MessageBoxA(hwnd_, message.c_str(), "Delete Project", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
-            if (response != IDYES)
+            if (!ConfirmEngineMessageBox("Delete Project", message.c_str()))
             {
                 return false;
             }
@@ -748,7 +746,7 @@
             if (ec)
             {
                 const std::string errorText = "Failed to delete project folder:\n" + projectRoot.generic_string();
-                MessageBoxA(hwnd_, errorText.c_str(), "Delete Project Failed", MB_OK | MB_ICONERROR);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Delete Project Failed", errorText.c_str());
                 return false;
             }
 

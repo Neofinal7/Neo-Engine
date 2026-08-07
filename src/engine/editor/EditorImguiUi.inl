@@ -1378,7 +1378,7 @@
         {
             if (!currentProject_.IsValid())
             {
-                MessageBoxA(hwnd_, "Open a project before creating folders.", "Create Folder", MB_OK | MB_ICONWARNING);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_WARNING, "Create Folder", "Open a project before creating folders.");
                 return false;
             }
 
@@ -1387,7 +1387,7 @@
             std::filesystem::create_directories(currentProject_.ContentPath(), ec);
             if (ec)
             {
-                MessageBoxA(hwnd_, "Failed to create the Content folder.", "Create Folder", MB_OK | MB_ICONERROR);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Create Folder", "Failed to create the Content folder.");
                 return false;
             }
 
@@ -1395,7 +1395,7 @@
             std::filesystem::create_directories(parentFolder, ec);
             if (ec)
             {
-                MessageBoxA(hwnd_, "Failed to create the current folder.", "Create Folder", MB_OK | MB_ICONERROR);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Create Folder", "Failed to create the current folder.");
                 return false;
             }
 
@@ -1403,7 +1403,7 @@
             std::filesystem::create_directories(folderPath, ec);
             if (ec)
             {
-                MessageBoxA(hwnd_, "Failed to create the folder.", "Create Folder", MB_OK | MB_ICONERROR);
+                ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Create Folder", "Failed to create the folder.");
                 return false;
             }
 
@@ -2394,9 +2394,9 @@
             {
                 viewportFullscreen_ = !viewportFullscreen_;
                 viewportCameraActive_ = false;
-                if (GetCapture() == hwnd_)
+                if (window_ != nullptr)
                 {
-                    ReleaseCapture();
+                    SDL_SetWindowRelativeMouseMode(window_, false);
                 }
                 if (!viewportFullscreen_)
                 {
@@ -4300,9 +4300,9 @@
             if (!visible)
             {
                 viewportCameraActive_ = false;
-                if (GetCapture() == hwnd_)
+                if (window_ != nullptr)
                 {
-                    ReleaseCapture();
+                    SDL_SetWindowRelativeMouseMode(window_, false);
                 }
                 ImGui::End();
                 return;
@@ -5536,9 +5536,9 @@
             {
                 staticMeshPreviewCameraActive_ = false;
                 staticMeshEditorGizmoActive_ = false;
-                if (GetCapture() == hwnd_)
+                if (window_ != nullptr)
                 {
-                    ReleaseCapture();
+                    SDL_SetWindowRelativeMouseMode(window_, false);
                 }
                 ImGui::End();
                 return;
@@ -5645,9 +5645,9 @@
             if (!materialEditorOpen_ || !visible)
             {
                 materialEditorPreviewCameraActive_ = false;
-                if (GetCapture() == hwnd_)
+                if (window_ != nullptr)
                 {
-                    ReleaseCapture();
+                    SDL_SetWindowRelativeMouseMode(window_, false);
                 }
                 ImGui::End();
                 return;

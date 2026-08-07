@@ -59,6 +59,18 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(dxc)
 
+# SDL3 is vendored into the engine repository. Build only the static runtime
+# used by Neo Engine; tests, examples, and installation targets belong to the
+# standalone SDL project and are not part of the engine build.
+set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_STATIC ON CACHE BOOL "" FORCE)
+set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+set(SDL_UNINSTALL OFF CACHE BOOL "" FORCE)
+add_subdirectory(third_party/SDL3 EXCLUDE_FROM_ALL)
+
 set(NEO_DXC_ARCH "x64")
 if (CMAKE_GENERATOR_PLATFORM MATCHES "^[Ww][Ii][Nn]32$" OR CMAKE_GENERATOR_PLATFORM MATCHES "^[Xx]86$")
     set(NEO_DXC_ARCH "x86")
@@ -83,13 +95,14 @@ add_library(imgui STATIC
     third_party/imgui/imgui_tables.cpp
     third_party/imgui/imgui_widgets.cpp
     third_party/imgui/imgui_demo.cpp
-    third_party/imgui/backends/imgui_impl_win32.cpp
+    third_party/imgui/backends/imgui_impl_sdl3.cpp
     third_party/imgui/backends/imgui_impl_dx12.cpp
 )
 
 target_include_directories(imgui PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui/backends
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/SDL3/include
 )
 
 target_compile_definitions(imgui PUBLIC
@@ -109,6 +122,7 @@ if (MSVC)
 endif()
 
 target_link_libraries(imgui PUBLIC
+    SDL3::SDL3-static
     d3d12
     dxgi
     dxcompiler
@@ -176,6 +190,7 @@ function(neo_configure_frontend target_name entry_source)
 
     target_link_libraries(${target_name} PRIVATE
         imgui
+        SDL3::SDL3-static
         Jolt
         assimp
         d3d12
@@ -231,6 +246,7 @@ if (MSVC)
 endif()
 
 target_link_libraries(NeoProjectHost PRIVATE
+    SDL3::SDL3-static
     user32
     shell32
 )

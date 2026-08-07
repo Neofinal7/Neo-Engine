@@ -1,47 +1,51 @@
 #include "neo/EngineApp.h"
 
-#include <Windows.h>
-#include <shellapi.h>
+#include <SDL3/SDL_main.h>
+#include <string>
 #include <string_view>
 
 namespace
 {
-    std::filesystem::path ParseStartupProjectPath()
+    std::filesystem::path PathFromUtf8(std::string_view text)
     {
-        int argumentCount = 0;
-        LPWSTR* argumentValues = CommandLineToArgvW(GetCommandLineW(), &argumentCount);
-        if (argumentValues == nullptr)
+        std::u8string encoded;
+        encoded.reserve(text.size());
+        for (const char character : text)
         {
-            return {};
+            encoded.push_back(static_cast<char8_t>(character));
         }
+        return std::filesystem::path(encoded);
+    }
 
+
+    std::filesystem::path ParseStartupProjectPath(int argumentCount, char** argumentValues)
+    {
         std::filesystem::path startupProjectPath;
         for (int index = 1; index < argumentCount; ++index)
         {
-            const std::wstring_view argument(argumentValues[index]);
-            if (argument == L"--project" && index + 1 < argumentCount)
+            const std::string_view argument(argumentValues[index] != nullptr ? argumentValues[index] : "");
+            if (argument == "--project" && index + 1 < argumentCount)
             {
-                startupProjectPath = std::filesystem::path(argumentValues[index + 1]);
+                startupProjectPath = PathFromUtf8(argumentValues[index + 1]);
                 ++index;
                 continue;
             }
 
-            if (!argument.empty() && argument.front() != L'-' && startupProjectPath.empty())
+            if (!argument.empty() && argument.front() != '-' && startupProjectPath.empty())
             {
-                startupProjectPath = std::filesystem::path(argumentValues[index]);
+                startupProjectPath = PathFromUtf8(argument);
             }
         }
 
-        LocalFree(argumentValues);
         return startupProjectPath;
     }
 }
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
+int main(int argc, char** argv)
 {
     Neo::EngineApp app;
     Neo::EngineAppLaunchOptions options{};
     options.hostMode = Neo::EngineAppHostMode::Editor;
-    options.startupProjectPath = ParseStartupProjectPath();
-    return app.Run(instance, showCommand, options);
+    options.startupProjectPath = ParseStartupProjectPath(argc, argv);
+    return app.Run(options);
 }

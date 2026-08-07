@@ -354,5 +354,5 @@
 
         bool BrowseForFolderDialog(std::filesystem::path& outPath)
         {
-            return PickFolderDialog(hwnd_, outPath);
+            return PickFolderDialog(nativeWindow_, outPath);
         }
