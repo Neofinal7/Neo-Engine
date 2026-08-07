@@ -98,6 +98,10 @@
 
     float NormalizeDegrees(float degrees)
     {
+        if (!std::isfinite(degrees))
+        {
+            return 0.0f;
+        }
         degrees = std::fmod(degrees, 360.0f);
         if (degrees > 180.0f)
         {
@@ -551,6 +555,86 @@
         GameObjectId gameObjectId = kInvalidGameObjectId;
     };
 
+    inline void SanitizeSceneNodeState(SceneNodeState& node)
+    {
+        const auto sanitize = [](float value, float fallback, float minimum, float maximum)
+        {
+            return std::isfinite(value) ? std::clamp(value, minimum, maximum) : fallback;
+        };
+        const auto sanitizeArray = [&sanitize](auto& values, float fallback, float minimum, float maximum)
+        {
+            for (float& value : values)
+            {
+                value = sanitize(value, fallback, minimum, maximum);
+            }
+        };
+
+        const int kindIndex = std::clamp(static_cast<int>(node.kind), 0, 10);
+        node.kind = static_cast<SceneNodeKind>(kindIndex);
+        node.mobility = static_cast<NodeMobility>(std::clamp(static_cast<int>(node.mobility), 0, 1));
+        if (node.name.size() > 1024u * 1024u)
+        {
+            node.name.resize(1024u * 1024u);
+        }
+        if (node.assetPath.size() > 1024u * 1024u)
+        {
+            node.assetPath.resize(1024u * 1024u);
+        }
+
+        sanitizeArray(node.transform.position, 0.0f, -1000000.0f, 1000000.0f);
+        sanitizeArray(node.transform.rotation, 0.0f, -1000000.0f, 1000000.0f);
+        sanitizeArray(node.transform.scale, 1.0f, -10000.0f, 10000.0f);
+
+        sanitizeArray(node.material.baseColorTint, 0.8f, 0.0f, 64.0f);
+        node.material.roughnessFactor = sanitize(node.material.roughnessFactor, 0.5f, 0.0f, 1.0f);
+        node.material.metallicFactor = sanitize(node.material.metallicFactor, 0.0f, 0.0f, 1.0f);
+        node.material.specularFactor = sanitize(node.material.specularFactor, 0.5f, 0.0f, 1.0f);
+        node.material.brightness = sanitize(node.material.brightness, 1.0f, 0.0f, 64.0f);
+        node.material.saturation = sanitize(node.material.saturation, 1.0f, 0.0f, 64.0f);
+        node.material.normalStrength = sanitize(node.material.normalStrength, 1.0f, 0.0f, 16.0f);
+
+        sanitizeArray(node.light.color, 1.0f, 0.0f, 64.0f);
+        node.light.intensity = sanitize(node.light.intensity, 4.0f, 0.0f, 1000000.0f);
+        node.light.range = sanitize(node.light.range, 8.0f, 0.0f, 1000000.0f);
+        node.light.sourceRadius = sanitize(node.light.sourceRadius, 1.0f, 0.0f, 10000.0f);
+        node.light.falloff = sanitize(node.light.falloff, 2.0f, 0.0f, 16.0f);
+        node.light.diffuseStrength = sanitize(node.light.diffuseStrength, 1.0f, 0.0f, 16.0f);
+        node.light.specularStrength = sanitize(node.light.specularStrength, 1.0f, 0.0f, 16.0f);
+        node.light.sunIntensity = sanitize(node.light.sunIntensity, 1.0f, 0.0f, 1000000.0f);
+        node.light.sunSize = sanitize(node.light.sunSize, 0.075f, 0.0f, 1.0f);
+        node.light.sunDiskSharpness = sanitize(node.light.sunDiskSharpness, 0.75f, 0.0f, 1.0f);
+
+        sanitizeArray(node.sky.horizonColor, 1.0f, 0.0f, 64.0f);
+        sanitizeArray(node.sky.groundColor, 0.0f, 0.0f, 64.0f);
+        node.sky.density = sanitize(node.sky.density, 1.25f, 0.0f, 64.0f);
+        node.sky.haze = sanitize(node.sky.haze, 0.35f, 0.0f, 64.0f);
+        node.sky.sunsetStrength = sanitize(node.sky.sunsetStrength, 1.85f, 0.0f, 64.0f);
+        node.sky.nightStrength = sanitize(node.sky.nightStrength, 1.40f, 0.0f, 64.0f);
+        node.sky.twilightRange = sanitize(node.sky.twilightRange, 0.518f, 0.0f, 1.0f);
+        node.sky.nightRange = sanitize(node.sky.nightRange, 0.454f, 0.0f, 1.0f);
+        node.sky.sunTintStrength = sanitize(node.sky.sunTintStrength, 0.72f, 0.0f, 1.0f);
+
+        sanitizeArray(node.skyLight.color, 1.0f, 0.0f, 64.0f);
+        sanitizeArray(node.skyLight.groundColor, 0.15f, 0.0f, 64.0f);
+        node.skyLight.intensity = sanitize(node.skyLight.intensity, 0.50f, 0.0f, 1000000.0f);
+
+        sanitizeArray(node.directionalLight.color, 1.0f, 0.0f, 64.0f);
+        node.directionalLight.intensity = sanitize(node.directionalLight.intensity, 3.6f, 0.0f, 1000000.0f);
+        node.directionalLight.specularSoftness = sanitize(node.directionalLight.specularSoftness, 0.55f, 0.0f, 1.0f);
+        node.directionalLight.diffuseStrength = sanitize(node.directionalLight.diffuseStrength, 1.0f, 0.0f, 16.0f);
+        node.directionalLight.specularStrength = sanitize(node.directionalLight.specularStrength, 1.0f, 0.0f, 16.0f);
+        node.directionalLight.sunIntensity = sanitize(node.directionalLight.sunIntensity, 1.2f, 0.0f, 1000000.0f);
+        node.directionalLight.sunSize = sanitize(node.directionalLight.sunSize, 0.09f, 0.0f, 1.0f);
+        node.directionalLight.sunDiskSharpness = sanitize(node.directionalLight.sunDiskSharpness, 0.46f, 0.0f, 1.0f);
+
+        node.physics.mass = sanitize(node.physics.mass, 1.0f, 0.001f, 1000000.0f);
+        node.physics.friction = sanitize(node.physics.friction, 0.45f, 0.0f, 4.0f);
+        node.physics.restitution = sanitize(node.physics.restitution, 0.05f, 0.0f, 1.0f);
+        node.physics.linearDamping = sanitize(node.physics.linearDamping, 0.05f, 0.0f, 100.0f);
+        node.physics.angularDamping = sanitize(node.physics.angularDamping, 0.05f, 0.0f, 100.0f);
+        ClampPostProcessVolumeState(node.postProcessVolume);
+    }
+
     struct EditorCameraNodeTag
     {
     };
@@ -622,6 +706,7 @@
 
     inline entt::entity CreateSceneNodeEntity(entt::registry& registry, SceneNodeState node)
     {
+        SanitizeSceneNodeState(node);
         const entt::entity entity = registry.create();
         const bool editorCamera = IsEditorCameraSceneNode(node);
         if (editorCamera)

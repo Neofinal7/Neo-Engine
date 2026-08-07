@@ -74,6 +74,7 @@ namespace Neo::Core
         };
 
         void PrepareForMutation(const char* action);
+        static void RecordExecutionFailure(const std::shared_ptr<ExecutionState>& state, std::string message);
         static void MarkExecutionFailed(const std::shared_ptr<ExecutionState>& state, std::string message);
         static void ExecuteNode(const std::shared_ptr<ExecutionState>& state, TaskId index);
         static void ScheduleNode(const std::shared_ptr<ExecutionState>& state, TaskId index);

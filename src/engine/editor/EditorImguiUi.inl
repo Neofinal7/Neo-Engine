@@ -2306,6 +2306,14 @@
             ProcessMeshConversionQueue();
             ProcessTextureCompressionQueue();
 
+            const std::uint64_t assetGeneration = assetDatabase_.Generation();
+            if (rendererThumbnailGeneration_ != assetGeneration)
+            {
+                renderer_.ClearEditorAssetThumbnailTextures();
+                contentTextureThumbnailCache_.clear();
+                rendererThumbnailGeneration_ = assetGeneration;
+            }
+
             HandleEditorShortcuts();
             const float drawerOpenTarget = contentDrawerOpen_ ? 1.0f : 0.0f;
             const float drawerLerpAmount = std::clamp(deltaSeconds * 14.0f, 0.0f, 1.0f);
@@ -5808,7 +5816,8 @@
                         GizmoAxis::None,
                         previewPos,
                         previewSize,
-                        false);
+                        false,
+                        true);
                     (void)renderer_.CaptureSceneToMaterialPreviewTexture();
                     materialEditorPreviewRenderTimer_ = materialPreviewInteractive ? 0.0f : (1.0f / 12.0f);
                 }

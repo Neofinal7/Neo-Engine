@@ -29,7 +29,7 @@
                     for (const std::filesystem::path& preferredPath : preferredPaths)
                     {
                         ec.clear();
-                        if (std::filesystem::exists(preferredPath, ec) && !ec)
+                        if (std::filesystem::is_regular_file(preferredPath, ec) && !ec)
                         {
                             return preferredPath.lexically_normal();
                         }
@@ -42,12 +42,13 @@
                             break;
                         }
 
-                        if (!entry.is_regular_file())
+                        std::error_code entryEc;
+                        if (!entry.is_regular_file(entryEc) || entryEc)
                         {
                             continue;
                         }
 
-                        const std::filesystem::path extension = entry.path().extension();
+                        const std::string extension = ToLowerAsciiCopy(entry.path().extension().generic_string());
                         if (extension == ".project" || extension == ".neo-project")
                         {
                             return entry.path().lexically_normal();
@@ -67,8 +68,10 @@
                     return tryFindManifestInDirectory(normalizedEntry);
                 }
 
-                const std::filesystem::path extension = normalizedEntry.extension();
-                if (extension == ".project" || extension == ".neo-project")
+                const std::string extension = ToLowerAsciiCopy(normalizedEntry.extension().generic_string());
+                if ((extension == ".project" || extension == ".neo-project")
+                    && std::filesystem::is_regular_file(normalizedEntry, ec)
+                    && !ec)
                 {
                     return normalizedEntry;
                 }
@@ -81,7 +84,7 @@
 
             if (normalizedEntry.has_extension())
             {
-                const std::filesystem::path extension = normalizedEntry.extension();
+                const std::string extension = ToLowerAsciiCopy(normalizedEntry.extension().generic_string());
                 if (extension == ".neo-project")
                 {
                     const std::filesystem::path upgradedPath = normalizedEntry.parent_path() / (normalizedEntry.stem().generic_string() + ".project");
@@ -90,6 +93,13 @@
                     {
                         return upgradedPath.lexically_normal();
                     }
+
+                    return {};
+                }
+
+                if (extension == ".project" || extension == ".exe")
+                {
+                    return {};
                 }
 
                 return tryFindManifestInDirectory(normalizedEntry.parent_path());
@@ -103,6 +113,8 @@
         {
             std::vector<std::filesystem::path> resolvedProjects;
             resolvedProjects.reserve(recentProjects_.size());
+            std::unordered_set<std::string> seenProjectKeys;
+            seenProjectKeys.reserve(recentProjects_.size());
 
             for (const std::filesystem::path& projectEntry : recentProjects_)
             {
@@ -112,7 +124,8 @@
                     continue;
                 }
 
-                if (std::find(resolvedProjects.begin(), resolvedProjects.end(), resolvedEntry) == resolvedProjects.end())
+                const std::string resolvedKey = ToLowerAsciiCopy(resolvedEntry.lexically_normal().generic_string());
+                if (seenProjectKeys.insert(resolvedKey).second)
                 {
                     resolvedProjects.push_back(resolvedEntry);
                 }
@@ -253,7 +266,10 @@
                     const std::string value = line.substr(equals + 1);
                     if (key == "launcherAppScale")
                     {
-                        launcherUiScale_ = std::clamp(std::stof(value), 0.5f, 1.5f);
+                        const float parsedScale = std::stof(value);
+                        launcherUiScale_ = std::isfinite(parsedScale)
+                            ? std::clamp(parsedScale, 0.5f, 1.5f)
+                            : 0.9f;
                     }
                 }
             }
@@ -272,7 +288,10 @@
                 return;
             }
 
-            file << "launcherAppScale=" << std::clamp(launcherUiScale_, 0.5f, 1.5f) << '\n';
+            const float safeScale = std::isfinite(launcherUiScale_)
+                ? std::clamp(launcherUiScale_, 0.5f, 1.5f)
+                : 0.9f;
+            file << "launcherAppScale=" << safeScale << '\n';
         }
 
 
@@ -402,7 +421,13 @@
             const std::filesystem::path resolvedProjectPath = ResolveProjectEntry(projectPath);
             if (resolvedProjectPath.empty())
             {
-                recentProjects_.erase(std::remove(recentProjects_.begin(), recentProjects_.end(), projectPath), recentProjects_.end());
+                const std::string missingKey = ToLowerAsciiCopy(projectPath.lexically_normal().generic_string());
+                recentProjects_.erase(
+                    std::remove_if(recentProjects_.begin(), recentProjects_.end(), [&](const std::filesystem::path& recentPath)
+                        {
+                            return ToLowerAsciiCopy(recentPath.lexically_normal().generic_string()) == missingKey;
+                        }),
+                    recentProjects_.end());
                 SaveRecentProjects();
                 MessageBoxA(hwnd_, "That project no longer exists on disk.", "Open Project Failed", MB_OK | MB_ICONWARNING);
                 return false;
@@ -537,8 +562,11 @@
                 "Preparing viewport and UI"
             };
 
-            projectLoadElapsed_ += deltaSeconds;
-            projectLoadStageTime_ += deltaSeconds;
+            const float safeDeltaSeconds = std::isfinite(deltaSeconds)
+                ? std::clamp(deltaSeconds, 0.0f, 0.25f)
+                : 0.0f;
+            projectLoadElapsed_ += safeDeltaSeconds;
+            projectLoadStageTime_ += safeDeltaSeconds;
 
             while (projectLoadStage_ < kStageDurations.size() && projectLoadStageTime_ >= kStageDurations[projectLoadStage_])
             {
@@ -623,12 +651,14 @@
             std::size_t importedCount = 0;
             for (const std::filesystem::path& sourcePath : sourceFiles)
             {
-                if (!std::filesystem::is_regular_file(sourcePath))
+                std::error_code sourceEc;
+                if (!std::filesystem::is_regular_file(sourcePath, sourceEc) || sourceEc)
                 {
                     continue;
                 }
 
                 const std::filesystem::path destination = MakeUniquePath(importDirectory, sourcePath.filename());
+                ec.clear();
                 std::filesystem::copy_file(sourcePath, destination, std::filesystem::copy_options::overwrite_existing, ec);
                 if (!ec)
                 {
@@ -643,7 +673,8 @@
                         const std::vector<std::filesystem::path> dependencies = Neo::Assets::CollectReferencedTexturePaths(sourcePath, dependencyError);
                         for (const std::filesystem::path& dependencyPath : dependencies)
                         {
-                            if (!std::filesystem::is_regular_file(dependencyPath))
+                            std::error_code dependencySourceEc;
+                            if (!std::filesystem::is_regular_file(dependencyPath, dependencySourceEc) || dependencySourceEc)
                             {
                                 continue;
                             }
@@ -684,7 +715,25 @@
             }
 
             const std::filesystem::path resolvedProjectPath = ResolveProjectEntry(projectPath);
-            const std::filesystem::path projectRoot = ProjectRootFromEntry(resolvedProjectPath.empty() ? projectPath : resolvedProjectPath);
+            std::error_code validationEc;
+            if (resolvedProjectPath.empty()
+                || !std::filesystem::is_regular_file(resolvedProjectPath, validationEc)
+                || validationEc)
+            {
+                MessageBoxA(hwnd_, "The selected entry is not a valid project manifest.", "Delete Project Failed", MB_OK | MB_ICONWARNING);
+                return false;
+            }
+
+            const std::filesystem::path projectRoot = ProjectRootFromEntry(resolvedProjectPath);
+            validationEc.clear();
+            if (projectRoot.empty()
+                || projectRoot == projectRoot.root_path()
+                || !std::filesystem::is_directory(projectRoot, validationEc)
+                || validationEc)
+            {
+                MessageBoxA(hwnd_, "The project folder is not safe to delete.", "Delete Project Failed", MB_OK | MB_ICONWARNING);
+                return false;
+            }
             const std::string projectLabel = projectRoot.filename().generic_string();
             const std::string message = "Delete project " + projectLabel + "?\n\nThis will remove the project folder from disk.";
 

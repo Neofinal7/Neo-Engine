@@ -22,7 +22,10 @@
             }
 
             const std::size_t targetJobCount = std::max<std::size_t>(1, static_cast<std::size_t>(workerCount) * 4);
-            const std::size_t grainSize = std::max<std::size_t>(1, (itemCount + targetJobCount - 1) / targetJobCount);
+            const std::size_t roundedItemCount = itemCount > std::numeric_limits<std::size_t>::max() - (targetJobCount - 1)
+                ? std::numeric_limits<std::size_t>::max()
+                : itemCount + targetJobCount - 1;
+            const std::size_t grainSize = std::max<std::size_t>(1, roundedItemCount / targetJobCount);
             jobSystem_->ParallelFor(0, itemCount, grainSize, fn);
         }
 
@@ -37,7 +40,15 @@
                 return;
             }
 
-            const UINT newCapacity = std::max(requiredCapacity, capacity == 0 ? kSceneVertexCapacity : capacity * 2);
+            const UINT doubledCapacity = capacity == 0
+                ? kSceneVertexCapacity
+                : (capacity > std::numeric_limits<UINT>::max() / 2u ? std::numeric_limits<UINT>::max() : capacity * 2u);
+            const UINT newCapacity = std::max(requiredCapacity, doubledCapacity);
+            if (newCapacity < requiredCapacity
+                || static_cast<std::uint64_t>(newCapacity) * sizeof(SceneVertex) > std::numeric_limits<UINT64>::max())
+            {
+                throw std::overflow_error("Scene vertex buffer capacity overflow.");
+            }
 
             if (resource != nullptr)
             {

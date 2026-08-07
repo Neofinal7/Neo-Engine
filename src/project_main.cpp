@@ -2,6 +2,8 @@
 #include "neo/core/Project.h"
 
 #include <array>
+#include <algorithm>
+#include <cctype>
 #include <string_view>
 
 #include <Windows.h>
@@ -9,6 +11,16 @@
 
 namespace
 {
+    bool IsProjectManifestPath(const std::filesystem::path& path)
+    {
+        std::string extension = path.extension().generic_string();
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char ch)
+        {
+            return static_cast<char>(std::tolower(ch));
+        });
+        return extension == ".project" || extension == ".neo-project";
+    }
+
     std::filesystem::path ParseProjectPathFromCommandLine()
     {
         int argumentCount = 0;
@@ -54,7 +66,8 @@ namespace
         std::error_code ec;
         for (const std::filesystem::path& preferredPath : preferredPaths)
         {
-            if (std::filesystem::exists(preferredPath, ec) && !ec)
+            ec.clear();
+            if (std::filesystem::is_regular_file(preferredPath, ec) && !ec)
             {
                 return preferredPath;
             }
@@ -67,13 +80,13 @@ namespace
                 break;
             }
 
-            if (!entry.is_regular_file())
+            std::error_code entryEc;
+            if (!entry.is_regular_file(entryEc) || entryEc)
             {
                 continue;
             }
 
-            const std::filesystem::path extension = entry.path().extension();
-            if (extension == ".project" || extension == ".neo-project")
+            if (IsProjectManifestPath(entry.path()))
             {
                 return entry.path();
             }

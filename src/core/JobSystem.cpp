@@ -77,7 +77,11 @@ namespace Neo::Core
 
     void JobSystem::Shutdown()
     {
-        const bool wasStopping = stopping_.exchange(true, std::memory_order_acq_rel);
+        bool wasStopping = false;
+        {
+            std::lock_guard<std::mutex> lock(wakeMutex_);
+            wasStopping = stopping_.exchange(true, std::memory_order_acq_rel);
+        }
         if (!wasStopping)
         {
             cv_.notify_all();
@@ -252,11 +256,22 @@ namespace Neo::Core
         return true;
     }
 
-    void JobSystem::EnqueueJob(std::function<void()> job)
+    bool JobSystem::EnqueueJob(std::function<void()> job)
     {
+        if (!job)
+        {
+            return true;
+        }
+
+        std::unique_lock<std::mutex> wakeLock(wakeMutex_);
         if (stopping_.load(std::memory_order_acquire))
         {
-            return;
+            return false;
+        }
+
+        if (workerQueues_.empty())
+        {
+            return false;
         }
 
         const std::uint32_t currentWorker = g_workerIndex;
@@ -277,7 +292,9 @@ namespace Neo::Core
         totalEnqueuedJobs_.fetch_add(1, std::memory_order_acq_rel);
         pendingJobs_.fetch_add(1, std::memory_order_acq_rel);
         pendingJobs_.notify_all();
+        wakeLock.unlock();
         cv_.notify_one();
+        return true;
     }
 
     void JobSystem::WorkerLoop(std::uint32_t workerIndex)
@@ -291,7 +308,14 @@ namespace Neo::Core
                 continue;
             }
 
-            if (stopping_.load(std::memory_order_acquire) && pendingJobs_.load(std::memory_order_acquire) == 0)
+            bool shouldStop = false;
+            {
+                std::lock_guard<std::mutex> lock(wakeMutex_);
+                shouldStop = stopping_.load(std::memory_order_acquire)
+                    && pendingJobs_.load(std::memory_order_acquire) == 0;
+            }
+
+            if (shouldStop)
             {
                 break;
             }

@@ -3,6 +3,23 @@
 // Source: EngineAppRendererPart3.inl
 // This file is included by EngineAppRendererPart3.inl. Do not compile it as a separate translation unit.
 
+        void RetireMeshGpuResources(std::vector<GpuSubmesh>& submeshes)
+        {
+            for (GpuSubmesh& submesh : submeshes)
+            {
+                if (submesh.vertexBuffer != nullptr)
+                {
+                    frameUploadGarbage_[frameIndex_].push_back(submesh.vertexBuffer);
+                    submesh.vertexBuffer.Reset();
+                }
+                if (submesh.indexBuffer != nullptr)
+                {
+                    frameUploadGarbage_[frameIndex_].push_back(submesh.indexBuffer);
+                    submesh.indexBuffer.Reset();
+                }
+            }
+        }
+
         bool EnsureMeshLoaded(const std::filesystem::path& meshPath)
         {
             if (meshPath.empty())
@@ -36,81 +53,149 @@
 
             Neo::Assets::ImportedModel importedModel;
             std::string errorMessage;
-            if (!Neo::Assets::LoadModel(meshPath, importedModel, errorMessage))
+            try
             {
-                entry.loaded = false;
-                entry.error = errorMessage;
-                return false;
+                if (!Neo::Assets::LoadModel(meshPath, importedModel, errorMessage))
+                {
+                    entry.error = errorMessage;
+                    entry.lastValidatedFrame = textureStreamingTickMs_;
+                    // Keep the last valid GPU mesh visible when a hot-reload file is
+                    // temporarily incomplete or malformed.
+                    return entry.loaded;
+                }
+            }
+            catch (const std::exception& ex)
+            {
+                entry.error = ex.what();
+                entry.lastValidatedFrame = textureStreamingTickMs_;
+                return entry.loaded;
+            }
+            catch (...)
+            {
+                entry.error = "Unknown mesh import failure: " + meshPath.generic_string();
+                entry.lastValidatedFrame = textureStreamingTickMs_;
+                return entry.loaded;
             }
 
+            std::vector<CachedMeshMaterial> newMaterials;
+            std::vector<GpuSubmesh> newSubmeshes;
+            std::vector<CpuPickSubmesh> newPickSubmeshes;
+            Bounds3f newLocalBounds{};
+            try
+            {
+                newMaterials.reserve(importedModel.materials.size());
+                newSubmeshes.reserve(importedModel.submeshes.size());
+                newPickSubmeshes.reserve(importedModel.submeshes.size());
+
+                for (const Neo::Assets::ImportedMaterial& importedMaterial : importedModel.materials)
+                {
+                    CachedMeshMaterial material{};
+                    for (std::size_t channel = 0; channel < material.baseColorFactor.size(); ++channel)
+                    {
+                        material.baseColorFactor[channel] = std::isfinite(importedMaterial.baseColorFactor[channel])
+                            ? std::clamp(importedMaterial.baseColorFactor[channel], 0.0f, 64.0f)
+                            : 1.0f;
+                    }
+                    material.metallicFactor = std::isfinite(importedMaterial.metallicFactor)
+                        ? std::clamp(importedMaterial.metallicFactor, 0.0f, 1.0f)
+                        : 0.0f;
+                    material.roughnessFactor = std::isfinite(importedMaterial.roughnessFactor)
+                        ? std::clamp(importedMaterial.roughnessFactor, 0.02f, 1.0f)
+                        : 1.0f;
+                    material.specularFactor = std::isfinite(importedMaterial.specularFactor)
+                        ? std::clamp(importedMaterial.specularFactor, 0.0f, 1.0f)
+                        : 0.5f;
+                    material.baseColorTexture = importedMaterial.textures.baseColor;
+                    material.normalTexture = importedMaterial.textures.normal;
+                    material.metallicTexture = importedMaterial.textures.metallic;
+                    material.roughnessTexture = importedMaterial.textures.roughness;
+                    material.specularTexture = importedMaterial.textures.specular;
+                    newMaterials.push_back(std::move(material));
+                }
+
+                for (const Neo::Assets::ImportedSubmesh& importedSubmesh : importedModel.submeshes)
+                {
+                    if (importedSubmesh.vertices.empty() || importedSubmesh.indices.empty())
+                    {
+                        continue;
+                    }
+
+                    std::vector<std::uint32_t> indices = importedSubmesh.indices;
+
+                    newSubmeshes.emplace_back();
+                    GpuSubmesh& gpuSubmesh = newSubmeshes.back();
+                    gpuSubmesh.materialIndex = importedSubmesh.materialIndex;
+                    gpuSubmesh.localBounds = Bounds3f{};
+
+                    CpuPickSubmesh pickSubmesh{};
+                    pickSubmesh.positions.reserve(importedSubmesh.vertices.size());
+
+                    for (const Neo::Assets::ImportedVertex& importedVertex : importedSubmesh.vertices)
+                    {
+                        const Vec3f position{ importedVertex.position[0], importedVertex.position[1], importedVertex.position[2] };
+                        ExpandBounds(gpuSubmesh.localBounds, position);
+                        ExpandBounds(pickSubmesh.localBounds, position);
+                        ExpandBounds(newLocalBounds, position);
+                        pickSubmesh.positions.push_back(position);
+                    }
+
+                    if (!CreateBufferResource(importedSubmesh.vertices.data(), static_cast<UINT64>(importedSubmesh.vertices.size()) * sizeof(Neo::Assets::ImportedVertex), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, gpuSubmesh.vertexBuffer)
+                        || !CreateBufferResource(indices.data(), static_cast<UINT64>(indices.size()) * sizeof(std::uint32_t), D3D12_RESOURCE_STATE_INDEX_BUFFER, gpuSubmesh.indexBuffer))
+                    {
+                        RetireMeshGpuResources(newSubmeshes);
+                        newSubmeshes.clear();
+                        entry.error = "Failed to create GPU buffers for mesh: " + meshPath.generic_string();
+                        entry.lastValidatedFrame = textureStreamingTickMs_;
+                        return entry.loaded;
+                    }
+
+                    gpuSubmesh.vertexBufferView.BufferLocation = gpuSubmesh.vertexBuffer->GetGPUVirtualAddress();
+                    gpuSubmesh.vertexBufferView.StrideInBytes = sizeof(Neo::Assets::ImportedVertex);
+                    gpuSubmesh.vertexBufferView.SizeInBytes = static_cast<UINT>(importedSubmesh.vertices.size() * sizeof(Neo::Assets::ImportedVertex));
+                    gpuSubmesh.indexBufferView.BufferLocation = gpuSubmesh.indexBuffer->GetGPUVirtualAddress();
+                    gpuSubmesh.indexBufferView.Format = DXGI_FORMAT_R32_UINT;
+                    gpuSubmesh.indexBufferView.SizeInBytes = static_cast<UINT>(indices.size() * sizeof(std::uint32_t));
+                    gpuSubmesh.indexCount = static_cast<UINT>(indices.size());
+                    pickSubmesh.indices = std::move(indices);
+                    newPickSubmeshes.push_back(std::move(pickSubmesh));
+                }
+
+                if (newSubmeshes.empty())
+                {
+                    entry.error = "Mesh contains no renderable submeshes: " + meshPath.generic_string();
+                    entry.lastValidatedFrame = textureStreamingTickMs_;
+                    RetireMeshGpuResources(newSubmeshes);
+                    newSubmeshes.clear();
+                    return entry.loaded;
+                }
+            }
+            catch (const std::exception& ex)
+            {
+                RetireMeshGpuResources(newSubmeshes);
+                entry.error = ex.what();
+                entry.lastValidatedFrame = textureStreamingTickMs_;
+                return entry.loaded;
+            }
+            catch (...)
+            {
+                RetireMeshGpuResources(newSubmeshes);
+                entry.error = "Unknown GPU mesh upload failure: " + meshPath.generic_string();
+                entry.lastValidatedFrame = textureStreamingTickMs_;
+                return entry.loaded;
+            }
+
+            RetireMeshGpuResources(entry.submeshes);
             entry.absolutePath = meshPath;
             entry.lastWriteTime = lastWriteTime;
             entry.hasTimestamp = true;
             entry.lastValidatedFrame = textureStreamingTickMs_;
             entry.error.clear();
             entry.loaded = true;
-            entry.localBounds = Bounds3f{};
-            entry.materials.clear();
-            entry.submeshes.clear();
-            entry.pickSubmeshes.clear();
-            entry.materials.reserve(importedModel.materials.size());
-            entry.submeshes.reserve(importedModel.submeshes.size());
-            entry.pickSubmeshes.reserve(importedModel.submeshes.size());
-
-            for (const Neo::Assets::ImportedMaterial& importedMaterial : importedModel.materials)
-            {
-                CachedMeshMaterial material{};
-                material.baseColorFactor = importedMaterial.baseColorFactor;
-                material.metallicFactor = importedMaterial.metallicFactor;
-                material.roughnessFactor = importedMaterial.roughnessFactor;
-                material.specularFactor = importedMaterial.specularFactor;
-                material.baseColorTexture = importedMaterial.textures.baseColor;
-                material.normalTexture = importedMaterial.textures.normal;
-                material.metallicTexture = importedMaterial.textures.metallic;
-                material.roughnessTexture = importedMaterial.textures.roughness;
-                material.specularTexture = importedMaterial.textures.specular;
-                entry.materials.push_back(std::move(material));
-            }
-
-            for (const Neo::Assets::ImportedSubmesh& importedSubmesh : importedModel.submeshes)
-            {
-                if (importedSubmesh.vertices.empty() || importedSubmesh.indices.empty())
-                {
-                    continue;
-                }
-
-                std::vector<std::uint32_t> indices = importedSubmesh.indices;
-
-                GpuSubmesh gpuSubmesh{};
-                gpuSubmesh.materialIndex = importedSubmesh.materialIndex;
-                gpuSubmesh.localBounds = Bounds3f{};
-
-                CpuPickSubmesh pickSubmesh{};
-                pickSubmesh.positions.reserve(importedSubmesh.vertices.size());
-
-                for (const Neo::Assets::ImportedVertex& importedVertex : importedSubmesh.vertices)
-                {
-                    const Vec3f position{ importedVertex.position[0], importedVertex.position[1], importedVertex.position[2] };
-                    ExpandBounds(gpuSubmesh.localBounds, position);
-                    ExpandBounds(pickSubmesh.localBounds, position);
-                    ExpandBounds(entry.localBounds, position);
-                    pickSubmesh.positions.push_back(position);
-                }
-
-                CreateBufferResource(importedSubmesh.vertices.data(), static_cast<UINT64>(importedSubmesh.vertices.size()) * sizeof(Neo::Assets::ImportedVertex), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, gpuSubmesh.vertexBuffer);
-                CreateBufferResource(indices.data(), static_cast<UINT64>(indices.size()) * sizeof(std::uint32_t), D3D12_RESOURCE_STATE_INDEX_BUFFER, gpuSubmesh.indexBuffer);
-                gpuSubmesh.vertexBufferView.BufferLocation = gpuSubmesh.vertexBuffer->GetGPUVirtualAddress();
-                gpuSubmesh.vertexBufferView.StrideInBytes = sizeof(Neo::Assets::ImportedVertex);
-                gpuSubmesh.vertexBufferView.SizeInBytes = static_cast<UINT>(importedSubmesh.vertices.size() * sizeof(Neo::Assets::ImportedVertex));
-                gpuSubmesh.indexBufferView.BufferLocation = gpuSubmesh.indexBuffer->GetGPUVirtualAddress();
-                gpuSubmesh.indexBufferView.Format = DXGI_FORMAT_R32_UINT;
-                gpuSubmesh.indexBufferView.SizeInBytes = static_cast<UINT>(indices.size() * sizeof(std::uint32_t));
-                gpuSubmesh.indexCount = static_cast<UINT>(indices.size());
-                pickSubmesh.indices = std::move(indices);
-                entry.pickSubmeshes.push_back(std::move(pickSubmesh));
-                entry.submeshes.push_back(std::move(gpuSubmesh));
-            }
-
+            entry.localBounds = newLocalBounds;
+            entry.materials = std::move(newMaterials);
+            entry.submeshes = std::move(newSubmeshes);
+            entry.pickSubmeshes = std::move(newPickSubmeshes);
             RegisterSceneDependencyChange();
-            return !entry.submeshes.empty();
+
+            return true;
         }

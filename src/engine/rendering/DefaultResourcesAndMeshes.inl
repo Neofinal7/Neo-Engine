@@ -24,7 +24,12 @@
             D3D12_RESOURCE_STATES finalState,
             ComPtr<ID3D12Resource>& outResource)
         {
-            if (sourceData == nullptr || sizeBytes == 0)
+            if (sourceData == nullptr
+                || sizeBytes == 0
+                || sizeBytes > static_cast<UINT64>(std::numeric_limits<UINT>::max())
+                || device_ == nullptr
+                || commandList_ == nullptr
+                || frameIndex_ >= kFrameCount)
             {
                 return false;
             }

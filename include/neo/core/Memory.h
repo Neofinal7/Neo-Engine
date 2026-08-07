@@ -3,7 +3,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 #include "neo/core/Threading.h"
@@ -23,6 +25,10 @@ namespace Neo::Core
         template <typename T>
         T* AllocateArray(std::size_t count = 1)
         {
+            if (count > std::numeric_limits<std::size_t>::max() / sizeof(T))
+            {
+                return nullptr;
+            }
             return static_cast<T*>(Allocate(sizeof(T) * count, alignof(T)));
         }
 
@@ -30,8 +36,19 @@ namespace Neo::Core
         std::size_t Used() const noexcept;
 
     private:
-        std::vector<std::byte> storage_;
+        struct Chunk
+        {
+            std::unique_ptr<std::byte[]> storage;
+            std::size_t capacity = 0;
+            std::size_t used = 0;
+        };
+
+        void AddChunk(std::size_t capacity);
+
+        std::vector<Chunk> chunks_;
+        std::size_t capacity_ = 0;
         std::size_t offset_ = 0;
+        std::size_t currentChunkIndex_ = 0;
     };
 
     class ConcurrentLinearArena
@@ -69,10 +86,12 @@ namespace Neo::Core
         struct Chunk
         {
             std::unique_ptr<std::byte[]> memory;
+            std::unique_ptr<std::uint8_t[]> allocated;
             std::size_t blockCount = 0;
         };
 
         static std::size_t AlignUp(std::size_t value, std::size_t alignment) noexcept;
+        bool OwnsBlock(void* block) const noexcept;
         void AddChunk(std::size_t blockCount);
 
         std::vector<Chunk> chunks_;

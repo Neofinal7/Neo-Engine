@@ -32,10 +32,14 @@
                 "Failed to set fence completion event.");
 
             const DWORD waitResult = WaitForSingleObject(fenceEvent_, INFINITE);
-            if (waitResult != WAIT_OBJECT_0)
+            if (waitResult == WAIT_FAILED)
             {
                 ThrowIfFailed(HRESULT_FROM_WIN32(GetLastError()),
                     "Failed to wait for fence completion event.");
+            }
+            if (waitResult != WAIT_OBJECT_0)
+            {
+                throw std::runtime_error("Fence completion event returned an unexpected wait result.");
             }
         }
 
@@ -44,5 +48,14 @@
             const UINT64 fenceValue = nextFenceValue_++;
             ThrowIfFailed(commandQueue_->Signal(fence_.Get(), fenceValue), "Failed to signal GPU fence.");
             ThrowIfFailed(fence_->SetEventOnCompletion(fenceValue, fenceEvent_), "Failed to set GPU fence event.");
-            WaitForSingleObject(fenceEvent_, INFINITE);
+            const DWORD waitResult = WaitForSingleObject(fenceEvent_, INFINITE);
+            if (waitResult == WAIT_FAILED)
+            {
+                ThrowIfFailed(HRESULT_FROM_WIN32(GetLastError()),
+                    "Failed to wait for GPU fence completion event.");
+            }
+            if (waitResult != WAIT_OBJECT_0)
+            {
+                throw std::runtime_error("GPU fence completion event returned an unexpected wait result.");
+            }
         }

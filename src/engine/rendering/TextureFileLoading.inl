@@ -20,11 +20,17 @@
                 return false;
             }
 
-            return SUCCEEDED(CoCreateInstance(
+            const HRESULT factoryResult = CoCreateInstance(
                 CLSID_WICImagingFactory,
                 nullptr,
                 CLSCTX_INPROC_SERVER,
-                IID_PPV_ARGS(&wicFactory_)));
+                IID_PPV_ARGS(&wicFactory_));
+            if (FAILED(factoryResult) && rendererComInitialized_)
+            {
+                CoUninitialize();
+                rendererComInitialized_ = false;
+            }
+            return SUCCEEDED(factoryResult);
         }
 
         bool LoadImageRgba8(
@@ -34,6 +40,9 @@
             UINT& outHeight,
             std::string& outError)
         {
+            constexpr UINT kMaximumTextureDimension = 16384u;
+            constexpr std::uint64_t kMaximumTextureBytes = 256ull * 1024ull * 1024ull;
+
             if (!EnsureWicFactory())
             {
                 outError = "Failed to initialize WIC.";
@@ -57,11 +66,18 @@
             }
 
             hr = frame->GetSize(&outWidth, &outHeight);
-            if (FAILED(hr) || outWidth == 0 || outHeight == 0)
+            if (FAILED(hr)
+                || outWidth == 0
+                || outHeight == 0
+                || outWidth > kMaximumTextureDimension
+                || outHeight > kMaximumTextureDimension
+                || static_cast<std::uint64_t>(outWidth) > kMaximumTextureBytes / 4ull / static_cast<std::uint64_t>(outHeight))
             {
                 outError = "Invalid texture dimensions: " + texturePath.generic_string();
                 return false;
             }
+            const std::uint64_t pixelCount = static_cast<std::uint64_t>(outWidth) * static_cast<std::uint64_t>(outHeight);
+            const std::uint64_t pixelBytes = pixelCount * 4ull;
 
             ComPtr<IWICFormatConverter> converter;
             hr = wicFactory_->CreateFormatConverter(&converter);
@@ -84,7 +100,15 @@
                 return false;
             }
 
-            outPixels.resize(static_cast<std::size_t>(outWidth) * static_cast<std::size_t>(outHeight) * 4u);
+            try
+            {
+                outPixels.resize(static_cast<std::size_t>(pixelBytes));
+            }
+            catch (const std::bad_alloc&)
+            {
+                outError = "Texture is too large to decode: " + texturePath.generic_string();
+                return false;
+            }
             hr = converter->CopyPixels(nullptr, outWidth * 4u, static_cast<UINT>(outPixels.size()), outPixels.data());
             if (FAILED(hr))
             {
@@ -104,12 +128,18 @@
             D3D12_CPU_DESCRIPTOR_HANDLE srvCpu,
             std::string& outError)
         {
-            if (pixels == nullptr || width == 0 || height == 0)
+            constexpr UINT kMaximumTextureDimension = 16384u;
+            constexpr std::uint64_t kMaximumTextureBytes = 256ull * 1024ull * 1024ull;
+            if (pixels == nullptr
+                || width == 0
+                || height == 0
+                || width > kMaximumTextureDimension
+                || height > kMaximumTextureDimension
+                || static_cast<std::uint64_t>(width) > kMaximumTextureBytes / 4ull / static_cast<std::uint64_t>(height))
             {
                 outError = "Invalid texture upload payload.";
                 return false;
             }
-
             D3D12_HEAP_PROPERTIES defaultHeap{};
             defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
 
@@ -138,6 +168,12 @@
             UINT numRows = 0;
             UINT64 rowBytes = 0;
             device_->GetCopyableFootprints(&textureDesc, 0, 1, 0, &footprint, &numRows, &rowBytes, &uploadBytes);
+            if (uploadBytes == 0 || uploadBytes > 512ull * 1024ull * 1024ull || footprint.Footprint.RowPitch < width * 4u)
+            {
+                outError = "Texture upload footprint is invalid.";
+                outTexture.Reset();
+                return false;
+            }
 
             D3D12_HEAP_PROPERTIES uploadHeap{};
             uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -202,6 +238,10 @@
 
         bool LoadDdsDxt1(const std::filesystem::path& texturePath, bool srgb, DdsTextureData& outTexture, std::string& outError)
         {
+            constexpr UINT kMaximumTextureDimension = 16384u;
+            constexpr std::uint64_t kMaximumTextureBytes = 256ull * 1024ull * 1024ull;
+            outTexture = {};
+
             std::ifstream file(texturePath, std::ios::binary);
             if (!file)
             {
@@ -209,10 +249,15 @@
                 return false;
             }
 
+            bool headerValid = true;
             auto readU32 = [&]() -> std::uint32_t
                 {
                     std::uint32_t value = 0;
                     file.read(reinterpret_cast<char*>(&value), sizeof(value));
+                    if (!file)
+                    {
+                        headerValid = false;
+                    }
                     return value;
                 };
 
@@ -244,7 +289,17 @@
             for (int i = 0; i < 5; ++i) { (void)readU32(); }
             for (int i = 0; i < 5; ++i) { (void)readU32(); }
 
-            if (pixelFormatSize != 32u || (pixelFlags & 0x4u) == 0 || fourCc != 0x31545844u || width == 0 || height == 0)
+            const std::uint64_t topMipBlocks = (static_cast<std::uint64_t>(width) + 3ull) / 4ull
+                * ((static_cast<std::uint64_t>(height) + 3ull) / 4ull);
+            if (!headerValid
+                || pixelFormatSize != 32u
+                || (pixelFlags & 0x4u) == 0
+                || fourCc != 0x31545844u
+                || width == 0
+                || height == 0
+                || width > kMaximumTextureDimension
+                || height > kMaximumTextureDimension
+                || topMipBlocks > kMaximumTextureBytes / 8ull)
             {
                 outError = "Only DXT1 DDS textures are supported right now: " + texturePath.generic_string();
                 return false;
@@ -264,11 +319,19 @@
             outTexture.mips.reserve(safeMipCount);
             UINT mipWidth = width;
             UINT mipHeight = height;
+            std::uint64_t totalBlockBytes = 0;
             for (UINT mipIndex = 0; mipIndex < safeMipCount; ++mipIndex)
             {
                 const UINT blockColumns = (mipWidth + 3u) / 4u;
                 const UINT blockRows = (mipHeight + 3u) / 4u;
-                const std::size_t blockBytes = static_cast<std::size_t>(blockColumns) * blockRows * 8u;
+                const std::uint64_t blockBytes64 = static_cast<std::uint64_t>(blockColumns) * blockRows * 8ull;
+                if (blockBytes64 > kMaximumTextureBytes - std::min(kMaximumTextureBytes, totalBlockBytes))
+                {
+                    outError = "DDS texture payload is too large: " + texturePath.generic_string();
+                    return false;
+                }
+                totalBlockBytes += blockBytes64;
+                const std::size_t blockBytes = static_cast<std::size_t>(blockBytes64);
                 DdsTextureData::Mip mip{};
                 mip.width = mipWidth;
                 mip.height = mipHeight;
@@ -328,10 +391,22 @@
 
             UINT64 uploadBytes = 0;
             const UINT mipCount = static_cast<UINT>(texture.mips.size());
+            if (mipCount != ExpectedMipCount(texture.width, texture.height))
+            {
+                outError = "Compressed texture mip chain is incomplete.";
+                outTexture.Reset();
+                return false;
+            }
             std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(mipCount);
             std::vector<UINT> numRows(mipCount);
             std::vector<UINT64> rowBytes(mipCount);
             device_->GetCopyableFootprints(&textureDesc, 0, mipCount, 0, footprints.data(), numRows.data(), rowBytes.data(), &uploadBytes);
+            if (uploadBytes == 0 || uploadBytes > 512ull * 1024ull * 1024ull)
+            {
+                outError = "Compressed texture upload footprint is invalid.";
+                outTexture.Reset();
+                return false;
+            }
 
             D3D12_HEAP_PROPERTIES uploadHeap{};
             uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -363,6 +438,17 @@
                 const DdsTextureData::Mip& mip = texture.mips[mipIndex];
                 const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint = footprints[mipIndex];
                 const std::size_t sourceRowBytes = static_cast<std::size_t>((mip.width + 3u) / 4u) * 8u;
+                if (mip.width == 0
+                    || mip.height == 0
+                    || footprint.Footprint.RowPitch < sourceRowBytes
+                    || numRows[mipIndex] != (mip.height + 3u) / 4u
+                    || mip.blocks.size() < sourceRowBytes * static_cast<std::size_t>(numRows[mipIndex]))
+                {
+                    uploadResource->Unmap(0, nullptr);
+                    outError = "Compressed texture mip payload is invalid.";
+                    outTexture.Reset();
+                    return false;
+                }
                 for (UINT row = 0; row < numRows[mipIndex]; ++row)
                 {
                     const std::uint8_t* sourceRow = mip.blocks.data() + static_cast<std::size_t>(row) * sourceRowBytes;

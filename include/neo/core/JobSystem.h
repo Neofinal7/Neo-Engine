@@ -5,12 +5,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <exception>
 #include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <latch>
+#include <limits>
 #include <algorithm>
 #include <utility>
 #include <type_traits>
@@ -45,9 +48,9 @@ namespace Neo::Core
         void Shutdown();
 
         template <typename Fn>
-        void Enqueue(Fn&& fn)
+        bool Enqueue(Fn&& fn)
         {
-            EnqueueJob(std::function<void()>(std::forward<Fn>(fn)));
+            return EnqueueJob(std::function<void()>(std::forward<Fn>(fn)));
         }
 
         template <typename Fn>
@@ -64,7 +67,7 @@ namespace Neo::Core
         bool TryExecuteOneJob();
 
     private:
-        void EnqueueJob(std::function<void()> job);
+        bool EnqueueJob(std::function<void()> job);
         void WorkerLoop(std::uint32_t workerIndex);
 
         struct WorkerQueue;
@@ -90,12 +93,38 @@ namespace Neo::Core
     auto JobSystem::EnqueueFuture(Fn&& fn) -> std::future<std::invoke_result_t<Fn>>
     {
         using Result = std::invoke_result_t<Fn>;
-        auto task = std::make_shared<std::packaged_task<Result()>>(std::forward<Fn>(fn));
-        std::future<Result> future = task->get_future();
-        Enqueue([task]()
+        using Callable = std::decay_t<Fn>;
+
+        auto callable = std::make_shared<Callable>(std::forward<Fn>(fn));
+        auto promise = std::make_shared<std::promise<Result>>();
+        std::future<Result> future = promise->get_future();
+
+        const bool queued = EnqueueJob([callable, promise]() mutable
         {
-            (*task)();
+            try
+            {
+                if constexpr (std::is_void_v<Result>)
+                {
+                    std::invoke(*callable);
+                    promise->set_value();
+                }
+                else
+                {
+                    promise->set_value(std::invoke(*callable));
+                }
+            }
+            catch (...)
+            {
+                promise->set_exception(std::current_exception());
+            }
         });
+
+        if (!queued)
+        {
+            promise->set_exception(std::make_exception_ptr(
+                std::runtime_error("JobSystem is not running")));
+        }
+
         return future;
     }
 
@@ -109,32 +138,78 @@ namespace Neo::Core
 
         grainSize = grainSize == 0 ? 1 : grainSize;
         const std::size_t total = end - begin;
-        const std::size_t jobCount = (total + grainSize - 1) / grainSize;
-        auto completion = std::make_shared<std::latch>(static_cast<std::ptrdiff_t>(jobCount));
+        const std::size_t jobCount = total / grainSize + (total % grainSize != 0 ? 1u : 0u);
+        if (jobCount > static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()))
+        {
+            throw std::overflow_error("JobSystem ParallelFor range requires too many jobs.");
+        }
+
+        struct CompletionState
+        {
+            explicit CompletionState(std::ptrdiff_t count)
+                : latch(count)
+            {
+            }
+
+            void SetException(std::exception_ptr value) noexcept
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                if (!exception)
+                {
+                    exception = std::move(value);
+                }
+            }
+
+            std::latch latch;
+            std::mutex mutex;
+            std::exception_ptr exception;
+        };
+
+        auto completion = std::make_shared<CompletionState>(static_cast<std::ptrdiff_t>(jobCount));
         auto work = std::make_shared<std::decay_t<Fn>>(std::forward<Fn>(fn));
 
         for (std::size_t jobIndex = 0; jobIndex < jobCount; ++jobIndex)
         {
             const std::size_t jobBegin = begin + jobIndex * grainSize;
-            const std::size_t jobEnd = std::min(jobBegin + grainSize, end);
-            Enqueue([completion, jobBegin, jobEnd, work]() mutable
+            const std::size_t jobEnd = jobBegin + std::min(grainSize, end - jobBegin);
+            const bool queued = EnqueueJob([completion, jobBegin, jobEnd, work]() mutable
             {
-                for (std::size_t i = jobBegin; i < jobEnd; ++i)
+                try
                 {
-                    (*work)(i);
+                    for (std::size_t i = jobBegin; i < jobEnd; ++i)
+                    {
+                        (*work)(i);
+                    }
                 }
-                completion->count_down();
+                catch (...)
+                {
+                    completion->SetException(std::current_exception());
+                }
+
+                completion->latch.count_down();
             });
+
+            if (!queued)
+            {
+                completion->SetException(std::make_exception_ptr(
+                    std::runtime_error("JobSystem is not running")));
+                completion->latch.count_down();
+            }
         }
 
-        while (!completion->try_wait())
+        while (!completion->latch.try_wait())
         {
             if (TryExecuteOneJob())
             {
                 continue;
             }
 
-            completion->wait();
+            completion->latch.wait();
+        }
+
+        if (completion->exception)
+        {
+            std::rethrow_exception(completion->exception);
         }
     }
 }

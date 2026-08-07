@@ -143,6 +143,12 @@
                 }
 
                 const SIZE_T offset = cpuHandle.ptr - heapStart.ptr;
+                const SIZE_T capacityBytes = static_cast<SIZE_T>(allocated_.size()) * static_cast<SIZE_T>(descriptorSize_);
+                if (offset >= capacityBytes || (offset % descriptorSize_) != 0)
+                {
+                    return;
+                }
+
                 const UINT index = static_cast<UINT>(offset / descriptorSize_);
                 if (index < allocated_.size() && allocated_[index] != 0)
                 {
@@ -165,8 +171,19 @@
                 }
 
                 const SIZE_T offset = cpuHandle.ptr - heapStart.ptr;
+                const SIZE_T capacityBytes = static_cast<SIZE_T>(allocated_.size()) * static_cast<SIZE_T>(descriptorSize_);
+                if (offset >= capacityBytes || (offset % descriptorSize_) != 0)
+                {
+                    return;
+                }
+
                 const UINT first = static_cast<UINT>(offset / descriptorSize_);
-                for (UINT index = first; index < first + count && index < allocated_.size(); ++index)
+                if (first >= allocated_.size() || count > allocated_.size() - first)
+                {
+                    return;
+                }
+
+                for (UINT index = first; index < first + count; ++index)
                 {
                     if (allocated_[index] != 0)
                     {
@@ -279,11 +296,15 @@
             std::uint64_t lastUsedFrame = 0;
             std::uint64_t lastUsedTickMs = 0;
             std::uint64_t lastValidatedFrame = 0;
+            std::filesystem::file_time_type lastAttemptWriteTime{};
+            std::uint64_t lastLoadAttemptTickMs = 0;
             bool descriptorAllocated = false;
             bool arrayAllocated = false;
             bool loaded = false;
             bool hasTimestamp = false;
             bool dirty = true;
+            bool hasLastAttemptTimestamp = false;
+            bool lastLoadAttemptFailed = false;
             bool srgb = false;
             std::string error{};
         };
@@ -871,6 +892,13 @@
             {
                 uploads.clear();
             }
+            materialPreviewTexture_.Reset();
+            staticMeshPreviewBackdropTexture_.Reset();
+            materialEditorBackdropTexture_.Reset();
+            for (auto& [ignoredKey, thumbnail] : editorAssetThumbnailTextures_)
+            {
+                thumbnail.texture.Reset();
+            }
             for (TextureUploadRing& ring : textureArrayUploadRings_)
             {
                 if (ring.resource != nullptr && ring.mapped != nullptr)
@@ -878,6 +906,17 @@
                     ring.resource->Unmap(0, nullptr);
                 }
                 ring = TextureUploadRing{};
+            }
+            for (auto& [ignoredKey, entry] : textureCache_)
+            {
+                (void)ignoredKey;
+                if (entry.srvCpu.ptr != 0)
+                {
+                    sceneDescriptorAllocator_.Free(entry.srvCpu);
+                }
+                entry.srvCpu = {};
+                entry.srvGpu = {};
+                entry.descriptorAllocated = false;
             }
             meshCache_.clear();
             textureCache_.clear();
@@ -918,13 +957,55 @@
             scenePostProcessVolumeBufferMapped_ = nullptr;
             scenePostProcessVolumeBufferCapacity_ = 0;
             ShutdownGpuTiming();
-            if (scenePostProcessVolumeDisplaySrvAllocated_)
+            if (sceneColorDisplaySrvAllocated_)
             {
-                descriptorAllocator_.Free(scenePostProcessVolumeSrvCpu_);
-                scenePostProcessVolumeSrvCpu_ = {};
-                scenePostProcessVolumeSrvGpu_ = {};
-                scenePostProcessVolumeDisplaySrvAllocated_ = false;
+                descriptorAllocator_.Free(sceneSrvCpu_);
+                sceneSrvCpu_ = {};
+                sceneSrvGpu_ = {};
+                sceneColorDisplaySrvAllocated_ = false;
             }
+            if (scenePresentationDisplaySrvAllocated_)
+            {
+                descriptorAllocator_.Free(scenePresentationSrvCpu_);
+                scenePresentationSrvCpu_ = {};
+                scenePresentationSrvGpu_ = {};
+                scenePresentationDisplaySrvAllocated_ = false;
+            }
+
+            auto releaseUiDescriptor = [&](D3D12_CPU_DESCRIPTOR_HANDLE& cpuHandle, D3D12_GPU_DESCRIPTOR_HANDLE& gpuHandle)
+                {
+                    if (cpuHandle.ptr != 0)
+                    {
+                        descriptorAllocator_.Free(cpuHandle);
+                        cpuHandle = {};
+                        gpuHandle = {};
+                    }
+                };
+            releaseUiDescriptor(materialPreviewTextureSrvCpu_, materialPreviewTextureSrvGpu_);
+            materialPreviewTextureSrvAllocated_ = false;
+            materialPreviewTextureId_ = 0;
+            materialPreviewTextureWidth_ = 0;
+            materialPreviewTextureHeight_ = 0;
+            releaseUiDescriptor(staticMeshPreviewBackdropSrvCpu_, staticMeshPreviewBackdropSrvGpu_);
+            staticMeshPreviewBackdropSrvAllocated_ = false;
+            staticMeshPreviewBackdropTextureId_ = 0;
+            staticMeshPreviewBackdropTextureWidth_ = 0;
+            staticMeshPreviewBackdropTextureHeight_ = 0;
+            releaseUiDescriptor(materialEditorBackdropSrvCpu_, materialEditorBackdropSrvGpu_);
+            materialEditorBackdropSrvAllocated_ = false;
+            materialEditorBackdropTextureId_ = 0;
+            materialEditorBackdropTextureWidth_ = 0;
+            materialEditorBackdropTextureHeight_ = 0;
+            for (auto& [ignoredKey, thumbnail] : editorAssetThumbnailTextures_)
+            {
+                releaseUiDescriptor(thumbnail.srvCpu, thumbnail.srvGpu);
+                thumbnail.srvAllocated = false;
+                thumbnail.textureId = 0;
+                thumbnail.width = 0;
+                thumbnail.height = 0;
+            }
+            editorAssetThumbnailTextures_.clear();
+
             auto releaseSceneDescriptor = [&](D3D12_CPU_DESCRIPTOR_HANDLE& cpuHandle, D3D12_GPU_DESCRIPTOR_HANDLE& gpuHandle)
                 {
                     if (cpuHandle.ptr != 0)
@@ -934,48 +1015,24 @@
                         gpuHandle = {};
                     }
                 };
-            if (sceneMotionSrvCpu_.ptr != 0)
-            {
-                sceneDescriptorAllocator_.Free(sceneMotionSrvCpu_);
-                sceneMotionSrvCpu_ = {};
-                sceneMotionSrvGpu_ = {};
-            }
-            if (sceneTaaHistorySrvCpuA_.ptr != 0)
-            {
-                sceneDescriptorAllocator_.Free(sceneTaaHistorySrvCpuA_);
-                sceneTaaHistorySrvCpuA_ = {};
-                sceneTaaHistorySrvGpuA_ = {};
-            }
-            if (sceneTaaHistorySrvCpuB_.ptr != 0)
-            {
-                sceneDescriptorAllocator_.Free(sceneTaaHistorySrvCpuB_);
-                sceneTaaHistorySrvCpuB_ = {};
-                sceneTaaHistorySrvGpuB_ = {};
-            }
-            if (sceneTaaMetadataSrvCpuA_.ptr != 0)
-            {
-                sceneDescriptorAllocator_.Free(sceneTaaMetadataSrvCpuA_);
-                sceneTaaMetadataSrvCpuA_ = {};
-                sceneTaaMetadataSrvGpuA_ = {};
-            }
-            if (sceneTaaMetadataSrvCpuB_.ptr != 0)
-            {
-                sceneDescriptorAllocator_.Free(sceneTaaMetadataSrvCpuB_);
-                sceneTaaMetadataSrvCpuB_ = {};
-                sceneTaaMetadataSrvGpuB_ = {};
-            }
-            if (sceneTaaDepthSrvCpuA_.ptr != 0)
-            {
-                sceneDescriptorAllocator_.Free(sceneTaaDepthSrvCpuA_);
-                sceneTaaDepthSrvCpuA_ = {};
-                sceneTaaDepthSrvGpuA_ = {};
-            }
-            if (sceneTaaDepthSrvCpuB_.ptr != 0)
-            {
-                sceneDescriptorAllocator_.Free(sceneTaaDepthSrvCpuB_);
-                sceneTaaDepthSrvCpuB_ = {};
-                sceneTaaDepthSrvGpuB_ = {};
-            }
+            releaseSceneDescriptor(sceneColorSceneSrvCpu_, sceneColorSceneSrvGpu_);
+            releaseSceneDescriptor(sceneGBufferAlbedoSrvCpu_, sceneGBufferAlbedoSrvGpu_);
+            releaseSceneDescriptor(sceneGBufferNormalSrvCpu_, sceneGBufferNormalSrvGpu_);
+            releaseSceneDescriptor(sceneGBufferMaterialSrvCpu_, sceneGBufferMaterialSrvGpu_);
+            releaseSceneDescriptor(sceneDepthSrvCpu_, sceneDepthSrvGpu_);
+            releaseSceneDescriptor(sceneSmaaAreaSrvCpu_, sceneSmaaAreaSrvGpu_);
+            releaseSceneDescriptor(sceneSmaaSearchSrvCpu_, sceneSmaaSearchSrvGpu_);
+            releaseSceneDescriptor(sceneTaaHistorySrvCpuA_, sceneTaaHistorySrvGpuA_);
+            releaseSceneDescriptor(sceneTaaHistorySrvCpuB_, sceneTaaHistorySrvGpuB_);
+            releaseSceneDescriptor(sceneTaaMetadataSrvCpuA_, sceneTaaMetadataSrvGpuA_);
+            releaseSceneDescriptor(sceneTaaMetadataSrvCpuB_, sceneTaaMetadataSrvGpuB_);
+            releaseSceneDescriptor(sceneTaaDepthSrvCpuA_, sceneTaaDepthSrvGpuA_);
+            releaseSceneDescriptor(sceneTaaDepthSrvCpuB_, sceneTaaDepthSrvGpuB_);
+            releaseSceneDescriptor(sceneMotionSrvCpu_, sceneMotionSrvGpu_);
+            releaseSceneDescriptor(defaultWhiteTextureSrvCpu_, defaultWhiteTextureSrv_);
+            releaseSceneDescriptor(defaultBlackTextureSrvCpu_, defaultBlackTextureSrv_);
+            releaseSceneDescriptor(defaultNormalTextureSrvCpu_, defaultNormalTextureSrv_);
+            releaseSceneDescriptor(scenePostProcessVolumeSrvCpu_, scenePostProcessVolumeSrvGpu_);
             scenePresentationTextureId_ = 0;
             sceneColorDisplaySrvAllocated_ = false;
             scenePresentationDisplaySrvAllocated_ = false;
@@ -1161,7 +1218,7 @@
 
             if (!targetSrvAllocated)
             {
-                sceneDescriptorAllocator_.Allocate(&targetSrvCpu, &targetSrvGpu);
+                descriptorAllocator_.Allocate(&targetSrvCpu, &targetSrvGpu);
                 targetSrvAllocated = true;
                 targetTextureId = static_cast<ImTextureID>(targetSrvGpu.ptr);
             }
@@ -1171,10 +1228,11 @@
                 || targetHeight != sceneHeight_;
             if (needsRecreate)
             {
-                if (targetTexture != nullptr)
+                if (targetTexture != nullptr && commandQueue_ != nullptr && fence_ != nullptr && fenceEvent_ != nullptr)
                 {
-                    frameUploadGarbage_[frameIndex_].push_back(targetTexture);
-                    targetTexture.Reset();
+                    // The descriptor slot is reused below. Wait for older
+                    // command lists before replacing the resource view.
+                    WaitForGpu();
                 }
 
                 D3D12_HEAP_PROPERTIES heapProps{};
@@ -1190,6 +1248,7 @@
                 textureDesc.SampleDesc.Count = 1;
                 textureDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
 
+                ComPtr<ID3D12Resource> newTexture;
                 ThrowIfFailed(
                     device_->CreateCommittedResource(
                         &heapProps,
@@ -1197,7 +1256,7 @@
                         &textureDesc,
                         D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                         nullptr,
-                        IID_PPV_ARGS(&targetTexture)),
+                        IID_PPV_ARGS(&newTexture)),
                     "Failed to create captured preview texture.");
 
                 D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
@@ -1205,7 +1264,13 @@
                 srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
                 srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
                 srvDesc.Texture2D.MipLevels = 1;
-                device_->CreateShaderResourceView(targetTexture.Get(), &srvDesc, targetSrvCpu);
+                device_->CreateShaderResourceView(newTexture.Get(), &srvDesc, targetSrvCpu);
+
+                if (targetTexture != nullptr)
+                {
+                    frameUploadGarbage_[frameIndex_].push_back(targetTexture);
+                }
+                targetTexture = std::move(newTexture);
 
                 targetWidth = sceneWidth_;
                 targetHeight = sceneHeight_;
@@ -1334,19 +1399,19 @@
 
             if (!staticMeshPreviewBackdropSrvAllocated_)
             {
-                sceneDescriptorAllocator_.Allocate(&staticMeshPreviewBackdropSrvCpu_, &staticMeshPreviewBackdropSrvGpu_);
+                descriptorAllocator_.Allocate(&staticMeshPreviewBackdropSrvCpu_, &staticMeshPreviewBackdropSrvGpu_);
                 staticMeshPreviewBackdropSrvAllocated_ = true;
                 staticMeshPreviewBackdropTextureId_ = static_cast<ImTextureID>(staticMeshPreviewBackdropSrvGpu_.ptr);
             }
 
-            if (staticMeshPreviewBackdropTexture_)
+            if (staticMeshPreviewBackdropTexture_ && commandQueue_ != nullptr && fence_ != nullptr && fenceEvent_ != nullptr)
             {
-                frameUploadGarbage_[frameIndex_].push_back(staticMeshPreviewBackdropTexture_);
-                staticMeshPreviewBackdropTexture_.Reset();
+                WaitForGpu();
             }
 
             std::string createError;
-            if (!CreateTextureFromPixels(pixels, width, height, true, staticMeshPreviewBackdropTexture_, staticMeshPreviewBackdropSrvCpu_, createError))
+            ComPtr<ID3D12Resource> newTexture;
+            if (!CreateTextureFromPixels(pixels, width, height, true, newTexture, staticMeshPreviewBackdropSrvCpu_, createError))
             {
                 if (outError != nullptr)
                 {
@@ -1354,6 +1419,12 @@
                 }
                 return false;
             }
+
+            if (staticMeshPreviewBackdropTexture_)
+            {
+                frameUploadGarbage_[frameIndex_].push_back(staticMeshPreviewBackdropTexture_);
+            }
+            staticMeshPreviewBackdropTexture_ = std::move(newTexture);
 
             staticMeshPreviewBackdropTextureWidth_ = width;
             staticMeshPreviewBackdropTextureHeight_ = height;
@@ -1373,19 +1444,19 @@
 
             if (!materialEditorBackdropSrvAllocated_)
             {
-                sceneDescriptorAllocator_.Allocate(&materialEditorBackdropSrvCpu_, &materialEditorBackdropSrvGpu_);
+                descriptorAllocator_.Allocate(&materialEditorBackdropSrvCpu_, &materialEditorBackdropSrvGpu_);
                 materialEditorBackdropSrvAllocated_ = true;
                 materialEditorBackdropTextureId_ = static_cast<ImTextureID>(materialEditorBackdropSrvGpu_.ptr);
             }
 
-            if (materialEditorBackdropTexture_)
+            if (materialEditorBackdropTexture_ && commandQueue_ != nullptr && fence_ != nullptr && fenceEvent_ != nullptr)
             {
-                frameUploadGarbage_[frameIndex_].push_back(materialEditorBackdropTexture_);
-                materialEditorBackdropTexture_.Reset();
+                WaitForGpu();
             }
 
             std::string createError;
-            if (!CreateTextureFromPixels(pixels, width, height, true, materialEditorBackdropTexture_, materialEditorBackdropSrvCpu_, createError))
+            ComPtr<ID3D12Resource> newTexture;
+            if (!CreateTextureFromPixels(pixels, width, height, true, newTexture, materialEditorBackdropSrvCpu_, createError))
             {
                 if (outError != nullptr)
                 {
@@ -1393,6 +1464,12 @@
                 }
                 return false;
             }
+
+            if (materialEditorBackdropTexture_)
+            {
+                frameUploadGarbage_[frameIndex_].push_back(materialEditorBackdropTexture_);
+            }
+            materialEditorBackdropTexture_ = std::move(newTexture);
 
             materialEditorBackdropTextureWidth_ = width;
             materialEditorBackdropTextureHeight_ = height;
@@ -1412,19 +1489,19 @@
 
             if (!materialPreviewTextureSrvAllocated_)
             {
-                sceneDescriptorAllocator_.Allocate(&materialPreviewTextureSrvCpu_, &materialPreviewTextureSrvGpu_);
+                descriptorAllocator_.Allocate(&materialPreviewTextureSrvCpu_, &materialPreviewTextureSrvGpu_);
                 materialPreviewTextureSrvAllocated_ = true;
                 materialPreviewTextureId_ = static_cast<ImTextureID>(materialPreviewTextureSrvGpu_.ptr);
             }
 
-            if (materialPreviewTexture_)
+            if (materialPreviewTexture_ && commandQueue_ != nullptr && fence_ != nullptr && fenceEvent_ != nullptr)
             {
-                frameUploadGarbage_[frameIndex_].push_back(materialPreviewTexture_);
-                materialPreviewTexture_.Reset();
+                WaitForGpu();
             }
 
             std::string createError;
-            if (!CreateTextureFromPixels(pixels, width, height, true, materialPreviewTexture_, materialPreviewTextureSrvCpu_, createError))
+            ComPtr<ID3D12Resource> newTexture;
+            if (!CreateTextureFromPixels(pixels, width, height, true, newTexture, materialPreviewTextureSrvCpu_, createError))
             {
                 if (outError != nullptr)
                 {
@@ -1432,6 +1509,12 @@
                 }
                 return false;
             }
+
+            if (materialPreviewTexture_)
+            {
+                frameUploadGarbage_[frameIndex_].push_back(materialPreviewTexture_);
+            }
+            materialPreviewTexture_ = std::move(newTexture);
 
             materialPreviewTextureWidth_ = width;
             materialPreviewTextureHeight_ = height;
@@ -1457,19 +1540,19 @@
             EditorAssetThumbnailTexture& entry = editorAssetThumbnailTextures_[assetKey];
             if (!entry.srvAllocated)
             {
-                sceneDescriptorAllocator_.Allocate(&entry.srvCpu, &entry.srvGpu);
+                descriptorAllocator_.Allocate(&entry.srvCpu, &entry.srvGpu);
                 entry.srvAllocated = true;
                 entry.textureId = static_cast<ImTextureID>(entry.srvGpu.ptr);
             }
 
-            if (entry.texture)
+            if (entry.texture && commandQueue_ != nullptr && fence_ != nullptr && fenceEvent_ != nullptr)
             {
-                frameUploadGarbage_[frameIndex_].push_back(entry.texture);
-                entry.texture.Reset();
+                WaitForGpu();
             }
 
             std::string createError;
-            if (!CreateTextureFromPixels(pixels, width, height, true, entry.texture, entry.srvCpu, createError))
+            ComPtr<ID3D12Resource> newTexture;
+            if (!CreateTextureFromPixels(pixels, width, height, true, newTexture, entry.srvCpu, createError))
             {
                 if (outError != nullptr)
                 {
@@ -1477,6 +1560,12 @@
                 }
                 return false;
             }
+
+            if (entry.texture)
+            {
+                frameUploadGarbage_[frameIndex_].push_back(entry.texture);
+            }
+            entry.texture = std::move(newTexture);
 
             entry.width = width;
             entry.height = height;
@@ -1503,6 +1592,29 @@
             outWidth = it->second.width;
             outHeight = it->second.height;
             return true;
+        }
+
+        void ClearEditorAssetThumbnailTextures()
+        {
+            if (editorAssetThumbnailTextures_.empty())
+            {
+                return;
+            }
+
+            if (commandQueue_ && fence_ && fenceEvent_)
+            {
+                WaitForGpu();
+            }
+
+            for (auto& [ignoredKey, thumbnail] : editorAssetThumbnailTextures_)
+            {
+                thumbnail.texture.Reset();
+                if (thumbnail.srvAllocated)
+                {
+                    descriptorAllocator_.Free(thumbnail.srvCpu);
+                }
+            }
+            editorAssetThumbnailTextures_.clear();
         }
 
         bool TryGetMeshLocalBounds(const std::filesystem::path& contentRoot, const std::string& assetPath, Bounds3f& outBounds) const

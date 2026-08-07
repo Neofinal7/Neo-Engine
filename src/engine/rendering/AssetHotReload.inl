@@ -42,6 +42,16 @@
                 return;
             }
 
-            meshCache_.erase(NormalizeAssetKey(meshPath.lexically_normal()));
+            const std::string key = NormalizeAssetKey(meshPath.lexically_normal());
+            const auto it = meshCache_.find(key);
+            if (it != meshCache_.end())
+            {
+                // The old buffers may still be referenced by command lists
+                // submitted in earlier frames. Keep them alive until the
+                // frame-slot fence retires instead of releasing them directly
+                // while invalidating the cache entry.
+                RetireMeshGpuResources(it->second.submeshes);
+                meshCache_.erase(it);
+            }
             RegisterSceneDependencyChange();
         }

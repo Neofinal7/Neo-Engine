@@ -51,9 +51,14 @@ namespace Neo::Core
     {
         PrepareForMutation("add dependencies");
 
-        if (task >= definitions_.size() || prerequisite >= definitions_.size() || task == prerequisite)
+        if (task >= definitions_.size() || prerequisite >= definitions_.size())
         {
-            return;
+            throw std::out_of_range("TaskGraph dependency references an invalid task id.");
+        }
+
+        if (task == prerequisite)
+        {
+            throw std::invalid_argument("TaskGraph tasks cannot depend on themselves.");
         }
 
         definitions_[prerequisite].dependents.push_back(task);
@@ -195,7 +200,7 @@ namespace Neo::Core
         throw std::logic_error(std::string("Cannot ") + action + " while TaskGraph is executing.");
     }
 
-    void TaskGraph::MarkExecutionFailed(const std::shared_ptr<ExecutionState>& state, std::string message)
+    void TaskGraph::RecordExecutionFailure(const std::shared_ptr<ExecutionState>& state, std::string message)
     {
         if (state == nullptr)
         {
@@ -211,11 +216,40 @@ namespace Neo::Core
 
             state->failureMessage = std::move(message);
             state->failed.store(true, std::memory_order_release);
-            state->complete.store(true, std::memory_order_release);
         }
 
         Platform::DebugPrint(state->failureMessage);
         Platform::DebugPrint("\n");
+        state->activityEpoch.fetch_add(1, std::memory_order_acq_rel);
+        state->activityEpoch.notify_all();
+    }
+
+    void TaskGraph::MarkExecutionFailed(const std::shared_ptr<ExecutionState>& state, std::string message)
+    {
+        if (state == nullptr)
+        {
+            return;
+        }
+
+        bool reported = false;
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (!state->failed.load(std::memory_order_acquire))
+            {
+                state->failureMessage = std::move(message);
+                state->failed.store(true, std::memory_order_release);
+                reported = true;
+            }
+
+            state->complete.store(true, std::memory_order_release);
+        }
+
+        if (reported)
+        {
+            Platform::DebugPrint(state->failureMessage);
+            Platform::DebugPrint("\n");
+        }
+
         state->activityEpoch.fetch_add(1, std::memory_order_acq_rel);
         state->activityEpoch.notify_all();
     }
@@ -237,20 +271,34 @@ namespace Neo::Core
         }
         catch (...)
         {
-            Platform::DebugPrint("TaskGraph task threw an exception.\n");
+            try
+            {
+                throw;
+            }
+            catch (const std::exception& exception)
+            {
+                RecordExecutionFailure(state, std::string("TaskGraph task failed: ") + exception.what());
+            }
+            catch (...)
+            {
+                RecordExecutionFailure(state, "TaskGraph task failed with an unknown exception.");
+            }
         }
 
-        for (TaskId dependentIndex : node.dependents)
+        if (!state->failed.load(std::memory_order_acquire))
         {
-            if (dependentIndex >= state->nodes.size())
+            for (TaskId dependentIndex : node.dependents)
             {
-                continue;
-            }
+                if (dependentIndex >= state->nodes.size())
+                {
+                    continue;
+                }
 
-            TaskNode& dependent = *state->nodes[dependentIndex];
-            if (dependent.remainingPrerequisites.fetch_sub(1, std::memory_order_acq_rel) == 1)
-            {
-                ScheduleNode(state, dependentIndex);
+                TaskNode& dependent = *state->nodes[dependentIndex];
+                if (dependent.remainingPrerequisites.fetch_sub(1, std::memory_order_acq_rel) == 1)
+                {
+                    ScheduleNode(state, dependentIndex);
+                }
             }
         }
 
@@ -279,12 +327,22 @@ namespace Neo::Core
 
     void TaskGraph::ScheduleNode(const std::shared_ptr<ExecutionState>& state, TaskId index)
     {
-        if (state == nullptr || index >= state->nodes.size())
+        if (state == nullptr
+            || index >= state->nodes.size()
+            || state->complete.load(std::memory_order_acquire)
+            || state->failed.load(std::memory_order_acquire))
         {
             return;
         }
 
         state->activeTasks.fetch_add(1, std::memory_order_acq_rel);
+        if (state->complete.load(std::memory_order_acquire)
+            || state->failed.load(std::memory_order_acquire))
+        {
+            state->activeTasks.fetch_sub(1, std::memory_order_acq_rel);
+            return;
+        }
+
         state->activityEpoch.fetch_add(1, std::memory_order_acq_rel);
         state->activityEpoch.notify_all();
 
@@ -294,9 +352,19 @@ namespace Neo::Core
             return;
         }
 
-        state->jobSystem->Enqueue([state, index]()
+        const bool queued = state->jobSystem->Enqueue([state, index]()
         {
             ExecuteNode(state, index);
         });
+
+        if (!queued)
+        {
+            const std::size_t activeTasks = state->activeTasks.fetch_sub(1, std::memory_order_acq_rel) - 1;
+            RecordExecutionFailure(state, "TaskGraph could not schedule a task because the JobSystem is not running.");
+            if (activeTasks == 0)
+            {
+                MarkExecutionFailed(state, "TaskGraph could not schedule a task because the JobSystem is not running.");
+            }
+        }
     }
 }

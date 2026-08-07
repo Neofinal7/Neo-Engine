@@ -72,7 +72,7 @@
     Vec3f Normalize(const Vec3f& value)
     {
         const float lengthSquared = LengthSquared(value);
-        if (lengthSquared <= 0.000001f)
+        if (!std::isfinite(lengthSquared) || lengthSquared <= 0.000001f)
         {
             return Vec3f{};
         }
@@ -99,6 +99,15 @@
     Vec3f GetCameraForward(float yawDegrees, float pitchDegrees)
     {
         constexpr float kPi = 3.14159265358979323846f;
+        if (!std::isfinite(yawDegrees))
+        {
+            yawDegrees = 0.0f;
+        }
+        if (!std::isfinite(pitchDegrees))
+        {
+            pitchDegrees = 0.0f;
+        }
+        pitchDegrees = std::clamp(pitchDegrees, -89.0f, 89.0f);
         const float yawRadians = yawDegrees * kPi / 180.0f;
         const float pitchRadians = pitchDegrees * kPi / 180.0f;
 
@@ -222,6 +231,23 @@
     Mat4f PerspectiveFovLH(float fovYDegrees, float aspect, float zNear, float zFar)
     {
         constexpr float kPi = 3.14159265358979323846f;
+        if (!std::isfinite(fovYDegrees))
+        {
+            fovYDegrees = 60.0f;
+        }
+        if (!std::isfinite(aspect) || aspect <= 0.0001f)
+        {
+            aspect = 1.0f;
+        }
+        if (!std::isfinite(zNear) || zNear <= 0.0001f)
+        {
+            zNear = 0.1f;
+        }
+        if (!std::isfinite(zFar) || zFar <= zNear + 0.0001f)
+        {
+            zFar = zNear + 1000.0f;
+        }
+        fovYDegrees = std::clamp(fovYDegrees, 1.0f, 179.0f);
         const float fovYRadians = fovYDegrees * kPi / 180.0f;
         const float yScale = 1.0f / std::tan(fovYRadians * 0.5f);
         const float xScale = yScale / aspect;
@@ -238,6 +264,23 @@
     Mat4f PerspectiveFovLHReverseZ(float fovYDegrees, float aspect, float zNear, float zFar)
     {
         constexpr float kPi = 3.14159265358979323846f;
+        if (!std::isfinite(fovYDegrees))
+        {
+            fovYDegrees = 60.0f;
+        }
+        if (!std::isfinite(aspect) || aspect <= 0.0001f)
+        {
+            aspect = 1.0f;
+        }
+        if (!std::isfinite(zNear) || zNear <= 0.0001f)
+        {
+            zNear = 0.1f;
+        }
+        if (!std::isfinite(zFar) || zFar <= zNear + 0.0001f)
+        {
+            zFar = zNear + 1000.0f;
+        }
+        fovYDegrees = std::clamp(fovYDegrees, 1.0f, 179.0f);
         const float fovYRadians = fovYDegrees * kPi / 180.0f;
         const float yScale = 1.0f / std::tan(fovYRadians * 0.5f);
         const float xScale = yScale / aspect;
@@ -253,9 +296,30 @@
 
     Mat4f LookAtLH(const Vec3f& eye, const Vec3f& target, const Vec3f& up)
     {
-        const Vec3f zAxis = Normalize(target - eye);
-        const Vec3f xAxis = Normalize(Cross(up, zAxis));
-        const Vec3f yAxis = Cross(zAxis, xAxis);
+        const Vec3f safeEye = (std::isfinite(eye.x) && std::isfinite(eye.y) && std::isfinite(eye.z))
+            ? eye
+            : Vec3f{};
+        const Vec3f safeTarget = (std::isfinite(target.x) && std::isfinite(target.y) && std::isfinite(target.z))
+            ? target
+            : safeEye + Vec3f{ 0.0f, 0.0f, 1.0f };
+        Vec3f zAxis = Normalize(safeTarget - safeEye);
+        if (LengthSquared(zAxis) <= 0.000001f)
+        {
+            zAxis = Vec3f{ 0.0f, 0.0f, 1.0f };
+        }
+
+        Vec3f safeUp = (std::isfinite(up.x) && std::isfinite(up.y) && std::isfinite(up.z))
+            ? up
+            : Vec3f{ 0.0f, 1.0f, 0.0f };
+        Vec3f xAxis = Normalize(Cross(safeUp, zAxis));
+        if (LengthSquared(xAxis) <= 0.000001f)
+        {
+            safeUp = std::abs(zAxis.y) < 0.999f
+                ? Vec3f{ 0.0f, 1.0f, 0.0f }
+                : Vec3f{ 1.0f, 0.0f, 0.0f };
+            xAxis = Normalize(Cross(safeUp, zAxis));
+        }
+        const Vec3f yAxis = Normalize(Cross(zAxis, xAxis));
 
         Mat4f result = Identity();
         result.m[0][0] = xAxis.x;
@@ -267,9 +331,9 @@
         result.m[2][0] = zAxis.x;
         result.m[2][1] = zAxis.y;
         result.m[2][2] = zAxis.z;
-        result.m[0][3] = -Dot(xAxis, eye);
-        result.m[1][3] = -Dot(yAxis, eye);
-        result.m[2][3] = -Dot(zAxis, eye);
+        result.m[0][3] = -Dot(xAxis, safeEye);
+        result.m[1][3] = -Dot(yAxis, safeEye);
+        result.m[2][3] = -Dot(zAxis, safeEye);
         return result;
     }
 
@@ -432,8 +496,17 @@
 
     bool ProjectToViewport(const Vec3f& point, const Mat4f& viewProj, const ImVec2& viewportPos, const ImVec2& viewportSize, ImVec2& outScreen)
     {
+        if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)
+            || !std::isfinite(viewportPos.x) || !std::isfinite(viewportPos.y)
+            || !std::isfinite(viewportSize.x) || !std::isfinite(viewportSize.y)
+            || viewportSize.x <= 0.0f || viewportSize.y <= 0.0f)
+        {
+            return false;
+        }
+
         const Vec4f clip = TransformPoint(point, viewProj);
-        if (clip.w <= 0.0001f)
+        if (!std::isfinite(clip.x) || !std::isfinite(clip.y) || !std::isfinite(clip.z) || !std::isfinite(clip.w)
+            || clip.w <= 0.0001f)
         {
             return false;
         }
@@ -441,7 +514,8 @@
         const float ndcX = clip.x / clip.w;
         const float ndcY = clip.y / clip.w;
         const float ndcZ = clip.z / clip.w;
-        if (ndcX < -1.2f || ndcX > 1.2f || ndcY < -1.2f || ndcY > 1.2f || ndcZ < 0.0f || ndcZ > 1.0f)
+        if (!std::isfinite(ndcX) || !std::isfinite(ndcY) || !std::isfinite(ndcZ)
+            || ndcX < -1.2f || ndcX > 1.2f || ndcY < -1.2f || ndcY > 1.2f || ndcZ < 0.0f || ndcZ > 1.0f)
         {
             return false;
         }

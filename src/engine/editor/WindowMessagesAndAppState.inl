@@ -186,15 +186,21 @@
                 material.shaderPath = DefaultShaderRelativePath();
             }
 
-            material.baseColorTint[0] = std::clamp(material.baseColorTint[0], 0.0f, 8.0f);
-            material.baseColorTint[1] = std::clamp(material.baseColorTint[1], 0.0f, 8.0f);
-            material.baseColorTint[2] = std::clamp(material.baseColorTint[2], 0.0f, 8.0f);
-            material.roughnessFactor = std::clamp(material.roughnessFactor, 0.02f, 1.0f);
-            material.metallicFactor = std::clamp(material.metallicFactor, 0.0f, 1.0f);
-            material.specularFactor = std::clamp(material.specularFactor, 0.0f, 1.0f);
-            material.brightness = std::clamp(material.brightness, 0.0f, 4.0f);
-            material.saturation = std::clamp(material.saturation, 0.0f, 2.0f);
-            material.normalStrength = std::clamp(material.normalStrength, 0.0f, 2.0f);
+            const MaterialState defaults{};
+            const auto clampFinite = [](float value, float fallback, float minimum, float maximum)
+            {
+                return std::isfinite(value) ? std::clamp(value, minimum, maximum) : fallback;
+            };
+            for (std::size_t index = 0; index < material.baseColorTint.size(); ++index)
+            {
+                material.baseColorTint[index] = clampFinite(material.baseColorTint[index], defaults.baseColorTint[index], 0.0f, 8.0f);
+            }
+            material.roughnessFactor = clampFinite(material.roughnessFactor, defaults.roughnessFactor, 0.02f, 1.0f);
+            material.metallicFactor = clampFinite(material.metallicFactor, defaults.metallicFactor, 0.0f, 1.0f);
+            material.specularFactor = clampFinite(material.specularFactor, defaults.specularFactor, 0.0f, 1.0f);
+            material.brightness = clampFinite(material.brightness, defaults.brightness, 0.0f, 4.0f);
+            material.saturation = clampFinite(material.saturation, defaults.saturation, 0.0f, 2.0f);
+            material.normalStrength = clampFinite(material.normalStrength, defaults.normalStrength, 0.0f, 2.0f);
             return material;
         }
 
@@ -761,7 +767,21 @@
                 return currentProject_.ContentPath();
             }
 
-            return (currentProject_.ContentPath() / std::filesystem::path(contentFolder_)).lexically_normal();
+            const std::filesystem::path contentRoot = currentProject_.ContentPath().lexically_normal();
+            const std::filesystem::path candidate = (contentRoot / std::filesystem::path(contentFolder_)).lexically_normal();
+            const std::filesystem::path relative = candidate.lexically_relative(contentRoot);
+            if (relative.empty() || relative.is_absolute())
+            {
+                return contentRoot;
+            }
+
+            const auto firstComponent = relative.begin();
+            if (firstComponent != relative.end() && *firstComponent == "..")
+            {
+                return contentRoot;
+            }
+
+            return candidate;
         }
 
         void PumpMaterialEditorPreviewReload()
@@ -776,8 +796,22 @@
                 return;
             }
 
-            MaterialEditorPreviewDocumentReloadResult result = materialEditorPreviewReloadFuture_.get();
             materialEditorPreviewReloadPending_ = false;
+            MaterialEditorPreviewDocumentReloadResult result{};
+            try
+            {
+                result = materialEditorPreviewReloadFuture_.get();
+            }
+            catch (const std::exception& ex)
+            {
+                materialEditorStatus_ = ex.what();
+                return;
+            }
+            catch (...)
+            {
+                materialEditorStatus_ = "Material preview reload failed.";
+                return;
+            }
             if (result.materialPath != ResolveAssetPath(currentProject_.ContentPath(), materialEditorAssetPath_))
             {
                 return;
@@ -935,8 +969,28 @@
                 && cacheEntry.pendingJob.valid()
                 && cacheEntry.pendingJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
             {
-                ContentTextureThumbnailJobResult result = cacheEntry.pendingJob.get();
                 cacheEntry.jobPending = false;
+                ContentTextureThumbnailJobResult result{};
+                try
+                {
+                    result = cacheEntry.pendingJob.get();
+                }
+                catch (const std::exception& ex)
+                {
+                    cacheEntry.loadFailed = true;
+                    cacheEntry.error = ex.what();
+                    cacheEntry.pendingPixels.clear();
+                    cacheEntry.uploadPending = false;
+                    return;
+                }
+                catch (...)
+                {
+                    cacheEntry.loadFailed = true;
+                    cacheEntry.error = "Texture thumbnail loading failed.";
+                    cacheEntry.pendingPixels.clear();
+                    cacheEntry.uploadPending = false;
+                    return;
+                }
                 cacheEntry.resolvedPath = result.resolvedPath;
                 cacheEntry.lastWriteTime = result.lastWriteTime;
                 cacheEntry.hasTimestamp = result.hasTimestamp;
@@ -1053,7 +1107,16 @@
                 return {};
             }
 
-            return (currentProject_.ContentPath() / std::filesystem::path(relativePath + ".meta")).lexically_normal();
+            const std::filesystem::path contentRoot = currentProject_.ContentPath().lexically_normal();
+            const std::filesystem::path candidate = (contentRoot / std::filesystem::path(relativePath + ".meta")).lexically_normal();
+            const std::filesystem::path relative = candidate.lexically_relative(contentRoot);
+            if (relative.empty() || relative.is_absolute())
+            {
+                return {};
+            }
+
+            const auto firstComponent = relative.begin();
+            return firstComponent != relative.end() && *firstComponent == ".." ? std::filesystem::path{} : candidate;
         }
 
 
@@ -1064,7 +1127,16 @@
                 return {};
             }
 
-            return (currentProject_.ContentPath() / std::filesystem::path(relativePath + ".neo-mesh")).lexically_normal();
+            const std::filesystem::path contentRoot = currentProject_.ContentPath().lexically_normal();
+            const std::filesystem::path candidate = (contentRoot / std::filesystem::path(relativePath + ".neo-mesh")).lexically_normal();
+            const std::filesystem::path relative = candidate.lexically_relative(contentRoot);
+            if (relative.empty() || relative.is_absolute())
+            {
+                return {};
+            }
+
+            const auto firstComponent = relative.begin();
+            return firstComponent != relative.end() && *firstComponent == ".." ? std::filesystem::path{} : candidate;
         }
 
 
@@ -1241,7 +1313,25 @@
                 if (cacheEntry.pendingJob.valid()
                     && cacheEntry.pendingJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
                 {
-                    StaticMeshPreviewBuildResult result = cacheEntry.pendingJob.get();
+                    StaticMeshPreviewBuildResult result{};
+                    try
+                    {
+                        result = cacheEntry.pendingJob.get();
+                    }
+                    catch (const std::exception& ex)
+                    {
+                        cacheEntry.preview = {};
+                        cacheEntry.preview.error = ex.what();
+                        cacheEntry.jobPending = false;
+                        return cacheEntry.preview;
+                    }
+                    catch (...)
+                    {
+                        cacheEntry.preview = {};
+                        cacheEntry.preview.error = "Static mesh preview loading failed.";
+                        cacheEntry.jobPending = false;
+                        return cacheEntry.preview;
+                    }
                     cacheEntry.resolvedPath = result.resolvedPath;
                     cacheEntry.lastWriteTime = result.lastWriteTime;
                     cacheEntry.hasTimestamp = result.hasTimestamp;
@@ -1533,7 +1623,8 @@
                     GizmoAxis::None,
                     previewPos,
                     previewSize,
-                    false);
+                    false,
+                    true);
                 (void)renderer_.CaptureSceneToStaticMeshPreviewTexture();
                 staticMeshPreviewRenderTimer_ = staticPreviewInteractive ? 0.0f : (1.0f / 12.0f);
             }
@@ -1805,12 +1896,9 @@
                 return DefWindowProc(hwnd, message, wParam, lParam);
 
             case WM_SIZE:
-                if (wParam != SIZE_MINIMIZED)
-                {
-                    clientWidth_ = LOWORD(lParam);
-                    clientHeight_ = HIWORD(lParam);
-                    renderer_.HandleResize(clientWidth_, clientHeight_);
-                }
+                clientWidth_ = LOWORD(lParam);
+                clientHeight_ = HIWORD(lParam);
+                renderer_.HandleResize(clientWidth_, clientHeight_);
                 return 0;
 
             case WM_ERASEBKGND:
@@ -1843,6 +1931,10 @@
             if (message == WM_NCCREATE)
             {
                 auto* createParams = reinterpret_cast<CREATESTRUCTW*>(lParam);
+                if (createParams == nullptr || createParams->lpCreateParams == nullptr)
+                {
+                    return DefWindowProc(hwnd, message, wParam, lParam);
+                }
                 app = static_cast<EngineAppImpl*>(createParams->lpCreateParams);
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(app));
                 app->hwnd_ = hwnd;
@@ -2091,6 +2183,8 @@
         std::uint64_t cachedVisibleContentGeneration_ = 0;
 
         std::uint64_t cachedVisibleContentPendingLoads_ = std::numeric_limits<std::uint64_t>::max();
+
+        std::uint64_t rendererThumbnailGeneration_ = std::numeric_limits<std::uint64_t>::max();
 
         std::unordered_map<std::string, MeshCollisionSettings> meshCollisionSettings_{};
 

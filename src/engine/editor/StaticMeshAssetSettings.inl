@@ -287,16 +287,28 @@
                 }
             }
 
+            const auto clampFinite = [](float value, float fallback, float minimum, float maximum)
+            {
+                return std::isfinite(value) ? std::clamp(value, minimum, maximum) : fallback;
+            };
+            for (float& center : settings.customBoxCenter)
+            {
+                center = clampFinite(center, 0.0f, -1000000.0f, 1000000.0f);
+            }
+            for (float& rotation : settings.customShapeRotation)
+            {
+                rotation = clampFinite(rotation, 0.0f, -1000000.0f, 1000000.0f);
+            }
             for (float& extent : settings.customBoxHalfExtent)
             {
-                extent = std::max(0.025f, extent);
+                extent = clampFinite(extent, 0.5f, 0.025f, 1000000.0f);
             }
-            settings.customSphereRadius = std::max(0.025f, settings.customSphereRadius);
-            settings.customCapsuleRadius = std::max(0.025f, settings.customCapsuleRadius);
-            settings.customCapsuleHalfHeight = std::max(0.0f, settings.customCapsuleHalfHeight);
+            settings.customSphereRadius = clampFinite(settings.customSphereRadius, 0.5f, 0.025f, 1000000.0f);
+            settings.customCapsuleRadius = clampFinite(settings.customCapsuleRadius, 0.35f, 0.025f, 1000000.0f);
+            settings.customCapsuleHalfHeight = clampFinite(settings.customCapsuleHalfHeight, 0.75f, 0.0f, 1000000.0f);
             for (float& scale : settings.defaultScale)
             {
-                scale = std::max(0.05f, scale);
+                scale = clampFinite(scale, 1.0f, 0.05f, 10000.0f);
             }
             settings.defaultMaterial = ClampMaterialState(settings.defaultMaterial);
             settings.defaultShaderPath = settings.defaultMaterial.shaderPath;

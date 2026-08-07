@@ -29,7 +29,13 @@
                 return true;
             }
 
-            if (batch.width == 0 || batch.height == 0 || batch.mipCount == 0 || batch.capacity == 0 || batch.format == DXGI_FORMAT_UNKNOWN)
+            if (batch.width == 0
+                || batch.height == 0
+                || batch.mipCount == 0
+                || batch.mipCount > std::numeric_limits<UINT16>::max()
+                || batch.capacity == 0
+                || batch.capacity > std::numeric_limits<UINT16>::max()
+                || batch.format == DXGI_FORMAT_UNKNOWN)
             {
                 outError = "Invalid texture array batch description.";
                 return false;
@@ -74,7 +80,11 @@
             UINT& outSlice,
             std::string& outError)
         {
-            if (width == 0 || height == 0 || mipCount == 0 || format == DXGI_FORMAT_UNKNOWN)
+            if (width == 0
+                || height == 0
+                || mipCount == 0
+                || mipCount > std::numeric_limits<UINT16>::max()
+                || format == DXGI_FORMAT_UNKNOWN)
             {
                 outError = "Invalid texture array slice request.";
                 return false;
@@ -186,6 +196,10 @@
 
             if (batch.liveSliceCount == 0)
             {
+                if (batch.resource != nullptr)
+                {
+                    frameUploadGarbage_[frameIndex_].push_back(batch.resource);
+                }
                 batch.resource.Reset();
             }
         }
@@ -194,6 +208,10 @@
         {
             const bool wasLoaded = entry.loaded;
             const bool retainedDescriptor = entry.descriptorAllocated;
+            if (entry.resource != nullptr)
+            {
+                frameUploadGarbage_[frameIndex_].push_back(entry.resource);
+            }
             entry.resource.Reset();
 
             if (entry.arrayAllocated)
@@ -211,6 +229,8 @@
             entry.mipCount = 0;
             entry.format = DXGI_FORMAT_UNKNOWN;
             entry.dirty = true;
+            entry.hasLastAttemptTimestamp = false;
+            entry.lastLoadAttemptFailed = false;
             if (wasLoaded)
             {
                 textureStreamingResidentBytesDirty_ = true;
@@ -311,6 +331,16 @@
                 }
 
                 const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint = footprints[mipIndex];
+                const UINT expectedWidth = std::max(1u, batch.width >> mipIndex);
+                const UINT expectedHeight = std::max(1u, batch.height >> mipIndex);
+                if (mip.width != expectedWidth
+                    || mip.height != expectedHeight
+                    || mip.rowBytes > footprint.Footprint.RowPitch
+                    || numRows[mipIndex] != ((mip.height + 3u) / 4u))
+                {
+                    outError = "Texture mip dimensions or row pitch do not match the target batch.";
+                    return false;
+                }
                 // Optimize: Use bulk memcpy instead of row-by-row copy when row pitch matches source row bytes
                 if (footprint.Footprint.RowPitch == mip.rowBytes)
                 {

@@ -17,7 +17,7 @@ namespace Neo::Engine::Internal
 {
     inline constexpr UINT kFrameCount = 2;
     inline constexpr UINT kRtvDescriptorCount = kFrameCount;
-    inline constexpr UINT kImGuiDescriptorCount = 32;
+    inline constexpr UINT kImGuiDescriptorCount = 1024;
     inline constexpr UINT kSceneSrvDescriptorCount = 8192;
     inline constexpr UINT kBindlessTextureDescriptorCount = kSceneSrvDescriptorCount;
     inline constexpr UINT kScenePermanentRtvDescriptorCount = 12;

@@ -5,41 +5,88 @@
 
         static UINT AlignConstantBufferSize(UINT size)
         {
+            if (size > std::numeric_limits<UINT>::max() - 255u)
+            {
+                throw std::overflow_error("Constant buffer size overflow.");
+            }
             return (size + 255u) & ~255u;
+        }
+
+        static UINT CheckedUIntProduct(UINT lhs, UINT rhs, const char* description)
+        {
+            if (rhs != 0 && lhs > std::numeric_limits<UINT>::max() / rhs)
+            {
+                throw std::overflow_error(description);
+            }
+            return lhs * rhs;
+        }
+
+        static UINT CheckedSizeToUInt(std::size_t value, const char* description)
+        {
+            if (value > static_cast<std::size_t>(std::numeric_limits<UINT>::max()))
+            {
+                throw std::overflow_error(description);
+            }
+            return static_cast<UINT>(value);
+        }
+
+        static UINT AlignCapacity(UINT value, UINT alignment, const char* description)
+        {
+            alignment = std::max(1u, alignment);
+            const UINT remainder = value % alignment;
+            if (remainder == 0)
+            {
+                return value;
+            }
+            const UINT padding = alignment - remainder;
+            if (value > std::numeric_limits<UINT>::max() - padding)
+            {
+                throw std::overflow_error(description);
+            }
+            return value + padding;
         }
 
         static UINT64 AlignUploadOffset(UINT64 value, UINT64 alignment)
         {
+            if (alignment == 0 || (alignment & (alignment - 1u)) != 0)
+            {
+                throw std::invalid_argument("Upload alignment must be a non-zero power of two.");
+            }
+            if (value > std::numeric_limits<UINT64>::max() - (alignment - 1u))
+            {
+                throw std::overflow_error("Upload offset alignment overflow.");
+            }
             return (value + alignment - 1u) & ~(alignment - 1u);
         }
 
         UINT64 AllocateTextureArrayUploadRange(UINT64 sizeBytes, UINT64 alignment)
         {
             TextureUploadRing& ring = textureArrayUploadRings_[frameIndex_];
-            
-            // Try to allocate at current offset
-            const UINT64 alignedOffset = AlignUploadOffset(ring.offset, alignment);
-            const UINT64 requiredCapacity = alignedOffset + sizeBytes;
-            
-            // If allocation doesn't fit at current offset, try wrapping to beginning
-            if (requiredCapacity > ring.capacity && ring.capacity > 0)
+            if (sizeBytes == 0)
             {
-                // Wrap to beginning of ring buffer
-                ring.offset = 0;
+                return AlignUploadOffset(ring.offset, alignment);
             }
             
-            // Recalculate with potentially wrapped offset
-            const UINT64 finalAlignedOffset = AlignUploadOffset(ring.offset, alignment);
-            const UINT64 finalRequiredCapacity = finalAlignedOffset + sizeBytes;
-            
-            // Only reallocate if truly necessary (doesn't fit even after wrapping)
-            if (finalRequiredCapacity > ring.capacity || ring.resource == nullptr || ring.mapped == nullptr)
+            // A ring is reset only after its frame slot has finished on the GPU.
+            // Wrapping inside the same command list would overwrite upload data
+            // that earlier copy commands still reference.
+            const UINT64 alignedOffset = AlignUploadOffset(ring.offset, alignment);
+            if (sizeBytes > std::numeric_limits<UINT64>::max() - alignedOffset)
+            {
+                throw std::overflow_error("Texture upload range size overflow.");
+            }
+            const UINT64 requiredCapacity = alignedOffset + sizeBytes;
+
+            if (requiredCapacity > ring.capacity || ring.resource == nullptr || ring.mapped == nullptr)
             {
                 constexpr UINT64 kInitialTextureArrayUploadBytes = 64ull * 1024ull * 1024ull; // Increased from 8MB to 64MB
-                UINT64 newCapacity = std::max(finalRequiredCapacity, kInitialTextureArrayUploadBytes);
+                UINT64 newCapacity = std::max(requiredCapacity, kInitialTextureArrayUploadBytes);
                 if (ring.capacity > 0)
                 {
-                    newCapacity = std::max(newCapacity, ring.capacity * 2u);
+                    const UINT64 doubledCapacity = ring.capacity > std::numeric_limits<UINT64>::max() / 2u
+                        ? std::numeric_limits<UINT64>::max()
+                        : ring.capacity * 2u;
+                    newCapacity = std::max(newCapacity, doubledCapacity);
                 }
 
                 if (ring.resource != nullptr)
@@ -83,6 +130,10 @@
             }
 
             const UINT64 offset = AlignUploadOffset(ring.offset, alignment);
+            if (sizeBytes > ring.capacity - offset)
+            {
+                throw std::overflow_error("Texture upload range exceeds ring capacity.");
+            }
             ring.offset = offset + sizeBytes;
             return offset;
         }
@@ -91,17 +142,34 @@
             ComPtr<ID3D12Resource>& resource,
             std::uint8_t*& mappedBytes,
             UINT& capacityBytes,
-            UINT requiredBytes)
+            UINT requiredBytes,
+            UINT allocationAlignmentBytes = 1u)
         {
+            const UINT alignment = std::max(1u, allocationAlignmentBytes);
             // Only reallocate if truly necessary (capacity insufficient or not initialized)
-            if (requiredBytes <= capacityBytes && resource != nullptr && mappedBytes != nullptr)
+            if (requiredBytes <= capacityBytes
+                && resource != nullptr
+                && mappedBytes != nullptr
+                && (capacityBytes % alignment) == 0)
             {
                 return false;
             }
 
             // Grow capacity with exponential strategy, but never shrink
             // This prevents per-frame reallocation when object count fluctuates
-            const UINT newCapacity = std::max(requiredBytes, capacityBytes == 0 ? 256u : capacityBytes * 2u);
+            const UINT doubledCapacity = capacityBytes == 0
+                ? 256u
+                : (capacityBytes > std::numeric_limits<UINT>::max() / 2u
+                    ? std::numeric_limits<UINT>::max()
+                    : capacityBytes * 2u);
+            const UINT newCapacity = AlignCapacity(
+                std::max(requiredBytes, doubledCapacity),
+                alignment,
+                "Constant buffer capacity alignment overflow.");
+            if (newCapacity < requiredBytes)
+            {
+                throw std::overflow_error("Constant buffer capacity overflow.");
+            }
 
             // Only recreate if we actually need more capacity
             if (newCapacity <= capacityBytes && resource != nullptr && mappedBytes != nullptr)
@@ -149,14 +217,31 @@
             ComPtr<ID3D12Resource>& resource,
             std::uint8_t*& mappedBytes,
             UINT& capacityBytes,
-            UINT requiredBytes)
+            UINT requiredBytes,
+            UINT allocationAlignmentBytes = 1u)
         {
-            if (requiredBytes <= capacityBytes && resource != nullptr && mappedBytes != nullptr)
+            const UINT alignment = std::max(1u, allocationAlignmentBytes);
+            if (requiredBytes <= capacityBytes
+                && resource != nullptr
+                && mappedBytes != nullptr
+                && (capacityBytes % alignment) == 0)
             {
                 return false;
             }
 
-            const UINT newCapacity = std::max(requiredBytes, capacityBytes == 0 ? 256u : capacityBytes * 2u);
+            const UINT doubledCapacity = capacityBytes == 0
+                ? 256u
+                : (capacityBytes > std::numeric_limits<UINT>::max() / 2u
+                    ? std::numeric_limits<UINT>::max()
+                    : capacityBytes * 2u);
+            const UINT newCapacity = AlignCapacity(
+                std::max(requiredBytes, doubledCapacity),
+                alignment,
+                "Upload buffer capacity alignment overflow.");
+            if (newCapacity < requiredBytes)
+            {
+                throw std::overflow_error("Upload buffer capacity overflow.");
+            }
             if (newCapacity <= capacityBytes && resource != nullptr && mappedBytes != nullptr)
             {
                 return false;

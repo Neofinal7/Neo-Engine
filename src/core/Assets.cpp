@@ -1,5 +1,4 @@
 #include "neo/core/Assets.h"
-#include "neo/core/TaskGraph.h"
 
 #include <algorithm>
 #include <array>
@@ -90,16 +89,31 @@ namespace Neo::Core
 
     void AssetDatabase::Refresh()
     {
-        if (jobSystem_ == nullptr || shuttingDown_.load(std::memory_order_acquire))
+        if (jobSystem_ == nullptr
+            || jobSystem_->WorkerCount() == 0
+            || shuttingDown_.load(std::memory_order_acquire))
         {
             return;
         }
 
         std::vector<AssetRecord> discoveredEntries;
-        if (!root_.empty() && std::filesystem::exists(root_))
+        bool scanFailed = false;
+        std::error_code rootEc;
+        const bool rootExists = !root_.empty() && std::filesystem::exists(root_, rootEc);
+        if (rootEc)
+        {
+            return;
+        }
+
+        if (rootExists)
         {
             std::error_code ec;
-            if (std::filesystem::is_directory(root_, ec) && !ec)
+            const bool rootIsDirectory = std::filesystem::is_directory(root_, ec);
+            if (!rootIsDirectory || ec)
+            {
+                scanFailed = true;
+            }
+            else
             {
                 const std::uint32_t workerCount = jobSystem_ != nullptr ? std::max(1u, jobSystem_->WorkerCount()) : 1u;
                 if (workerCount <= 1)
@@ -131,6 +145,7 @@ namespace Neo::Core
                         record.queued = true;
                         discoveredEntries.push_back(std::move(record));
                     }
+                    scanFailed = static_cast<bool>(ec);
                 }
                 else
                 {
@@ -139,6 +154,7 @@ namespace Neo::Core
                     std::deque<std::filesystem::path> pendingDirectories;
                     pendingDirectories.push_back(root_);
                     std::atomic<std::size_t> pendingDirectoryCount{ 1 };
+                    std::atomic<bool> scanFailedParallel{ false };
                     const std::uint32_t backgroundWorkerCount = workerCount;
                     std::latch scanCompletion(static_cast<std::ptrdiff_t>(backgroundWorkerCount));
 
@@ -164,6 +180,11 @@ namespace Neo::Core
 
                         while (true)
                         {
+                            if (scanFailedParallel.load(std::memory_order_acquire))
+                            {
+                                break;
+                            }
+
                             std::filesystem::path directory;
                             bool hasDirectory = false;
                             {
@@ -178,7 +199,8 @@ namespace Neo::Core
 
                             if (!hasDirectory)
                             {
-                                if (pendingDirectoryCount.load(std::memory_order_acquire) == 0)
+                                if (scanFailedParallel.load(std::memory_order_acquire)
+                                    || pendingDirectoryCount.load(std::memory_order_acquire) == 0)
                                 {
                                     break;
                                 }
@@ -195,9 +217,17 @@ namespace Neo::Core
                                 const std::filesystem::directory_entry& entry = *it;
                                 if (entry.is_directory(dirEc) && !dirEc)
                                 {
+                                    if (scanFailedParallel.load(std::memory_order_acquire))
+                                    {
+                                        break;
+                                    }
+
                                     std::lock_guard<std::mutex> lock(directoryMutex);
-                                    pendingDirectories.push_back(entry.path());
-                                    pendingDirectoryCount.fetch_add(1, std::memory_order_acq_rel);
+                                    if (!scanFailedParallel.load(std::memory_order_relaxed))
+                                    {
+                                        pendingDirectories.push_back(entry.path());
+                                        pendingDirectoryCount.fetch_add(1, std::memory_order_acq_rel);
+                                    }
                                     continue;
                                 }
 
@@ -224,7 +254,20 @@ namespace Neo::Core
                                 }
                             }
 
-                            pendingDirectoryCount.fetch_sub(1, std::memory_order_acq_rel);
+                            std::size_t expectedPending = pendingDirectoryCount.load(std::memory_order_acquire);
+                            while (expectedPending > 0
+                                && !pendingDirectoryCount.compare_exchange_weak(
+                                    expectedPending,
+                                    expectedPending - 1,
+                                    std::memory_order_acq_rel,
+                                    std::memory_order_acquire))
+                            {
+                            }
+
+                            if (dirEc)
+                            {
+                                scanFailedParallel.store(true, std::memory_order_release);
+                            }
                         }
 
                         flushEntries(localEntries);
@@ -232,11 +275,27 @@ namespace Neo::Core
 
                     for (std::uint32_t workerIndex = 0; workerIndex < backgroundWorkerCount; ++workerIndex)
                     {
-                        jobSystem_->Enqueue([&scanWorker, &scanCompletion]()
+                        const bool queued = jobSystem_->Enqueue([&scanWorker, &scanCompletion, &scanFailedParallel, &directoryMutex, &pendingDirectories, &pendingDirectoryCount]()
                         {
-                            scanWorker();
+                            try
+                            {
+                                scanWorker();
+                            }
+                            catch (...)
+                            {
+                                scanFailedParallel.store(true, std::memory_order_release);
+                                std::lock_guard<std::mutex> lock(directoryMutex);
+                                pendingDirectories.clear();
+                                pendingDirectoryCount.store(0, std::memory_order_release);
+                            }
                             scanCompletion.count_down();
                         });
+
+                        if (!queued)
+                        {
+                            scanFailedParallel.store(true, std::memory_order_release);
+                            scanCompletion.count_down();
+                        }
                     }
 
                     while (!scanCompletion.try_wait())
@@ -248,8 +307,15 @@ namespace Neo::Core
 
                         std::this_thread::yield();
                     }
+
+                    scanFailed = scanFailedParallel.load(std::memory_order_acquire);
                 }
             }
+        }
+
+        if (scanFailed)
+        {
+            return;
         }
 
         std::sort(discoveredEntries.begin(), discoveredEntries.end(), [](const AssetRecord& lhs, const AssetRecord& rhs)
@@ -269,38 +335,69 @@ namespace Neo::Core
         }
 
         outstandingJobs_.fetch_add(discoveredEntries.size(), std::memory_order_acq_rel);
-        TaskGraph taskGraph(discoveredEntries.size());
-        taskGraph.Reserve(discoveredEntries.size());
         for (std::size_t index = 0; index < discoveredEntries.size(); ++index)
         {
-            taskGraph.AddTask([this, index, path = discoveredEntries[index].path, generation = scanGeneration, refreshState]()
+            const bool queued = jobSystem_->Enqueue([this, index, path = discoveredEntries[index].path, generation = scanGeneration, refreshState]()
             {
-                std::error_code ec;
-                const std::uintmax_t fileSize = std::filesystem::file_size(path, ec);
-                bool retirePendingLoad = false;
+                try
+                {
+                    std::error_code ec;
+                    const std::uintmax_t fileSize = std::filesystem::file_size(path, ec);
 
+                    {
+                        std::lock_guard<std::mutex> lock(mutex_);
+                        if (generation == activeGeneration_.load(std::memory_order_acquire)
+                            && index < entries_.size()
+                            && entries_[index].path == path)
+                        {
+                            AssetRecord& loadedRecord = entries_[index];
+                            loadedRecord.sizeBytes = ec ? 0 : fileSize;
+                            loadedRecord.sizeLabel = !ec ? FormatAssetSize(fileSize) : FormatAssetSize(0);
+                            loadedRecord.loaded = !ec;
+                            loadedRecord.failed = static_cast<bool>(ec);
+                            loadedRecord.queued = false;
+                            loadedRecord.status = !ec ? "Loaded" : "Failed";
+                        }
+                    }
+
+                }
+                catch (...)
                 {
                     std::lock_guard<std::mutex> lock(mutex_);
                     if (generation == activeGeneration_.load(std::memory_order_acquire)
                         && index < entries_.size()
                         && entries_[index].path == path)
                     {
-                        AssetRecord& loadedRecord = entries_[index];
-                        loadedRecord.sizeBytes = ec ? 0 : fileSize;
-                        loadedRecord.sizeLabel = !ec ? FormatAssetSize(fileSize) : FormatAssetSize(0);
-                        loadedRecord.loaded = !ec;
-                        loadedRecord.failed = static_cast<bool>(ec);
-                        loadedRecord.queued = false;
-                        loadedRecord.status = !ec ? "Loaded" : "Failed";
+                        AssetRecord& failedRecord = entries_[index];
+                        failedRecord.sizeBytes = 0;
+                        failedRecord.sizeLabel = FormatAssetSize(0);
+                        failedRecord.loaded = false;
+                        failedRecord.failed = true;
+                        failedRecord.queued = false;
+                        failedRecord.status = "Failed";
                     }
                 }
-
-                retirePendingLoad = generation == activeGeneration_.load(std::memory_order_acquire);
-                FinishRefreshJob(refreshState, retirePendingLoad);
+                FinishRefreshJob(refreshState, true);
             });
-        }
 
-        taskGraph.Dispatch(*jobSystem_);
+            if (!queued)
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (scanGeneration == activeGeneration_.load(std::memory_order_acquire)
+                    && index < entries_.size()
+                    && entries_[index].path == discoveredEntries[index].path)
+                {
+                    AssetRecord& failedRecord = entries_[index];
+                    failedRecord.sizeBytes = 0;
+                    failedRecord.sizeLabel = FormatAssetSize(0);
+                    failedRecord.loaded = false;
+                    failedRecord.failed = true;
+                    failedRecord.queued = false;
+                    failedRecord.status = "Failed";
+                }
+                FinishRefreshJob(refreshState, true);
+            }
+        }
     }
 
     void AssetDatabase::Shutdown()
@@ -343,10 +440,26 @@ namespace Neo::Core
     {
         if (retirePendingLoad && refreshState != nullptr)
         {
-            refreshState->pendingLoads.fetch_sub(1, std::memory_order_acq_rel);
+            std::size_t pending = refreshState->pendingLoads.load(std::memory_order_acquire);
+            while (pending > 0
+                && !refreshState->pendingLoads.compare_exchange_weak(
+                    pending,
+                    pending - 1,
+                    std::memory_order_acq_rel,
+                    std::memory_order_acquire))
+            {
+            }
         }
 
-        outstandingJobs_.fetch_sub(1, std::memory_order_acq_rel);
+        std::size_t outstanding = outstandingJobs_.load(std::memory_order_acquire);
+        while (outstanding > 0
+            && !outstandingJobs_.compare_exchange_weak(
+                outstanding,
+                outstanding - 1,
+                std::memory_order_acq_rel,
+                std::memory_order_acquire))
+        {
+        }
         outstandingJobs_.notify_all();
     }
 
@@ -417,7 +530,7 @@ namespace Neo::Core
         {
             return "Level";
         }
-        if (extension == ".material" || extension == ".mat" || extension == ".hlsl" || extension == ".hlsl")
+        if (extension == ".material" || extension == ".mat" || extension == ".hlsl")
         {
             return "Material";
         }

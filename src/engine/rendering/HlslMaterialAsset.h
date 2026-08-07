@@ -100,6 +100,15 @@ namespace Neo::HlslMaterialAsset
         }
 
         file << BuildShaderSource(parameters);
+        if (!file)
+        {
+            if (outError != nullptr)
+            {
+                *outError = "Failed while writing HLSL material: " + path.generic_string();
+            }
+            return false;
+        }
+
         return true;
     }
 
@@ -108,7 +117,16 @@ namespace Neo::HlslMaterialAsset
         std::error_code ec;
         if (std::filesystem::exists(path, ec) && !ec)
         {
-            return true;
+            if (std::filesystem::is_regular_file(path, ec) && !ec)
+            {
+                return true;
+            }
+
+            if (outError != nullptr)
+            {
+                *outError = "Material path is not a regular file: " + path.generic_string();
+            }
+            return false;
         }
         return WriteDocument(path, parameters, outError);
     }

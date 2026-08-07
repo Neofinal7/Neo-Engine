@@ -288,7 +288,7 @@
                 }
             }
 
-        private:
+            private:
             void RegisterUse(UINT passIndex, RenderGraphTextureHandle texture, RenderGraphAccess access)
             {
                 if (!texture.IsValid())
@@ -298,6 +298,10 @@
                 if (passIndex >= passes_.size())
                 {
                     throw std::runtime_error("Render graph pass index is invalid.");
+                }
+                if (texture.index >= textures_.size())
+                {
+                    throw std::runtime_error("Render graph texture handle is out of range.");
                 }
 
                 passes_[passIndex].uses.push_back(TextureUse{ texture.index, access });
@@ -499,12 +503,44 @@
             const bool needsSrv = true;
             const bool needsUav = (desc.flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) != 0;
             const bool needsRtv = (desc.flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) != 0;
+            const bool clearValueChanged = desc.hasClearValue
+                && std::memcmp(&entry.desc.clearValue, &desc.clearValue, sizeof(D3D12_CLEAR_VALUE)) != 0;
             const bool recreateResource = entry.resource == nullptr
                 || entry.desc.width != desc.width
                 || entry.desc.height != desc.height
                 || entry.desc.format != desc.format
                 || entry.desc.flags != desc.flags
-                || entry.desc.hasClearValue != desc.hasClearValue;
+                || entry.desc.initialState != desc.initialState
+                || entry.desc.hasClearValue != desc.hasClearValue
+                || clearValueChanged;
+
+            const bool descriptorsChange = (!needsUav && entry.uavAllocated) || (!needsRtv && entry.rtvAllocated);
+            const bool needsGpuWait = entry.resource != nullptr
+                && commandQueue_ != nullptr
+                && fence_ != nullptr
+                && fenceEvent_ != nullptr
+                && (recreateResource || descriptorsChange);
+            if (needsGpuWait)
+            {
+                // Descriptor slots and the resource are reused below. Older
+                // command lists must finish reading them before either is
+                // released or rewritten.
+                WaitForGpu();
+            }
+
+            if (!needsUav && entry.uavAllocated)
+            {
+                sceneDescriptorAllocator_.Free(entry.views.uavCpu);
+                entry.views.uavCpu = {};
+                entry.views.uavGpu = {};
+                entry.uavAllocated = false;
+            }
+            if (!needsRtv && entry.rtvAllocated)
+            {
+                sceneRtvDescriptorAllocator_.Free(entry.views.rtv);
+                entry.views.rtv = {};
+                entry.rtvAllocated = false;
+            }
 
             if (needsSrv && !entry.srvAllocated)
             {
@@ -526,6 +562,9 @@
 
             if (recreateResource)
             {
+                // The cache reuses descriptor slots. Both the old resource and
+                // its SRV/UAV must remain untouched until older command lists
+                // finish executing.
                 D3D12_HEAP_PROPERTIES heapProps{};
                 heapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
 
@@ -541,6 +580,7 @@
                 resourceDesc.Flags = desc.flags;
 
                 const D3D12_CLEAR_VALUE* clearValue = desc.hasClearValue ? &desc.clearValue : nullptr;
+                ComPtr<ID3D12Resource> newResource;
                 ThrowIfFailed(
                     device_->CreateCommittedResource(
                         &heapProps,
@@ -548,7 +588,7 @@
                         &resourceDesc,
                         desc.initialState,
                         clearValue,
-                        IID_PPV_ARGS(&entry.resource)),
+                        IID_PPV_ARGS(&newResource)),
                     "Failed to create transient render-graph texture.");
 
                 D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
@@ -556,21 +596,26 @@
                 srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
                 srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
                 srvDesc.Texture2D.MipLevels = 1;
-                device_->CreateShaderResourceView(entry.resource.Get(), &srvDesc, entry.views.srvCpu);
+                device_->CreateShaderResourceView(newResource.Get(), &srvDesc, entry.views.srvCpu);
 
                 if (needsUav)
                 {
                     D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
                     uavDesc.Format = desc.format;
                     uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-                    device_->CreateUnorderedAccessView(entry.resource.Get(), nullptr, &uavDesc, entry.views.uavCpu);
+                    device_->CreateUnorderedAccessView(newResource.Get(), nullptr, &uavDesc, entry.views.uavCpu);
                 }
 
                 if (needsRtv)
                 {
-                    device_->CreateRenderTargetView(entry.resource.Get(), nullptr, entry.views.rtv);
+                    device_->CreateRenderTargetView(newResource.Get(), nullptr, entry.views.rtv);
                 }
 
+                if (entry.resource != nullptr)
+                {
+                    frameUploadGarbage_[frameIndex_].push_back(entry.resource);
+                }
+                entry.resource = std::move(newResource);
                 entry.desc = desc;
                 entry.currentState = desc.initialState;
             }

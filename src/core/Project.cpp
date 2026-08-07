@@ -15,6 +15,8 @@ namespace Neo::Core
 {
     namespace
     {
+        constexpr std::uintmax_t kMaximumProjectManifestBytes = 4ull * 1024ull * 1024ull;
+
         std::filesystem::path MakeDefaultManifestPath(const std::filesystem::path& rootPath, const std::string& projectName)
         {
             if (projectName.empty())
@@ -23,6 +25,16 @@ namespace Neo::Core
             }
 
             return rootPath / (projectName + ".project");
+        }
+
+        bool IsProjectManifestPath(const std::filesystem::path& path)
+        {
+            std::string extension = path.extension().generic_string();
+            std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char ch)
+            {
+                return static_cast<char>(std::tolower(ch));
+            });
+            return extension == ".project" || extension == ".neo-project";
         }
 
         std::map<std::string, std::string> ReadKeyValueFile(const std::filesystem::path& filePath)
@@ -37,6 +49,11 @@ namespace Neo::Core
             std::string line;
             while (std::getline(file, line))
             {
+                if (line.size() > kMaximumProjectManifestBytes)
+                {
+                    continue;
+                }
+
                 const std::size_t equals = line.find('=');
                 if (equals == std::string::npos)
                 {
@@ -78,12 +95,62 @@ namespace Neo::Core
 
         bool WriteTextFileIfMissing(const std::filesystem::path& filePath, const std::string& text, std::string* errorMessage)
         {
-            if (std::filesystem::exists(filePath))
+            std::error_code ec;
+            const bool exists = std::filesystem::exists(filePath, ec);
+            if (ec)
             {
+                if (errorMessage != nullptr)
+                {
+                    *errorMessage = "Failed to inspect project file: " + filePath.generic_string();
+                }
+                return false;
+            }
+
+            if (exists)
+            {
+                if (!std::filesystem::is_regular_file(filePath, ec) || ec)
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = "Project scaffold path is not a regular file: " + filePath.generic_string();
+                    }
+                    return false;
+                }
                 return true;
             }
 
             return WriteTextFile(filePath, text, errorMessage);
+        }
+
+        std::string EscapeXml(std::string_view value)
+        {
+            std::string escaped;
+            escaped.reserve(value.size());
+            for (const char ch : value)
+            {
+                switch (ch)
+                {
+                case '&':
+                    escaped += "&amp;";
+                    break;
+                case '<':
+                    escaped += "&lt;";
+                    break;
+                case '>':
+                    escaped += "&gt;";
+                    break;
+                case '"':
+                    escaped += "&quot;";
+                    break;
+                case '\'':
+                    escaped += "&apos;";
+                    break;
+                default:
+                    escaped.push_back(ch);
+                    break;
+                }
+            }
+            return escaped;
         }
 
         std::string MakeDeterministicGuid(std::string_view seed)
@@ -172,7 +239,7 @@ namespace Neo::Core
             stream << "    <Keyword>Win32Proj</Keyword>\n";
             stream << "    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>\n";
             stream << "    <Platform>x64</Platform>\n";
-            stream << "    <ProjectName>" << info.name << "</ProjectName>\n";
+            stream << "    <ProjectName>" << EscapeXml(info.name) << "</ProjectName>\n";
             stream << "    <VCProjectUpgraderObjectName>NoUpgrade</VCProjectUpgraderObjectName>\n";
             stream << "  </PropertyGroup>\n";
             stream << "  <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.Default.props\" />\n";
@@ -208,19 +275,19 @@ namespace Neo::Core
             stream << "    <_ProjectFileVersion>10.0.20506.1</_ProjectFileVersion>\n";
             stream << "    <OutDir Condition=\"'$(Configuration)|$(Platform)'=='Debug|x64'\">$(ProjectDir)Build\\Debug\\</OutDir>\n";
             stream << "    <IntDir Condition=\"'$(Configuration)|$(Platform)'=='Debug|x64'\">$(ProjectDir)Build\\Debug\\Intermediate\\</IntDir>\n";
-            stream << "    <TargetName Condition=\"'$(Configuration)|$(Platform)'=='Debug|x64'\">" << info.name << "</TargetName>\n";
+            stream << "    <TargetName Condition=\"'$(Configuration)|$(Platform)'=='Debug|x64'\">" << EscapeXml(info.name) << "</TargetName>\n";
             stream << "    <TargetExt Condition=\"'$(Configuration)|$(Platform)'=='Debug|x64'\">.lib</TargetExt>\n";
             stream << "    <OutDir Condition=\"'$(Configuration)|$(Platform)'=='Release|x64'\">$(ProjectDir)Build\\Release\\</OutDir>\n";
             stream << "    <IntDir Condition=\"'$(Configuration)|$(Platform)'=='Release|x64'\">$(ProjectDir)Build\\Release\\Intermediate\\</IntDir>\n";
-            stream << "    <TargetName Condition=\"'$(Configuration)|$(Platform)'=='Release|x64'\">" << info.name << "</TargetName>\n";
+            stream << "    <TargetName Condition=\"'$(Configuration)|$(Platform)'=='Release|x64'\">" << EscapeXml(info.name) << "</TargetName>\n";
             stream << "    <TargetExt Condition=\"'$(Configuration)|$(Platform)'=='Release|x64'\">.lib</TargetExt>\n";
             stream << "    <OutDir Condition=\"'$(Configuration)|$(Platform)'=='MinSizeRel|x64'\">$(ProjectDir)Build\\MinSizeRel\\</OutDir>\n";
             stream << "    <IntDir Condition=\"'$(Configuration)|$(Platform)'=='MinSizeRel|x64'\">$(ProjectDir)Build\\MinSizeRel\\Intermediate\\</IntDir>\n";
-            stream << "    <TargetName Condition=\"'$(Configuration)|$(Platform)'=='MinSizeRel|x64'\">" << info.name << "</TargetName>\n";
+            stream << "    <TargetName Condition=\"'$(Configuration)|$(Platform)'=='MinSizeRel|x64'\">" << EscapeXml(info.name) << "</TargetName>\n";
             stream << "    <TargetExt Condition=\"'$(Configuration)|$(Platform)'=='MinSizeRel|x64'\">.lib</TargetExt>\n";
             stream << "    <OutDir Condition=\"'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'\">$(ProjectDir)Build\\RelWithDebInfo\\</OutDir>\n";
             stream << "    <IntDir Condition=\"'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'\">$(ProjectDir)Build\\RelWithDebInfo\\Intermediate\\</IntDir>\n";
-            stream << "    <TargetName Condition=\"'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'\">" << info.name << "</TargetName>\n";
+            stream << "    <TargetName Condition=\"'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'\">" << EscapeXml(info.name) << "</TargetName>\n";
             stream << "    <TargetExt Condition=\"'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'\">.lib</TargetExt>\n";
             stream << "  </PropertyGroup>\n";
             stream << "  <ItemDefinitionGroup Condition=\"'$(Configuration)|$(Platform)'=='Debug|x64'\">\n";
@@ -296,7 +363,7 @@ namespace Neo::Core
             stream << "\t\t<BuildType Name=\"RelWithDebInfo\"/>\n";
             stream << "\t\t<Platform Name=\"x64\"/>\n";
             stream << "\t</Configurations>\n";
-            stream << "\t<Project Path=\"" << info.name << ".vcxproj\" Type=\"8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942\" Id=\"" << projectGuid << "\" DefaultStartup=\"true\"/>\n";
+            stream << "\t<Project Path=\"" << EscapeXml(info.name) << ".vcxproj\" Type=\"8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942\" Id=\"" << projectGuid << "\" DefaultStartup=\"true\"/>\n";
             stream << "</Solution>\n";
             return stream.str();
         }
@@ -339,7 +406,7 @@ namespace Neo::Core
         bool CopyFileIfStale(const std::filesystem::path& sourcePath, const std::filesystem::path& destinationPath, std::string* errorMessage)
         {
             std::error_code ec;
-            if (!std::filesystem::exists(sourcePath, ec) || ec)
+            if (!std::filesystem::is_regular_file(sourcePath, ec) || ec)
             {
                 if (errorMessage != nullptr)
                 {
@@ -389,6 +456,12 @@ namespace Neo::Core
         std::string result(name);
         for (char& ch : result)
         {
+            if (static_cast<unsigned char>(ch) < 0x20)
+            {
+                ch = '_';
+                continue;
+            }
+
             switch (ch)
             {
             case '<':
@@ -412,11 +485,46 @@ namespace Neo::Core
             return std::isspace(static_cast<unsigned char>(ch)) != 0 && ch != ' ';
         }), result.end());
 
+        while (!result.empty() && (result.back() == ' ' || result.back() == '.'))
+        {
+            result.pop_back();
+        }
+
+        std::string comparison = result;
+        std::transform(comparison.begin(), comparison.end(), comparison.begin(), [](unsigned char ch)
+        {
+            return static_cast<char>(std::tolower(ch));
+        });
+
+        const std::size_t extensionSeparator = comparison.find('.');
+        const std::string deviceName = comparison.substr(0, extensionSeparator);
+        if (deviceName == "con" || deviceName == "prn" || deviceName == "aux" || deviceName == "nul"
+            || (deviceName.size() == 4 && deviceName.starts_with("com")
+                && deviceName.back() >= '1' && deviceName.back() <= '9')
+            || (deviceName.size() == 4 && deviceName.starts_with("lpt")
+                && deviceName.back() >= '1' && deviceName.back() <= '9'))
+        {
+            result.push_back('_');
+        }
+
         return result;
     }
 
     void Project::UpdateDerivedPaths(ProjectInfo& info)
     {
+        const std::filesystem::path normalizedRoot = info.rootPath.lexically_normal();
+        const auto isWithinProjectRoot = [&](const std::filesystem::path& candidate)
+        {
+            const std::filesystem::path relative = candidate.lexically_relative(normalizedRoot);
+            if (relative.empty() || relative.is_absolute())
+            {
+                return false;
+            }
+
+            const auto firstComponent = relative.begin();
+            return firstComponent == relative.end() || *firstComponent != "..";
+        };
+
         auto normalizeProjectPath = [&](std::filesystem::path& path, const std::filesystem::path& defaultRelativePath)
         {
             if (path.empty())
@@ -431,6 +539,10 @@ namespace Neo::Core
             }
 
             path = path.lexically_normal();
+            if (!isWithinProjectRoot(path))
+            {
+                path = info.rootPath / defaultRelativePath;
+            }
         };
 
         normalizeProjectPath(info.contentPath, std::filesystem::path("Content"));
@@ -474,21 +586,89 @@ namespace Neo::Core
 
     bool Project::ReadManifest(const std::filesystem::path& manifestPath, ProjectInfo& info, std::string* errorMessage)
     {
-        const std::map<std::string, std::string> values = ReadKeyValueFile(manifestPath);
-        if (values.empty())
+        if (manifestPath.empty())
         {
             if (errorMessage != nullptr)
             {
-                *errorMessage = "Project manifest is missing or empty: " + manifestPath.generic_string();
+                *errorMessage = "Project manifest path is empty.";
             }
             return false;
         }
 
-        info.projectFilePath = manifestPath;
+        std::error_code ec;
+        std::filesystem::path normalizedManifestPath = std::filesystem::absolute(manifestPath, ec);
+        if (ec)
+        {
+            if (errorMessage != nullptr)
+            {
+                *errorMessage = "Failed to resolve project manifest path: " + manifestPath.generic_string();
+            }
+            return false;
+        }
+        normalizedManifestPath = normalizedManifestPath.lexically_normal();
+
+        const std::uintmax_t manifestSize = std::filesystem::file_size(normalizedManifestPath, ec);
+        if (ec || manifestSize > kMaximumProjectManifestBytes)
+        {
+            if (errorMessage != nullptr)
+            {
+                *errorMessage = "Project manifest is missing or too large: "
+                    + normalizedManifestPath.generic_string();
+            }
+            return false;
+        }
+
+        if (!std::filesystem::exists(normalizedManifestPath, ec) || ec
+            || !std::filesystem::is_regular_file(normalizedManifestPath, ec) || ec)
+        {
+            if (errorMessage != nullptr)
+            {
+                *errorMessage = "Project manifest is missing or is not a regular file: "
+                    + normalizedManifestPath.generic_string();
+            }
+            return false;
+        }
+
+        const std::map<std::string, std::string> values = ReadKeyValueFile(normalizedManifestPath);
+        if (values.empty())
+        {
+            if (errorMessage != nullptr)
+            {
+                *errorMessage = "Project manifest is empty: " + normalizedManifestPath.generic_string();
+            }
+            return false;
+        }
+
+        info = ProjectInfo{};
+        info.projectFilePath = normalizedManifestPath;
         const auto rootIt = values.find("root");
-        info.rootPath = rootIt != values.end() ? std::filesystem::path(rootIt->second) : manifestPath.parent_path();
+        info.rootPath = rootIt != values.end() ? std::filesystem::path(rootIt->second) : normalizedManifestPath.parent_path();
+        if (info.rootPath.empty())
+        {
+            info.rootPath = normalizedManifestPath.parent_path();
+        }
+        if (info.rootPath.is_relative())
+        {
+            info.rootPath = normalizedManifestPath.parent_path() / info.rootPath;
+        }
+        info.rootPath = info.rootPath.lexically_normal();
+
         const auto nameIt = values.find("name");
         info.name = nameIt != values.end() ? nameIt->second : info.rootPath.filename().generic_string();
+        if (info.name.empty()
+            || std::any_of(info.name.begin(), info.name.end(), [](unsigned char ch)
+                {
+                    return ch < 0x20 || ch == '\r' || ch == '\n';
+                })
+            || SanitizeProjectName(info.name) != info.name)
+        {
+            if (errorMessage != nullptr)
+            {
+                *errorMessage = "Project manifest contains an invalid project name.";
+            }
+            return false;
+        }
+
         const auto contentIt = values.find("content");
         if (contentIt != values.end())
         {
@@ -513,6 +693,10 @@ namespace Neo::Core
         if (engineRootIt != values.end())
         {
             info.engineRootPath = std::filesystem::path(engineRootIt->second);
+            if (info.engineRootPath.is_relative())
+            {
+                info.engineRootPath = normalizedManifestPath.parent_path() / info.engineRootPath;
+            }
         }
         UpdateDerivedPaths(info);
         return true;
@@ -530,8 +714,6 @@ namespace Neo::Core
             return false;
         }
 
-        info_ = ProjectInfo{};
-        info_.name = sanitizedName;
         if (projectRoot.empty())
         {
             if (errorMessage != nullptr)
@@ -542,110 +724,185 @@ namespace Neo::Core
         }
 
         std::error_code ec;
-        info_.rootPath = std::filesystem::absolute(projectRoot / sanitizedName, ec);
+        const std::filesystem::path absoluteParent = std::filesystem::absolute(projectRoot, ec);
         if (ec)
         {
+            if (errorMessage != nullptr)
+            {
+                *errorMessage = "Failed to resolve project location: " + projectRoot.generic_string();
+            }
+            return false;
+        }
+
+        ProjectInfo candidate{};
+        candidate.name = sanitizedName;
+            candidate.rootPath = (absoluteParent / sanitizedName).lexically_normal();
+            candidate.projectFilePath = MakeDefaultManifestPath(candidate.rootPath, candidate.name);
+            UpdateDerivedPaths(candidate);
+
             ec.clear();
-            info_.rootPath = projectRoot / sanitizedName;
-        }
+            if (std::filesystem::exists(candidate.rootPath, ec))
+            {
+                if (errorMessage != nullptr)
+                {
+                    *errorMessage = ec
+                        ? "Failed to inspect existing project root: " + candidate.rootPath.generic_string()
+                        : "Project already exists: " + candidate.rootPath.generic_string();
+                }
+                return false;
+            }
+            if (ec)
+            {
+                if (errorMessage != nullptr)
+                {
+                    *errorMessage = "Failed to inspect project root: " + candidate.rootPath.generic_string();
+                }
+                return false;
+            }
 
-        info_.projectFilePath = MakeDefaultManifestPath(info_.rootPath, info_.name);
-        UpdateDerivedPaths(info_);
-
-        ec.clear();
-        std::filesystem::create_directories(info_.rootPath, ec);
+            std::filesystem::create_directories(candidate.rootPath, ec);
         if (ec)
         {
             if (errorMessage != nullptr)
             {
-                *errorMessage = "Failed to create project root: " + info_.rootPath.generic_string();
+                *errorMessage = "Failed to create project root: " + candidate.rootPath.generic_string();
             }
             return false;
         }
 
         ec.clear();
-        std::filesystem::create_directories(info_.contentPath, ec);
+        std::filesystem::create_directories(candidate.contentPath, ec);
         if (ec)
         {
             if (errorMessage != nullptr)
             {
-                *errorMessage = "Failed to create Content folder: " + info_.contentPath.generic_string();
+                *errorMessage = "Failed to create Content folder: " + candidate.contentPath.generic_string();
             }
             return false;
         }
 
         ec.clear();
-        std::filesystem::create_directories(info_.scenesPath, ec);
+        std::filesystem::create_directories(candidate.scenesPath, ec);
         if (ec)
         {
             if (errorMessage != nullptr)
             {
-                *errorMessage = "Failed to create Scenes folder: " + info_.scenesPath.generic_string();
+                *errorMessage = "Failed to create Scenes folder: " + candidate.scenesPath.generic_string();
             }
             return false;
         }
 
         ec.clear();
-        std::filesystem::create_directories(info_.savedPath, ec);
+        std::filesystem::create_directories(candidate.savedPath, ec);
         if (ec)
         {
             if (errorMessage != nullptr)
             {
-                *errorMessage = "Failed to create Saved folder: " + info_.savedPath.generic_string();
+                *errorMessage = "Failed to create Saved folder: " + candidate.savedPath.generic_string();
             }
-            return false;
-        }
-
-        if (!WriteManifest(info_, errorMessage))
-        {
             return false;
         }
 
         std::string scaffoldError;
-        if (!EnsureProjectWorkspaceScaffold(info_, &scaffoldError))
+        if (!EnsureProjectWorkspaceScaffold(candidate, &scaffoldError))
         {
-            (void)scaffoldError;
+            if (errorMessage != nullptr)
+            {
+                *errorMessage = scaffoldError.empty()
+                    ? "Failed to create the project workspace scaffold."
+                    : std::move(scaffoldError);
+            }
+            return false;
         }
 
+        if (!WriteManifest(candidate, errorMessage))
+        {
+            return false;
+        }
+
+        info_ = std::move(candidate);
         return true;
     }
 
     bool Project::Open(const std::filesystem::path& projectPath, std::string* errorMessage)
     {
+        if (projectPath.empty())
+        {
+            if (errorMessage != nullptr)
+            {
+                *errorMessage = "Project path is empty.";
+            }
+            return false;
+        }
+
         std::filesystem::path manifestPath = projectPath;
-        if (std::filesystem::is_directory(projectPath))
+        std::error_code ec;
+        const bool isDirectory = std::filesystem::is_directory(projectPath, ec);
+        if (ec)
+        {
+            if (errorMessage != nullptr)
+            {
+                *errorMessage = "Failed to inspect project path: " + projectPath.generic_string();
+            }
+            return false;
+        }
+
+        if (isDirectory)
         {
             const std::filesystem::path preferredManifest = MakeDefaultManifestPath(projectPath, projectPath.filename().generic_string());
-            if (std::filesystem::exists(preferredManifest))
+            ec.clear();
+            if (std::filesystem::is_regular_file(preferredManifest, ec) && !ec)
             {
                 manifestPath = preferredManifest;
             }
             else
             {
                 const std::filesystem::path fallbackManifest = projectPath / "NeoEngine.neo-project";
-                if (std::filesystem::exists(fallbackManifest))
+                ec.clear();
+                if (std::filesystem::is_regular_file(fallbackManifest, ec) && !ec)
                 {
                     manifestPath = fallbackManifest;
                 }
                 else
                 {
-                    std::error_code ec;
-                    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(projectPath, ec))
+                    manifestPath.clear();
+                    ec.clear();
+                    std::filesystem::directory_iterator iterator(projectPath, ec);
+                    const std::filesystem::directory_iterator end;
+                    while (!ec && iterator != end)
                     {
-                        if (ec)
+                        std::error_code entryEc;
+                        if (iterator->is_regular_file(entryEc) && !entryEc)
                         {
-                            break;
+                            if (IsProjectManifestPath(iterator->path()))
+                            {
+                                manifestPath = iterator->path();
+                                break;
+                            }
                         }
 
-                        if (entry.is_regular_file()
-                            && (entry.path().extension() == ".project" || entry.path().extension() == ".neo-project"))
+                        iterator.increment(ec);
+                    }
+
+                    if (ec)
+                    {
+                        if (errorMessage != nullptr)
                         {
-                            manifestPath = entry.path();
-                            break;
+                            *errorMessage = "Failed to enumerate project directory: " + projectPath.generic_string();
                         }
+                        return false;
                     }
                 }
             }
+        }
+
+        if (manifestPath.empty())
+        {
+            if (errorMessage != nullptr)
+            {
+                *errorMessage = "No .project or .neo-project manifest was found in: " + projectPath.generic_string();
+            }
+            return false;
         }
 
         ProjectInfo loadedInfo{};
@@ -654,24 +911,35 @@ namespace Neo::Core
             return false;
         }
 
-        info_ = std::move(loadedInfo);
-        if (info_.rootPath.empty())
+        if (loadedInfo.rootPath.empty())
         {
-            info_.rootPath = manifestPath.parent_path();
-            UpdateDerivedPaths(info_);
+            loadedInfo.rootPath = manifestPath.parent_path();
+            UpdateDerivedPaths(loadedInfo);
         }
 
-        if (info_.projectFilePath.extension() == ".neo-project")
+        std::string manifestExtension = loadedInfo.projectFilePath.extension().generic_string();
+        std::transform(manifestExtension.begin(), manifestExtension.end(), manifestExtension.begin(), [](unsigned char ch)
         {
-            info_.projectFilePath = MakeDefaultManifestPath(info_.rootPath, info_.name);
+            return static_cast<char>(std::tolower(ch));
+        });
+        if (manifestExtension == ".neo-project")
+        {
+            loadedInfo.projectFilePath = MakeDefaultManifestPath(loadedInfo.rootPath, loadedInfo.name);
         }
 
         std::string scaffoldError;
-        if (!EnsureProjectWorkspaceScaffold(info_, &scaffoldError))
+        if (!EnsureProjectWorkspaceScaffold(loadedInfo, &scaffoldError))
         {
-            (void)scaffoldError;
+            if (errorMessage != nullptr)
+            {
+                *errorMessage = scaffoldError.empty()
+                    ? "Failed to repair the project workspace scaffold."
+                    : std::move(scaffoldError);
+            }
+            return false;
         }
 
+        info_ = std::move(loadedInfo);
         return true;
     }
 

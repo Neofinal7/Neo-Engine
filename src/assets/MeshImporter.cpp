@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <limits>
 #include <string>
+#include <string_view>
+#include <utility>
 
 #include <assimp/Importer.hpp>
 #include <assimp/postprocess.h>
@@ -17,6 +20,14 @@ namespace Neo::Assets
     namespace
     {
         constexpr char kNativeMeshMagic[8] = { 'N', 'E', 'O', 'M', 'E', 'S', 'H', '2' };
+        constexpr std::uint64_t kMaxNativeMaterialCount = 4096;
+        constexpr std::uint64_t kMaxNativeSubmeshCount = 4096;
+        constexpr std::uint64_t kMaxNativeVertexCount = 100000000;
+        constexpr std::uint64_t kMaxNativeIndexCount = 300000000;
+        constexpr std::uint64_t kMaxNativeSubmeshPayloadBytes = 512ull * 1024ull * 1024ull;
+        constexpr std::uint64_t kMaxNativeModelPayloadBytes = 1024ull * 1024ull * 1024ull;
+        constexpr std::uintmax_t kMaxNativeFileBytes = 1024ull * 1024ull * 1024ull;
+        constexpr std::uint64_t kMaxSerializedStringBytes = 1024ull * 1024ull;
 
         constexpr unsigned int kImportFlags =
             aiProcess_Triangulate |
@@ -43,7 +54,11 @@ namespace Neo::Assets
                 return candidate;
             }
 
-            return std::filesystem::weakly_canonical(modelPath.parent_path() / candidate);
+            std::error_code ec;
+            const std::filesystem::path canonicalPath = std::filesystem::weakly_canonical(
+                modelPath.parent_path() / candidate,
+                ec);
+            return ec ? (modelPath.parent_path() / candidate).lexically_normal() : canonicalPath;
         }
 
         std::filesystem::path ReadTexturePath(const aiMaterial& material, aiTextureType type, const std::filesystem::path& modelPath)
@@ -139,7 +154,7 @@ namespace Neo::Assets
                     vertex.normal = { normal.x, normal.y, normal.z };
                 }
 
-                if (mesh.HasTangentsAndBitangents())
+                if (mesh.HasTangentsAndBitangents() && mesh.HasNormals())
                 {
                     const aiVector3D& tangent = mesh.mTangents[vertexIndex];
                     float handedness = 1.0f;
@@ -271,10 +286,35 @@ namespace Neo::Assets
             std::vector<ImportedMaterial>& outMaterials,
             std::string& outError)
         {
+            std::uint64_t serializedStringBytes = 0;
+            auto readSerializedString = [&](std::string& value)
+            {
+                if (!ReadString(file, value)
+                    || value.size() > kMaxSerializedStringBytes
+                    || serializedStringBytes > kMaxNativeModelPayloadBytes - value.size())
+                {
+                    return false;
+                }
+
+                serializedStringBytes += value.size();
+                return true;
+            };
+            auto readSerializedPath = [&](std::filesystem::path& path)
+            {
+                std::string value;
+                if (!readSerializedString(value))
+                {
+                    return false;
+                }
+
+                path = std::filesystem::path(std::move(value));
+                return true;
+            };
+
             outMaterials.resize(static_cast<std::size_t>(materialCount));
             for (ImportedMaterial& material : outMaterials)
             {
-                if (!ReadString(file, material.name))
+                if (!readSerializedString(material.name))
                 {
                     outError = "Corrupt native mesh material: " + sourcePath.generic_string();
                     return false;
@@ -286,11 +326,11 @@ namespace Neo::Assets
                 if (!ReadFloat(file, material.metallicFactor)
                     || !ReadFloat(file, material.roughnessFactor)
                     || !ReadFloat(file, material.specularFactor)
-                    || !ReadPath(file, material.textures.baseColor)
-                    || !ReadPath(file, material.textures.normal)
-                    || !ReadPath(file, material.textures.metallic)
-                    || !ReadPath(file, material.textures.roughness)
-                    || !ReadPath(file, material.textures.specular))
+                    || !readSerializedPath(material.textures.baseColor)
+                    || !readSerializedPath(material.textures.normal)
+                    || !readSerializedPath(material.textures.metallic)
+                    || !readSerializedPath(material.textures.roughness)
+                    || !readSerializedPath(material.textures.specular))
                 {
                     outError = "Corrupt native mesh material: " + sourcePath.generic_string();
                     return false;
@@ -308,11 +348,175 @@ namespace Neo::Assets
             std::string& outError)
         {
             if (!ReadU64(file, outMaterialCount) || !ReadU64(file, outSubmeshCount)
-                || outMaterialCount > 4096ull || outSubmeshCount > 4096ull)
+                || outMaterialCount > kMaxNativeMaterialCount || outSubmeshCount > kMaxNativeSubmeshCount)
             {
                 outError = "Corrupt native mesh header: " + sourcePath.generic_string();
                 return false;
             }
+            return true;
+        }
+
+        bool IsFiniteVertex(const ImportedVertex& vertex)
+        {
+            for (const float value : vertex.position)
+            {
+                if (!std::isfinite(value))
+                {
+                    return false;
+                }
+            }
+            for (const float value : vertex.normal)
+            {
+                if (!std::isfinite(value))
+                {
+                    return false;
+                }
+            }
+            for (const float value : vertex.tangent)
+            {
+                if (!std::isfinite(value))
+                {
+                    return false;
+                }
+            }
+            for (const float value : vertex.uv)
+            {
+                if (!std::isfinite(value))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        bool IsFiniteMaterial(const ImportedMaterial& material)
+        {
+            for (const float value : material.baseColorFactor)
+            {
+                if (!std::isfinite(value))
+                {
+                    return false;
+                }
+            }
+            return std::isfinite(material.metallicFactor)
+                && std::isfinite(material.roughnessFactor)
+                && std::isfinite(material.specularFactor);
+        }
+
+        bool ValidateSerializedString(const std::string& value)
+        {
+            return value.size() <= kMaxSerializedStringBytes;
+        }
+
+        bool ValidateModel(const ImportedModel& model, const std::filesystem::path& sourcePath, std::string& outError)
+        {
+            if (model.materials.empty())
+            {
+                outError = "Mesh contains no materials: " + sourcePath.generic_string();
+                return false;
+            }
+            if (model.materials.size() > kMaxNativeMaterialCount)
+            {
+                outError = "Mesh contains too many materials: " + sourcePath.generic_string();
+                return false;
+            }
+            if (model.submeshes.empty())
+            {
+                outError = "Mesh contains no submeshes: " + sourcePath.generic_string();
+                return false;
+            }
+            if (model.submeshes.size() > kMaxNativeSubmeshCount)
+            {
+                outError = "Mesh contains too many submeshes: " + sourcePath.generic_string();
+                return false;
+            }
+
+            std::uint64_t serializedStringBytes = 0;
+            auto addSerializedStringBytes = [&serializedStringBytes](std::string_view value)
+            {
+                if (value.size() > kMaxSerializedStringBytes
+                    || serializedStringBytes > kMaxNativeModelPayloadBytes - value.size())
+                {
+                    return false;
+                }
+                serializedStringBytes += value.size();
+                return true;
+            };
+
+            for (const ImportedMaterial& material : model.materials)
+            {
+                if (!IsFiniteMaterial(material)
+                    || !addSerializedStringBytes(material.name)
+                    || !addSerializedStringBytes(material.textures.baseColor.generic_string())
+                    || !addSerializedStringBytes(material.textures.normal.generic_string())
+                    || !addSerializedStringBytes(material.textures.metallic.generic_string())
+                    || !addSerializedStringBytes(material.textures.roughness.generic_string())
+                    || !addSerializedStringBytes(material.textures.specular.generic_string()))
+                {
+                    outError = "Mesh contains invalid material data: " + sourcePath.generic_string();
+                    return false;
+                }
+            }
+
+            std::uint64_t totalPayloadBytes = 0;
+            for (const ImportedSubmesh& submesh : model.submeshes)
+            {
+                if (submesh.materialIndex >= model.materials.size())
+                {
+                    outError = "Mesh submesh references an invalid material: " + sourcePath.generic_string();
+                    return false;
+                }
+                if (submesh.vertices.empty() || submesh.vertices.size() > kMaxNativeVertexCount)
+                {
+                    outError = "Mesh submesh has an invalid vertex count: " + sourcePath.generic_string();
+                    return false;
+                }
+                if (submesh.indices.empty()
+                    || submesh.indices.size() > kMaxNativeIndexCount
+                    || (submesh.indices.size() % 3) != 0)
+                {
+                    outError = "Mesh submesh does not contain a valid triangle index buffer: "
+                        + sourcePath.generic_string();
+                    return false;
+                }
+
+                const std::uint64_t vertexBytes = static_cast<std::uint64_t>(submesh.vertices.size())
+                    * static_cast<std::uint64_t>(sizeof(ImportedVertex));
+                const std::uint64_t indexBytes = static_cast<std::uint64_t>(submesh.indices.size())
+                    * static_cast<std::uint64_t>(sizeof(std::uint32_t));
+                if (vertexBytes > kMaxNativeSubmeshPayloadBytes
+                    || indexBytes > kMaxNativeSubmeshPayloadBytes
+                    || vertexBytes > kMaxNativeSubmeshPayloadBytes - indexBytes
+                    || vertexBytes + indexBytes > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()))
+                {
+                    outError = "Mesh submesh payload is too large: " + sourcePath.generic_string();
+                    return false;
+                }
+                if (totalPayloadBytes > kMaxNativeModelPayloadBytes - (vertexBytes + indexBytes))
+                {
+                    outError = "Mesh model payload is too large: " + sourcePath.generic_string();
+                    return false;
+                }
+                totalPayloadBytes += vertexBytes + indexBytes;
+
+                for (const ImportedVertex& vertex : submesh.vertices)
+                {
+                    if (!IsFiniteVertex(vertex))
+                    {
+                        outError = "Mesh contains a non-finite vertex: " + sourcePath.generic_string();
+                        return false;
+                    }
+                }
+                for (const std::uint32_t index : submesh.indices)
+                {
+                    if (static_cast<std::size_t>(index) >= submesh.vertices.size())
+                    {
+                        outError = "Mesh submesh contains an out-of-range index: " + sourcePath.generic_string();
+                        return false;
+                    }
+                }
+            }
+
             return true;
         }
 
@@ -327,6 +531,11 @@ namespace Neo::Assets
                 return false;
             }
 
+            std::error_code fileSizeError;
+            const std::uintmax_t sourceFileSize = std::filesystem::file_size(sourcePath, fileSizeError);
+            const bool sourceFileSizeKnown = !fileSizeError;
+            std::uint64_t totalPayloadBytes = 0;
+
             model.submeshes.resize(static_cast<std::size_t>(submeshCount));
             for (ImportedSubmesh& submesh : model.submeshes)
             {
@@ -340,8 +549,12 @@ namespace Neo::Assets
                     || !ReadU64(file, indexCount)
                     || !ReadU32(file, vertexStride)
                     || !ReadU32(file, indexStride)
-                    || vertexCount > 100000000ull
-                    || indexCount > 300000000ull
+                    || materialIndex >= materialCount
+                    || vertexCount == 0
+                    || vertexCount > kMaxNativeVertexCount
+                    || indexCount == 0
+                    || indexCount > kMaxNativeIndexCount
+                    || (indexCount % 3) != 0
                     || vertexStride != sizeof(ImportedVertex)
                     || indexStride != sizeof(std::uint32_t))
                 {
@@ -353,10 +566,32 @@ namespace Neo::Assets
                 const std::uint64_t indexBytes = indexCount * static_cast<std::uint64_t>(sizeof(std::uint32_t));
                 if ((vertexCount != 0 && vertexBytes / vertexCount != sizeof(ImportedVertex))
                     || (indexCount != 0 && indexBytes / indexCount != sizeof(std::uint32_t))
+                    || vertexBytes > kMaxNativeSubmeshPayloadBytes
+                    || indexBytes > kMaxNativeSubmeshPayloadBytes
+                    || vertexBytes > kMaxNativeSubmeshPayloadBytes - indexBytes
+                    || vertexBytes + indexBytes > kMaxNativeSubmeshPayloadBytes
                     || vertexBytes > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max())
                     || indexBytes > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()))
                 {
                     outError = "Optimized native mesh submesh is too large: " + sourcePath.generic_string();
+                    return false;
+                }
+
+                const std::uint64_t submeshPayloadBytes = vertexBytes + indexBytes;
+                if (totalPayloadBytes > kMaxNativeModelPayloadBytes - submeshPayloadBytes)
+                {
+                    outError = "Optimized native mesh model payload is too large: " + sourcePath.generic_string();
+                    return false;
+                }
+                totalPayloadBytes += submeshPayloadBytes;
+
+                const std::streampos payloadPosition = file.tellg();
+                if (sourceFileSizeKnown
+                    && (payloadPosition < std::streampos(0)
+                        || static_cast<std::uintmax_t>(payloadPosition) > sourceFileSize
+                        || vertexBytes + indexBytes > sourceFileSize - static_cast<std::uintmax_t>(payloadPosition)))
+                {
+                    outError = "Optimized native mesh payload is truncated: " + sourcePath.generic_string();
                     return false;
                 }
 
@@ -384,12 +619,25 @@ namespace Neo::Assets
                 return false;
             }
 
+            if (!ValidateModel(model, sourcePath, outError))
+            {
+                return false;
+            }
+
             outModel = std::move(model);
             return true;
         }
 
         bool LoadNativeModel(const std::filesystem::path& sourcePath, ImportedModel& outModel, std::string& outError)
         {
+            std::error_code fileSizeError;
+            const std::uintmax_t sourceFileSize = std::filesystem::file_size(sourcePath, fileSizeError);
+            if (fileSizeError || sourceFileSize > kMaxNativeFileBytes)
+            {
+                outError = "Native mesh file is missing or too large: " + sourcePath.generic_string();
+                return false;
+            }
+
             std::ifstream file(sourcePath, std::ios::binary);
             if (!file)
             {
@@ -417,53 +665,125 @@ namespace Neo::Assets
 
     bool LoadModel(const std::filesystem::path& sourcePath, ImportedModel& outModel, std::string& outError)
     {
-        if (IsNativeMeshPath(sourcePath))
-        {
-            return LoadNativeModel(sourcePath, outModel, outError);
-        }
+        outModel = {};
+        outError.clear();
 
-        Assimp::Importer importer;
-        const aiScene* scene = importer.ReadFile(sourcePath.string(), kImportFlags);
-        if (scene == nullptr || scene->mRootNode == nullptr)
+        try
         {
-            outError = importer.GetErrorString();
-            return false;
-        }
-
-        outModel = ImportedModel{};
-        outModel.materials.reserve(scene->mNumMaterials);
-        outModel.submeshes.reserve(scene->mNumMeshes);
-
-        for (unsigned int materialIndex = 0; materialIndex < scene->mNumMaterials; ++materialIndex)
-        {
-            outModel.materials.push_back(ConvertMaterial(*scene->mMaterials[materialIndex], sourcePath));
-        }
-
-        for (unsigned int meshIndex = 0; meshIndex < scene->mNumMeshes; ++meshIndex)
-        {
-            const aiMesh* mesh = scene->mMeshes[meshIndex];
-            if (mesh == nullptr || mesh->mNumVertices == 0 || mesh->mNumFaces == 0)
+            if (IsNativeMeshPath(sourcePath))
             {
-                continue;
+                return LoadNativeModel(sourcePath, outModel, outError);
             }
 
-            outModel.submeshes.push_back(ConvertMesh(*mesh));
-        }
+            std::error_code sourceError;
+            if (!std::filesystem::is_regular_file(sourcePath, sourceError) || sourceError)
+            {
+                outError = "Mesh source is not a regular file: " + sourcePath.generic_string();
+                return false;
+            }
+            const std::uintmax_t sourceFileSize = std::filesystem::file_size(sourcePath, sourceError);
+            if (sourceError || sourceFileSize > kMaxNativeFileBytes)
+            {
+                outError = "Mesh source file is too large: " + sourcePath.generic_string();
+                return false;
+            }
 
-        if (outModel.submeshes.empty())
+            Assimp::Importer importer;
+            const aiScene* scene = importer.ReadFile(sourcePath.string(), kImportFlags);
+            if (scene == nullptr || scene->mRootNode == nullptr)
+            {
+                outError = importer.GetErrorString();
+                return false;
+            }
+
+            if (scene->mNumMaterials == 0
+                || scene->mMaterials == nullptr
+                || scene->mNumMaterials > kMaxNativeMaterialCount
+                || scene->mNumMeshes == 0
+                || scene->mMeshes == nullptr
+                || scene->mNumMeshes > kMaxNativeSubmeshCount)
+            {
+                outError = "Imported scene contains too many materials or meshes.";
+                return false;
+            }
+
+            outModel.materials.reserve(scene->mNumMaterials);
+            outModel.submeshes.reserve(scene->mNumMeshes);
+
+            for (unsigned int materialIndex = 0; materialIndex < scene->mNumMaterials; ++materialIndex)
+            {
+                if (scene->mMaterials[materialIndex] == nullptr)
+                {
+                    outError = "Imported scene contains a null material.";
+                    return false;
+                }
+                outModel.materials.push_back(ConvertMaterial(*scene->mMaterials[materialIndex], sourcePath));
+            }
+
+            for (unsigned int meshIndex = 0; meshIndex < scene->mNumMeshes; ++meshIndex)
+            {
+                const aiMesh* mesh = scene->mMeshes[meshIndex];
+                if (mesh == nullptr || mesh->mNumVertices == 0 || mesh->mNumFaces == 0)
+                {
+                    continue;
+                }
+
+                if (mesh->mNumVertices > kMaxNativeVertexCount
+                    || mesh->mNumFaces > kMaxNativeIndexCount / 3u
+                    || mesh->mVertices == nullptr
+                    || mesh->mFaces == nullptr
+                    || mesh->mMaterialIndex >= scene->mNumMaterials
+                    || (mesh->HasNormals() && mesh->mNormals == nullptr)
+                    || (mesh->HasTangentsAndBitangents() && (mesh->mTangents == nullptr || mesh->mBitangents == nullptr)))
+                {
+                    outError = "Imported scene contains an invalid or oversized mesh.";
+                    return false;
+                }
+
+                if (mesh->HasTextureCoords(0) && mesh->mTextureCoords[0] == nullptr)
+                {
+                    outError = "Imported scene contains an invalid texture coordinate channel.";
+                    return false;
+                }
+                for (unsigned int faceIndex = 0; faceIndex < mesh->mNumFaces; ++faceIndex)
+                {
+                    const aiFace& face = mesh->mFaces[faceIndex];
+                    if (face.mNumIndices != 3 || face.mIndices == nullptr)
+                    {
+                        outError = "Imported scene contains a non-triangle or invalid face.";
+                        return false;
+                    }
+                }
+
+                outModel.submeshes.push_back(ConvertMesh(*mesh));
+            }
+
+            if (outModel.submeshes.empty())
+            {
+                outError = "Imported scene contains no triangle meshes.";
+                return false;
+            }
+
+            return ValidateModel(outModel, sourcePath, outError);
+        }
+        catch (const std::exception& exception)
         {
-            outError = "Imported scene contains no triangle meshes.";
+            outModel = {};
+            outError = std::string("Mesh import failed: ") + exception.what();
             return false;
         }
-
-        return true;
+        catch (...)
+        {
+            outModel = {};
+            outError = "Mesh import failed with an unknown error.";
+            return false;
+        }
     }
 
     bool SaveNativeModel(const std::filesystem::path& destinationPath, const ImportedModel& model, std::string& outError)
     {
-        if (model.submeshes.empty())
+        if (!ValidateModel(model, destinationPath, outError))
         {
-            outError = "Cannot save an empty native mesh.";
             return false;
         }
 

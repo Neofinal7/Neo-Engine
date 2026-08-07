@@ -1,9 +1,18 @@
 #include "ProjectSettings.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace Neo::Engine::Internal
 {
+    namespace
+    {
+        float ClampFinite(float value, float fallback, float minimum, float maximum)
+        {
+            return std::isfinite(value) ? std::clamp(value, minimum, maximum) : fallback;
+        }
+    }
+
     ProjectSettingsState DefaultProjectSettingsState()
     {
         return ProjectSettingsState{};
@@ -63,7 +72,7 @@ namespace Neo::Engine::Internal
 
     void ClampSmaaSettings(ProjectSettingsState& state)
     {
-        state.smaaThreshold = std::clamp(state.smaaThreshold, 0.01f, 1.0f);
+        state.smaaThreshold = ClampFinite(state.smaaThreshold, 0.10f, 0.01f, 1.0f);
         state.smaaMaxSearchSteps = std::clamp(state.smaaMaxSearchSteps, 1, 64);
         state.smaaMaxSearchStepsDiag = std::clamp(state.smaaMaxSearchStepsDiag, 0, 64);
         state.smaaCornerRounding = std::clamp(state.smaaCornerRounding, 0, 100);
@@ -71,29 +80,31 @@ namespace Neo::Engine::Internal
 
     void ClampTaaSettings(ProjectSettingsState& state)
     {
-        state.taaHistoryWeight = std::clamp(state.taaHistoryWeight, 0.0f, 0.995f);
-        state.taaClampGamma = std::clamp(state.taaClampGamma, 0.0f, 4.0f);
-        state.taaMotionRejection = std::clamp(state.taaMotionRejection, 1.0f, 2048.0f);
-        state.taaDepthRejection = std::clamp(state.taaDepthRejection, 0.00001f, 1.0f);
-        state.taaJitterScale = std::clamp(state.taaJitterScale, 0.0f, 2.0f);
-        state.taaSharpness = std::clamp(state.taaSharpness, 0.0f, 1.0f);
+        state.taaHistoryWeight = ClampFinite(state.taaHistoryWeight, 0.94f, 0.0f, 0.995f);
+        state.taaClampGamma = ClampFinite(state.taaClampGamma, 1.25f, 0.0f, 4.0f);
+        state.taaMotionRejection = ClampFinite(state.taaMotionRejection, 128.0f, 1.0f, 2048.0f);
+        state.taaDepthRejection = ClampFinite(state.taaDepthRejection, 0.6f, 0.00001f, 1.0f);
+        state.taaJitterScale = ClampFinite(state.taaJitterScale, 1.0f, 0.0f, 2.0f);
+        state.taaSharpness = ClampFinite(state.taaSharpness, 0.0f, 0.0f, 1.0f);
         state.taaJitterPhaseCount = std::clamp(state.taaJitterPhaseCount, 2, 64);
     }
 
     void ClampProjectSettings(ProjectSettingsState& state)
     {
-        state.editorScale = std::clamp(state.editorScale, 0.5f, 1.5f);
+        state.editorScale = ClampFinite(state.editorScale, 0.9f, 0.5f, 1.5f);
         ClampSmaaSettings(state);
         ClampTaaSettings(state);
+        const int smaaPresetIndex = std::clamp(static_cast<int>(state.smaaPreset), 0, 4);
+        state.smaaPreset = static_cast<SmaaPreset>(smaaPresetIndex);
         const int antiAliasingModeIndex = std::clamp(static_cast<int>(state.antiAliasingMode), 0, static_cast<int>(AntiAliasingMode::Count) - 1);
         state.antiAliasingMode = static_cast<AntiAliasingMode>(antiAliasingModeIndex);
         const int frameLimitIndex = std::clamp(static_cast<int>(state.frameLimit), 0, static_cast<int>(FrameLimitMode::Count) - 1);
         state.frameLimit = static_cast<FrameLimitMode>(frameLimitIndex);
         const int tonemapIndex = std::clamp(static_cast<int>(state.tonemapOperator), 0, static_cast<int>(ProjectSettingsState::TonemapOperator::Count) - 1);
         state.tonemapOperator = static_cast<ProjectSettingsState::TonemapOperator>(tonemapIndex);
-        state.tonemapReinhardWhitePoint = std::clamp(state.tonemapReinhardWhitePoint, 0.001f, 256.0f);
-        state.tonemapAcesStrength = std::clamp(state.tonemapAcesStrength, 0.0f, 4.0f);
-        state.tonemapAcesShoulder = std::clamp(state.tonemapAcesShoulder, 0.05f, 8.0f);
+        state.tonemapReinhardWhitePoint = ClampFinite(state.tonemapReinhardWhitePoint, 4.0f, 0.001f, 256.0f);
+        state.tonemapAcesStrength = ClampFinite(state.tonemapAcesStrength, 1.0f, 0.0f, 4.0f);
+        state.tonemapAcesShoulder = ClampFinite(state.tonemapAcesShoulder, 0.5f, 0.05f, 8.0f);
     }
 
     const char* TonemapOperatorLabel(ProjectSettingsState::TonemapOperator op)

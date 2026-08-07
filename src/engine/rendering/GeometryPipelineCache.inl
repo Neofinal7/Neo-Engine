@@ -125,6 +125,18 @@
                 return entry.pipelineState != nullptr ? entry.pipelineState.Get() : defaultGeometryPso_.Get();
             }
 
+            constexpr std::uintmax_t kMaximumUserShaderSourceBytes = 16ull * 1024ull * 1024ull;
+            std::error_code shaderSizeError;
+            const std::uintmax_t shaderSize = std::filesystem::file_size(resolvedShaderPath, shaderSizeError);
+            if (shaderSizeError || shaderSize > kMaximumUserShaderSourceBytes)
+            {
+                entry.dirty = false;
+                entry.error = shaderSizeError
+                    ? "Failed to size shader: " + resolvedShaderPath.generic_string()
+                    : "Shader source is too large: " + resolvedShaderPath.generic_string();
+                return entry.pipelineState != nullptr ? entry.pipelineState.Get() : defaultGeometryPso_.Get();
+            }
+
             std::string userShaderSource((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
             const std::string fullShaderSource = BuildMaterialPixelShaderSource(userShaderSource);
 
@@ -215,10 +227,35 @@
                 return;
             }
 
-            SceneAssetHotReloadPollResult result = sceneAssetHotReloadPollFuture_.get();
             sceneAssetHotReloadPollPending_ = false;
+            SceneAssetHotReloadPollResult result{};
+            try
+            {
+                result = sceneAssetHotReloadPollFuture_.get();
+            }
+            catch (const std::exception&)
+            {
+                return;
+            }
+            catch (...)
+            {
+                return;
+            }
             if (result.changed)
             {
+                // The probe only reports that something in the tracked scene
+                // asset set changed. Mark cached shader entries dirty and
+                // request a full asset validation pass so timestamp-based
+                // mesh/texture reload checks run as well. Without this, a
+                // changed shader or mesh could remain permanently cached
+                // because the refresh path only visits entries marked dirty.
+                textureAssetValidationDirty_ = true;
+                shaderTextureOverrideCache_.clear();
+                for (auto& [ignoredKey, entry] : shaderCache_)
+                {
+                    (void)ignoredKey;
+                    entry.dirty = true;
+                }
                 RegisterSceneDependencyChange();
             }
         }
@@ -248,6 +285,13 @@
 
                 if (changed)
                 {
+                    textureAssetValidationDirty_ = true;
+                    shaderTextureOverrideCache_.clear();
+                    for (auto& [ignoredKey, entry] : shaderCache_)
+                    {
+                        (void)ignoredKey;
+                        entry.dirty = true;
+                    }
                     RegisterSceneDependencyChange();
                 }
                 return;
@@ -395,6 +439,17 @@
                         return prepared;
                     }
 
+                    constexpr std::uintmax_t kMaximumUserShaderSourceBytes = 16ull * 1024ull * 1024ull;
+                    std::error_code shaderSizeError;
+                    const std::uintmax_t shaderSize = std::filesystem::file_size(resolvedShaderPath, shaderSizeError);
+                    if (shaderSizeError || shaderSize > kMaximumUserShaderSourceBytes)
+                    {
+                        prepared.error = shaderSizeError
+                            ? "Failed to size shader: " + resolvedShaderPath.generic_string()
+                            : "Shader source is too large: " + resolvedShaderPath.generic_string();
+                        return prepared;
+                    }
+
                     const std::string userShaderSource((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
                     const std::string fullShaderSource = BuildMaterialPixelShaderSource(userShaderSource);
                     prepared.compiledShader = CompileShaderDxil(fullShaderSource, resolvedShaderPath.string().c_str(), "main", "ps_6_6", &prepared.error);
@@ -417,12 +472,27 @@
                 {
                     shaderCompileFutures.push_back(jobSystem_->EnqueueFuture([=, this]()
                     {
-                        return prepareShaderCompile(
-                            resolvedShaderPath,
-                            shaderKey,
-                            existingHasTimestamp,
-                            existingLastWriteTime,
-                            existingHasPipeline);
+                        PreparedShaderCompile prepared{};
+                        prepared.cacheKey = shaderKey;
+                        prepared.resolvedShaderPath = resolvedShaderPath;
+                        try
+                        {
+                            return prepareShaderCompile(
+                                resolvedShaderPath,
+                                shaderKey,
+                                existingHasTimestamp,
+                                existingLastWriteTime,
+                                existingHasPipeline);
+                        }
+                        catch (const std::exception& ex)
+                        {
+                            prepared.error = ex.what();
+                        }
+                        catch (...)
+                        {
+                            prepared.error = "Unknown shader preparation failure.";
+                        }
+                        return prepared;
                     }));
                 }
                 else
@@ -438,7 +508,15 @@
 
             for (std::future<PreparedShaderCompile>& future : shaderCompileFutures)
             {
-                preparedShaders.push_back(future.get());
+                try
+                {
+                    preparedShaders.push_back(future.get());
+                }
+                catch (...)
+                {
+                    // A shutdown race or a worker failure leaves the cache
+                    // entry dirty so the next frame can retry it.
+                }
             }
 
             for (PreparedShaderCompile& preparedShader : preparedShaders)

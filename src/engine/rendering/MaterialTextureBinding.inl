@@ -18,13 +18,17 @@
                 return false;
             }
 
+            constexpr std::uint64_t kTextureValidationIntervalMs = 1000u;
+            constexpr std::uint64_t kFailedTextureRetryIntervalMs = 1000u;
             const std::filesystem::path loadPath = ResolveOptimizedTexturePath(texturePath);
 
             const std::string key = NormalizeAssetKey(loadPath) + (srgb ? "|srgb" : "|linear");
             TextureCacheEntry& entry = textureCache_[key];
             if (entry.loaded
+                && entry.resource != nullptr
                 && entry.hasTimestamp
-                && !entry.dirty)
+                && !entry.dirty
+                && entry.lastValidatedFrame + kTextureValidationIntervalMs > textureStreamingTickMs_)
             {
                 entry.lastUsedFrame = textureStreamingFrame_;
                 entry.lastUsedTickMs = textureStreamingTickMs_;
@@ -39,9 +43,19 @@
             const std::filesystem::file_time_type lastWriteTime = std::filesystem::last_write_time(loadPath, ec);
             if (ec)
             {
-                entry.dirty = false;
+                entry.dirty = true;
                 entry.error = "Failed to stat texture: " + loadPath.generic_string();
-                return false;
+                entry.lastValidatedFrame = textureStreamingTickMs_;
+                return entry.loaded;
+            }
+
+            if (entry.hasLastAttemptTimestamp
+                && entry.lastAttemptWriteTime == lastWriteTime
+                && entry.lastLoadAttemptFailed
+                && textureStreamingTickMs_ < entry.lastLoadAttemptTickMs + kFailedTextureRetryIntervalMs)
+            {
+                entry.lastValidatedFrame = textureStreamingTickMs_;
+                return entry.loaded;
             }
 
             if (entry.loaded && entry.hasTimestamp && entry.lastWriteTime == lastWriteTime)
@@ -57,50 +71,96 @@
             UINT width = 0;
             UINT height = 0;
             std::string errorMessage;
+            const bool hadLoadedResource = entry.loaded && entry.resource != nullptr;
+            ComPtr<ID3D12Resource> newResource;
 
-            if (!entry.descriptorAllocated)
+            entry.lastAttemptWriteTime = lastWriteTime;
+            entry.hasLastAttemptTimestamp = true;
+            entry.lastLoadAttemptTickMs = textureStreamingTickMs_;
+            entry.lastLoadAttemptFailed = false;
+
+            if (hadLoadedResource && commandQueue_ != nullptr && fence_ != nullptr && fenceEvent_ != nullptr)
             {
-                sceneDescriptorAllocator_.Allocate(&entry.srvCpu, &entry.srvGpu);
-                entry.descriptorAllocated = true;
+                // The SRV descriptor slot is reused for the replacement
+                // texture. Older command lists must finish reading it first.
+                WaitForGpu();
             }
 
             static constexpr std::array<std::string_view, 1> kDdsExtension{ ".dds" };
-            if (PathExtensionIsAny(loadPath, kDdsExtension))
+            bool loaded = false;
+            try
             {
-                DdsTextureData ddsTexture;
-                if (!LoadDdsDxt1(loadPath, srgb, ddsTexture, errorMessage)
-                    || !CreateCompressedTexture(ddsTexture, entry.resource, entry.srvCpu, errorMessage))
+                if (!entry.descriptorAllocated)
                 {
-                    entry.loaded = false;
-                    entry.dirty = false;
-                    entry.error = errorMessage;
-                    return false;
+                    sceneDescriptorAllocator_.Allocate(&entry.srvCpu, &entry.srvGpu);
+                    entry.descriptorAllocated = true;
                 }
-                width = ddsTexture.width;
-                height = ddsTexture.height;
-                entry.mipCount = static_cast<UINT>(ddsTexture.mips.size());
-                entry.format = ddsTexture.format;
-                entry.estimatedBytes = 0;
-                for (const DdsTextureData::Mip& mip : ddsTexture.mips)
+
+                if (PathExtensionIsAny(loadPath, kDdsExtension))
                 {
-                    entry.estimatedBytes += static_cast<std::uint64_t>(mip.blocks.size());
+                    DdsTextureData ddsTexture;
+                    loaded = LoadDdsDxt1(loadPath, srgb, ddsTexture, errorMessage)
+                        && CreateCompressedTexture(ddsTexture, newResource, entry.srvCpu, errorMessage);
+                    if (loaded)
+                    {
+                        width = ddsTexture.width;
+                        height = ddsTexture.height;
+                        entry.mipCount = static_cast<UINT>(ddsTexture.mips.size());
+                        entry.format = ddsTexture.format;
+                        entry.estimatedBytes = 0;
+                        for (const DdsTextureData::Mip& mip : ddsTexture.mips)
+                        {
+                            entry.estimatedBytes += static_cast<std::uint64_t>(mip.blocks.size());
+                        }
+                    }
+                }
+                else if (LoadImageRgba8(loadPath, pixels, width, height, errorMessage))
+                {
+                    loaded = CreateTextureFromPixels(pixels.data(), width, height, srgb, newResource, entry.srvCpu, errorMessage);
+                    if (loaded)
+                    {
+                        entry.mipCount = 1;
+                        entry.format = srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
+                        entry.estimatedBytes = static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * 4ull;
+                    }
                 }
             }
-            else if (!LoadImageRgba8(loadPath, pixels, width, height, errorMessage)
-                || !CreateTextureFromPixels(pixels.data(), width, height, srgb, entry.resource, entry.srvCpu, errorMessage))
+            catch (const std::exception& ex)
             {
-                ReleaseTextureCacheEntryAllocation(entry);
-                entry.loaded = false;
-                entry.dirty = false;
-                entry.error = errorMessage;
-                return false;
+                errorMessage = ex.what();
+                loaded = false;
             }
-            else
+            catch (...)
             {
-                entry.mipCount = 1;
-                entry.format = srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
-                entry.estimatedBytes = static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * 4ull;
+                errorMessage = "Unknown texture load failure: " + loadPath.generic_string();
+                loaded = false;
             }
+
+            if (!loaded || newResource == nullptr)
+            {
+                if (newResource != nullptr)
+                {
+                    frameUploadGarbage_[frameIndex_].push_back(newResource);
+                    newResource.Reset();
+                }
+                entry.loaded = hadLoadedResource;
+                entry.dirty = true;
+                entry.lastValidatedFrame = textureStreamingTickMs_;
+                entry.lastLoadAttemptFailed = true;
+                entry.error = errorMessage.empty() ? "Texture creation failed: " + loadPath.generic_string() : errorMessage;
+                if (!hadLoadedResource && entry.descriptorAllocated)
+                {
+                    textureStreamingHasUnloadedDescriptors_ = true;
+                }
+                return hadLoadedResource;
+            }
+
+            if (entry.resource != nullptr)
+            {
+                frameUploadGarbage_[frameIndex_].push_back(entry.resource);
+                entry.resource.Reset();
+            }
+            entry.resource = std::move(newResource);
 
             entry.absolutePath = loadPath;
             entry.lastWriteTime = lastWriteTime;
@@ -112,6 +172,7 @@
             entry.lastUsedTickMs = textureStreamingTickMs_;
             entry.lastValidatedFrame = textureStreamingTickMs_;
             entry.dirty = false;
+            entry.lastLoadAttemptFailed = false;
             entry.srgb = srgb;
             entry.error.clear();
             textureStreamingResidentBytesDirty_ = true;

@@ -27,8 +27,14 @@
             }
 
             std::string line;
+            constexpr std::size_t kMaximumPersistenceLineBytes = 4u * 1024u * 1024u;
             while (std::getline(file, line))
             {
+                if (line.size() > kMaximumPersistenceLineBytes)
+                {
+                    continue;
+                }
+
                 const std::size_t equals = line.find('=');
                 if (equals == std::string::npos)
                 {
@@ -144,6 +150,12 @@
             std::string result(name);
             for (char& ch : result)
             {
+                if (static_cast<unsigned char>(ch) < 0x20u)
+                {
+                    ch = '_';
+                    continue;
+                }
+
                 switch (ch)
                 {
                 case '<':
@@ -174,7 +186,46 @@
             {
                 result.insert(result.begin(), '_');
             }
+
+            while (!result.empty() && (result.back() == ' ' || result.back() == '.'))
+            {
+                result.back() = '_';
+            }
+
+            std::string upper = result;
+            std::transform(upper.begin(), upper.end(), upper.begin(), [](unsigned char ch)
+                {
+                    return static_cast<char>(std::toupper(ch));
+                });
+            const std::size_t dot = upper.find('.');
+            const std::string deviceName = upper.substr(0, dot);
+            const bool reservedDeviceName = deviceName == "CON"
+                || deviceName == "PRN"
+                || deviceName == "AUX"
+                || deviceName == "NUL"
+                || (deviceName.size() == 4
+                    && (deviceName.rfind("COM", 0) == 0 || deviceName.rfind("LPT", 0) == 0)
+                    && deviceName[3] >= '1'
+                    && deviceName[3] <= '9');
+            if (reservedDeviceName)
+            {
+                result.insert(result.begin(), '_');
+            }
             return result;
+        }
+
+
+        static std::string PersistenceLineValue(std::string_view value)
+        {
+            std::string sanitized(value);
+            for (char& ch : sanitized)
+            {
+                if (ch == '\r' || ch == '\n' || ch == '\0')
+                {
+                    ch = '_';
+                }
+            }
+            return sanitized;
         }
 
 
@@ -189,17 +240,17 @@
                 const std::size_t serializedIndex = runtimeIndex - 1;
                 file << "scene." << serializedIndex << ".kind=" << static_cast<int>(node.kind) << '\n';
                 file << "scene." << serializedIndex << ".gameObjectId=" << node.gameObjectId << '\n';
-                file << "scene." << serializedIndex << ".name=" << node.name << '\n';
+                file << "scene." << serializedIndex << ".name=" << PersistenceLineValue(node.name) << '\n';
                 file << "scene." << serializedIndex << ".pos=" << node.transform.position[0] << ',' << node.transform.position[1] << ',' << node.transform.position[2] << '\n';
                 file << "scene." << serializedIndex << ".rot=" << node.transform.rotation[0] << ',' << node.transform.rotation[1] << ',' << node.transform.rotation[2] << '\n';
                 file << "scene." << serializedIndex << ".scl=" << node.transform.scale[0] << ',' << node.transform.scale[1] << ',' << node.transform.scale[2] << '\n';
-                file << "scene." << serializedIndex << ".asset=" << node.assetPath << '\n';
-                file << "scene." << serializedIndex << ".material=" << node.material.shaderPath << '\n';
-                file << "scene." << serializedIndex << ".texBaseColor=" << node.material.baseColorTexture << '\n';
-                file << "scene." << serializedIndex << ".texNormal=" << node.material.normalTexture << '\n';
-                file << "scene." << serializedIndex << ".texMetallic=" << node.material.metallicTexture << '\n';
-                file << "scene." << serializedIndex << ".texRoughness=" << node.material.roughnessTexture << '\n';
-                file << "scene." << serializedIndex << ".texSpecular=" << node.material.specularTexture << '\n';
+                file << "scene." << serializedIndex << ".asset=" << PersistenceLineValue(node.assetPath) << '\n';
+                file << "scene." << serializedIndex << ".material=" << PersistenceLineValue(node.material.shaderPath) << '\n';
+                file << "scene." << serializedIndex << ".texBaseColor=" << PersistenceLineValue(node.material.baseColorTexture) << '\n';
+                file << "scene." << serializedIndex << ".texNormal=" << PersistenceLineValue(node.material.normalTexture) << '\n';
+                file << "scene." << serializedIndex << ".texMetallic=" << PersistenceLineValue(node.material.metallicTexture) << '\n';
+                file << "scene." << serializedIndex << ".texRoughness=" << PersistenceLineValue(node.material.roughnessTexture) << '\n';
+                file << "scene." << serializedIndex << ".texSpecular=" << PersistenceLineValue(node.material.specularTexture) << '\n';
                 file << "scene." << serializedIndex << ".materialBaseColorTint=" << node.material.baseColorTint[0] << ',' << node.material.baseColorTint[1] << ',' << node.material.baseColorTint[2] << '\n';
                 file << "scene." << serializedIndex << ".materialPbr=" << node.material.roughnessFactor << ',' << node.material.metallicFactor << ',' << node.material.specularFactor << ',' << node.material.normalStrength << '\n';
                 file << "scene." << serializedIndex << ".materialAdjust=" << node.material.brightness << ',' << node.material.saturation << '\n';
@@ -539,10 +590,11 @@
                 return false;
             }
 
+            constexpr int kMaximumPersistedSceneNodes = 100000;
             int sceneCount = 0;
             try
             {
-                sceneCount = std::max(0, std::stoi(countIt->second));
+                sceneCount = std::clamp(std::stoi(countIt->second), 0, kMaximumPersistedSceneNodes);
             }
             catch (...)
             {
@@ -575,7 +627,15 @@
                         continue;
                     }
 
-                    const int serializedIndex = std::stoi(key.substr(6, dot - 6));
+                    int serializedIndex = 0;
+                    try
+                    {
+                        serializedIndex = std::stoi(key.substr(6, dot - 6));
+                    }
+                    catch (...)
+                    {
+                        continue;
+                    }
                     if (serializedIndex < 0)
                     {
                         continue;
@@ -587,7 +647,15 @@
                         continue;
                     }
 
-                    ApplySerializedSceneField(sceneNodes[static_cast<std::size_t>(runtimeIndex)], runtimeIndex, key.substr(dot + 1), value);
+                    try
+                    {
+                        ApplySerializedSceneField(sceneNodes[static_cast<std::size_t>(runtimeIndex)], runtimeIndex, key.substr(dot + 1), value);
+                    }
+                    catch (...)
+                    {
+                        // Ignore one malformed field and continue restoring
+                        // the remaining scene nodes and properties.
+                    }
                 }
             }
             catch (...)
@@ -636,14 +704,14 @@
                 return false;
             }
 
-            file << "openLevel=" << ProjectRelativePathString(currentLevelPath_) << '\n';
+            file << "openLevel=" << PersistenceLineValue(ProjectRelativePathString(currentLevelPath_)) << '\n';
             file << "selected=" << PrimarySelectedSceneNodeIndex() << '\n';
             file << "selectedContent=" << selectedContentItem_ << '\n';
             file << "contentDrawer=" << (contentDrawerOpen_ ? 1 : 0) << '\n';
             file << "contentDrawerHeight=" << contentDrawerHeight_ << '\n';
-            file << "contentSearch=" << contentSearch_.data() << '\n';
-            file << "outlinerSearch=" << outlinerSearch_.data() << '\n';
-            file << "contentFolder=" << contentFolder_ << '\n';
+            file << "contentSearch=" << PersistenceLineValue(contentSearch_.data()) << '\n';
+            file << "outlinerSearch=" << PersistenceLineValue(outlinerSearch_.data()) << '\n';
+            file << "contentFolder=" << PersistenceLineValue(contentFolder_) << '\n';
             file << "cameraPos=" << camera_.position[0] << ',' << camera_.position[1] << ',' << camera_.position[2] << '\n';
             file << "cameraYaw=" << camera_.yawDegrees << '\n';
             file << "cameraPitch=" << camera_.pitchDegrees << '\n';
@@ -686,6 +754,8 @@
             {
                 for (const auto& [key, value] : values)
                 {
+                    try
+                    {
                     if (key == "openLevel")
                     {
                         currentLevelPath_ = NormalizeLevelPath(std::filesystem::path(value));
@@ -712,7 +782,10 @@
                     }
                     else if (key == "contentDrawerHeight")
                     {
-                        contentDrawerHeight_ = std::max(100.0f, std::stof(value));
+                        const float drawerHeight = std::stof(value);
+                        contentDrawerHeight_ = std::isfinite(drawerHeight)
+                            ? std::clamp(drawerHeight, 100.0f, 100000.0f)
+                            : 320.0f;
                     }
                     else if (key == "contentSearch")
                     {
@@ -725,15 +798,15 @@
                     else if (key == "contentFolder")
                     {
                         std::filesystem::path savedContentFolder = std::filesystem::path(value).lexically_normal();
-                        if (savedContentFolder.is_absolute())
+                        const auto firstComponent = savedContentFolder.begin();
+                        if (savedContentFolder.is_absolute()
+                            || firstComponent == savedContentFolder.end()
+                            || *firstComponent == "."
+                            || *firstComponent == "..")
                         {
                             savedContentFolder.clear();
                         }
                         contentFolder_ = savedContentFolder.generic_string();
-                        if (contentFolder_ == "." || contentFolder_.rfind("../", 0) == 0 || contentFolder_ == "..")
-                        {
-                            contentFolder_.clear();
-                        }
                     }
                     else if (key == "cameraPos")
                     {
@@ -769,15 +842,24 @@
                     }
                     else if (key == "snapTranslate")
                     {
-                        transformSnapSettings_.translationStep = std::max(0.01f, std::stof(value));
+                        const float translationStep = std::stof(value);
+                        transformSnapSettings_.translationStep = std::isfinite(translationStep)
+                            ? std::clamp(translationStep, 0.01f, 1000000.0f)
+                            : 0.5f;
                     }
                     else if (key == "snapRotate")
                     {
-                        transformSnapSettings_.rotationStepDegrees = std::clamp(std::stof(value), 0.1f, 180.0f);
+                        const float rotationStep = std::stof(value);
+                        transformSnapSettings_.rotationStepDegrees = std::isfinite(rotationStep)
+                            ? std::clamp(rotationStep, 0.1f, 180.0f)
+                            : 15.0f;
                     }
                     else if (key == "snapScale")
                     {
-                        transformSnapSettings_.scaleStep = std::max(0.01f, std::stof(value));
+                        const float scaleStep = std::stof(value);
+                        transformSnapSettings_.scaleStep = std::isfinite(scaleStep)
+                            ? std::clamp(scaleStep, 0.01f, 1000000.0f)
+                            : 0.1f;
                     }
                     else if (key == "projectEditorScale")
                     {
@@ -876,11 +958,35 @@
                     {
                         projectSettings_.tonemapAcesShoulder = std::stof(value);
                     }
+                    }
+                    catch (...)
+                    {
+                    }
                 }
             }
             catch (...)
             {
             }
+
+            const CameraState defaultCamera{};
+            for (std::size_t index = 0; index < camera_.position.size(); ++index)
+            {
+                camera_.position[index] = std::isfinite(camera_.position[index])
+                    ? std::clamp(camera_.position[index], -1000000.0f, 1000000.0f)
+                    : defaultCamera.position[index];
+            }
+            camera_.yawDegrees = std::isfinite(camera_.yawDegrees)
+                ? NormalizeDegrees(camera_.yawDegrees)
+                : defaultCamera.yawDegrees;
+            camera_.pitchDegrees = std::isfinite(camera_.pitchDegrees)
+                ? std::clamp(camera_.pitchDegrees, -89.0f, 89.0f)
+                : defaultCamera.pitchDegrees;
+            camera_.moveSpeed = std::isfinite(camera_.moveSpeed)
+                ? std::clamp(camera_.moveSpeed, 0.01f, 1000.0f)
+                : defaultCamera.moveSpeed;
+            camera_.lookSensitivity = std::isfinite(camera_.lookSensitivity)
+                ? std::clamp(camera_.lookSensitivity, 0.001f, 10.0f)
+                : defaultCamera.lookSensitivity;
 
             ClampProjectSettings(projectSettings_);
             ForEachSceneNode(sceneRegistry_, [&](const entt::entity, SceneNodeState& node, const int)

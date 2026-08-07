@@ -101,7 +101,18 @@
                             PumpMaterialEditorPreviewReload();
                             if (editorPrepFuture.valid())
                             {
-                                editorPrepFuture.get();
+                                try
+                                {
+                                    editorPrepFuture.get();
+                                }
+                                catch (const std::exception& ex)
+                                {
+                                    materialEditorStatus_ = ex.what();
+                                }
+                                catch (...)
+                                {
+                                    materialEditorStatus_ = "Editor preparation failed.";
+                                }
                             }
                             renderer_.BeginFrame();
                             BuildUi(deltaSeconds);
@@ -188,9 +199,9 @@
             }
 
             assetDatabase_.Shutdown();
-            engineJobSystem_.Shutdown();
-            renderer_.Shutdown();
             physics_.Shutdown();
+            renderer_.Shutdown();
+            engineJobSystem_.Shutdown();
             if (timerResolutionActive_)
             {
                 timeEndPeriod(1);

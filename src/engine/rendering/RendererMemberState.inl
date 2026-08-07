@@ -271,7 +271,10 @@
         std::unordered_map<std::string, std::vector<std::size_t>> textureArrayBatchLookup_{};
         std::unordered_map<std::string, ShaderTextureOverrideCacheEntry> shaderTextureOverrideCache_{};
         std::unordered_map<std::string, ShaderCacheEntry> shaderCache_{};
-        std::unordered_map<std::string, RenderGraphTextureCacheEntry> renderGraphTransientTextures_{};
+        // FrameRenderGraph records retain pointers to cache entries while a
+        // graph is being built. std::unordered_map rehashing would invalidate
+        // those pointers as additional transient textures are created.
+        std::map<std::string, RenderGraphTextureCacheEntry> renderGraphTransientTextures_{};
 
         // Reserve capacity for caches to reduce hash map reallocations and improve cache locality
         // Note: For future optimization, consider path-based integer IDs with dense hash maps (e.g., Abseil flat_hash_map)

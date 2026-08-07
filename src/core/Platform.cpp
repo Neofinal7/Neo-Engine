@@ -3,6 +3,7 @@
 #include <vector>
 #include <thread>
 #include <string>
+#include <limits>
 
 #include <Windows.h>
 
@@ -63,7 +64,23 @@ namespace Neo::Core
 
     void Platform::SleepFor(std::chrono::milliseconds duration)
     {
-        ::Sleep(static_cast<DWORD>(duration.count()));
+        if (duration.count() <= 0)
+        {
+            return;
+        }
+
+        constexpr auto maxSleepSlice = std::chrono::milliseconds(
+            static_cast<std::chrono::milliseconds::rep>(std::numeric_limits<DWORD>::max()));
+        while (duration > maxSleepSlice)
+        {
+            ::Sleep(std::numeric_limits<DWORD>::max());
+            duration -= maxSleepSlice;
+        }
+
+        if (duration.count() > 0)
+        {
+            ::Sleep(static_cast<DWORD>(duration.count()));
+        }
     }
 
     bool Platform::EnableHighDpiAwareness()
@@ -88,7 +105,7 @@ namespace Neo::Core
         }
 
         std::error_code ec;
-        if (!std::filesystem::exists(executablePath, ec) || ec)
+        if (!std::filesystem::is_regular_file(executablePath, ec) || ec)
         {
             if (outError != nullptr)
             {

@@ -17,12 +17,31 @@
             GizmoAxis gizmoAxisHighlight,
             const ImVec2& viewportPos,
             const ImVec2& viewportSize,
-            bool allowResourceShrink = false)
+            bool allowResourceShrink = false,
+            bool previewRender = false)
         {
             (void)viewportPos;
             (void)gizmoMode;
             (void)selectedSceneNode;
             (void)gizmoAxisHighlight;
+
+            const auto sanitizeViewportDimension = [](float value) -> UINT
+                {
+                    if (!std::isfinite(value) || value <= 0.0f)
+                    {
+                        return 1u;
+                    }
+                    return static_cast<UINT>(std::clamp(value, 1.0f, 16384.0f));
+                };
+            const UINT requestedViewportWidth = sanitizeViewportDimension(viewportSize.x);
+            const UINT requestedViewportHeight = sanitizeViewportDimension(viewportSize.y);
+            const bool hasExistingSceneTargets = sceneWidth_ > 0 && sceneHeight_ > 0 && sceneColorTexture_ != nullptr;
+            const UINT resourceViewportWidth = previewRender && hasExistingSceneTargets
+                ? sceneWidth_
+                : requestedViewportWidth;
+            const UINT resourceViewportHeight = previewRender && hasExistingSceneTargets
+                ? sceneHeight_
+                : requestedViewportHeight;
 
             std::vector<entt::entity> sceneEntities;
             sceneEntities.reserve(static_cast<std::size_t>(SceneNodeCount(sceneRegistry)));
@@ -40,9 +59,9 @@
 
             BeginTextureStreamingFrame();
             EnsureSceneResources(
-                std::max(1u, static_cast<UINT>(viewportSize.x)),
-                std::max(1u, static_cast<UINT>(viewportSize.y)),
-                allowResourceShrink);
+                resourceViewportWidth,
+                resourceViewportHeight,
+                previewRender ? false : allowResourceShrink);
             EnsureDefaultTextures();
             EnsureBuiltInMeshes();
             ConsumeSceneAssetHotReloadPollResult();
@@ -72,11 +91,24 @@
                 return;
             }
 
-            const Vec3f cameraPosition{ camera.position[0], camera.position[1], camera.position[2] };
+            const auto sanitizeCameraPosition = [](float value)
+                {
+                    return std::isfinite(value) ? std::clamp(value, -1000000.0f, 1000000.0f) : 0.0f;
+                };
+            const Vec3f cameraPosition
+            {
+                sanitizeCameraPosition(camera.position[0]),
+                sanitizeCameraPosition(camera.position[1]),
+                sanitizeCameraPosition(camera.position[2])
+            };
+            const float cameraYawDegrees = NormalizeDegrees(camera.yawDegrees);
+            const float cameraPitchDegrees = std::isfinite(camera.pitchDegrees)
+                ? std::clamp(camera.pitchDegrees, -89.0f, 89.0f)
+                : -2.0f;
             static const auto sceneStartTime = std::chrono::steady_clock::now();
             const float sceneTimeSeconds = static_cast<float>(
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - sceneStartTime).count());
-            const Vec3f cameraForward = GetCameraForward(camera.yawDegrees, camera.pitchDegrees);
+            const Vec3f cameraForward = GetCameraForward(cameraYawDegrees, cameraPitchDegrees);
             const Vec3f cameraTarget = cameraPosition + cameraForward;
             const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraTarget, Vec3f{ 0.0f, 1.0f, 0.0f });
             const Mat4f projectionMatrix = PerspectiveFovLHReverseZ(65.0f, static_cast<float>(sceneWidth_) / static_cast<float>(sceneHeight_), 0.1f, 500.0f);
@@ -97,7 +129,8 @@
                     return result;
                 };
 
-            const bool taaEnabled = projectSettings.antiAliasingMode == AntiAliasingMode::Taa;
+            const AntiAliasingMode renderAaMode = previewRender ? AntiAliasingMode::None : projectSettings.antiAliasingMode;
+            const bool taaEnabled = renderAaMode == AntiAliasingMode::Taa;
             const int taaPhaseCount = std::max(2, projectSettings.taaJitterPhaseCount);
             const std::uint64_t jitterFrame = sceneTaaFrameIndex_ % static_cast<std::uint64_t>(taaPhaseCount);
             const float jitterScale = taaEnabled ? std::clamp(projectSettings.taaJitterScale, 0.0f, 2.0f) : 0.0f;
@@ -114,15 +147,19 @@
             }
 
             const Mat4f viewProj = Multiply(projectionMatrixJittered, viewMatrix);
-            const Mat4f previousViewProj = previousSceneViewProjValid_ ? previousSceneViewProj_ : viewProj;
-            const Mat4f previousViewProjUnjittered = previousSceneViewProjValid_ ? previousSceneViewProjUnjittered_ : viewProjUnjittered;
-            cachedInverseViewProj_ = InverseMatrix(viewProj);
-            cachedInverseViewProjCameraPosition_ = camera.position;
-            cachedInverseViewProjYaw_ = camera.yawDegrees;
-            cachedInverseViewProjPitch_ = camera.pitchDegrees;
-            cachedInverseViewProjWidth_ = sceneWidth_;
-            cachedInverseViewProjHeight_ = sceneHeight_;
-            cachedInverseViewProjValid_ = true;
+            const Mat4f previousViewProj = !previewRender && previousSceneViewProjValid_ ? previousSceneViewProj_ : viewProj;
+            const Mat4f previousViewProjUnjittered = !previewRender && previousSceneViewProjValid_ ? previousSceneViewProjUnjittered_ : viewProjUnjittered;
+            const Mat4f inverseViewProj = InverseMatrix(viewProj);
+            if (!previewRender)
+            {
+                cachedInverseViewProj_ = inverseViewProj;
+                cachedInverseViewProjCameraPosition_ = { cameraPosition.x, cameraPosition.y, cameraPosition.z };
+                cachedInverseViewProjYaw_ = cameraYawDegrees;
+                cachedInverseViewProjPitch_ = cameraPitchDegrees;
+                cachedInverseViewProjWidth_ = sceneWidth_;
+                cachedInverseViewProjHeight_ = sceneHeight_;
+                cachedInverseViewProjValid_ = true;
+            }
             sceneTaaCurrentJitterPixels_[0] = jitterX;
             sceneTaaCurrentJitterPixels_[1] = jitterY;
 
@@ -249,7 +286,8 @@
             // Keep material/pipeline descriptors cached across transform-only edits.
             // Those edits, including Play-mode physics motion, only require
             // object constants to be recomputed.
-            bool drawItemsValid = cachedGeometryDrawItemsValid_
+            bool drawItemsValid = !previewRender
+                && cachedGeometryDrawItemsValid_
                 && (cachedGeometryDrawItemsEpoch_ == sceneDependencyEpoch_)
                 && (cachedGeometryNodeStates_.size() == sceneEntities.size());
             bool objectConstantsDirty = !drawItemsValid;
@@ -318,7 +356,7 @@
             }
 
             LightingConstants lightingConstants{};
-            ToColumnMajorMatrix(cachedInverseViewProj_, lightingConstants.inverseViewProj);
+            ToColumnMajorMatrix(inverseViewProj, lightingConstants.inverseViewProj);
             lightingConstants.cameraPosition[0] = cameraPosition.x;
             lightingConstants.cameraPosition[1] = cameraPosition.y;
             lightingConstants.cameraPosition[2] = cameraPosition.z;
@@ -409,12 +447,6 @@
                     outVolume.extentUnbound[1] = std::max(std::fabs(transform.scale[1]) * 0.5f, 0.001f);
                     outVolume.extentUnbound[2] = std::max(std::fabs(transform.scale[2]) * 0.5f, 0.001f);
                     outVolume.extentUnbound[3] = node.postProcessVolume.unbound ? 1.0f : 0.0f;
-                    outVolume.gradingPrimary[0] = node.postProcessVolume.saturation;
-                    outVolume.gradingPrimary[1] = node.postProcessVolume.gamma;
-                    outVolume.gradingPrimary[2] = node.postProcessVolume.highlight;
-                    outVolume.gradingPrimary[3] = node.postProcessVolume.shadows;
-                    outVolume.gradingSecondary[0] = node.postProcessVolume.contrast;
-                    outVolume.gradingSecondary[1] = node.postProcessVolume.brightness;
                     PackPostProcessVolumeGpu(node.postProcessVolume, outVolume);
                 };
 
@@ -459,7 +491,7 @@
                 {
                     const Mat4f model = ComposeTransform(transform);
                     const Mat4f previousModel =
-                        sceneNodeIndex < previousSceneObjectModels_.size() && sceneNodeIndex < previousSceneObjectModelsValid_.size() && previousSceneObjectModelsValid_[sceneNodeIndex]
+                        !previewRender && sceneNodeIndex < previousSceneObjectModels_.size() && sceneNodeIndex < previousSceneObjectModelsValid_.size() && previousSceneObjectModelsValid_[sceneNodeIndex]
                         ? previousSceneObjectModels_[sceneNodeIndex]
                         : model;
                     GeometryInstanceData instanceData{};
@@ -534,7 +566,7 @@
                         const bool hasSpecularTexture = isAuthoredTexture(drawItem.specularSrv, TextureSemantic::Specular);
                         if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
-                        if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultWhiteTextureSrv_; }
+                        if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
                         if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
                         drawItem.instanceData = makeInstanceData(index, transform);
@@ -582,7 +614,7 @@
                                 const bool hasSpecularTexture = isAuthoredTexture(drawItem.specularSrv, TextureSemantic::Specular);
                                 if (drawItem.baseColorSrv.ptr == 0) { drawItem.baseColorSrv = defaultWhiteTextureSrv_; }
                                 if (drawItem.normalSrv.ptr == 0) { drawItem.normalSrv = defaultNormalTextureSrv_; }
-                                if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultWhiteTextureSrv_; }
+                                if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
                                 if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                                 if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
                                 drawItem.instanceData = makeInstanceData(index, transform);
@@ -859,7 +891,7 @@
             for (std::size_t sortedIndex = 0; sortedIndex < geometryDrawOrder.size(); ++sortedIndex)
             {
                 const GeometryDrawItem& drawItem = geometryDrawItems[geometryDrawOrder[sortedIndex]];
-                const UINT firstInstance = static_cast<UINT>(geometryInstances.size());
+                const UINT firstInstance = CheckedSizeToUInt(geometryInstances.size(), "Geometry instance index overflow.");
                 geometryInstances.push_back(drawItem.instanceData);
 
                 if (!geometryBatches.empty())
@@ -868,6 +900,10 @@
                     const GeometryDrawItem& previousDrawItem = geometryDrawItems[geometryDrawOrder[sortedIndex - 1]];
                     if (sameBatchKey(previousDrawItem, drawItem))
                     {
+                        if (previousBatch.instanceCount == std::numeric_limits<UINT>::max())
+                        {
+                            throw std::overflow_error("Geometry instance batch count overflow.");
+                        }
                         ++previousBatch.instanceCount;
                         continue;
                     }
@@ -922,7 +958,7 @@
             for (std::size_t sortedIndex = 0; sortedIndex < selectedDrawOrder.size(); ++sortedIndex)
             {
                 const GeometryDrawItem& drawItem = geometryDrawItems[selectedDrawOrder[sortedIndex]];
-                const UINT firstInstance = static_cast<UINT>(selectedGeometryInstances.size());
+                const UINT firstInstance = CheckedSizeToUInt(selectedGeometryInstances.size(), "Selected geometry instance index overflow.");
                 selectedGeometryInstances.push_back(drawItem.instanceData);
 
                 if (!selectedGeometryBatches.empty())
@@ -931,6 +967,10 @@
                     const GeometryDrawItem& previousDrawItem = geometryDrawItems[selectedDrawOrder[sortedIndex - 1]];
                     if (previousDrawItem.submesh == drawItem.submesh)
                     {
+                        if (previousBatch.instanceCount == std::numeric_limits<UINT>::max())
+                        {
+                            throw std::overflow_error("Selected geometry instance batch count overflow.");
+                        }
                         ++previousBatch.instanceCount;
                         continue;
                     }
@@ -944,9 +984,9 @@
             }
 
             instancingStats_ = {};
-            instancingStats_.drawItems = static_cast<UINT>(geometryDrawItems.size());
-            instancingStats_.batches = static_cast<UINT>(geometryBatches.size());
-            instancingStats_.totalInstances = static_cast<UINT>(geometryInstances.size());
+            instancingStats_.drawItems = CheckedSizeToUInt(geometryDrawItems.size(), "Geometry draw item count overflow.");
+            instancingStats_.batches = CheckedSizeToUInt(geometryBatches.size(), "Geometry batch count overflow.");
+            instancingStats_.totalInstances = CheckedSizeToUInt(geometryInstances.size(), "Geometry instance count overflow.");
             for (const InstancedGeometryBatch& batch : geometryBatches)
             {
                 instancingStats_.maxInstancesPerBatch = std::max(instancingStats_.maxInstancesPerBatch, batch.instanceCount);
@@ -961,11 +1001,17 @@
             const std::vector<SceneVertex>& sceneOverlayLines = lineScratchValid ? cachedSceneOverlayLineScratch_ : sceneOverlayLineScratch_;
             const bool hasSelectedMeshGeometry = !selectedGeometryBatches.empty();
 
-            const UINT lineVertexCount = static_cast<UINT>(sceneLines.size());
-            const UINT overlayLineVertexCount = static_cast<UINT>(sceneOverlayLines.size());
+            const UINT lineVertexCount = CheckedSizeToUInt(sceneLines.size(), "Scene line vertex count overflow.");
+            const UINT overlayLineVertexCount = CheckedSizeToUInt(sceneOverlayLines.size(), "Scene overlay line vertex count overflow.");
 
-            const UINT requiredLineVertexCapacity = std::max<UINT>(1u, lineVertexCount) * static_cast<UINT>(kFrameCount);
-            const UINT requiredOverlayLineVertexCapacity = std::max<UINT>(1u, overlayLineVertexCount) * static_cast<UINT>(kFrameCount);
+            const UINT requiredLineVertexCapacity = CheckedUIntProduct(
+                std::max<UINT>(1u, lineVertexCount),
+                static_cast<UINT>(kFrameCount),
+                "Scene line vertex capacity overflow.");
+            const UINT requiredOverlayLineVertexCapacity = CheckedUIntProduct(
+                std::max<UINT>(1u, overlayLineVertexCount),
+                static_cast<UINT>(kFrameCount),
+                "Scene overlay line vertex capacity overflow.");
 
             if (requiredLineVertexCapacity > sceneLineVertexCapacity_)
             {
@@ -999,18 +1045,25 @@
             sceneLineVbv_.BufferLocation =
                 sceneLineVertexBuffer_->GetGPUVirtualAddress() + lineFrameOffsetVertices * sizeof(SceneVertex);
             sceneLineVbv_.StrideInBytes = sizeof(SceneVertex);
-            sceneLineVbv_.SizeInBytes = lineVertexCount * static_cast<UINT>(sizeof(SceneVertex));
+            sceneLineVbv_.SizeInBytes = CheckedUIntProduct(
+                lineVertexCount,
+                static_cast<UINT>(sizeof(SceneVertex)),
+                "Scene line vertex view size overflow.");
 
             sceneOverlayLineVbv_.BufferLocation =
                 sceneOverlayLineVertexBuffer_->GetGPUVirtualAddress() + overlayLineFrameOffsetVertices * sizeof(SceneVertex);
             sceneOverlayLineVbv_.StrideInBytes = sizeof(SceneVertex);
-            sceneOverlayLineVbv_.SizeInBytes = overlayLineVertexCount * static_cast<UINT>(sizeof(SceneVertex));
+            sceneOverlayLineVbv_.SizeInBytes = CheckedUIntProduct(
+                overlayLineVertexCount,
+                static_cast<UINT>(sizeof(SceneVertex)),
+                "Scene overlay line vertex view size overflow.");
 
             lightingConstants.lightCounts[0] = static_cast<float>(directionalLightCount);
             lightingConstants.lightCounts[1] = static_cast<float>(pointLightCount);
             lightingConstants.lightCounts[2] = hasSkyAtmosphere ? 1.0f : 0.0f;
             lightingConstants.lightCounts[3] = hasSkyLight ? 1.0f : 0.0f;
-            lightingConstants.postProcessParams[0] = static_cast<float>(postProcessVolumeData.size());
+            const UINT postProcessElementCount = CheckedSizeToUInt(postProcessVolumeData.size(), "Post-process volume count overflow.");
+            lightingConstants.postProcessParams[0] = static_cast<float>(postProcessElementCount);
             const bool tonemapEnabled = projectSettings.tonemapOperator != ProjectSettingsState::TonemapOperator::None;
             lightingConstants.postProcessParams[1] = tonemapEnabled ? 1.0f : 0.0f;
             lightingConstants.postProcessParams[2] = 1.0f;
@@ -1046,35 +1099,49 @@
             const UINT sceneLightingConstantStride = AlignConstantBufferSize(sizeof(LightingConstants));
             const UINT objectStride = AlignConstantBufferSize(sizeof(ObjectConstants));
             const UINT instanceStride = static_cast<UINT>(sizeof(GeometryInstanceData));
-            const UINT requiredObjectFrameStride = std::max<UINT>(1u, static_cast<UINT>(geometryBatches.size())) * objectStride;
-            const UINT requiredGeometryInstanceFrameStride = std::max<UINT>(1u, static_cast<UINT>(geometryInstances.size())) * instanceStride;
-            const UINT requiredSelectionInstanceFrameStride = std::max<UINT>(1u, static_cast<UINT>(selectedGeometryInstances.size())) * instanceStride;
+            const UINT requiredObjectFrameStride = CheckedUIntProduct(
+                std::max<UINT>(1u, CheckedSizeToUInt(geometryBatches.size(), "Geometry batch count overflow.")),
+                objectStride,
+                "Object constant buffer stride overflow.");
+            const UINT requiredGeometryInstanceFrameStride = CheckedUIntProduct(
+                std::max<UINT>(1u, CheckedSizeToUInt(geometryInstances.size(), "Geometry instance count overflow.")),
+                instanceStride,
+                "Geometry instance buffer stride overflow.");
+            const UINT requiredSelectionInstanceFrameStride = CheckedUIntProduct(
+                std::max<UINT>(1u, CheckedSizeToUInt(selectedGeometryInstances.size(), "Selection instance count overflow.")),
+                instanceStride,
+                "Selection instance buffer stride overflow.");
 
             EnsureConstantBufferCapacity(
                 sceneFrameConstantBuffer_,
                 sceneFrameConstantBufferMapped_,
                 sceneFrameConstantBufferCapacity_,
-                sceneFrameConstantStride * static_cast<UINT>(kFrameCount));
+                CheckedUIntProduct(sceneFrameConstantStride, static_cast<UINT>(kFrameCount), "Scene frame constant buffer capacity overflow."),
+                CheckedUIntProduct(sceneFrameConstantStride, static_cast<UINT>(kFrameCount), "Scene frame constant buffer alignment overflow."));
             EnsureConstantBufferCapacity(
                 sceneLightingConstantBuffer_,
                 sceneLightingConstantBufferMapped_,
                 sceneLightingConstantBufferCapacity_,
-                sceneLightingConstantStride * static_cast<UINT>(kFrameCount));
+                CheckedUIntProduct(sceneLightingConstantStride, static_cast<UINT>(kFrameCount), "Scene lighting constant buffer capacity overflow."),
+                CheckedUIntProduct(sceneLightingConstantStride, static_cast<UINT>(kFrameCount), "Scene lighting constant buffer alignment overflow."));
             EnsureConstantBufferCapacity(
                 sceneObjectConstantBuffer_,
                 sceneObjectConstantBufferMapped_,
                 sceneObjectConstantBufferCapacity_,
-                requiredObjectFrameStride * static_cast<UINT>(kFrameCount));
+                CheckedUIntProduct(requiredObjectFrameStride, static_cast<UINT>(kFrameCount), "Object constant buffer capacity overflow."),
+                CheckedUIntProduct(requiredObjectFrameStride, static_cast<UINT>(kFrameCount), "Object constant buffer alignment overflow."));
             EnsureUploadBufferCapacity(
                 sceneGeometryInstanceBuffer_,
                 sceneGeometryInstanceBufferMapped_,
                 sceneGeometryInstanceBufferCapacity_,
-                requiredGeometryInstanceFrameStride * static_cast<UINT>(kFrameCount));
+                CheckedUIntProduct(requiredGeometryInstanceFrameStride, static_cast<UINT>(kFrameCount), "Geometry instance buffer capacity overflow."),
+                CheckedUIntProduct(requiredGeometryInstanceFrameStride, static_cast<UINT>(kFrameCount), "Geometry instance buffer alignment overflow."));
             EnsureUploadBufferCapacity(
                 sceneSelectionInstanceBuffer_,
                 sceneSelectionInstanceBufferMapped_,
                 sceneSelectionInstanceBufferCapacity_,
-                requiredSelectionInstanceFrameStride * static_cast<UINT>(kFrameCount));
+                CheckedUIntProduct(requiredSelectionInstanceFrameStride, static_cast<UINT>(kFrameCount), "Selection instance buffer capacity overflow."),
+                CheckedUIntProduct(requiredSelectionInstanceFrameStride, static_cast<UINT>(kFrameCount), "Selection instance buffer alignment overflow."));
 
             // Capacity can grow beyond the exact requested byte count. Derive a
             // stable, aligned slice stride from the allocated capacity so frame
@@ -1102,21 +1169,31 @@
             const D3D12_GPU_VIRTUAL_ADDRESS selectionInstanceBufferBaseAddress =
                 sceneSelectionInstanceBuffer_->GetGPUVirtualAddress() + selectionInstanceFrameOffset;
 
+            const UINT postProcessVolumeDataBytes = CheckedUIntProduct(
+                postProcessElementCount,
+                static_cast<UINT>(sizeof(PostProcessVolumeGpu)),
+                "Post-process volume buffer size overflow.");
             const UINT postProcessVolumeFrameBytes = std::max<UINT>(
                 static_cast<UINT>(sizeof(PostProcessVolumeGpu)),
-                static_cast<UINT>(postProcessVolumeData.size() * sizeof(PostProcessVolumeGpu)));
-            const UINT postProcessVolumeCapacityBytes = postProcessVolumeFrameBytes * static_cast<UINT>(kFrameCount);
+                postProcessVolumeDataBytes);
+            const UINT postProcessVolumeCapacityBytes = CheckedUIntProduct(
+                postProcessVolumeFrameBytes,
+                static_cast<UINT>(kFrameCount),
+                "Post-process volume buffer capacity overflow.");
             EnsureConstantBufferCapacity(
                 scenePostProcessVolumeBuffer_,
                 scenePostProcessVolumeBufferMapped_,
                 scenePostProcessVolumeBufferCapacity_,
+                postProcessVolumeCapacityBytes,
                 postProcessVolumeCapacityBytes);
             const UINT postProcessVolumeFrameStrideBytes =
                 std::max<UINT>(static_cast<UINT>(sizeof(PostProcessVolumeGpu)),
                     (scenePostProcessVolumeBufferCapacity_ / static_cast<UINT>(kFrameCount) / static_cast<UINT>(sizeof(PostProcessVolumeGpu)))
                     * static_cast<UINT>(sizeof(PostProcessVolumeGpu)));
             const UINT postProcessVolumeFirstElement =
-                (frameUploadSlot * postProcessVolumeFrameStrideBytes) / static_cast<UINT>(sizeof(PostProcessVolumeGpu));
+                static_cast<UINT>(
+                    (static_cast<UINT64>(frameUploadSlot) * static_cast<UINT64>(postProcessVolumeFrameStrideBytes))
+                    / static_cast<UINT64>(sizeof(PostProcessVolumeGpu)));
             const UINT postProcessVolumeElementCount =
                 std::max<UINT>(1u, postProcessVolumeFrameStrideBytes / static_cast<UINT>(sizeof(PostProcessVolumeGpu)));
             if (scenePostProcessVolumeBuffer_ != nullptr)
@@ -1137,7 +1214,7 @@
                 std::memcpy(
                     scenePostProcessVolumeBufferMapped_ + static_cast<UINT64>(frameUploadSlot) * postProcessVolumeFrameStrideBytes,
                     postProcessVolumeData.data(),
-                    postProcessVolumeData.size() * sizeof(PostProcessVolumeGpu));
+                    postProcessVolumeDataBytes);
             }
             else if (scenePostProcessVolumeBufferMapped_ != nullptr)
             {
@@ -1184,11 +1261,17 @@
 
             sceneGeometryInstanceVbv_.BufferLocation = geometryInstanceBufferBaseAddress;
             sceneGeometryInstanceVbv_.StrideInBytes = sizeof(GeometryInstanceData);
-            sceneGeometryInstanceVbv_.SizeInBytes = static_cast<UINT>(geometryInstances.size() * sizeof(GeometryInstanceData));
+            sceneGeometryInstanceVbv_.SizeInBytes = CheckedUIntProduct(
+                CheckedSizeToUInt(geometryInstances.size(), "Geometry instance view count overflow."),
+                static_cast<UINT>(sizeof(GeometryInstanceData)),
+                "Geometry instance view size overflow.");
 
             sceneSelectionInstanceVbv_.BufferLocation = selectionInstanceBufferBaseAddress;
             sceneSelectionInstanceVbv_.StrideInBytes = sizeof(GeometryInstanceData);
-            sceneSelectionInstanceVbv_.SizeInBytes = static_cast<UINT>(selectedGeometryInstances.size() * sizeof(GeometryInstanceData));
+            sceneSelectionInstanceVbv_.SizeInBytes = CheckedUIntProduct(
+                CheckedSizeToUInt(selectedGeometryInstances.size(), "Selected geometry instance view count overflow."),
+                static_cast<UINT>(sizeof(GeometryInstanceData)),
+                "Selected geometry instance view size overflow.");
 
             D3D12_VIEWPORT viewport{};
             viewport.TopLeftX = 0.0f;
@@ -1347,14 +1430,14 @@
             graph.WriteRenderTarget(lightingPass, resources.sceneColor);
 
             ResetAntialiasingState();
-            if (projectSettings.antiAliasingMode != AntiAliasingMode::Taa)
+            if (!previewRender && renderAaMode != AntiAliasingMode::Taa)
             {
                 sceneTaaHistoryValid_ = false;
                 sceneTaaHistoryWriteToA_ = false;
             }
 
             RenderGraphTextureHandle aaSource = resources.sceneColor;
-            if (projectSettings.antiAliasingMode == AntiAliasingMode::Smaa)
+            if (renderAaMode == AntiAliasingMode::Smaa)
             {
                 const SmaaPipelineVariant& smaaVariant = EnsureSmaaPipelineVariant(projectSettings);
                 const bool smaaReady = sceneSmaaRootSignature_ != nullptr
@@ -1473,7 +1556,7 @@
                     aaSource = smaaOutput;
                 }
             }
-            else if (projectSettings.antiAliasingMode == AntiAliasingMode::Taa)
+            else if (renderAaMode == AntiAliasingMode::Taa)
             {
                 const bool taaReady = sceneTaaRootSignature_ != nullptr
                     && sceneTaaResolvePso_ != nullptr
@@ -1693,15 +1776,30 @@
                 nextTextureBudgetEnforcementTickMs_ = textureStreamingTickMs_ + kTextureBudgetEnforcementIntervalMs;
             }
 
-            previousSceneViewProj_ = viewProj;
-            previousSceneViewProjUnjittered_ = viewProjUnjittered;
-            previousSceneViewProjValid_ = true;
-            sceneTaaPreviousJitterPixels_ = sceneTaaCurrentJitterPixels_;
-            ++sceneTaaFrameIndex_;
-            previousSceneObjectModels_.resize(sceneEntities.size());
-            previousSceneObjectModelsValid_.assign(sceneEntities.size(), true);
-            for (std::size_t index = 0; index < sceneEntities.size(); ++index)
+            if (!previewRender)
             {
-                previousSceneObjectModels_[index] = ComposeTransform(nodeDisplayTransform(index, nodeAt(index)));
+                previousSceneViewProj_ = viewProj;
+                previousSceneViewProjUnjittered_ = viewProjUnjittered;
+                previousSceneViewProjValid_ = true;
+                sceneTaaPreviousJitterPixels_ = sceneTaaCurrentJitterPixels_;
+                ++sceneTaaFrameIndex_;
+                previousSceneObjectModels_.resize(sceneEntities.size());
+                previousSceneObjectModelsValid_.assign(sceneEntities.size(), true);
+                for (std::size_t index = 0; index < sceneEntities.size(); ++index)
+                {
+                    previousSceneObjectModels_[index] = ComposeTransform(nodeDisplayTransform(index, nodeAt(index)));
+                }
+            }
+            else
+            {
+                cachedGeometryDrawItems_.clear();
+                cachedGeometryDrawItemsEpoch_ = std::numeric_limits<std::uint64_t>::max();
+                cachedGeometryDrawItemsValid_ = false;
+                cachedGeometryNodeStates_.clear();
+                cachedSceneLineScratch_.clear();
+                cachedSceneOverlayLineScratch_.clear();
+                cachedLineScratchNodes_.clear();
+                cachedLineScratchSelection_.clear();
+                cachedLineScratchEpoch_ = std::numeric_limits<std::uint64_t>::max();
             }
         }

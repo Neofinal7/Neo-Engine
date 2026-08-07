@@ -134,11 +134,23 @@
                 }
 
                 job->AddRef();
-                engineJobSystem_->Enqueue([job]()
+                const bool queued = engineJobSystem_->Enqueue([job]()
                 {
-                    job->Execute();
+                    try
+                    {
+                        job->Execute();
+                    }
+                    catch (...)
+                    {
+                        job->Release();
+                        throw;
+                    }
                     job->Release();
                 });
+                if (!queued)
+                {
+                    job->Release();
+                }
             }
         }
 
@@ -257,7 +269,12 @@
                 return;
             }
 
-            accumulator_ += deltaSeconds;
+            if (!std::isfinite(deltaSeconds) || deltaSeconds <= 0.0f)
+            {
+                return;
+            }
+
+            accumulator_ += std::min(deltaSeconds, 0.25f);
             substepsThisFrame_ = 0;
 
             while (accumulator_ >= kPhysicsFixedDelta && substepsThisFrame_ < kPhysicsMaxSubsteps)
@@ -280,6 +297,7 @@
 
             ClearSceneBodies();
             sceneBodyEntities_.clear();
+            dynamicBoxEntity_ = entt::null;
 
             struct PreparedSceneBody
             {
@@ -341,7 +359,9 @@
             std::vector<PreparedSceneBody> preparedBodies(candidateEntities.size());
             RunPhysicsParallelFor(candidateEntities.size(), 32, [&](std::size_t index)
             {
-                const SceneNodeState& node = candidateNodes[index];
+                SceneNodeState safeNode = candidateNodes[index];
+                SanitizeSceneNodeState(safeNode);
+                const SceneNodeState& node = safeNode;
                 const MeshCollisionSettings& meshCollision = candidateMeshCollision[index];
                 const std::filesystem::path& meshPath = candidateMeshPaths[index];
                 const bool dynamicBody = IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate;
@@ -354,7 +374,17 @@
                 }
 
                 const CollisionMeshCacheEntry* collisionMesh = meshPath.empty() ? nullptr : FindCollisionMeshCacheEntry(meshPath);
-                ShapeRefC bodyShape = CreateSceneBodyShape(node, meshCollision, meshPath, collisionMesh);
+                ShapeRefC bodyShape{};
+                try
+                {
+                    bodyShape = CreateSceneBodyShape(node, meshCollision, meshPath, collisionMesh);
+                }
+                catch (...)
+                {
+                    // A malformed or unusually large collision mesh must not
+                    // take down the editor while rebuilding the scene.
+                    return;
+                }
                 if (bodyShape == nullptr)
                 {
                     return;
@@ -371,8 +401,9 @@
             });
 
             BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
-            for (const PreparedSceneBody& prepared : preparedBodies)
+            for (std::size_t preparedIndex = 0; preparedIndex < preparedBodies.size(); ++preparedIndex)
             {
+                const PreparedSceneBody& prepared = preparedBodies[preparedIndex];
                 if (!prepared.valid || prepared.entity == entt::null || prepared.shape == nullptr)
                 {
                     continue;
@@ -385,22 +416,36 @@
                     prepared.dynamicBody ? EMotionType::Dynamic : EMotionType::Static,
                     prepared.objectLayer);
 
-                bodySettings.mFriction = prepared.physics.friction;
-                bodySettings.mRestitution = prepared.physics.restitution;
+                const auto clampFinite = [](float value, float fallback, float minimum, float maximum)
+                {
+                    return std::isfinite(value) ? std::clamp(value, minimum, maximum) : fallback;
+                };
+                bodySettings.mFriction = clampFinite(prepared.physics.friction, 0.45f, 0.0f, 4.0f);
+                bodySettings.mRestitution = clampFinite(prepared.physics.restitution, 0.05f, 0.0f, 1.0f);
                 if (prepared.dynamicBody)
                 {
-                    bodySettings.mLinearDamping = std::max(0.0f, prepared.physics.linearDamping);
-                    bodySettings.mAngularDamping = std::max(0.0f, prepared.physics.angularDamping);
+                    bodySettings.mLinearDamping = clampFinite(prepared.physics.linearDamping, 0.05f, 0.0f, 100.0f);
+                    bodySettings.mAngularDamping = clampFinite(prepared.physics.angularDamping, 0.05f, 0.0f, 100.0f);
                     bodySettings.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
-                    bodySettings.mMassPropertiesOverride.mMass = std::max(0.001f, prepared.physics.mass);
+                    bodySettings.mMassPropertiesOverride.mMass = clampFinite(prepared.physics.mass, 1.0f, 0.001f, 1000000.0f);
                 }
 
                 const BodyID bodyId = bodyInterface.CreateAndAddBody(
                     bodySettings,
                     prepared.dynamicBody ? EActivation::Activate : EActivation::DontActivate);
+                if (bodyId.IsInvalid())
+                {
+                    continue;
+                }
+
                 if (prepared.dynamicBody)
                 {
                     bodyInterface.SetLinearAndAngularVelocity(bodyId, Vec3::sZero(), Vec3::sZero());
+                    if (dynamicBoxEntity_ == entt::null
+                        && candidateNodes[preparedIndex].kind == SceneNodeKind::DynamicBox)
+                    {
+                        dynamicBoxEntity_ = prepared.entity;
+                    }
                 }
                 sceneBodies_.emplace(entt::to_integral(prepared.entity), bodyId);
             }
@@ -416,6 +461,9 @@
             {
                 sceneBodies_.clear();
                 sceneBodyEntities_.clear();
+                dynamicBoxEntity_ = entt::null;
+                accumulator_ = 0.0f;
+                substepsThisFrame_ = 0;
                 return;
             }
 
@@ -427,6 +475,7 @@
             }
             sceneBodies_.clear();
             sceneBodyEntities_.clear();
+            dynamicBoxEntity_ = entt::null;
             accumulator_ = 0.0f;
             substepsThisFrame_ = 0;
         }
@@ -518,11 +567,31 @@
                 return;
             }
 
+            const auto sanitizePosition = [](float value)
+            {
+                return std::isfinite(value) ? std::clamp(value, -1000000.0f, 1000000.0f) : 0.0f;
+            };
+            const auto sanitizeRotation = [](float value)
+            {
+                return std::isfinite(value) ? NormalizeDegrees(value) : 0.0f;
+            };
+            const std::array<float, 3> safePosition
+            {
+                sanitizePosition(transform.position[0]),
+                sanitizePosition(transform.position[1]),
+                sanitizePosition(transform.position[2])
+            };
+            const std::array<float, 3> safeRotation
+            {
+                sanitizeRotation(transform.rotation[0]),
+                sanitizeRotation(transform.rotation[1]),
+                sanitizeRotation(transform.rotation[2])
+            };
             BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
             bodyInterface.SetPositionAndRotation(
                 *bodyId,
-                RVec3(transform.position[0], transform.position[1], transform.position[2]),
-                ToPhysicsRotation(transform.rotation),
+                RVec3(safePosition[0], safePosition[1], safePosition[2]),
+                ToPhysicsRotation(safeRotation),
                 EActivation::Activate);
             bodyInterface.SetLinearAndAngularVelocity(*bodyId, Vec3::sZero(), Vec3::sZero());
         }
@@ -549,9 +618,18 @@
                 return;
             }
 
+            const auto clampFinite = [](float value, float fallback, float minimum, float maximum)
+            {
+                return std::isfinite(value) ? std::clamp(value, minimum, maximum) : fallback;
+            };
+            const float friction = clampFinite(physics.friction, 0.45f, 0.0f, 4.0f);
+            const float restitution = clampFinite(physics.restitution, 0.05f, 0.0f, 1.0f);
+            const float linearDamping = clampFinite(physics.linearDamping, 0.05f, 0.0f, 100.0f);
+            const float angularDamping = clampFinite(physics.angularDamping, 0.05f, 0.0f, 100.0f);
+            const float mass = clampFinite(physics.mass, 1.0f, 0.001f, 1000000.0f);
             BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
-            bodyInterface.SetFriction(*bodyId, physics.friction);
-            bodyInterface.SetRestitution(*bodyId, physics.restitution);
+            bodyInterface.SetFriction(*bodyId, friction);
+            bodyInterface.SetRestitution(*bodyId, restitution);
 
             BodyLockWrite lock(physicsSystem_.GetBodyLockInterface(), *bodyId);
             if (lock.Succeeded())
@@ -560,9 +638,9 @@
                 MotionProperties* motion = lockedBody.GetMotionPropertiesUnchecked();
                 if (motion != nullptr)
                 {
-                    motion->SetLinearDamping(std::max(0.0f, physics.linearDamping));
-                    motion->SetAngularDamping(std::max(0.0f, physics.angularDamping));
-                    motion->ScaleToMass(std::max(0.001f, physics.mass));
+                    motion->SetLinearDamping(linearDamping);
+                    motion->SetAngularDamping(angularDamping);
+                    motion->ScaleToMass(mass);
                 }
             }
 
@@ -580,10 +658,10 @@
 
         RVec3 GetDynamicBoxPosition() const
         {
-            if (!sceneBodies_.empty())
+            if (dynamicBoxEntity_ != entt::null)
             {
                 TransformState transform{};
-                if (TryGetSceneBodyTransform(static_cast<entt::entity>(sceneBodies_.begin()->first), transform))
+                if (TryGetSceneBodyTransform(dynamicBoxEntity_, transform))
                 {
                     return RVec3(transform.position[0], transform.position[1], transform.position[2]);
                 }
@@ -593,8 +671,8 @@
 
         Vec3 GetDynamicBoxVelocity() const
         {
-            return !sceneBodies_.empty()
-                ? GetSceneBodyVelocity(static_cast<entt::entity>(sceneBodies_.begin()->first))
+            return dynamicBoxEntity_ != entt::null
+                ? GetSceneBodyVelocity(dynamicBoxEntity_)
                 : Vec3::sZero();
         }
 
@@ -604,9 +682,9 @@
             transform.position = { position.x, position.y, position.z };
             transform.rotation = { 0.0f, 0.0f, 0.0f };
             transform.scale = { 1.0f, 1.0f, 1.0f };
-            if (!sceneBodies_.empty())
+            if (dynamicBoxEntity_ != entt::null)
             {
-                SetSceneBodyTransform(static_cast<entt::entity>(sceneBodies_.begin()->first), transform);
+                SetSceneBodyTransform(dynamicBoxEntity_, transform);
             }
         }
 
@@ -631,9 +709,9 @@
             return radians * 180.0f / kPhysicsPi;
         }
 
-        static Quat ToPhysicsRotation(const std::array<float, 3>& rotationDegrees)
-        {
-            return Quat::sEulerAngles(Vec3(
+            static Quat ToPhysicsRotation(const std::array<float, 3>& rotationDegrees)
+            {
+                return Quat::sEulerAngles(Vec3(
                 DegreesToRadians(rotationDegrees[0]),
                 DegreesToRadians(rotationDegrees[1]),
                 DegreesToRadians(rotationDegrees[2])));
@@ -673,7 +751,10 @@
             }
 
             const std::size_t targetJobCount = std::max<std::size_t>(1, static_cast<std::size_t>(engineJobSystem_->WorkerCount()) * 4);
-            const std::size_t grainSize = std::max<std::size_t>(1, (itemCount + targetJobCount - 1) / targetJobCount);
+            const std::size_t roundedItemCount = itemCount > std::numeric_limits<std::size_t>::max() - (targetJobCount - 1)
+                ? std::numeric_limits<std::size_t>::max()
+                : itemCount + targetJobCount - 1;
+            const std::size_t grainSize = std::max<std::size_t>(1, roundedItemCount / targetJobCount);
             engineJobSystem_->ParallelFor(0, itemCount, grainSize, std::forward<Fn>(fn));
         }
 
@@ -688,17 +769,32 @@
             const Body& body = lock.GetBody();
             const RVec3 position = body.GetPosition();
             const Vec3 rotationRadians = body.GetRotation().GetEulerAngles();
+            const float positionX = static_cast<float>(position.GetX());
+            const float positionY = static_cast<float>(position.GetY());
+            const float positionZ = static_cast<float>(position.GetZ());
+            const float rotationX = RadiansToDegrees(rotationRadians.GetX());
+            const float rotationY = RadiansToDegrees(rotationRadians.GetY());
+            const float rotationZ = RadiansToDegrees(rotationRadians.GetZ());
+            if (!std::isfinite(positionX)
+                || !std::isfinite(positionY)
+                || !std::isfinite(positionZ)
+                || !std::isfinite(rotationX)
+                || !std::isfinite(rotationY)
+                || !std::isfinite(rotationZ))
+            {
+                return false;
+            }
             outTransform.position =
             {
-                static_cast<float>(position.GetX()),
-                static_cast<float>(position.GetY()),
-                static_cast<float>(position.GetZ())
+                positionX,
+                positionY,
+                positionZ
             };
             outTransform.rotation =
             {
-                RadiansToDegrees(rotationRadians.GetX()),
-                RadiansToDegrees(rotationRadians.GetY()),
-                RadiansToDegrees(rotationRadians.GetZ())
+                rotationX,
+                rotationY,
+                rotationZ
             };
             return true;
         }
@@ -717,8 +813,37 @@
                 return {};
             }
 
+            MeshCollisionSettings settings{};
             const auto it = meshCollisionSettings.find(MeshCollisionKey(node.assetPath));
-            return it != meshCollisionSettings.end() ? it->second : MeshCollisionSettings{};
+            if (it != meshCollisionSettings.end())
+            {
+                settings = it->second;
+            }
+
+            settings.mode = static_cast<MeshCollisionMode>(std::clamp(
+                static_cast<int>(settings.mode),
+                static_cast<int>(MeshCollisionMode::None),
+                static_cast<int>(MeshCollisionMode::CustomCapsule)));
+            const auto clampFinite = [](float value, float fallback, float minimum, float maximum)
+            {
+                return std::isfinite(value) ? std::clamp(value, minimum, maximum) : fallback;
+            };
+            for (float& center : settings.customBoxCenter)
+            {
+                center = clampFinite(center, 0.0f, -1000000.0f, 1000000.0f);
+            }
+            for (float& rotation : settings.customShapeRotation)
+            {
+                rotation = clampFinite(rotation, 0.0f, -1000000.0f, 1000000.0f);
+            }
+            for (float& extent : settings.customBoxHalfExtent)
+            {
+                extent = clampFinite(extent, 0.5f, 0.025f, 1000000.0f);
+            }
+            settings.customSphereRadius = clampFinite(settings.customSphereRadius, 0.5f, 0.025f, 1000000.0f);
+            settings.customCapsuleRadius = clampFinite(settings.customCapsuleRadius, 0.35f, 0.025f, 1000000.0f);
+            settings.customCapsuleHalfHeight = clampFinite(settings.customCapsuleHalfHeight, 0.75f, 0.0f, 1000000.0f);
+            return settings;
         }
 
         static ShapeRefC CreateBoxShapeRef(const Vec3& halfExtent)
@@ -928,7 +1053,20 @@
             RunPhysicsParallelFor(pendingPaths.size(), 4, [&](std::size_t index)
             {
                 loadedMeshes[index].key = pendingKeys[index];
-                loadedMeshes[index].entry = LoadCollisionMeshCacheEntry(pendingPaths[index]);
+                try
+                {
+                    loadedMeshes[index].entry = LoadCollisionMeshCacheEntry(pendingPaths[index]);
+                }
+                catch (const std::exception& exception)
+                {
+                    loadedMeshes[index].entry.absolutePath = pendingPaths[index];
+                    loadedMeshes[index].entry.error = std::string("Failed to prepare collision mesh: ") + exception.what();
+                }
+                catch (...)
+                {
+                    loadedMeshes[index].entry.absolutePath = pendingPaths[index];
+                    loadedMeshes[index].entry.error = "Failed to prepare collision mesh: unknown error.";
+                }
             });
 
             for (LoadedCollisionMesh& loadedMesh : loadedMeshes)
@@ -997,13 +1135,18 @@
             }
 
             MeshShapeSettings meshSettings;
-            for (const CollisionMeshSubmeshData& submesh : collisionMesh->submeshes)
-            {
+                for (const CollisionMeshSubmeshData& submesh : collisionMesh->submeshes)
+                {
                 if (submesh.positions.empty() || submesh.indices.size() < 3)
                 {
                     continue;
                 }
 
+                if (meshSettings.mTriangleVertices.size() > static_cast<std::size_t>(std::numeric_limits<uint32>::max())
+                    || submesh.positions.size() > static_cast<std::size_t>(std::numeric_limits<uint32>::max()) - meshSettings.mTriangleVertices.size())
+                {
+                    return {};
+                }
                 const uint32 baseVertex = static_cast<uint32>(meshSettings.mTriangleVertices.size());
                 meshSettings.mTriangleVertices.reserve(meshSettings.mTriangleVertices.size() + submesh.positions.size());
                 for (const Vec3f& sourcePosition : submesh.positions)
@@ -1020,6 +1163,12 @@
                 meshSettings.mIndexedTriangles.reserve(meshSettings.mIndexedTriangles.size() + submesh.indices.size() / 3);
                 for (std::size_t triangle = 0; triangle + 2 < submesh.indices.size(); triangle += 3)
                 {
+                    if (submesh.indices[triangle + 0] > std::numeric_limits<uint32>::max() - baseVertex
+                        || submesh.indices[triangle + 1] > std::numeric_limits<uint32>::max() - baseVertex
+                        || submesh.indices[triangle + 2] > std::numeric_limits<uint32>::max() - baseVertex)
+                    {
+                        return {};
+                    }
                     meshSettings.mIndexedTriangles.emplace_back(
                         baseVertex + submesh.indices[triangle + 0],
                         baseVertex + submesh.indices[triangle + 1],
@@ -1084,6 +1233,7 @@
         std::unordered_map<entt::id_type, BodyID> sceneBodies_{};
         std::unordered_map<std::string, CollisionMeshCacheEntry> collisionMeshCache_{};
         std::vector<entt::entity> sceneBodyEntities_{};
+        entt::entity dynamicBoxEntity_ = entt::null;
         float accumulator_ = 0.0f;
         int substepsThisFrame_ = 0;
     };

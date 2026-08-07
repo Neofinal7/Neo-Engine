@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <limits>
+#include <new>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -20,6 +22,39 @@ using Microsoft::WRL::ComPtr;
 
 namespace Neo::Engine::Internal
 {
+    namespace
+    {
+        constexpr UINT kMaximumProcessingTextureDimension = 16384u;
+        constexpr std::uint64_t kMaximumProcessingTextureBytes = 256ull * 1024ull * 1024ull;
+
+        class ScopedComInitialization
+        {
+        public:
+            explicit ScopedComInitialization(DWORD model)
+                : result_(CoInitializeEx(nullptr, model))
+                , initialized_(SUCCEEDED(result_))
+            {
+            }
+
+            ~ScopedComInitialization()
+            {
+                if (initialized_)
+                {
+                    CoUninitialize();
+                }
+            }
+
+            bool IsUsable() const noexcept
+            {
+                return SUCCEEDED(result_) || result_ == RPC_E_CHANGED_MODE;
+            }
+
+        private:
+            HRESULT result_ = E_FAIL;
+            bool initialized_ = false;
+        };
+    }
+
 bool IsMeshAssetPath(const std::filesystem::path& path)
     {
         static constexpr std::array<std::string_view, 2> kExtensions{ ".neo-mesh", ".mesh" };
@@ -115,8 +150,8 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
         UINT& outHeight,
         std::string& outError)
     {
-        const HRESULT initHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        if (FAILED(initHr) && initHr != RPC_E_CHANGED_MODE)
+        ScopedComInitialization com(COINIT_APARTMENTTHREADED);
+        if (!com.IsUsable())
         {
             outError = "Failed to initialize COM for texture processing.";
             return false;
@@ -147,11 +182,18 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
         }
 
         hr = frame->GetSize(&outWidth, &outHeight);
-        if (FAILED(hr) || outWidth == 0 || outHeight == 0)
+        if (FAILED(hr)
+            || outWidth == 0
+            || outHeight == 0
+            || outWidth > kMaximumProcessingTextureDimension
+            || outHeight > kMaximumProcessingTextureDimension
+            || static_cast<std::uint64_t>(outWidth) > kMaximumProcessingTextureBytes / 4ull / static_cast<std::uint64_t>(outHeight))
         {
             outError = "Invalid texture dimensions: " + texturePath.generic_string();
             return false;
         }
+        const std::uint64_t pixelCount = static_cast<std::uint64_t>(outWidth) * static_cast<std::uint64_t>(outHeight);
+        const std::uint64_t pixelBytes = pixelCount * 4ull;
 
         ComPtr<IWICFormatConverter> converter;
         hr = wicFactory->CreateFormatConverter(&converter);
@@ -168,7 +210,15 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
             return false;
         }
 
-        outPixels.resize(static_cast<std::size_t>(outWidth) * static_cast<std::size_t>(outHeight) * 4u);
+        try
+        {
+            outPixels.resize(static_cast<std::size_t>(pixelBytes));
+        }
+        catch (const std::bad_alloc&)
+        {
+            outError = "Texture is too large to decode: " + texturePath.generic_string();
+            return false;
+        }
         hr = converter->CopyPixels(nullptr, outWidth * 4u, static_cast<UINT>(outPixels.size()), outPixels.data());
         if (FAILED(hr))
         {
@@ -195,7 +245,7 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
 
     void DownsampleToMaxDimension(std::vector<std::uint8_t>& pixels, UINT& width, UINT& height, UINT maxDimension)
     {
-        if (width <= maxDimension && height <= maxDimension)
+        if (width == 0 || height == 0 || maxDimension == 0 || (width <= maxDimension && height <= maxDimension))
         {
             return;
         }
@@ -366,10 +416,15 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
             return false;
         }
 
+        bool headerValid = true;
         auto readU32 = [&]() -> std::uint32_t
             {
                 std::uint32_t value = 0;
                 file.read(reinterpret_cast<char*>(&value), sizeof(value));
+                if (!file)
+                {
+                    headerValid = false;
+                }
                 return value;
             };
 
@@ -390,12 +445,52 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
         const std::uint32_t pixelFormatSize = readU32();
         const std::uint32_t pixelFlags = readU32();
         const std::uint32_t fourCc = readU32();
-        return file.good()
+        return headerValid
+            && file.good()
             && outWidth > 0
             && outHeight > 0
+            && outWidth <= kMaximumProcessingTextureDimension
+            && outHeight <= kMaximumProcessingTextureDimension
             && pixelFormatSize == 32u
             && (pixelFlags & 0x4u) != 0
-            && fourCc == 0x31545844u;
+            && fourCc == 0x31545844u
+            && [&file, outWidth, outHeight, outMipCount]()
+            {
+                const UINT expectedMipCount = ExpectedMipCount(outWidth, outHeight);
+                const UINT safeMipCount = std::max(1u, outMipCount);
+                if (safeMipCount != expectedMipCount)
+                {
+                    return false;
+                }
+
+                std::uint64_t payloadBytes = 0;
+                UINT mipWidth = outWidth;
+                UINT mipHeight = outHeight;
+                for (UINT mipIndex = 0; mipIndex < safeMipCount; ++mipIndex)
+                {
+                    const std::uint64_t blockBytes = static_cast<std::uint64_t>((mipWidth + 3u) / 4u)
+                        * static_cast<std::uint64_t>((mipHeight + 3u) / 4u)
+                        * 8ull;
+                    if (blockBytes > kMaximumProcessingTextureBytes - payloadBytes)
+                    {
+                        return false;
+                    }
+
+                    payloadBytes += blockBytes;
+                    mipWidth = std::max(1u, mipWidth / 2u);
+                    mipHeight = std::max(1u, mipHeight / 2u);
+                }
+
+                file.clear();
+                file.seekg(0, std::ios::end);
+                const std::streampos fileEnd = file.tellg();
+                if (fileEnd < std::streampos(128))
+                {
+                    return false;
+                }
+
+                return static_cast<std::uintmax_t>(fileEnd) - 128u >= payloadBytes;
+            }();
     }
 
     bool ReadTextureDimensionsForProcessing(const std::filesystem::path& texturePath, UINT& outWidth, UINT& outHeight)
@@ -409,8 +504,8 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
             return ReadDdsDxt1Header(texturePath, outWidth, outHeight, mipCount);
         }
 
-        const HRESULT initHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        if (FAILED(initHr) && initHr != RPC_E_CHANGED_MODE)
+        ScopedComInitialization com(COINIT_APARTMENTTHREADED);
+        if (!com.IsUsable())
         {
             return false;
         }
@@ -437,7 +532,13 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
         }
 
         hr = frame->GetSize(&outWidth, &outHeight);
-        return SUCCEEDED(hr) && outWidth > 0 && outHeight > 0;
+        return SUCCEEDED(hr)
+            && outWidth > 0
+            && outHeight > 0
+            && outWidth <= kMaximumProcessingTextureDimension
+            && outHeight <= kMaximumProcessingTextureDimension
+            && static_cast<std::uint64_t>(outWidth) * static_cast<std::uint64_t>(outHeight)
+                <= kMaximumProcessingTextureBytes / 4ull;
     }
 
     bool LoadDdsDxt1TopMipRgba8ForProcessing(
@@ -472,7 +573,15 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
             return false;
         }
 
-        outPixels.assign(static_cast<std::size_t>(outWidth) * static_cast<std::size_t>(outHeight) * 4u, 255u);
+        try
+        {
+            outPixels.assign(static_cast<std::size_t>(outWidth) * static_cast<std::size_t>(outHeight) * 4u, 255u);
+        }
+        catch (const std::bad_alloc&)
+        {
+            outError = "DDS texture is too large to decode: " + texturePath.generic_string();
+            return false;
+        }
         for (std::size_t blockY = 0; blockY < blockRows; ++blockY)
         {
             for (std::size_t blockX = 0; blockX < blockColumns; ++blockX)
@@ -582,6 +691,15 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
     {
         if (!IsSourceTextureAssetPath(sourcePath))
         {
+            return false;
+        }
+
+        if (ToLowerAsciiCopy(sourcePath.extension().generic_string()) == ".dds")
+        {
+            // OptimizedTexturePathForSource(.dds) resolves to the input path.
+            // Never truncate an existing compressed source while attempting an
+            // in-place rebuild.
+            outError = "DDS textures are already in the optimized format: " + sourcePath.generic_string();
             return false;
         }
 

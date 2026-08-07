@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdarg>
+#include <cmath>
 #include <cstdio>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
@@ -33,6 +35,11 @@ namespace Neo::Engine::Internal
     std::wstring Utf8ToWide(std::string_view text)
     {
         if (text.empty())
+        {
+            return {};
+        }
+
+        if (text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
         {
             return {};
         }
@@ -278,12 +285,16 @@ namespace Neo::Engine::Internal
         bool directoryEnumerated = false;
         if (std::filesystem::exists(directory, ec) && !ec && std::filesystem::is_directory(directory, ec) && !ec)
         {
-            directoryEnumerated = true;
             for (std::filesystem::directory_iterator it(directory, std::filesystem::directory_options::skip_permission_denied, ec), end;
                 it != end && !ec;
                 it.increment(ec))
             {
                 existingNames.insert(ToLowerAsciiCopy(it->path().filename().generic_string()));
+            }
+            directoryEnumerated = !ec;
+            if (!directoryEnumerated)
+            {
+                existingNames.clear();
             }
         }
         else
@@ -322,7 +333,26 @@ namespace Neo::Engine::Internal
             }
         }
 
-        return directory / (stem.string() + "_copy" + extension.string());
+        std::filesystem::path fallback = stem;
+        fallback += "_copy";
+        fallback += extension;
+        if (!nameExists(fallback))
+        {
+            return directory / fallback;
+        }
+
+        for (int index = 1; index < 100000; ++index)
+        {
+            std::filesystem::path collisionFallback = stem;
+            collisionFallback += "_copy_" + std::to_string(index);
+            collisionFallback += extension;
+            if (!nameExists(collisionFallback))
+            {
+                return directory / collisionFallback;
+            }
+        }
+
+        return directory / (stem.string() + "_" + std::to_string(::GetTickCount64()) + extension.string());
     }
 
     std::string SanitizeAssetName(std::string name, std::string_view fallback)
@@ -346,9 +376,38 @@ namespace Neo::Engine::Internal
 
         if (first >= last)
         {
-            return std::string(fallback);
+            name = std::string(fallback);
+            if (name.empty())
+            {
+                name = "Asset";
+            }
+        }
+        else
+        {
+            name = std::string(first, last);
         }
 
-        return std::string(first, last);
+        while (!name.empty() && (name.back() == ' ' || name.back() == '.'))
+        {
+            name.back() = '_';
+        }
+
+        std::string comparison = name;
+        std::transform(comparison.begin(), comparison.end(), comparison.begin(), [](unsigned char ch)
+            {
+                return static_cast<char>(std::tolower(ch));
+            });
+        const std::size_t extensionSeparator = comparison.find('.');
+        const std::string deviceName = comparison.substr(0, extensionSeparator);
+        if (deviceName == "con" || deviceName == "prn" || deviceName == "aux" || deviceName == "nul"
+            || (deviceName.size() == 4
+                && (deviceName.starts_with("com") || deviceName.starts_with("lpt"))
+                && deviceName.back() >= '1'
+                && deviceName.back() <= '9'))
+        {
+            name.insert(name.begin(), '_');
+        }
+
+        return name;
     }
 }

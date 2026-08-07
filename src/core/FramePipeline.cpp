@@ -1,5 +1,7 @@
 #include "neo/core/FramePipeline.h"
 
+#include <algorithm>
+
 namespace Neo::Core
 {
     FrameClock::FrameClock()
@@ -10,8 +12,15 @@ namespace Neo::Core
     double FrameClock::Tick()
     {
         const auto now = std::chrono::steady_clock::now();
-        const double deltaSeconds = std::chrono::duration<double>(now - lastTick_).count();
+        const double rawDeltaSeconds = std::chrono::duration<double>(now - lastTick_).count();
         lastTick_ = now;
+
+        // A debugger break, a minimized window, or a temporary scheduler stall
+        // must not turn one frame into seconds of simulated time.  Returning a
+        // bounded delta also prevents the fixed-step physics accumulator from
+        // spending many frames trying to catch up.
+        constexpr double kMaximumFrameDeltaSeconds = 0.25;
+        const double deltaSeconds = std::clamp(rawDeltaSeconds, 0.0, kMaximumFrameDeltaSeconds);
 
         if (deltaSeconds > 0.0)
         {
