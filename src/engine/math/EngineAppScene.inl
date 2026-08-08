@@ -457,9 +457,9 @@
         float specularSoftness = 0.55f;
         float diffuseStrength = 1.0f;
         float specularStrength = 1.0f;
-        float sunIntensity = 1.2f;
-        float sunSize = 0.09f;
-        float sunDiskSharpness = 0.46f;
+        float sunIntensity = 1.0f;
+        float sunSize = 0.085f;
+        float sunDiskSharpness = 0.0f;
     };
 
 
@@ -642,9 +642,9 @@
         node.directionalLight.specularSoftness = sanitize(node.directionalLight.specularSoftness, 0.55f, 0.0f, 1.0f);
         node.directionalLight.diffuseStrength = sanitize(node.directionalLight.diffuseStrength, 1.0f, 0.0f, 16.0f);
         node.directionalLight.specularStrength = sanitize(node.directionalLight.specularStrength, 1.0f, 0.0f, 16.0f);
-        node.directionalLight.sunIntensity = sanitize(node.directionalLight.sunIntensity, 1.2f, 0.0f, 1000000.0f);
-        node.directionalLight.sunSize = sanitize(node.directionalLight.sunSize, 0.09f, 0.0f, 1.0f);
-        node.directionalLight.sunDiskSharpness = sanitize(node.directionalLight.sunDiskSharpness, 0.46f, 0.0f, 1.0f);
+        node.directionalLight.sunIntensity = sanitize(node.directionalLight.sunIntensity, 1.0f, 0.0f, 1000000.0f);
+        node.directionalLight.sunSize = sanitize(node.directionalLight.sunSize, 0.085f, 0.0f, 1.0f);
+        node.directionalLight.sunDiskSharpness = sanitize(node.directionalLight.sunDiskSharpness, 0.0f, 0.0f, 1.0f);
 
         node.physics.mass = sanitize(node.physics.mass, 1.0f, 0.001f, 1000000.0f);
         node.physics.friction = sanitize(node.physics.friction, 0.45f, 0.0f, 4.0f);
