@@ -5297,14 +5297,15 @@
                 const ImVec2 statsTextSize = ImGui::CalcTextSize(statsText.c_str());
                 const ImVec2 statsBadgeSize(statsTextSize.x + 24.0f, statsTextSize.y + 12.0f);
                 const ImVec2 statsBadgePos(
-                    std::max(canvasPos.x + 16.0f, canvasPos.x + canvasSize.x - statsBadgeSize.x - 16.0f),
+                    canvasPos.x + 16.0f,
                     canvasPos.y + 16.0f);
-                drawList->AddRectFilled(
+                ImDrawList* statsDrawList = ImGui::GetForegroundDrawList();
+                statsDrawList->AddRectFilled(
                     statsBadgePos,
                     ImVec2(statsBadgePos.x + statsBadgeSize.x, statsBadgePos.y + statsBadgeSize.y),
                     IM_COL32(48, 43, 41, 220),
                     8.0f);
-                drawList->AddRect(
+                statsDrawList->AddRect(
                     statsBadgePos,
                     ImVec2(statsBadgePos.x + statsBadgeSize.x, statsBadgePos.y + statsBadgeSize.y),
                     IM_COL32(104, 96, 88, 180),
@@ -5317,7 +5318,7 @@
                 {
                     if (!segment.text.empty())
                     {
-                        drawList->AddText(ImVec2(statsCursorX, statsTextY), segment.color, segment.text.c_str());
+                        statsDrawList->AddText(ImVec2(statsCursorX, statsTextY), segment.color, segment.text.c_str());
                         statsCursorX += ImGui::CalcTextSize(segment.text.c_str()).x;
                     }
                 }
