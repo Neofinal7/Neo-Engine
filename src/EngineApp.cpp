@@ -51,6 +51,7 @@
 #include <neo/core/Assets.h>
 #include <neo/core/JobSystem.h>
 #include <neo/core/Memory.h>
+#include <neo/core/Log.h>
 #include <neo/core/Project.h>
 #include <neo/core/Platform.h>
 #include <neo/core/Profiler.h>
@@ -109,7 +110,40 @@ namespace Neo
 {
     int EngineApp::Run(const EngineAppLaunchOptions& options)
     {
-        EngineAppImpl app(options);
-        return app.Run();
+        Core::LogConfig logConfig{};
+        logConfig.directory = Core::Platform::ExecutableDirectory() / "Logs";
+        const char* applicationName = options.hostMode == EngineAppHostMode::Launcher
+            ? "NeoLauncher"
+            : "NeoEngine";
+        Core::Log::Initialize(applicationName, logConfig);
+
+        const std::string startupProject = options.startupProjectPath.empty()
+            ? "<none>"
+            : options.startupProjectPath.generic_string();
+        NEO_LOG_INFOF(
+            "Engine",
+            "Starting %s. HostMode=%s StartupProject=%s",
+            applicationName,
+            options.hostMode == EngineAppHostMode::Launcher ? "Launcher" : "Editor",
+            startupProject.c_str());
+
+        int result = -1;
+        try
+        {
+            EngineAppImpl app(options);
+            result = app.Run();
+        }
+        catch (const std::exception& exception)
+        {
+            NEO_LOG_CRITICALF("Engine", "Unhandled exception escaped EngineApp::Run: %s", exception.what());
+        }
+        catch (...)
+        {
+            NEO_LOG_CRITICAL("Engine", "Unknown exception escaped EngineApp::Run.");
+        }
+
+        NEO_LOG_INFOF("Engine", "Exiting %s with code %d.", applicationName, result);
+        Core::Log::Shutdown();
+        return result;
     }
 }

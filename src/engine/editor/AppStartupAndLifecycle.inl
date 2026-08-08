@@ -18,31 +18,42 @@
         {
             try
             {
-                Neo::Core::Platform::EnableHighDpiAwareness();
+                NEO_LOG_INFO("Engine", "Engine run loop starting.");
+                const bool highDpiEnabled = Neo::Core::Platform::EnableHighDpiAwareness();
+                if (!highDpiEnabled)
+                {
+                    NEO_LOG_WARNING("Platform", "Could not enable per-monitor high-DPI awareness.");
+                }
                 timeBeginPeriod(1);
                 timerResolutionActive_ = true;
 
                 if (!InitializeSdl() || !CreateAppWindow())
                 {
+                    NEO_LOG_ERROR("Engine", "Engine startup stopped while initializing SDL or the application window.");
                     return -1;
                 }
 
-                Neo::Core::Platform::DebugPrint("Neo Engine startup\n");
+                NEO_LOG_INFOF("Engine", "Window ready. PixelSize=%ux%u.", clientWidth_, clientHeight_);
+                NEO_LOG_INFO("Engine", "Initializing renderer.");
                 renderer_.Initialize(window_, clientWidth_, clientHeight_);
                 renderer_.SetJobSystem(&engineJobSystem_);
                 physics_.SetJobSystem(&engineJobSystem_);
+                NEO_LOG_INFO("Physics", "Initializing physics subsystem.");
                 physics_.Initialize();
                 if (launchOptions_.hostMode == Neo::EngineAppHostMode::Launcher)
                 {
+                    NEO_LOG_INFO("Launcher", "Initializing launcher state.");
                     InitializeLauncherState();
                 }
                 else if (!InitializeEditorState())
                 {
+                    NEO_LOG_INFO("Engine", "Editor state declined startup; shutting down cleanly.");
                     Shutdown();
                     return 0;
                 }
 
                 SDL_ShowWindow(window_);
+                NEO_LOG_INFO("Engine", "Startup complete; entering main loop.");
 
                 while (!quitRequested_)
                 {
@@ -131,10 +142,12 @@
                 }
 
                 Shutdown();
+                NEO_LOG_INFOF("Engine", "Main loop ended. ExitCode=%d.", exitCode_);
                 return exitCode_;
             }
             catch (const std::exception& ex)
             {
+                NEO_LOG_CRITICALF("Engine", "Unhandled engine exception: %s", ex.what());
                 Shutdown();
                 if (timerResolutionActive_)
                 {
@@ -150,22 +163,23 @@
     private:
         bool InitializeSdl()
         {
+            NEO_LOG_INFO("Platform", "Initializing SDL video and gamepad subsystems.");
             SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition,candidates");
             if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
             {
-                Neo::Core::Platform::DebugPrint("SDL_Init failed: ");
-                Neo::Core::Platform::DebugPrint(SDL_GetError());
-                Neo::Core::Platform::DebugPrint("\n");
+                NEO_LOG_ERRORF("Platform", "SDL_Init failed: %s", SDL_GetError());
                 return false;
             }
 
             sdlInitialized_ = true;
+            NEO_LOG_INFO("Platform", "SDL initialized successfully.");
             return true;
         }
 
 
         bool CreateAppWindow()
         {
+            NEO_LOG_INFOF("Platform", "Creating application window. RequestedSize=%ux%u.", clientWidth_, clientHeight_);
             constexpr SDL_WindowFlags windowFlags =
                 SDL_WINDOW_HIDDEN
                 | SDL_WINDOW_RESIZABLE
@@ -174,9 +188,7 @@
             window_ = SDL_CreateWindow("Neo Engine", static_cast<int>(clientWidth_), static_cast<int>(clientHeight_), windowFlags);
             if (window_ == nullptr)
             {
-                Neo::Core::Platform::DebugPrint("SDL_CreateWindow failed: ");
-                Neo::Core::Platform::DebugPrint(SDL_GetError());
-                Neo::Core::Platform::DebugPrint("\n");
+                NEO_LOG_ERRORF("Platform", "SDL_CreateWindow failed: %s", SDL_GetError());
                 return false;
             }
 
@@ -189,7 +201,7 @@
                 nullptr));
             if (nativeWindow_ == nullptr)
             {
-                Neo::Core::Platform::DebugPrint("SDL did not expose a Win32 window handle.\n");
+                NEO_LOG_ERROR("Platform", "SDL did not expose a Win32 window handle.");
                 return false;
             }
 
@@ -197,14 +209,13 @@
             int pixelHeight = 0;
             if (!SDL_GetWindowSizeInPixels(window_, &pixelWidth, &pixelHeight))
             {
-                Neo::Core::Platform::DebugPrint("SDL_GetWindowSizeInPixels failed: ");
-                Neo::Core::Platform::DebugPrint(SDL_GetError());
-                Neo::Core::Platform::DebugPrint("\n");
+                NEO_LOG_ERRORF("Platform", "SDL_GetWindowSizeInPixels failed: %s", SDL_GetError());
                 return false;
             }
 
             clientWidth_ = static_cast<UINT>(std::max(pixelWidth, 0));
             clientHeight_ = static_cast<UINT>(std::max(pixelHeight, 0));
+            NEO_LOG_INFOF("Platform", "Application window created. PixelSize=%ux%u.", clientWidth_, clientHeight_);
             return true;
         }
 
@@ -215,6 +226,8 @@
             {
                 return;
             }
+
+            NEO_LOG_INFO("Engine", "Beginning engine shutdown.");
 
             if (launchOptions_.hostMode == Neo::EngineAppHostMode::Editor && currentProject_.IsValid())
             {
@@ -249,6 +262,7 @@
                 timerResolutionActive_ = false;
             }
             shutDown_ = true;
+            NEO_LOG_INFO("Engine", "Engine shutdown complete.");
         }
 
 

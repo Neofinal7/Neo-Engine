@@ -31,13 +31,23 @@
         {
             if (!currentProject_.IsValid())
             {
+                NEO_LOG_DEBUG("Assets", "Skipped default shader creation because no project is open.");
                 return false;
             }
 
             const std::filesystem::path materialPath = DefaultShaderAbsolutePath();
             const Neo::HlslMaterialAsset::MaterialParameters parameters = Neo::HlslMaterialAsset::DefaultParameters("DefaultPbr");
             std::string errorMessage;
-            return Neo::HlslMaterialAsset::EnsureDocument(materialPath, parameters, &errorMessage);
+            const bool ensured = Neo::HlslMaterialAsset::EnsureDocument(materialPath, parameters, &errorMessage);
+            if (ensured)
+            {
+                NEO_LOG_DEBUGF("Shader", "Default material shader is ready: %s.", materialPath.generic_string().c_str());
+            }
+            else
+            {
+                NEO_LOG_ERRORF("Shader", "Failed to create default material shader: %s.", errorMessage.c_str());
+            }
+            return ensured;
         }
 
 
@@ -87,9 +97,11 @@
             if (!std::filesystem::remove(normalizedSource, ec) || ec)
             {
                 outError = "Texture was converted, but failed to remove source file: " + normalizedSource.generic_string();
+                NEO_LOG_ERRORF("Assets", "Failed to remove converted source texture: %s.", normalizedSource.generic_string().c_str());
                 return false;
             }
 
+            NEO_LOG_DEBUGF("Assets", "Removed converted source texture: %s.", normalizedSource.generic_string().c_str());
             return true;
         }
 
@@ -154,6 +166,7 @@
             textureCompressionTotal_ = textureCompressionCompleted_ + textureCompressionQueue_.size();
             textureCompressionActive_ = true;
             textureCompressionError_.clear();
+            NEO_LOG_INFOF("Assets", "Queued texture compression: %s (queue=%zu).", normalizedPath.generic_string().c_str(), textureCompressionQueue_.size());
         }
 
 
@@ -168,6 +181,7 @@
             const std::filesystem::path contentRoot = currentProject_.ContentPath();
             if (!std::filesystem::exists(contentRoot, ec) || !std::filesystem::is_directory(contentRoot, ec))
             {
+                NEO_LOG_WARNINGF("Assets", "Cannot scan project textures; content folder is unavailable: %s.", contentRoot.generic_string().c_str());
                 return;
             }
 
@@ -184,6 +198,8 @@
 
                 QueueTextureCompression(entry.path());
             }
+
+            NEO_LOG_INFOF("Assets", "Queued existing texture compression work: %zu item(s).", textureCompressionQueue_.size());
         }
 
 
@@ -198,6 +214,7 @@
                     assetDatabase_.Refresh();
                     saveStatusMessage_ = textureCompressionError_.empty() ? "Texture compression complete" : textureCompressionError_;
                     saveStatusTimer_ = 3.0f;
+                    NEO_LOG_INFOF("Assets", "Texture compression complete. Processed=%zu Error=%s.", textureCompressionCompleted_, textureCompressionError_.empty() ? "none" : textureCompressionError_.c_str());
                 }
                 return;
             }
@@ -205,11 +222,13 @@
             const std::filesystem::path sourcePath = textureCompressionQueue_.front();
             textureCompressionQueue_.erase(textureCompressionQueue_.begin());
             textureCompressionCurrent_ = sourcePath.filename().generic_string();
+            NEO_LOG_INFOF("Assets", "Compressing texture %zu/%zu: %s.", textureCompressionCompleted_ + 1, textureCompressionTotal_, sourcePath.generic_string().c_str());
             std::filesystem::path optimizedPath;
             std::string errorMessage;
             if (!BuildDxt1Texture(sourcePath, optimizedPath, errorMessage))
             {
                 textureCompressionError_ = errorMessage.empty() ? "Texture compression failed" : errorMessage;
+                NEO_LOG_ERRORF("Assets", "Texture compression failed for %s: %s.", sourcePath.generic_string().c_str(), textureCompressionError_.c_str());
             }
             else
             {
@@ -229,6 +248,7 @@
                 assetDatabase_.Refresh();
                 saveStatusMessage_ = textureCompressionError_.empty() ? "Texture compression complete" : textureCompressionError_;
                 saveStatusTimer_ = 3.0f;
+                NEO_LOG_INFOF("Assets", "Texture compression queue finished. Error=%s.", textureCompressionError_.empty() ? "none" : textureCompressionError_.c_str());
             }
         }
 
@@ -276,6 +296,7 @@
             meshConversionTotal_ = meshConversionCompleted_ + meshConversionQueue_.size();
             meshConversionActive_ = true;
             meshConversionError_.clear();
+            NEO_LOG_INFOF("Assets", "Queued mesh conversion: %s (queue=%zu).", normalizedPath.generic_string().c_str(), meshConversionQueue_.size());
         }
 
 
@@ -290,6 +311,7 @@
             const std::filesystem::path contentRoot = currentProject_.ContentPath();
             if (!std::filesystem::exists(contentRoot, ec) || !std::filesystem::is_directory(contentRoot, ec))
             {
+                NEO_LOG_WARNINGF("Assets", "Cannot scan project meshes; content folder is unavailable: %s.", contentRoot.generic_string().c_str());
                 return;
             }
 
@@ -306,6 +328,8 @@
 
                 QueueMeshNativeConversion(entry.path());
             }
+
+            NEO_LOG_INFOF("Assets", "Queued existing mesh conversion work: %zu item(s).", meshConversionQueue_.size());
         }
 
 
@@ -320,6 +344,7 @@
                     assetDatabase_.Refresh();
                     saveStatusMessage_ = meshConversionError_.empty() ? "Mesh conversion complete" : meshConversionError_;
                     saveStatusTimer_ = 3.0f;
+                    NEO_LOG_INFOF("Assets", "Mesh conversion complete. Processed=%zu Error=%s.", meshConversionCompleted_, meshConversionError_.empty() ? "none" : meshConversionError_.c_str());
                 }
                 return;
             }
@@ -327,12 +352,14 @@
             const std::filesystem::path sourcePath = meshConversionQueue_.front();
             meshConversionQueue_.erase(meshConversionQueue_.begin());
             meshConversionCurrent_ = sourcePath.filename().generic_string();
+            NEO_LOG_INFOF("Assets", "Converting mesh %zu/%zu: %s.", meshConversionCompleted_ + 1, meshConversionTotal_, sourcePath.generic_string().c_str());
 
             const std::filesystem::path nativePath = NativeMeshPathForSource(sourcePath).lexically_normal();
             std::string errorMessage;
             if (!Neo::Assets::ConvertToNativeModel(sourcePath, nativePath, errorMessage))
             {
                 meshConversionError_ = errorMessage.empty() ? "Mesh conversion failed" : errorMessage;
+                NEO_LOG_ERRORF("Assets", "Mesh conversion failed for %s: %s.", sourcePath.generic_string().c_str(), meshConversionError_.c_str());
             }
             else
             {
@@ -348,6 +375,7 @@
                 assetDatabase_.Refresh();
                 saveStatusMessage_ = meshConversionError_.empty() ? "Mesh conversion complete" : meshConversionError_;
                 saveStatusTimer_ = 3.0f;
+                NEO_LOG_INFOF("Assets", "Mesh conversion queue finished. Error=%s.", meshConversionError_.empty() ? "none" : meshConversionError_.c_str());
             }
         }
 

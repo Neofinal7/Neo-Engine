@@ -23,6 +23,7 @@
             std::ifstream file(filePath);
             if (!file)
             {
+                NEO_LOG_DEBUGF("Persistence", "Persistence file not found: %s.", filePath.generic_string().c_str());
                 return values;
             }
 
@@ -44,6 +45,7 @@
                 values.emplace(line.substr(0, equals), line.substr(equals + 1));
             }
 
+            NEO_LOG_DEBUGF("Persistence", "Read %zu persistence values from %s.", values.size(), filePath.generic_string().c_str());
             return values;
         }
 
@@ -307,16 +309,27 @@
         {
             std::error_code ec;
             std::filesystem::create_directories(levelPath.parent_path(), ec);
+            if (ec)
+            {
+                NEO_LOG_ERRORF("Persistence", "Failed to create level directory for %s.", levelPath.generic_string().c_str());
+                return false;
+            }
 
             std::ofstream file(levelPath, std::ios::trunc);
             if (!file)
             {
+                NEO_LOG_ERRORF("Persistence", "Failed to open level file for writing: %s.", levelPath.generic_string().c_str());
                 return false;
             }
 
             file << "version=2\n";
             WriteSerializedSceneNodes(file, nodes);
-            return static_cast<bool>(file);
+            const bool written = static_cast<bool>(file);
+            if (!written)
+            {
+                NEO_LOG_ERRORF("Persistence", "Failed while writing level file: %s.", levelPath.generic_string().c_str());
+            }
+            return written;
         }
 
 
@@ -645,6 +658,7 @@
             const auto countIt = values.find("sceneCount");
             if (countIt == values.end())
             {
+                NEO_LOG_WARNING("Persistence", "Scene persistence data did not contain sceneCount.");
                 return false;
             }
 
@@ -772,6 +786,7 @@
             SortSceneRegistry(sceneRegistry_);
             EnsureEditorCameraNodeInvariant();
             EnsureGameObjectIds();
+            NEO_LOG_INFOF("Persistence", "Restored %zu scene node(s) from persistence version %d.", sceneNodes.size(), persistenceVersion);
             return true;
         }
 
@@ -780,6 +795,7 @@
         {
             if (!currentProject_.IsValid())
             {
+                NEO_LOG_WARNING("Persistence", "Save level requested without an open project.");
                 return false;
             }
 
@@ -804,7 +820,12 @@
                         }
                     });
             }
-            return WriteLevelFile(currentLevelPath_, nodes);
+            const bool saved = WriteLevelFile(currentLevelPath_, nodes);
+            if (saved)
+            {
+                NEO_LOG_INFOF("Persistence", "Saved level: %s (%zu scene node(s)).", currentLevelPath_.generic_string().c_str(), nodes.size());
+            }
+            return saved;
         }
 
 
@@ -812,6 +833,7 @@
         {
             if (!currentProject_.IsValid())
             {
+                NEO_LOG_WARNING("Persistence", "Save editor state requested without an open project.");
                 return false;
             }
 
@@ -822,6 +844,7 @@
             std::ofstream file(currentProject_.EditorStatePath(), std::ios::trunc);
             if (!file)
             {
+                NEO_LOG_ERRORF("Persistence", "Failed to open editor state for writing: %s.", currentProject_.EditorStatePath().generic_string().c_str());
                 return false;
             }
 
@@ -863,7 +886,16 @@
             file << "projectTonemapAcesStrength=" << projectSettings_.tonemapAcesStrength << '\n';
             file << "projectTonemapAcesShoulder=" << projectSettings_.tonemapAcesShoulder << '\n';
 
-            return static_cast<bool>(file);
+            const bool saved = static_cast<bool>(file);
+            if (saved)
+            {
+                NEO_LOG_DEBUGF("Persistence", "Saved editor state: %s.", currentProject_.EditorStatePath().generic_string().c_str());
+            }
+            else
+            {
+                NEO_LOG_ERRORF("Persistence", "Failed while writing editor state: %s.", currentProject_.EditorStatePath().generic_string().c_str());
+            }
+            return saved;
         }
 
 
@@ -1098,10 +1130,13 @@
         {
             if (!currentProject_.IsValid())
             {
+                NEO_LOG_DEBUG("Persistence", "Skipped editor state load because no project is open.");
                 return;
             }
 
-            ApplyEditorStateValues(ReadPersistenceValues(currentProject_.EditorStatePath()));
+            const PersistenceValues values = ReadPersistenceValues(currentProject_.EditorStatePath());
+            ApplyEditorStateValues(values);
+            NEO_LOG_INFOF("Persistence", "Loaded editor state from %s (%zu values).", currentProject_.EditorStatePath().generic_string().c_str(), values.size());
         }
 
 
@@ -1109,6 +1144,7 @@
         {
             if (!currentProject_.IsValid())
             {
+                NEO_LOG_DEBUG("Persistence", "Skipped project level load because no project is open.");
                 return;
             }
 
@@ -1118,11 +1154,13 @@
             const PersistenceValues levelValues = ReadPersistenceValues(currentLevelPath_);
             if (!levelValues.empty() && ApplySerializedSceneState(levelValues, false))
             {
+                NEO_LOG_INFOF("Persistence", "Loaded level: %s.", currentLevelPath_.generic_string().c_str());
                 return;
             }
 
             if (!editorStateValues.empty() && ApplySerializedSceneState(editorStateValues, true))
             {
+                NEO_LOG_WARNING("Persistence", "Loaded legacy scene state and will migrate it to a level asset.");
                 saveStatusMessage_ = "Migrated legacy scene state";
                 saveStatusTimer_ = 2.5f;
                 return;
@@ -1130,6 +1168,7 @@
 
             ResetSceneGraphToDefaults();
             currentLevelPath_ = NormalizeLevelPath(currentProject_.StartupScenePath());
+            NEO_LOG_WARNINGF("Persistence", "No valid level data found; using default scene for %s.", currentLevelPath_.generic_string().c_str());
         }
 
 
@@ -1137,6 +1176,7 @@
         {
             if (!currentProject_.IsValid())
             {
+                NEO_LOG_WARNING("Persistence", "Load level requested without an open project.");
                 if (errorMessage != nullptr)
                 {
                     *errorMessage = "Open a project before loading a level.";
@@ -1148,6 +1188,7 @@
             const PersistenceValues levelValues = ReadPersistenceValues(normalizedLevelPath);
             if (levelValues.empty() || !ApplySerializedSceneState(levelValues, false))
             {
+                NEO_LOG_ERRORF("Persistence", "Failed to load level: %s.", normalizedLevelPath.generic_string().c_str());
                 if (errorMessage != nullptr)
                 {
                     *errorMessage = "Failed to load level: " + normalizedLevelPath.generic_string();
@@ -1167,6 +1208,7 @@
             renameSceneNodeNameBuffer_.fill('\0');
             SyncCameraNodeFromCameraState();
             renderer_.PrecompileMaterialShaders(currentProject_.ContentPath(), sceneRegistry_);
+            NEO_LOG_INFOF("Persistence", "Level switched to %s.", currentLevelPath_.generic_string().c_str());
             return true;
         }
 
@@ -1175,6 +1217,7 @@
         {
             if (!currentProject_.IsValid())
             {
+                NEO_LOG_WARNING("Persistence", "Create level requested without an open project.");
                 return false;
             }
 
@@ -1186,10 +1229,12 @@
             }
 
             const std::filesystem::path levelPath = MakeUniquePath(currentProject_.ScenesPath(), levelFileName).lexically_normal();
+            NEO_LOG_INFOF("Persistence", "%s level asset: %s.", duplicateCurrent ? "Creating duplicate" : "Creating", levelPath.generic_string().c_str());
             if (duplicateCurrent)
             {
                 if (!SaveCurrentLevel())
                 {
+                    NEO_LOG_ERROR("Persistence", "Could not save current level before duplication.");
                     saveStatusMessage_ = "Save current level before duplicating";
                     saveStatusTimer_ = 3.0f;
                     return false;
@@ -1201,6 +1246,7 @@
                 std::filesystem::copy_file(currentLevelPath_, levelPath, std::filesystem::copy_options::overwrite_existing, copyEc);
                 if (copyEc)
                 {
+                    NEO_LOG_ERRORF("Persistence", "Failed to duplicate level to %s.", levelPath.generic_string().c_str());
                     saveStatusMessage_ = "Failed to duplicate level";
                     saveStatusTimer_ = 3.0f;
                     return false;
@@ -1222,6 +1268,7 @@
 
                 if (!WriteLevelFile(levelPath, defaultNodes))
                 {
+                    NEO_LOG_ERRORF("Persistence", "Failed to create level asset: %s.", levelPath.generic_string().c_str());
                     saveStatusMessage_ = "Failed to create level";
                     saveStatusTimer_ = 3.0f;
                     return false;
@@ -1242,6 +1289,7 @@
             saveStatusTimer_ = 2.0f;
             SaveEditorState();
             UpdateWindowTitle();
+            NEO_LOG_INFOF("Persistence", "Level asset ready: %s.", currentLevelPath_.generic_string().c_str());
             return true;
         }
 
@@ -1250,6 +1298,7 @@
         {
             if (!currentProject_.IsValid())
             {
+                NEO_LOG_WARNING("Persistence", "Switch level requested without an open project.");
                 return false;
             }
 
@@ -1266,6 +1315,7 @@
             std::string errorMessage;
             if (!LoadLevelFromPath(levelPath, &errorMessage))
             {
+                NEO_LOG_ERRORF("Persistence", "Level switch failed: %s.", errorMessage.c_str());
                 saveStatusMessage_ = errorMessage;
                 saveStatusTimer_ = 3.0f;
                 return false;
@@ -1276,6 +1326,7 @@
             saveStatusTimer_ = 2.0f;
             SaveEditorState();
             UpdateWindowTitle();
+            NEO_LOG_INFOF("Persistence", "Switched level to %s.", currentLevelPath_.generic_string().c_str());
             return true;
         }
 
@@ -1284,6 +1335,7 @@
         {
             if (!currentProject_.IsValid() || currentLevelPath_.empty())
             {
+                NEO_LOG_WARNING("Persistence", "Cannot set startup level without a project and current level.");
                 return;
             }
 
@@ -1291,11 +1343,13 @@
             std::string errorMessage;
             if (currentProject_.SaveManifest(&errorMessage))
             {
+                NEO_LOG_INFOF("Persistence", "Set startup level: %s.", currentLevelPath_.generic_string().c_str());
                 saveStatusMessage_ = "Startup level updated";
                 saveStatusTimer_ = 2.0f;
             }
             else
             {
+                NEO_LOG_ERRORF("Persistence", "Failed to save startup level: %s.", errorMessage.c_str());
                 saveStatusMessage_ = errorMessage.empty() ? "Failed to save startup level" : errorMessage;
                 saveStatusTimer_ = 3.0f;
             }
@@ -1370,6 +1424,7 @@
         {
             if (!currentProject_.IsValid() || currentLevelPath_.empty())
             {
+                NEO_LOG_WARNING("Persistence", "Level migration requested without a current project level.");
                 return false;
             }
 
@@ -1390,6 +1445,7 @@
             std::string errorMessage;
             if (!targetProject.Open(targetFolder, &errorMessage))
             {
+                NEO_LOG_ERRORF("Persistence", "Could not open migration target project: %s.", errorMessage.c_str());
                 saveStatusMessage_ = errorMessage.empty() ? "Target project is invalid" : errorMessage;
                 saveStatusTimer_ = 3.0f;
                 return false;
@@ -1434,6 +1490,7 @@
                 std::filesystem::copy_file(sourcePath, destinationPath, std::filesystem::copy_options::overwrite_existing, copyEc);
                 if (copyEc)
                 {
+                    NEO_LOG_ERRORF("Persistence", "Failed to copy migrated file to %s.", destinationPath.generic_string().c_str());
                     saveStatusMessage_ = "Failed to migrate level assets";
                     saveStatusTimer_ = 3.0f;
                     return false;
@@ -1442,6 +1499,7 @@
 
             saveStatusMessage_ = "Migrated level to " + targetProject.Info().name;
             saveStatusTimer_ = 3.0f;
+            NEO_LOG_INFOF("Persistence", "Migrated current level to project %s (%zu file(s)).", targetProject.Info().name.c_str(), filesToCopy.size());
             return true;
         }
 
@@ -1450,6 +1508,7 @@
         {
             if (!currentProject_.IsValid())
             {
+                NEO_LOG_DEBUG("Persistence", "Save all skipped because no project is open.");
                 return;
             }
 
@@ -1459,6 +1518,7 @@
             const bool manifestSaved = currentProject_.SaveManifest(&errorMessage);
             if (levelSaved && editorSaved && manifestSaved)
             {
+                NEO_LOG_INFO("Persistence", "Saved project level, editor state, and manifest.");
                 projectDirty_ = false;
                 saveStatusMessage_ = "Saved";
                 saveStatusTimer_ = 2.0f;
@@ -1476,8 +1536,7 @@
                     saveStatusMessage_ = errorMessage.empty() ? "Save failed" : errorMessage;
                 }
                 saveStatusTimer_ = 3.0f;
-                Neo::Core::Platform::DebugPrint(saveStatusMessage_);
-                Neo::Core::Platform::DebugPrint("\n");
+                NEO_LOG_ERRORF("Persistence", "Save all failed: %s.", saveStatusMessage_.c_str());
                 UpdateWindowTitle();
             }
         }
@@ -1496,6 +1555,7 @@
             saveStatusTimer_ = 1.5f;
             if (!wasDirty)
             {
+                NEO_LOG_DEBUG("Persistence", "Project marked dirty.");
                 UpdateWindowTitle();
             }
         }

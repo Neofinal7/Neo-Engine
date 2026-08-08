@@ -12,6 +12,7 @@
             std::ifstream file(shaderPath, std::ios::binary);
             if (!file)
             {
+                NEO_LOG_ERRORF("Shaders", "Failed to open shader file: %s.", shaderPath.generic_string().c_str());
                 if (outError != nullptr)
                 {
                     *outError = "Failed to open shader file: " + shaderPath.generic_string();
@@ -20,6 +21,13 @@
             }
 
             const std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            NEO_LOG_DEBUGF(
+                "Shaders",
+                "Compiling shader file=%s entry=%s target=%s bytes=%zu.",
+                shaderPath.generic_string().c_str(),
+                entryPoint != nullptr ? entryPoint : "<default>",
+                target != nullptr ? target : "<default>",
+                source.size());
             return CompileShaderDxil(source, shaderPath.generic_string().c_str(), entryPoint, target, outError);
         }
 
@@ -32,6 +40,13 @@
         {
             auto fail = [&](std::string message) -> CompiledShader
             {
+                NEO_LOG_ERRORF(
+                    "Shaders",
+                    "Shader compilation failed. Source=%s Entry=%s Target=%s Error=%s",
+                    sourceName != nullptr ? sourceName : "<embedded>",
+                    entryPoint != nullptr ? entryPoint : "<default>",
+                    target != nullptr ? target : "<default>",
+                    message.c_str());
                 if (outError != nullptr)
                 {
                     *outError = std::move(message);
@@ -43,21 +58,21 @@
             HRESULT hr = DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&utils));
             if (FAILED(hr))
             {
-                return fail("Failed to create DXC utilities.");
+                return fail("Failed to create DXC utilities. HRESULT=0x" + std::to_string(static_cast<unsigned long>(hr)) + ".");
             }
 
             ComPtr<IDxcCompiler3> compiler;
             hr = DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler));
             if (FAILED(hr))
             {
-                return fail("Failed to create DXC compiler.");
+                return fail("Failed to create DXC compiler. HRESULT=0x" + std::to_string(static_cast<unsigned long>(hr)) + ".");
             }
 
             ComPtr<IDxcIncludeHandler> includeHandler;
             hr = utils->CreateDefaultIncludeHandler(&includeHandler);
             if (FAILED(hr))
             {
-                return fail("Failed to create DXC include handler.");
+                return fail("Failed to create DXC include handler. HRESULT=0x" + std::to_string(static_cast<unsigned long>(hr)) + ".");
             }
 
             const std::wstring wideSourceName = Utf8ToWide(sourceName != nullptr ? std::string_view(sourceName) : std::string_view("EmbeddedShader"));
@@ -100,7 +115,7 @@
                 &compilerArgs);
             if (FAILED(hr))
             {
-                return fail("Failed to build DXC compiler arguments.");
+                return fail("Failed to build DXC compiler arguments. HRESULT=0x" + std::to_string(static_cast<unsigned long>(hr)) + ".");
             }
 
             DxcBuffer sourceBuffer{};
@@ -117,7 +132,7 @@
                 IID_PPV_ARGS(&result));
             if (FAILED(hr))
             {
-                return fail("DXC shader compilation invocation failed.");
+                return fail("DXC shader compilation invocation failed. HRESULT=0x" + std::to_string(static_cast<unsigned long>(hr)) + ".");
             }
 
             ComPtr<IDxcBlobUtf8> errors;
@@ -149,11 +164,11 @@
 
             if (!diagnostics.empty())
             {
-                Neo::Core::Platform::DebugPrint(diagnostics);
-                if (diagnostics.back() != '\n')
-                {
-                    Neo::Core::Platform::DebugPrint("\n");
-                }
+                NEO_LOG_WARNINGF(
+                    "Shaders",
+                    "DXC diagnostics for %s: %s",
+                    sourceName != nullptr ? sourceName : "<embedded>",
+                    diagnostics.c_str());
             }
 
             CompiledShader compiledShader{};
@@ -161,14 +176,14 @@
             hr = result->GetOutput(DXC_OUT_OBJECT, IID_PPV_ARGS(&compiledShader.bytecode), nullptr);
             if (FAILED(hr) || compiledShader.bytecode == nullptr)
             {
-                return fail("DXC did not produce shader object code.");
+                return fail("DXC did not produce shader object code. HRESULT=0x" + std::to_string(static_cast<unsigned long>(hr)) + ".");
             }
 
             ComPtr<IDxcBlob> reflectionBlob;
             hr = result->GetOutput(DXC_OUT_REFLECTION, IID_PPV_ARGS(&reflectionBlob), nullptr);
             if (FAILED(hr) || reflectionBlob == nullptr)
             {
-                return fail("DXC did not produce shader reflection data.");
+                return fail("DXC did not produce shader reflection data. HRESULT=0x" + std::to_string(static_cast<unsigned long>(hr)) + ".");
             }
 
             DxcBuffer reflectionData{};
@@ -178,19 +193,27 @@
             hr = utils->CreateReflection(&reflectionData, IID_PPV_ARGS(&compiledShader.reflection));
             if (FAILED(hr) || compiledShader.reflection == nullptr)
             {
-                return fail("Failed to create DXC shader reflection interface.");
+                return fail("Failed to create DXC shader reflection interface. HRESULT=0x" + std::to_string(static_cast<unsigned long>(hr)) + ".");
             }
 
             hr = compiledShader.reflection->GetDesc(&compiledShader.reflectionDesc);
             if (FAILED(hr))
             {
-                return fail("Failed to read DXC shader reflection description.");
+                return fail("Failed to read DXC shader reflection description. HRESULT=0x" + std::to_string(static_cast<unsigned long>(hr)) + ".");
             }
 
             if (outError != nullptr)
             {
                 outError->clear();
             }
+            NEO_LOG_DEBUGF(
+                "Shaders",
+                "Shader compiled successfully. Source=%s Entry=%s Target=%s BytecodeBytes=%zu ReflectedResources=%u.",
+                sourceName != nullptr ? sourceName : "<embedded>",
+                entryPoint != nullptr ? entryPoint : "<default>",
+                target != nullptr ? target : "<default>",
+                compiledShader.bytecode != nullptr ? compiledShader.bytecode->GetBufferSize() : 0,
+                compiledShader.reflectionDesc.BoundResources);
             return compiledShader;
         }
 
@@ -421,7 +444,9 @@
         {
             if (shader.reflection == nullptr)
             {
-                throw std::runtime_error("Shader reflection is missing for " + shader.sourceName + ".");
+                const std::string message = "Shader reflection is missing for " + shader.sourceName + ".";
+                NEO_LOG_ERROR("Shaders", message);
+                throw std::runtime_error(message);
             }
 
             for (UINT resourceIndex = 0; resourceIndex < shader.reflectionDesc.BoundResources; ++resourceIndex)
@@ -433,9 +458,11 @@
                 D3D12_DESCRIPTOR_RANGE_TYPE ignoredRangeType{};
                 if (!ShaderInputToDescriptorRangeType(binding.Type, ignoredRangeType))
                 {
-                    throw std::runtime_error(
+                    const std::string message =
                         "Unsupported shader resource binding in " + shader.sourceName + ": " +
-                        (binding.Name != nullptr ? binding.Name : "<unnamed>") + ".");
+                        (binding.Name != nullptr ? binding.Name : "<unnamed>") + ".";
+                    NEO_LOG_ERROR("Shaders", message);
+                    throw std::runtime_error(message);
                 }
 
                 const bool covered =
@@ -459,6 +486,7 @@
                     message += " in ";
                     message += shader.sourceName;
                     message += ".";
+                    NEO_LOG_ERROR("Shaders", message);
                     throw std::runtime_error(message);
                 }
             }

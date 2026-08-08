@@ -804,14 +804,18 @@
         void SetJobSystem(Neo::Core::JobSystem* jobSystem)
         {
             jobSystem_ = jobSystem;
+            NEO_LOG_DEBUG("Renderer", jobSystem_ != nullptr ? "Renderer connected to the engine JobSystem." : "Renderer disconnected from the engine JobSystem.");
         }
 
         void Initialize(SDL_Window* sdlWindow, UINT width, UINT height)
         {
             if (initialized_)
             {
+                NEO_LOG_DEBUG("Renderer", "Initialize called on an already initialized renderer.");
                 return;
             }
+
+            NEO_LOG_INFOF("Renderer", "Initializing D3D12 renderer. Size=%ux%u.", width, height);
 
             sdlWindow_ = sdlWindow;
             if (sdlWindow_ == nullptr)
@@ -860,10 +864,17 @@
             InitializeGpuTiming();
 
             initialized_ = true;
+            NEO_LOG_INFO("Renderer", "D3D12 renderer initialization complete.");
         }
 
         void Shutdown()
         {
+            if (!initialized_ && device_ == nullptr && factory_ == nullptr)
+            {
+                return;
+            }
+
+            NEO_LOG_INFO("Renderer", "Beginning renderer shutdown.");
             if (commandQueue_ && fence_ && fenceEvent_)
             {
                 WaitForGpu();
@@ -1057,6 +1068,7 @@
             initialized_ = false;
             nativeWindow_ = nullptr;
             sdlWindow_ = nullptr;
+            NEO_LOG_INFO("Renderer", "Renderer shutdown complete.");
         }
 
         void HandleResize(UINT width, UINT height)
@@ -1072,6 +1084,8 @@
             {
                 return;
             }
+
+            NEO_LOG_INFOF("Renderer", "Resizing swap chain from %ux%u to %ux%u.", width_, height_, width, height);
 
             width_ = width;
             height_ = height;

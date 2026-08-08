@@ -1374,8 +1374,10 @@
 
         bool CreateContentFolder(const std::string& folderName)
         {
+            NEO_LOG_INFOF("Assets", "Creating content folder: %s.", folderName.c_str());
             if (!currentProject_.IsValid())
             {
+                NEO_LOG_WARNING("Assets", "Create folder requested without an open project.");
                 ShowEngineMessageBox(SDL_MESSAGEBOX_WARNING, "Create Folder", "Open a project before creating folders.");
                 return false;
             }
@@ -1385,6 +1387,7 @@
             std::filesystem::create_directories(currentProject_.ContentPath(), ec);
             if (ec)
             {
+                NEO_LOG_ERRORF("Assets", "Failed to create Content folder for project: %s.", currentProject_.ContentPath().generic_string().c_str());
                 ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Create Folder", "Failed to create the Content folder.");
                 return false;
             }
@@ -1393,6 +1396,7 @@
             std::filesystem::create_directories(parentFolder, ec);
             if (ec)
             {
+                NEO_LOG_ERRORF("Assets", "Failed to create current content folder: %s.", parentFolder.generic_string().c_str());
                 ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Create Folder", "Failed to create the current folder.");
                 return false;
             }
@@ -1401,6 +1405,7 @@
             std::filesystem::create_directories(folderPath, ec);
             if (ec)
             {
+                NEO_LOG_ERRORF("Assets", "Failed to create content folder: %s.", folderPath.generic_string().c_str());
                 ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Create Folder", "Failed to create the folder.");
                 return false;
             }
@@ -1412,6 +1417,7 @@
             saveStatusMessage_ = "Created folder";
             saveStatusTimer_ = 2.0f;
             MarkProjectDirty();
+            NEO_LOG_INFOF("Assets", "Created content folder: %s.", folderPath.generic_string().c_str());
             return true;
         }
 
@@ -1730,6 +1736,7 @@
         {
             if (!CanAssignShaderToSceneNode(nodeIndex) || shaderPath.empty())
             {
+                NEO_LOG_WARNINGF("Shader", "Rejected shader assignment. Node=%d Shader=%s.", nodeIndex, shaderPath.c_str());
                 return false;
             }
 
@@ -1748,6 +1755,7 @@
             ApplySceneNodeEdits(*node);
             SetSingleSceneSelection(nodeIndex, false);
             MarkProjectDirty();
+            NEO_LOG_INFOF("Shader", "Assigned shader %s to scene node %d.", shaderPath.c_str(), nodeIndex);
             return true;
         }
 
@@ -2430,8 +2438,10 @@
 
         bool CreateShaderAsset(const std::string& shaderName)
         {
+            NEO_LOG_INFOF("Shader", "Creating HLSL material asset: %s.", shaderName.c_str());
             if (!currentProject_.IsValid() || shaderName.empty())
             {
+                NEO_LOG_WARNING("Shader", "Create shader request rejected because the project or shader name is invalid.");
                 return false;
             }
 
@@ -2455,6 +2465,10 @@
                 saveStatusTimer_ = 2.0f;
                 MarkProjectDirty();
                 OpenMaterialGraphEditor((std::filesystem::path("Materials") / (sanitizedName + ".hlsl")).generic_string());
+            }
+            else
+            {
+                NEO_LOG_ERRORF("Shader", "Failed to create HLSL material asset: %s.", errorMessage.c_str());
             }
             return success;
         }
@@ -2546,32 +2560,38 @@
             if (ctrlDown && ImGui::IsKeyPressed(ImGuiKey_Space, false))
             {
                 contentDrawerOpen_ = !contentDrawerOpen_;
+                NEO_LOG_DEBUGF("Input", "Content drawer toggled: %s.", contentDrawerOpen_ ? "open" : "closed");
                 MarkProjectDirty();
             }
 
             if (ctrlDown && ImGui::IsKeyPressed(ImGuiKey_S, false))
             {
+                NEO_LOG_DEBUG("Input", "Save shortcut pressed.");
                 SaveAll();
             }
 
             if (ctrlDown && ImGui::IsKeyPressed(ImGuiKey_Z, false))
             {
+                NEO_LOG_DEBUG("Input", "Undo shortcut pressed.");
                 UndoMostRecentEditorChange();
             }
 
             if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_G, false))
             {
                 showEditorOverlays_ = !showEditorOverlays_;
+                NEO_LOG_DEBUGF("Input", "Editor overlays toggled: %s.", showEditorOverlays_ ? "visible" : "hidden");
             }
 
             if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F, false))
             {
+                NEO_LOG_DEBUG("Input", "Focus camera shortcut pressed.");
                 FocusEditorCameraOnSceneNode(PrimarySelectedSceneNodeIndex());
             }
 
             if (ImGui::IsKeyPressed(ImGuiKey_F11, false))
             {
                 viewportFullscreen_ = !viewportFullscreen_;
+                NEO_LOG_INFOF("Input", "Viewport fullscreen toggled: %s.", viewportFullscreen_ ? "enabled" : "disabled");
                 viewportCameraActive_ = false;
                 if (window_ != nullptr)
                 {
@@ -2585,6 +2605,7 @@
 
             if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
             {
+                NEO_LOG_DEBUG("Input", "Delete shortcut pressed.");
                 DeleteSelectedSceneNodes();
             }
         }
@@ -5644,6 +5665,7 @@
         {
             if (materialEditorAssetPath_.empty())
             {
+                NEO_LOG_WARNING("MaterialEditor", "Save material requested without an open material asset.");
                 return;
             }
 
@@ -5679,9 +5701,11 @@
                 saveStatusTimer_ = 2.0f;
                 materialEditorStatus_.clear();
                 MarkProjectDirty();
+                NEO_LOG_INFOF("MaterialEditor", "Saved material asset: %s.", materialPath.generic_string().c_str());
             }
             else
             {
+                NEO_LOG_ERRORF("MaterialEditor", "Failed to save material asset %s: %s.", materialPath.generic_string().c_str(), errorMessage.c_str());
                 materialEditorStatus_ = errorMessage;
                 saveStatusMessage_ = errorMessage;
                 saveStatusTimer_ = 3.0f;

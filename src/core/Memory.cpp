@@ -1,4 +1,5 @@
 #include "neo/core/Memory.h"
+#include "neo/core/Log.h"
 
 #include <algorithm>
 #include <cstring>
@@ -192,6 +193,8 @@ namespace Neo::Core
         chunk.capacity = capacity;
         chunks_.push_back(std::move(chunk));
         capacity_ += capacity;
+        NEO_LOG_DEBUGF("Memory", "Linear arena chunk allocated: bytes=%zu total_capacity=%zu chunks=%zu.",
+            capacity, capacity_, chunks_.size());
     }
 
     ConcurrentLinearArena::ConcurrentLinearArena(std::size_t capacity)
@@ -414,6 +417,8 @@ namespace Neo::Core
         }
 
         capacity_ += clampedBlockCount;
+        NEO_LOG_DEBUGF("Memory", "Fixed block pool chunk allocated: block_size=%zu blocks=%zu total_blocks=%zu.",
+            blockSize_, clampedBlockCount, capacity_);
     }
 
     bool FixedBlockPool::OwnsBlock(void* block) const noexcept

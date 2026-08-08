@@ -1,4 +1,5 @@
 #include "neo/assets/MeshImporter.h"
+#include "neo/core/Log.h"
 
 #include <algorithm>
 #include <cctype>
@@ -668,23 +669,36 @@ namespace Neo::Assets
         outModel = {};
         outError.clear();
 
+        NEO_LOG_INFOF("Mesh", "Loading mesh: %s.", sourcePath.generic_string().c_str());
+
         try
         {
             if (IsNativeMeshPath(sourcePath))
             {
-                return LoadNativeModel(sourcePath, outModel, outError);
+                const bool loaded = LoadNativeModel(sourcePath, outModel, outError);
+                if (loaded)
+                {
+                    NEO_LOG_INFOF("Mesh", "Loaded native mesh: %s (materials=%zu submeshes=%zu).", sourcePath.generic_string().c_str(), outModel.materials.size(), outModel.submeshes.size());
+                }
+                else
+                {
+                    NEO_LOG_ERRORF("Mesh", "Native mesh load failed: %s. Error=%s.", sourcePath.generic_string().c_str(), outError.c_str());
+                }
+                return loaded;
             }
 
             std::error_code sourceError;
             if (!std::filesystem::is_regular_file(sourcePath, sourceError) || sourceError)
             {
                 outError = "Mesh source is not a regular file: " + sourcePath.generic_string();
+                NEO_LOG_ERROR("Mesh", outError);
                 return false;
             }
             const std::uintmax_t sourceFileSize = std::filesystem::file_size(sourcePath, sourceError);
             if (sourceError || sourceFileSize > kMaxNativeFileBytes)
             {
                 outError = "Mesh source file is too large: " + sourcePath.generic_string();
+                NEO_LOG_ERROR("Mesh", outError);
                 return false;
             }
 
@@ -693,6 +707,7 @@ namespace Neo::Assets
             if (scene == nullptr || scene->mRootNode == nullptr)
             {
                 outError = importer.GetErrorString();
+                NEO_LOG_ERRORF("Mesh", "Assimp could not import %s: %s.", sourcePath.generic_string().c_str(), outError.c_str());
                 return false;
             }
 
@@ -704,6 +719,7 @@ namespace Neo::Assets
                 || scene->mNumMeshes > kMaxNativeSubmeshCount)
             {
                 outError = "Imported scene contains too many materials or meshes.";
+                NEO_LOG_ERROR("Mesh", outError);
                 return false;
             }
 
@@ -715,6 +731,7 @@ namespace Neo::Assets
                 if (scene->mMaterials[materialIndex] == nullptr)
                 {
                     outError = "Imported scene contains a null material.";
+                    NEO_LOG_ERROR("Mesh", outError);
                     return false;
                 }
                 outModel.materials.push_back(ConvertMaterial(*scene->mMaterials[materialIndex], sourcePath));
@@ -737,12 +754,14 @@ namespace Neo::Assets
                     || (mesh->HasTangentsAndBitangents() && (mesh->mTangents == nullptr || mesh->mBitangents == nullptr)))
                 {
                     outError = "Imported scene contains an invalid or oversized mesh.";
+                    NEO_LOG_ERROR("Mesh", outError);
                     return false;
                 }
 
                 if (mesh->HasTextureCoords(0) && mesh->mTextureCoords[0] == nullptr)
                 {
                     outError = "Imported scene contains an invalid texture coordinate channel.";
+                    NEO_LOG_ERROR("Mesh", outError);
                     return false;
                 }
                 for (unsigned int faceIndex = 0; faceIndex < mesh->mNumFaces; ++faceIndex)
@@ -751,6 +770,7 @@ namespace Neo::Assets
                     if (face.mNumIndices != 3 || face.mIndices == nullptr)
                     {
                         outError = "Imported scene contains a non-triangle or invalid face.";
+                        NEO_LOG_ERROR("Mesh", outError);
                         return false;
                     }
                 }
@@ -761,29 +781,43 @@ namespace Neo::Assets
             if (outModel.submeshes.empty())
             {
                 outError = "Imported scene contains no triangle meshes.";
+                NEO_LOG_ERROR("Mesh", outError);
                 return false;
             }
 
-            return ValidateModel(outModel, sourcePath, outError);
+            const bool valid = ValidateModel(outModel, sourcePath, outError);
+            if (valid)
+            {
+                NEO_LOG_INFOF("Mesh", "Imported mesh successfully: %s (materials=%zu submeshes=%zu).", sourcePath.generic_string().c_str(), outModel.materials.size(), outModel.submeshes.size());
+            }
+            else
+            {
+                NEO_LOG_ERRORF("Mesh", "Imported mesh validation failed: %s. Error=%s.", sourcePath.generic_string().c_str(), outError.c_str());
+            }
+            return valid;
         }
         catch (const std::exception& exception)
         {
             outModel = {};
             outError = std::string("Mesh import failed: ") + exception.what();
+            NEO_LOG_ERROR("Mesh", outError);
             return false;
         }
         catch (...)
         {
             outModel = {};
             outError = "Mesh import failed with an unknown error.";
+            NEO_LOG_ERROR("Mesh", outError);
             return false;
         }
     }
 
     bool SaveNativeModel(const std::filesystem::path& destinationPath, const ImportedModel& model, std::string& outError)
     {
+        NEO_LOG_INFOF("Mesh", "Saving native mesh: %s.", destinationPath.generic_string().c_str());
         if (!ValidateModel(model, destinationPath, outError))
         {
+            NEO_LOG_ERRORF("Mesh", "Native mesh validation failed before save: %s.", outError.c_str());
             return false;
         }
 
@@ -791,6 +825,7 @@ namespace Neo::Assets
         if (!file)
         {
             outError = "Failed to create native mesh: " + destinationPath.generic_string();
+            NEO_LOG_ERROR("Mesh", outError);
             return false;
         }
 
@@ -836,21 +871,30 @@ namespace Neo::Assets
         if (!file)
         {
             outError = "Failed while writing native mesh: " + destinationPath.generic_string();
+            NEO_LOG_ERROR("Mesh", outError);
             return false;
         }
 
+        NEO_LOG_INFOF("Mesh", "Native mesh saved: %s.", destinationPath.generic_string().c_str());
         return true;
     }
 
     bool ConvertToNativeModel(const std::filesystem::path& sourcePath, const std::filesystem::path& destinationPath, std::string& outError)
     {
+        NEO_LOG_INFOF("Mesh", "Converting mesh %s -> %s.", sourcePath.generic_string().c_str(), destinationPath.generic_string().c_str());
         ImportedModel model;
         if (!LoadModel(sourcePath, model, outError))
         {
+            NEO_LOG_ERROR("Mesh", outError);
             return false;
         }
 
-        return SaveNativeModel(destinationPath, model, outError);
+        const bool converted = SaveNativeModel(destinationPath, model, outError);
+        if (!converted)
+        {
+            NEO_LOG_ERROR("Mesh", outError);
+        }
+        return converted;
     }
 
     bool IsOptimizedNativeModel(const std::filesystem::path& sourcePath)
@@ -868,9 +912,11 @@ namespace Neo::Assets
 
     std::vector<std::filesystem::path> CollectReferencedTexturePaths(const std::filesystem::path& sourcePath, std::string& outError)
     {
+        NEO_LOG_DEBUGF("Mesh", "Collecting referenced textures from mesh: %s.", sourcePath.generic_string().c_str());
         ImportedModel model;
         if (!LoadModel(sourcePath, model, outError))
         {
+            NEO_LOG_ERROR("Mesh", outError);
             return {};
         }
 
@@ -900,6 +946,7 @@ namespace Neo::Assets
             }
         }
 
+        NEO_LOG_DEBUGF("Mesh", "Collected %zu referenced texture(s) from %s.", dependencies.size(), sourcePath.generic_string().c_str());
         return dependencies;
     }
 }

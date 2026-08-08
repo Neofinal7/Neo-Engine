@@ -1,4 +1,5 @@
 #include "neo/core/Assets.h"
+#include "neo/core/Log.h"
 
 #include <algorithm>
 #include <array>
@@ -70,6 +71,7 @@ namespace Neo::Core
     AssetDatabase::AssetDatabase(JobSystem& jobSystem)
         : jobSystem_(&jobSystem)
     {
+        NEO_LOG_DEBUG("Assets", "Asset database created.");
     }
 
     AssetDatabase::~AssetDatabase()
@@ -80,6 +82,7 @@ namespace Neo::Core
     void AssetDatabase::SetRoot(std::filesystem::path root)
     {
         root_ = std::move(root);
+        NEO_LOG_INFOF("Assets", "Asset database root set to %s.", root_.generic_string().c_str());
     }
 
     const std::filesystem::path& AssetDatabase::Root() const noexcept
@@ -93,8 +96,11 @@ namespace Neo::Core
             || jobSystem_->WorkerCount() == 0
             || shuttingDown_.load(std::memory_order_acquire))
         {
+            NEO_LOG_DEBUG("Assets", "Asset refresh skipped because the database is unavailable or shutting down.");
             return;
         }
+
+        NEO_LOG_INFOF("Assets", "Refreshing asset database from %s.", root_.empty() ? "<empty root>" : root_.generic_string().c_str());
 
         std::vector<AssetRecord> discoveredEntries;
         bool scanFailed = false;
@@ -102,6 +108,7 @@ namespace Neo::Core
         const bool rootExists = !root_.empty() && std::filesystem::exists(root_, rootEc);
         if (rootEc)
         {
+            NEO_LOG_ERRORF("Assets", "Could not inspect asset root %s: %s.", root_.generic_string().c_str(), rootEc.message().c_str());
             return;
         }
 
@@ -315,8 +322,11 @@ namespace Neo::Core
 
         if (scanFailed)
         {
+            NEO_LOG_ERRORF("Assets", "Asset scan failed for %s.", root_.generic_string().c_str());
             return;
         }
+
+        NEO_LOG_INFOF("Assets", "Asset scan discovered %zu file(s).", discoveredEntries.size());
 
         std::sort(discoveredEntries.begin(), discoveredEntries.end(), [](const AssetRecord& lhs, const AssetRecord& rhs)
         {
@@ -360,9 +370,32 @@ namespace Neo::Core
                         }
                     }
 
+                    if (ec)
+                    {
+                        NEO_LOG_WARNINGF("Assets", "Could not read asset size for %s: %s.", path.generic_string().c_str(), ec.message().c_str());
+                    }
+
+                }
+                catch (const std::exception& exception)
+                {
+                    NEO_LOG_ERRORF("Assets", "Asset metadata load failed for %s: %s.", path.generic_string().c_str(), exception.what());
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (generation == activeGeneration_.load(std::memory_order_acquire)
+                        && index < entries_.size()
+                        && entries_[index].path == path)
+                    {
+                        AssetRecord& failedRecord = entries_[index];
+                        failedRecord.sizeBytes = 0;
+                        failedRecord.sizeLabel = FormatAssetSize(0);
+                        failedRecord.loaded = false;
+                        failedRecord.failed = true;
+                        failedRecord.queued = false;
+                        failedRecord.status = "Failed";
+                    }
                 }
                 catch (...)
                 {
+                    NEO_LOG_ERRORF("Assets", "Asset metadata load failed for %s with an unknown exception.", path.generic_string().c_str());
                     std::lock_guard<std::mutex> lock(mutex_);
                     if (generation == activeGeneration_.load(std::memory_order_acquire)
                         && index < entries_.size()
@@ -382,6 +415,7 @@ namespace Neo::Core
 
             if (!queued)
             {
+                NEO_LOG_ERRORF("Assets", "Could not queue metadata load for %s.", discoveredEntries[index].path.generic_string().c_str());
                 std::lock_guard<std::mutex> lock(mutex_);
                 if (scanGeneration == activeGeneration_.load(std::memory_order_acquire)
                     && index < entries_.size()
@@ -402,6 +436,12 @@ namespace Neo::Core
 
     void AssetDatabase::Shutdown()
     {
+        if (jobSystem_ == nullptr && shuttingDown_.load(std::memory_order_acquire))
+        {
+            return;
+        }
+
+        NEO_LOG_INFOF("Assets", "Shutting down asset database. OutstandingJobs=%llu.", static_cast<unsigned long long>(outstandingJobs_.load(std::memory_order_acquire)));
         const bool wasShuttingDown = shuttingDown_.exchange(true, std::memory_order_acq_rel);
         if (!wasShuttingDown)
         {
@@ -434,6 +474,7 @@ namespace Neo::Core
         }
 
         jobSystem_ = nullptr;
+        NEO_LOG_INFO("Assets", "Asset database stopped.");
     }
 
     void AssetDatabase::FinishRefreshJob(const std::shared_ptr<RefreshState>& refreshState, bool retirePendingLoad) noexcept

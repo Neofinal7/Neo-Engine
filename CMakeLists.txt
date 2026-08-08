@@ -142,6 +142,7 @@ set(NEO_ENGINE_FRONTEND_SOURCES
     src/engine/rendering/RendererAssetPaths.cpp
     src/engine/rendering/SmaaShaderConfig.cpp
     src/core/Platform.cpp
+    src/core/Log.cpp
     src/core/Memory.cpp
     src/core/JobSystem.cpp
     src/core/Profiler.cpp
@@ -182,6 +183,7 @@ function(neo_configure_frontend target_name entry_source)
             /MP
             /W4
             /permissive-
+            /Zc:preprocessor
             /EHsc
             /utf-8
         )
@@ -221,6 +223,7 @@ neo_configure_frontend(NeoLauncher src/launcher_main.cpp)
 
 add_executable(NeoProjectHost WIN32
     src/project_main.cpp
+    src/core/Log.cpp
     src/core/Platform.cpp
     src/core/Project.cpp
 )
@@ -241,6 +244,7 @@ if (MSVC)
         /MP
         /W4
         /permissive-
+        /Zc:preprocessor
         /EHsc
         /utf-8
     )
@@ -261,6 +265,7 @@ set_source_files_properties(
     src/project_main.cpp
     src/assets/MeshImporter.cpp
     src/core/Platform.cpp
+    src/core/Log.cpp
     src/core/Memory.cpp
     src/core/JobSystem.cpp
     src/core/Profiler.cpp

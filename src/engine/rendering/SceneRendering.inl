@@ -52,6 +52,14 @@
                     sceneEntities.push_back(entity);
                     selectedSceneNodes.push_back(sceneRegistry.all_of<SelectedSceneNodeTag>(entity));
                 });
+            NEO_LOG_TRACEF(
+                "Renderer",
+                "RenderScene frame=%llu Nodes=%zu Viewport=%ux%u Preview=%s.",
+                static_cast<unsigned long long>(textureStreamingFrame_),
+                sceneEntities.size(),
+                requestedViewportWidth,
+                requestedViewportHeight,
+                previewRender ? "yes" : "no");
             const auto nodeAt = [&](const std::size_t index) -> const SceneNodeState&
                 {
                     return sceneRegistry.get<const SceneNodeState>(sceneEntities[index]);
@@ -71,6 +79,7 @@
             const bool shouldRefreshSceneAssets = cachedSceneDependencyEpoch_ != sceneDependencyEpoch_;
             if (shouldRefreshSceneAssets)
             {
+                NEO_LOG_DEBUGF("Renderer", "Refreshing scene assets. DependencyEpoch=%llu.", static_cast<unsigned long long>(sceneDependencyEpoch_));
                 // Keep the actual refresh on the render thread. The background hot-reload
                 // probe only detects disk changes; resource creation and command-list work
                 // still stay thread-affine here.
@@ -627,6 +636,8 @@
                         std::make_move_iterator(buildResult.drawItems.end()));
                 }
             }
+
+            NEO_LOG_TRACEF("Renderer", "Scene draw list built. DrawItems=%zu DirectionalLights=%u PointLights=%u.", cachedGeometryDrawItems_.size(), directionalLightCount, pointLightCount);
 
             for (const SceneTraversalBuildResult& buildResult : traversalBuildResults)
             {

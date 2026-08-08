@@ -1,5 +1,7 @@
 #pragma once
 
+#include "neo/core/Log.h"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -82,6 +84,7 @@ namespace Neo::HlslMaterialAsset
         std::filesystem::create_directories(path.parent_path(), ec);
         if (ec)
         {
+            NEO_LOG_ERRORF("Shader", "Failed to create material folder: %s.", path.parent_path().generic_string().c_str());
             if (outError != nullptr)
             {
                 *outError = "Failed to create material folder: " + path.parent_path().generic_string();
@@ -92,6 +95,7 @@ namespace Neo::HlslMaterialAsset
         std::ofstream file(path, std::ios::trunc);
         if (!file)
         {
+            NEO_LOG_ERRORF("Shader", "Failed to open HLSL material for writing: %s.", path.generic_string().c_str());
             if (outError != nullptr)
             {
                 *outError = "Failed to write HLSL material: " + path.generic_string();
@@ -102,6 +106,7 @@ namespace Neo::HlslMaterialAsset
         file << BuildShaderSource(parameters);
         if (!file)
         {
+            NEO_LOG_ERRORF("Shader", "Failed while writing HLSL material: %s.", path.generic_string().c_str());
             if (outError != nullptr)
             {
                 *outError = "Failed while writing HLSL material: " + path.generic_string();
@@ -109,6 +114,7 @@ namespace Neo::HlslMaterialAsset
             return false;
         }
 
+        NEO_LOG_INFOF("Shader", "Wrote HLSL material source: %s.", path.generic_string().c_str());
         return true;
     }
 
@@ -119,9 +125,11 @@ namespace Neo::HlslMaterialAsset
         {
             if (std::filesystem::is_regular_file(path, ec) && !ec)
             {
+                NEO_LOG_DEBUGF("Shader", "HLSL material already exists: %s.", path.generic_string().c_str());
                 return true;
             }
 
+            NEO_LOG_ERRORF("Shader", "Material path is not a regular file: %s.", path.generic_string().c_str());
             if (outError != nullptr)
             {
                 *outError = "Material path is not a regular file: " + path.generic_string();
@@ -136,6 +144,7 @@ namespace Neo::HlslMaterialAsset
         std::ifstream file(path, std::ios::binary);
         if (!file)
         {
+            NEO_LOG_ERRORF("Shader", "Failed to open HLSL material: %s.", path.generic_string().c_str());
             if (outError != nullptr)
             {
                 *outError = "Failed to open HLSL material: " + path.generic_string();
@@ -144,6 +153,7 @@ namespace Neo::HlslMaterialAsset
         }
 
         outParameters = DefaultParameters(path.stem().generic_string());
+        NEO_LOG_DEBUGF("Shader", "Loaded HLSL material document: %s.", path.generic_string().c_str());
         return true;
     }
 

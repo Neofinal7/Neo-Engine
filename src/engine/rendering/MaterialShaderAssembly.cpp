@@ -1,4 +1,5 @@
 #include "MaterialShaderAssembly.h"
+#include "neo/core/Log.h"
 
 #include <filesystem>
 #include <fstream>
@@ -25,12 +26,15 @@ namespace Neo::Engine::Internal
             std::ifstream file(filePath, std::ios::binary);
             if (!file)
             {
+                NEO_LOG_ERRORF("Shader", "Failed to open renderer shader template: %s.", filePath.generic_string().c_str());
                 throw std::runtime_error("Failed to open renderer text file: " + filePath.generic_string());
             }
 
-            return std::string(
+            const std::string text = std::string(
                 std::istreambuf_iterator<char>(file),
                 std::istreambuf_iterator<char>());
+            NEO_LOG_DEBUGF("Shader", "Loaded renderer shader template: %s (%zu bytes).", filePath.generic_string().c_str(), text.size());
+            return text;
         }
     }
 
@@ -56,6 +60,7 @@ namespace Neo::Engine::Internal
         source += upgradedUserShader;
         source += "\n\n";
         source += LoadRendererTextFile("MaterialShaderOutput.hlsl");
+        NEO_LOG_DEBUGF("Shader", "Assembled material pixel shader source (%zu bytes, user source=%zu bytes).", source.size(), userShaderSource.size());
         return source;
     }
 }

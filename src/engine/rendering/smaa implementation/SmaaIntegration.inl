@@ -21,6 +21,7 @@
             std::ifstream file(shaderPath, std::ios::binary);
             if (!file)
             {
+                NEO_LOG_ERRORF("Shaders", "Failed to open SMAA shader file: %s.", shaderPath.generic_string().c_str());
                 if (outError != nullptr)
                 {
                     *outError = "Failed to open shader file: " + shaderPath.generic_string();
@@ -38,6 +39,13 @@
             }
 
             const std::string compiledSource = defineBlock + source;
+            NEO_LOG_DEBUGF(
+                "Shaders",
+                "Compiling SMAA shader file=%s entry=%s target=%s variantBytes=%zu.",
+                shaderPath.generic_string().c_str(),
+                entryPoint != nullptr ? entryPoint : "<default>",
+                target != nullptr ? target : "<default>",
+                compiledSource.size());
             return CompileShaderDxil(compiledSource, shaderPath.generic_string().c_str(), entryPoint, target, outError);
         }
 
@@ -52,6 +60,8 @@
             {
                 return existing->second;
             }
+
+            NEO_LOG_INFOF("Shaders", "Creating SMAA pipeline variant: %s.", variantKey.c_str());
 
             const std::filesystem::path sourceFile = std::filesystem::path(__FILE__);
             const std::filesystem::path sourceDirectory = sourceFile.has_parent_path()
@@ -70,6 +80,7 @@
                     CompiledShader shader = CompileSmaaShaderVariant(shaderPath, entryPoint, target, defineBlock, &errorMessage);
                     if (shader.bytecode == nullptr)
                     {
+                        NEO_LOG_ERRORF("Shaders", "SMAA shader compilation failed for %s: %s.", shaderPath.generic_string().c_str(), errorMessage.c_str());
                         throw std::runtime_error(errorMessage.empty()
                             ? ("Failed to compile SMAA shader: " + shaderPath.generic_string())
                             : errorMessage);
@@ -176,11 +187,13 @@
             createSmaaPso(neighborhoodVs, neighborhoodPs, kSceneColorFormat, variant.neighborhoodBlendPso);
 
             auto [insertedIt, inserted] = smaaPipelineVariants_.emplace(variantKey, std::move(variant));
+            NEO_LOG_INFOF("Shaders", "SMAA pipeline variant ready: %s.", variantKey.c_str());
             return insertedIt->second;
         }
 
         void CreateSmaaPipelines()
         {
+            NEO_LOG_INFO("Shaders", "Creating SMAA root signature and default pipeline variant.");
             D3D12_DESCRIPTOR_RANGE smaaRanges[3]{};
             for (UINT index = 0; index < 3; ++index)
             {
@@ -244,6 +257,7 @@
                 "Failed to create SMAA root signature.");
             smaaPipelineVariants_.clear();
             (void)EnsureSmaaPipelineVariant(DefaultProjectSettingsState());
+            NEO_LOG_INFO("Shaders", "SMAA pipelines initialized.");
         }
 
         bool CreateSmaaLookupTexture(

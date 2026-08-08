@@ -1,5 +1,6 @@
 #include "neo/core/Platform.h"
 #include "neo/core/Project.h"
+#include "neo/core/Log.h"
 
 #include <array>
 #include <algorithm>
@@ -102,6 +103,7 @@ namespace
 
     int Fail(const std::string& message, const char* title)
     {
+        NEO_LOG_ERRORF("ProjectHost", "%s: %s", title != nullptr ? title : "Project host failure", message.c_str());
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, message.c_str(), nullptr);
         return -1;
     }
@@ -109,11 +111,27 @@ namespace
 
 int main(int argc, char** argv)
 {
+    Neo::Core::LogConfig logConfig{};
+    logConfig.directory = Neo::Core::Platform::ExecutableDirectory() / "Logs";
+    Neo::Core::Log::Initialize("NeoProjectHost", logConfig);
+    struct LogShutdown
+    {
+        ~LogShutdown()
+        {
+            Neo::Core::Log::Shutdown();
+        }
+    } logShutdown;
+
     std::filesystem::path projectPath = ParseProjectPathFromCommandLine(argc, argv);
     if (projectPath.empty())
     {
         projectPath = FindAdjacentProjectFile();
     }
+
+    NEO_LOG_INFOF(
+        "ProjectHost",
+        "Starting project host. ProjectPath=%s",
+        projectPath.empty() ? "<none>" : projectPath.generic_string().c_str());
 
     if (projectPath.empty())
     {
@@ -133,6 +151,10 @@ int main(int argc, char** argv)
     }
 
     const std::wstring arguments = L"--project \"" + project.ProjectFilePath().wstring() + L"\"";
+    NEO_LOG_INFOF(
+        "ProjectHost",
+        "Launching editor executable=%s",
+        project.EditorExecutablePath().generic_string().c_str());
     if (!Neo::Core::Platform::LaunchProcess(project.EditorExecutablePath(), arguments, &errorMessage))
     {
         return Fail(errorMessage, "Neo Project");

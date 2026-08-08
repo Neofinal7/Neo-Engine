@@ -64,9 +64,11 @@
             if (FAILED(hr))
             {
                 outError = "Failed to create texture array batch resource.";
+                NEO_LOG_ERRORF("Textures", "%s Key=%s HRESULT=0x%08lX.", outError.c_str(), batch.key.c_str(), static_cast<unsigned long>(hr));
                 return false;
             }
 
+            NEO_LOG_INFOF("Textures", "Created texture array batch. Key=%s Capacity=%u.", batch.key.c_str(), batch.capacity);
             return true;
         }
 
@@ -155,6 +157,7 @@
             }
             createdBatch.liveSliceCount = 1;
             outBatchIndex = createdBatchIndex;
+            NEO_LOG_DEBUGF("Textures", "Allocated new texture array slice. Batch=%zu Slice=%u Key=%s.", createdBatchIndex, outSlice, key.c_str());
             return true;
         }
 
@@ -196,6 +199,7 @@
 
             if (batch.liveSliceCount == 0)
             {
+                NEO_LOG_DEBUGF("Textures", "Releasing empty texture array batch %zu.", batchIndex);
                 if (batch.resource != nullptr)
                 {
                     frameUploadGarbage_[frameIndex_].push_back(batch.resource);
@@ -440,6 +444,7 @@
 
                 const std::uint64_t bytes = entry.estimatedBytes;
                 ReleaseTextureCacheEntryAllocation(entry);
+                NEO_LOG_INFOF("Textures", "Evicted texture from streaming cache: %s (%llu bytes).", key.c_str(), static_cast<unsigned long long>(bytes));
                 textureStreamingResidentBytes_ = textureStreamingResidentBytes_ > bytes ? textureStreamingResidentBytes_ - bytes : 0;
                 evictedAny = true;
 

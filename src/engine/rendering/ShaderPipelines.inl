@@ -8,6 +8,7 @@
         {
             if (fileName == nullptr || fileName[0] == '\0')
             {
+                NEO_LOG_ERROR("Shaders", "Renderer shader file name is empty.");
                 throw std::runtime_error("Renderer shader file name is empty.");
             }
 
@@ -21,16 +22,20 @@
             std::ifstream file(shaderPath, std::ios::binary);
             if (!file)
             {
+                NEO_LOG_ERRORF("Shaders", "Failed to open renderer shader file: %s.", shaderPath.generic_string().c_str());
                 throw std::runtime_error("Failed to open renderer shader file: " + shaderPath.generic_string());
             }
 
-            return std::string(
+            const std::string source = std::string(
                 std::istreambuf_iterator<char>(file),
                 std::istreambuf_iterator<char>());
+            NEO_LOG_DEBUGF("Shaders", "Loaded renderer shader file=%s bytes=%zu.", shaderPath.generic_string().c_str(), source.size());
+            return source;
         }
 
         void CreateScenePipelines()
         {
+            NEO_LOG_INFO("Shaders", "Loading and compiling built-in renderer shaders.");
             const std::string kLineVertexShaderSource =
                 loadRendererShaderSource("LineVertex.hlsl");
 
@@ -71,8 +76,16 @@
                     CompiledShader shader = CompileShaderDxil(source, sourceName, entryPoint, target, &errorMessage);
                     if (shader.bytecode == nullptr)
                     {
+                        NEO_LOG_ERRORF(
+                            "Shaders",
+                            "Built-in shader failed. Source=%s Entry=%s Target=%s Error=%s",
+                            sourceName != nullptr ? sourceName : "<embedded>",
+                            entryPoint != nullptr ? entryPoint : "<default>",
+                            target != nullptr ? target : "<default>",
+                            errorMessage.c_str());
                         throw std::runtime_error(errorMessage.empty() ? "Failed to compile scene shader." : errorMessage);
                     }
+                    NEO_LOG_DEBUGF("Shaders", "Built-in shader ready. Source=%s.", sourceName != nullptr ? sourceName : "<embedded>");
                     return shader;
                 };
 
@@ -484,4 +497,5 @@
             ResizeSceneVertexBuffer(sceneOverlayLineVertexBuffer_, sceneOverlayLineMapped_, sceneOverlayLineVertexCapacity_, kSceneVertexCapacity * static_cast<UINT>(kFrameCount));
             sceneLineScratch_.reserve(4096);
             sceneOverlayLineScratch_.reserve(1536);
+            NEO_LOG_INFO("Shaders", "Built-in renderer pipelines created successfully.");
         }

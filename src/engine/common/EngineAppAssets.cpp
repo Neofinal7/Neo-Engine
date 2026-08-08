@@ -1,6 +1,7 @@
 #include "EngineAppAssets.h"
 
 #include "EngineAppCommon.h"
+#include <neo/core/Log.h>
 
 #include <algorithm>
 #include <array>
@@ -150,6 +151,7 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
         UINT& outHeight,
         std::string& outError)
     {
+        NEO_LOG_DEBUGF("Assets", "Loading image for processing: %s.", texturePath.generic_string().c_str());
         ScopedComInitialization com(COINIT_APARTMENTTHREADED);
         if (!com.IsUsable())
         {
@@ -226,6 +228,7 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
             return false;
         }
 
+        NEO_LOG_INFOF("Assets", "Loaded image for processing: %s (%ux%u).", texturePath.generic_string().c_str(), outWidth, outHeight);
         return true;
     }
 
@@ -240,6 +243,7 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
         outWidth = 0;
         outHeight = 0;
         outError = "HDR texture import requires an HLSL-native image loader; legacy graph material support has been removed: " + texturePath.generic_string();
+        NEO_LOG_ERROR("Assets", outError);
         return false;
     }
 
@@ -548,6 +552,7 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
         UINT& outHeight,
         std::string& outError)
     {
+        NEO_LOG_DEBUGF("Assets", "Loading DDS BC1 top mip for processing: %s.", texturePath.generic_string().c_str());
         UINT mipCount = 0;
         if (!ReadDdsDxt1Header(texturePath, outWidth, outHeight, mipCount))
         {
@@ -645,6 +650,7 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
             }
         }
 
+        NEO_LOG_INFOF("Assets", "Loaded DDS BC1 top mip: %s (%ux%u, %u mip(s)).", texturePath.generic_string().c_str(), outWidth, outHeight, mipCount);
         return true;
     }
 
@@ -654,6 +660,7 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
         if (!file)
         {
             outError = "Failed to write optimized texture: " + outputPath.generic_string();
+            NEO_LOG_ERROR("Assets", outError);
             return false;
         }
 
@@ -684,11 +691,22 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
         {
             file.write(reinterpret_cast<const char*>(mip.blocks.data()), static_cast<std::streamsize>(mip.blocks.size()));
         }
-        return static_cast<bool>(file);
+        const bool wroteFile = static_cast<bool>(file);
+        if (wroteFile)
+        {
+            NEO_LOG_INFOF("Assets", "Wrote optimized texture: %s (%ux%u, %zu mip(s)).", outputPath.generic_string().c_str(), width, height, mips.size());
+        }
+        else
+        {
+            outError = "Failed while writing optimized texture: " + outputPath.generic_string();
+            NEO_LOG_ERROR("Assets", outError);
+        }
+        return wroteFile;
     }
 
     bool BuildDxt1Texture(const std::filesystem::path& sourcePath, std::filesystem::path& outOptimizedPath, std::string& outError)
     {
+        NEO_LOG_INFOF("Assets", "Building optimized BC1 texture from: %s.", sourcePath.generic_string().c_str());
         if (!IsSourceTextureAssetPath(sourcePath))
         {
             return false;
@@ -744,7 +762,12 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
         }
 
         outOptimizedPath = OptimizedTexturePathForSource(sourcePath);
-        return WriteDdsDxt1(outOptimizedPath, width, height, mips, outError);
+        const bool built = WriteDdsDxt1(outOptimizedPath, width, height, mips, outError);
+        if (!built)
+        {
+            NEO_LOG_ERRORF("Assets", "Texture optimization failed for %s: %s.", sourcePath.generic_string().c_str(), outError.c_str());
+        }
+        return built;
     }
 
     const char* DefaultPbrShaderTemplate()
@@ -795,8 +818,7 @@ bool IsMeshAssetPath(const std::filesystem::path& path)
         {
             output += message;
         }
-        OutputDebugStringA(output.c_str());
-        OutputDebugStringA("\n");
+        NEO_LOG_CRITICAL("Physics", output);
         return true;
     }
 #endif

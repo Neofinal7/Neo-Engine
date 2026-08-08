@@ -47,6 +47,10 @@
                 memoryBudget,
                 96ull * 1024ull * 1024ull,
                 4096ull * 1024ull * 1024ull);
+            NEO_LOG_INFOF(
+                "GPU",
+                "Texture streaming budget configured: %llu MiB.",
+                static_cast<unsigned long long>(textureStreamingBudgetBytes_ / (1024ull * 1024ull)));
         }
 
         void ConfigureSceneVrsSupport()
@@ -61,10 +65,18 @@
             {
                 sceneVrs1CanChange_ = options6.VariableShadingRateTier >= D3D12_VARIABLE_SHADING_RATE_TIER_1;
             }
+
+            NEO_LOG_INFOF(
+                "GPU",
+                "Variable-rate shading support: tier1=%s additionalRates=%s canChange=%s.",
+                sceneVrs1Supported_ ? "yes" : "no",
+                sceneVrs1AdditionalRatesSupported_ ? "yes" : "no",
+                sceneVrs1CanChange_ ? "yes" : "no");
         }
 
         void CreateDevice()
         {
+            NEO_LOG_INFO("GPU", "Enumerating hardware adapters for D3D12.");
             ComPtr<IDXGIAdapter1> hardwareAdapter;
             for (UINT adapterIndex = 0;
                 factory_->EnumAdapterByGpuPreference(
@@ -77,8 +89,16 @@
                 hardwareAdapter->GetDesc1(&desc);
                 if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
                 {
+                    NEO_LOG_DEBUGF("GPU", "Skipping software adapter at index %u.", adapterIndex);
                     continue;
                 }
+
+                NEO_LOG_INFOF(
+                    "GPU",
+                    "Testing hardware adapter %u. DedicatedMemory=%llu MiB SharedMemory=%llu MiB.",
+                    adapterIndex,
+                    static_cast<unsigned long long>(desc.DedicatedVideoMemory / (1024ull * 1024ull)),
+                    static_cast<unsigned long long>(desc.SharedSystemMemory / (1024ull * 1024ull)));
 
                 ComPtr<ID3D12Device> testDevice;
                 if (SUCCEEDED(D3D12CreateDevice(hardwareAdapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&testDevice))))
@@ -88,12 +108,16 @@
                         D3D_FEATURE_LEVEL_11_0,
                         IID_PPV_ARGS(&device_)),
                         "Failed to create D3D12 device.");
+                    NEO_LOG_INFOF("GPU", "Selected hardware adapter %u for D3D12.", adapterIndex);
                     ConfigureTextureStreamingBudget(hardwareAdapter.Get());
                     ConfigureSceneVrsSupport();
                     return;
                 }
+
+                NEO_LOG_WARNINGF("GPU", "Hardware adapter %u does not support D3D feature level 11.0.", adapterIndex);
             }
 
+            NEO_LOG_WARNING("GPU", "No usable hardware adapter was found; falling back to WARP.");
             ComPtr<IDXGIAdapter> warpAdapter;
             ThrowIfFailed(factory_->EnumWarpAdapter(IID_PPV_ARGS(&warpAdapter)), "Failed to get WARP adapter.");
             ThrowIfFailed(D3D12CreateDevice(
@@ -107,10 +131,12 @@
                 ConfigureTextureStreamingBudget(warpAdapter1.Get());
             }
             ConfigureSceneVrsSupport();
+            NEO_LOG_INFO("GPU", "WARP D3D12 device created.");
         }
 
         void CreateCommandObjects()
         {
+            NEO_LOG_INFO("GPU", "Creating D3D12 command queue, allocators, descriptor heaps, and fence.");
             D3D12_COMMAND_QUEUE_DESC queueDesc{};
             queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
             ThrowIfFailed(device_->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&commandQueue_)),
@@ -173,6 +199,8 @@
             {
                 throw std::runtime_error("Failed to create fence event.");
             }
+
+            NEO_LOG_INFO("GPU", "D3D12 command objects created.");
         }
 
         void CreateSwapChain()
@@ -210,6 +238,13 @@
             ThrowIfFailed(factory_->MakeWindowAssociation(nativeWindow_, DXGI_MWA_NO_ALT_ENTER), "Failed to configure DXGI window association.");
             ThrowIfFailed(swapChain1.As(&swapChain_), "Failed to acquire IDXGISwapChain3 interface.");
             frameIndex_ = swapChain_->GetCurrentBackBufferIndex();
+            NEO_LOG_INFOF(
+                "GPU",
+                "Swap chain created. Size=%ux%u Buffers=%u Tearing=%s.",
+                width_,
+                height_,
+                kFrameCount,
+                allowTearing_ ? "yes" : "no");
         }
 
         void CreateRenderTargets()
@@ -224,6 +259,8 @@
                 renderTargetStates_[i] = D3D12_RESOURCE_STATE_PRESENT;
                 rtvHandle.ptr += rtvDescriptorSize_;
             }
+
+            NEO_LOG_INFOF("GPU", "Created %u swap-chain render targets.", kFrameCount);
         }
 
         void CreateImGui()
@@ -252,6 +289,7 @@
             ImFont* editorFont = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 20.0f, &fontConfig);
             if (editorFont == nullptr)
             {
+                NEO_LOG_WARNING("UI", "Segoe UI could not be loaded; using ImGui's default font.");
                 editorFont = io.Fonts->AddFontDefault();
             }
             io.FontDefault = editorFont;
@@ -281,4 +319,5 @@
                 throw std::runtime_error("Failed to initialize ImGui DX12 backend.");
             }
             imguiDx12Initialized_ = true;
+            NEO_LOG_INFO("UI", "ImGui SDL3 and D3D12 backends initialized.");
         }

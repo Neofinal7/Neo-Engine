@@ -1,5 +1,7 @@
 #include "EngineAppCommon.h"
 
+#include <neo/core/Log.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cstdarg>
@@ -28,7 +30,9 @@ namespace Neo::Engine::Internal
                 << std::hex
                 << std::uppercase
                 << static_cast<unsigned long>(hr);
-            throw std::runtime_error(stream.str());
+            const std::string errorMessage = stream.str();
+            NEO_LOG_ERROR("D3D12", errorMessage);
+            throw std::runtime_error(errorMessage);
         }
     }
 
@@ -91,8 +95,7 @@ namespace Neo::Engine::Internal
         vsnprintf(buffer, sizeof(buffer), fmt, list);
         va_end(list);
 
-        OutputDebugStringA(buffer);
-        OutputDebugStringA("\n");
+        NEO_LOG_TRACE("Physics", buffer);
     }
 
     std::string ToLowerAsciiCopy(std::string_view text)

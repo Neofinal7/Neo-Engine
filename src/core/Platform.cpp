@@ -1,4 +1,5 @@
 #include "neo/core/Platform.h"
+#include "neo/core/Log.h"
 
 #include <vector>
 #include <thread>
@@ -23,8 +24,7 @@ namespace Neo::Core
 
     void Platform::DebugPrint(std::string_view text)
     {
-        std::string message{text};
-        OutputDebugStringA(message.c_str());
+        Log::Write(LogLevel::Debug, "Platform", text);
     }
 
     std::filesystem::path Platform::ExecutablePath()
@@ -87,16 +87,22 @@ namespace Neo::Core
     {
         if (SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
         {
+            Log::Write(LogLevel::Debug, "Platform", "Enabled per-monitor-v2 DPI awareness.");
             return true;
         }
 
-        return SetProcessDPIAware() != 0;
+        const bool enabled = SetProcessDPIAware() != 0;
+        Log::Write(enabled ? LogLevel::Debug : LogLevel::Warning, "Platform", enabled
+            ? "Enabled legacy process DPI awareness."
+            : "Failed to enable process DPI awareness.");
+        return enabled;
     }
 
     bool Platform::LaunchProcess(const std::filesystem::path& executablePath, std::wstring_view arguments, std::string* outError)
     {
         if (executablePath.empty())
         {
+            Log::Write(LogLevel::Error, "Platform", "LaunchProcess rejected an empty executable path.");
             if (outError != nullptr)
             {
                 *outError = "Executable path is empty.";
@@ -107,6 +113,7 @@ namespace Neo::Core
         std::error_code ec;
         if (!std::filesystem::is_regular_file(executablePath, ec) || ec)
         {
+            NEO_LOG_ERRORF("Platform", "Executable not found: %s.", executablePath.generic_string().c_str());
             if (outError != nullptr)
             {
                 *outError = "Executable not found: " + executablePath.generic_string();
@@ -146,6 +153,7 @@ namespace Neo::Core
             if (outError != nullptr)
             {
                 const DWORD error = GetLastError();
+                NEO_LOG_ERRORF("Platform", "CreateProcessW failed with Win32 error %lu for %s.", static_cast<unsigned long>(error), executablePath.generic_string().c_str());
                 *outError = "Failed to launch process (" + std::to_string(error) + "): " + executablePath.generic_string();
             }
             return false;
@@ -153,6 +161,7 @@ namespace Neo::Core
 
         CloseHandle(processInfo.hThread);
         CloseHandle(processInfo.hProcess);
+        NEO_LOG_INFOF("Platform", "Launched process: %s.", executablePath.generic_string().c_str());
         return true;
     }
 }

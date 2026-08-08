@@ -623,10 +623,13 @@
         {
             if (materialPath.empty())
             {
+                NEO_LOG_WARNING("MaterialEditor", "Material editor launch requested without a material path.");
                 return false;
             }
 
             const std::filesystem::path graphEditorPath = HlslMaterialEditorExecutablePath();
+            NEO_LOG_INFOF("MaterialEditor", "Launching HLSL material editor: executable=%s material=%s.",
+                graphEditorPath.generic_string().c_str(), materialPath.generic_string().c_str());
             const std::filesystem::path HLSLRoot = std::filesystem::current_path() / "third_party" / "HLSL";
             const std::wstring arguments =
                 L"--material \"" + materialPath.wstring() + L"\" --path \"" + HLSLRoot.wstring() + L"\"";
@@ -634,10 +637,10 @@
             std::string errorMessage;
             if (!Neo::Core::Platform::LaunchProcess(graphEditorPath, arguments, &errorMessage))
             {
-                Neo::Core::Platform::DebugPrint(errorMessage);
-                Neo::Core::Platform::DebugPrint("\n");
+                NEO_LOG_ERRORF("MaterialEditor", "Failed to launch HLSL material editor: %s.", errorMessage.c_str());
                 return false;
             }
+            NEO_LOG_INFO("MaterialEditor", "HLSL material editor process launched.");
             return true;
         }
 
@@ -803,11 +806,13 @@
             catch (const std::exception& ex)
             {
                 materialEditorStatus_ = ex.what();
+                NEO_LOG_ERRORF("MaterialEditor", "Material preview reload failed: %s.", ex.what());
                 return;
             }
             catch (...)
             {
                 materialEditorStatus_ = "Material preview reload failed.";
+                NEO_LOG_ERROR("MaterialEditor", "Material preview reload failed with an unknown exception.");
                 return;
             }
             if (result.materialPath != ResolveAssetPath(currentProject_.ContentPath(), materialEditorAssetPath_))
@@ -825,6 +830,7 @@
             else if (!result.error.empty())
             {
                 materialEditorStatus_ = result.error;
+                NEO_LOG_ERRORF("MaterialEditor", "Material preview reload reported an error: %s.", result.error.c_str());
             }
         }
 
@@ -846,6 +852,7 @@
             const std::filesystem::file_time_type currentWriteTime = std::filesystem::last_write_time(materialPath, previewEc);
             if (previewEc)
             {
+                NEO_LOG_WARNINGF("MaterialEditor", "Could not inspect material preview timestamp: %s.", materialPath.generic_string().c_str());
                 return;
             }
 
@@ -870,6 +877,7 @@
             {
                 materialEditorPreviewReloadPending_ = true;
                 materialEditorPreviewReloadFuture_ = engineJobSystem_.EnqueueFuture(buildReloadResult);
+                NEO_LOG_DEBUGF("MaterialEditor", "Queued material preview reload: %s.", materialPath.generic_string().c_str());
                 return;
             }
 
@@ -884,6 +892,7 @@
             else if (!result.error.empty())
             {
                 materialEditorStatus_ = result.error;
+                NEO_LOG_ERRORF("MaterialEditor", "Material preview load failed: %s.", result.error.c_str());
             }
         }
 
@@ -906,6 +915,7 @@
             {
                 cacheEntry.loadFailed = true;
                 cacheEntry.error = "Failed to stat texture thumbnail source.";
+                NEO_LOG_WARNINGF("Assets", "Could not inspect thumbnail source: %s.", asset.path.generic_string().c_str());
                 return;
             }
 
@@ -979,6 +989,7 @@
                     cacheEntry.error = ex.what();
                     cacheEntry.pendingPixels.clear();
                     cacheEntry.uploadPending = false;
+                    NEO_LOG_ERRORF("Assets", "Texture thumbnail job failed: %s.", ex.what());
                     return;
                 }
                 catch (...)
@@ -987,6 +998,7 @@
                     cacheEntry.error = "Texture thumbnail loading failed.";
                     cacheEntry.pendingPixels.clear();
                     cacheEntry.uploadPending = false;
+                    NEO_LOG_ERROR("Assets", "Texture thumbnail job failed with an unknown exception.");
                     return;
                 }
                 cacheEntry.resolvedPath = result.resolvedPath;
@@ -1010,11 +1022,13 @@
             {
                 cacheEntry.loadFailed = true;
                 cacheEntry.error = thumbnailError;
+                NEO_LOG_ERRORF("Assets", "Failed to upload thumbnail for %s: %s.", asset.relativePath.c_str(), thumbnailError.c_str());
             }
             else
             {
                 cacheEntry.loadFailed = false;
                 cacheEntry.error.clear();
+                NEO_LOG_DEBUGF("Assets", "Uploaded thumbnail for %s (%ux%u).", asset.relativePath.c_str(), cacheEntry.width, cacheEntry.height);
             }
 
             cacheEntry.pendingPixels.clear();
@@ -1877,12 +1891,14 @@
 
         void ShowEngineMessageBox(SDL_MessageBoxFlags flags, const char* title, const char* message) const
         {
+            NEO_LOG_INFOF("UI", "Message box [%s]: %s", title != nullptr ? title : "<untitled>", message != nullptr ? message : "<empty>");
             SDL_ShowSimpleMessageBox(flags, title, message, window_);
         }
 
 
         bool ConfirmEngineMessageBox(const char* title, const char* message) const
         {
+            NEO_LOG_INFOF("UI", "Confirmation requested [%s]: %s", title != nullptr ? title : "<untitled>", message != nullptr ? message : "<empty>");
             const SDL_MessageBoxButtonData buttons[] =
             {
                 { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel" },
@@ -1900,7 +1916,9 @@
             };
 
             int buttonId = 0;
-            return SDL_ShowMessageBox(&data, &buttonId) && buttonId == 1;
+            const bool confirmed = SDL_ShowMessageBox(&data, &buttonId) && buttonId == 1;
+            NEO_LOG_INFOF("UI", "Confirmation result [%s]: %s.", title != nullptr ? title : "<untitled>", confirmed ? "confirmed" : "cancelled");
+            return confirmed;
         }
 
 
@@ -1917,12 +1935,14 @@
             {
             case SDL_EVENT_QUIT:
                 quitRequested_ = true;
+                NEO_LOG_INFO("Input", "SDL quit event received.");
                 return;
 
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
                 if (event.window.windowID == mainWindowId)
                 {
                     quitRequested_ = true;
+                    NEO_LOG_INFO("Input", "Main window close requested.");
                 }
                 return;
 
@@ -1936,6 +1956,7 @@
                     {
                         clientWidth_ = static_cast<UINT>(std::max(pixelWidth, 0));
                         clientHeight_ = static_cast<UINT>(std::max(pixelHeight, 0));
+                        NEO_LOG_INFOF("Window", "Window pixel size changed to %ux%u.", clientWidth_, clientHeight_);
                         renderer_.HandleResize(clientWidth_, clientHeight_);
                     }
                 }
@@ -1948,6 +1969,7 @@
                     && mode_ != AppMode::Launcher
                     && !imguiHandled)
                 {
+                    NEO_LOG_DEBUG("Input", "F2 rename shortcut pressed.");
                     BeginRenameSelectedGameObject();
                 }
                 return;
@@ -1962,6 +1984,7 @@
                     {
                         SDL_SetWindowRelativeMouseMode(window_, false);
                     }
+                    NEO_LOG_DEBUG("Input", "Main window focus lost; camera input disabled.");
                 }
                 return;
 

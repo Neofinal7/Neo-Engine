@@ -1,5 +1,6 @@
 #include "neo/core/TaskGraph.h"
 
+#include "neo/core/Log.h"
 #include "neo/core/Platform.h"
 
 #include <stdexcept>
@@ -83,9 +84,12 @@ namespace Neo::Core
 
         if (definitions_.empty())
         {
+            NEO_LOG_DEBUG("TaskGraph", "Dispatch requested with no task definitions.");
             execution_.reset();
             return;
         }
+
+        NEO_LOG_DEBUGF("TaskGraph", "Dispatching %zu task(s).", definitions_.size());
 
         auto state = std::make_shared<ExecutionState>(definitions_.size());
         state->jobSystem = &jobSystem;
@@ -116,6 +120,7 @@ namespace Neo::Core
 
         if (scheduledRoots == 0)
         {
+            NEO_LOG_ERROR("TaskGraph", "TaskGraph dispatch found no runnable root tasks.");
             MarkExecutionFailed(state, "TaskGraph deadlocked before execution: no tasks were runnable. Check for cyclic or unsatisfied dependencies.");
         }
     }
@@ -218,8 +223,7 @@ namespace Neo::Core
             state->failed.store(true, std::memory_order_release);
         }
 
-        Platform::DebugPrint(state->failureMessage);
-        Platform::DebugPrint("\n");
+        NEO_LOG_ERROR("TaskGraph", state->failureMessage);
         state->activityEpoch.fetch_add(1, std::memory_order_acq_rel);
         state->activityEpoch.notify_all();
     }
@@ -246,8 +250,7 @@ namespace Neo::Core
 
         if (reported)
         {
-            Platform::DebugPrint(state->failureMessage);
-            Platform::DebugPrint("\n");
+            NEO_LOG_ERROR("TaskGraph", state->failureMessage);
         }
 
         state->activityEpoch.fetch_add(1, std::memory_order_acq_rel);
@@ -277,10 +280,12 @@ namespace Neo::Core
             }
             catch (const std::exception& exception)
             {
+                NEO_LOG_ERRORF("TaskGraph", "Task %zu threw an exception: %s.", index, exception.what());
                 RecordExecutionFailure(state, std::string("TaskGraph task failed: ") + exception.what());
             }
             catch (...)
             {
+                NEO_LOG_ERRORF("TaskGraph", "Task %zu threw an unknown exception.", index);
                 RecordExecutionFailure(state, "TaskGraph task failed with an unknown exception.");
             }
         }
@@ -348,6 +353,7 @@ namespace Neo::Core
 
         if (state->jobSystem == nullptr)
         {
+            NEO_LOG_DEBUGF("TaskGraph", "Executing task %zu synchronously because no JobSystem was provided.", index);
             ExecuteNode(state, index);
             return;
         }
@@ -359,6 +365,7 @@ namespace Neo::Core
 
         if (!queued)
         {
+            NEO_LOG_ERRORF("TaskGraph", "Could not queue task %zu because the JobSystem is not running.", index);
             const std::size_t activeTasks = state->activeTasks.fetch_sub(1, std::memory_order_acq_rel) - 1;
             RecordExecutionFailure(state, "TaskGraph could not schedule a task because the JobSystem is not running.");
             if (activeTasks == 0)

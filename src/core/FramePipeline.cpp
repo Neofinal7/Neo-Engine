@@ -1,4 +1,5 @@
 #include "neo/core/FramePipeline.h"
+#include "neo/core/Log.h"
 
 #include <algorithm>
 
@@ -21,6 +22,10 @@ namespace Neo::Core
         // spending many frames trying to catch up.
         constexpr double kMaximumFrameDeltaSeconds = 0.25;
         const double deltaSeconds = std::clamp(rawDeltaSeconds, 0.0, kMaximumFrameDeltaSeconds);
+        if (rawDeltaSeconds > kMaximumFrameDeltaSeconds)
+        {
+            NEO_LOG_WARNINGF("Frame", "Frame delta clamped from %.3f seconds to %.3f seconds.", rawDeltaSeconds, kMaximumFrameDeltaSeconds);
+        }
 
         if (deltaSeconds > 0.0)
         {
@@ -53,12 +58,19 @@ namespace Neo::Core
         info_.deltaSeconds = deltaSeconds;
         info_.smoothedDeltaSeconds = clock_.SmoothedDeltaSeconds();
         profiler_.BeginFrame();
+        NEO_LOG_TRACEF("Frame", "Begin frame=%llu delta=%.6f smoothed=%.6f.",
+            static_cast<unsigned long long>(info_.frameIndex),
+            info_.deltaSeconds,
+            info_.smoothedDeltaSeconds);
         return info_;
     }
 
     void FramePipeline::EndFrame()
     {
         profiler_.EndFrame();
+        NEO_LOG_TRACEF("Frame", "End frame=%llu profile_ms=%.3f.",
+            static_cast<unsigned long long>(info_.frameIndex),
+            profiler_.LastFrameMilliseconds());
     }
 
     FrameReport FramePipeline::Report() const noexcept

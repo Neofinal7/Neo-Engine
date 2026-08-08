@@ -59,6 +59,7 @@
         {
             if (staticMeshEditorUndoStack_.empty())
             {
+                NEO_LOG_DEBUG("Editor", "Static mesh editor undo requested with an empty stack.");
                 return false;
             }
 
@@ -74,6 +75,7 @@
             RebuildPhysicsBodiesIfPlaying();
             staticMeshEditorEditTransactionActive_ = false;
             MarkProjectDirty();
+            NEO_LOG_INFOF("Editor", "Undid static mesh collision edit: %s.", snapshot.assetPath.c_str());
             return true;
         }
 
@@ -82,6 +84,7 @@
         {
             if (viewportMode_ == ViewportMode::Play || assetPath.empty())
             {
+                NEO_LOG_WARNINGF("Editor", "Rejected static mesh insertion: %s.", assetPath.c_str());
                 return;
             }
 
@@ -101,11 +104,13 @@
             SortSceneRegistry(sceneRegistry_);
             SetSingleSceneSelection(SceneNodeIndexOfEntity(sceneRegistry_, entity), false);
             MarkProjectDirty();
+            NEO_LOG_INFOF("Editor", "Added static mesh scene node: %s.", assetPath.c_str());
         }
 
 
         void StartSimulation()
         {
+            NEO_LOG_INFO("Physics", "Starting play simulation.");
             if (viewportMode_ != ViewportMode::Play)
             {
                 sceneRegistry_.clear<PlaySessionTransformBackupComponent>();
@@ -122,6 +127,7 @@
 
             simulationPaused_ = false;
             MarkProjectDirty();
+            NEO_LOG_INFO("Physics", "Play simulation is running.");
         }
 
 
@@ -171,6 +177,7 @@
             std::ifstream file(settingsPath);
             if (!file)
             {
+                NEO_LOG_DEBUGF("Assets", "Mesh collision settings not found: %s.", settingsPath.generic_string().c_str());
                 return settings;
             }
 
@@ -312,6 +319,7 @@
             }
             settings.defaultMaterial = ClampMaterialState(settings.defaultMaterial);
             settings.defaultShaderPath = settings.defaultMaterial.shaderPath;
+            NEO_LOG_DEBUGF("Assets", "Loaded mesh collision settings: %s (mode=%s).", relativePath.c_str(), MeshCollisionModeLabel(settings.mode));
             return settings;
         }
 
@@ -329,6 +337,7 @@
             std::ofstream file(settingsPath, std::ios::trunc);
             if (!file)
             {
+                NEO_LOG_ERRORF("Assets", "Failed to write mesh collision settings: %s.", settingsPath.generic_string().c_str());
                 return;
             }
 
@@ -377,6 +386,14 @@
                 << defaultMaterial.brightness << ','
                 << defaultMaterial.saturation << '\n';
             file << "defaultShader=" << defaultMaterial.shaderPath << '\n';
+            if (!file)
+            {
+                NEO_LOG_ERRORF("Assets", "Failed while writing mesh collision settings: %s.", settingsPath.generic_string().c_str());
+            }
+            else
+            {
+                NEO_LOG_DEBUGF("Assets", "Saved mesh collision settings: %s.", settingsPath.generic_string().c_str());
+            }
         }
 
 
@@ -410,6 +427,7 @@
         {
             if (relativePath.empty())
             {
+                NEO_LOG_WARNING("Editor", "Static mesh editor requested without an asset path.");
                 return;
             }
 
@@ -417,6 +435,7 @@
             staticMeshEditorOpen_ = true;
             (void)MeshCollisionSettingsForAsset(relativePath);
             FrameStaticMeshEditorCameraToBounds(StaticMeshPreviewForAsset(relativePath).bounds);
+            NEO_LOG_INFOF("Editor", "Opened static mesh editor: %s.", relativePath.c_str());
         }
 
 
@@ -424,6 +443,7 @@
         {
             if (relativePath.empty())
             {
+                NEO_LOG_WARNING("MaterialEditor", "Material editor requested without an asset path.");
                 return;
             }
 
@@ -444,6 +464,7 @@
             }
 
             FrameMaterialEditorPreviewCamera();
+            NEO_LOG_INFOF("MaterialEditor", "Opened material editor: %s.", relativePath.c_str());
         }
 
 
@@ -451,6 +472,7 @@
         {
             if (relativePath.empty())
             {
+                NEO_LOG_WARNING("MaterialEditor", "Material graph editor requested without an asset path.");
                 return;
             }
 
@@ -469,11 +491,13 @@
             const std::filesystem::path HLSLRoot = std::filesystem::current_path() / "third_party" / "HLSL";
             if (materialGraphEditorSession_->Open(materialPath, HLSLRoot))
             {
+                NEO_LOG_INFOF("MaterialEditor", "Opened material graph editor: %s.", relativePath.c_str());
                 saveStatusMessage_ = "Opened HLSL material Editor";
                 saveStatusTimer_ = 2.0f;
             }
             else
             {
+                NEO_LOG_ERRORF("MaterialEditor", "Failed to open material graph editor: %s.", relativePath.c_str());
                 saveStatusMessage_ = "Failed to open HLSL material Editor";
                 saveStatusTimer_ = 3.0f;
             }

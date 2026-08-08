@@ -59,6 +59,7 @@
                     std::size(message),
                     "Failed to create geometry pipeline state. HRESULT=0x%08lX",
                     static_cast<unsigned long>(hr));
+                std::string detailedMessage(message);
 
                 ComPtr<ID3D12InfoQueue> infoQueue;
                 if (device_ != nullptr && SUCCEEDED(device_.As(&infoQueue)) && infoQueue->GetNumStoredMessages() > 0)
@@ -72,13 +73,16 @@
                         if (SUCCEEDED(infoQueue->GetMessage(messageIndex, d3dMessage, &messageLength))
                             && d3dMessage->pDescription != nullptr)
                         {
-                            throw std::runtime_error(std::string(message) + "\n" + d3dMessage->pDescription);
+                            detailedMessage += "\n";
+                            detailedMessage += d3dMessage->pDescription;
                         }
                     }
                 }
 
-                throw std::runtime_error(message);
+                NEO_LOG_ERROR("Shaders", detailedMessage);
+                throw std::runtime_error(detailedMessage);
             }
+            NEO_LOG_DEBUGF("Shaders", "Geometry pipeline state created for shader=%s.", pixelShader.sourceName.c_str());
             return pipelineState;
         }
 
@@ -102,6 +106,7 @@
             {
                 entry.dirty = false;
                 entry.error = "Failed to stat shader: " + resolvedShaderPath.generic_string();
+                NEO_LOG_ERROR("Shaders", entry.error);
                 return entry.pipelineState != nullptr ? entry.pipelineState.Get() : defaultGeometryPso_.Get();
             }
 
@@ -117,6 +122,7 @@
             {
                 entry.dirty = false;
                 entry.error = "Failed to open shader: " + resolvedShaderPath.generic_string();
+                NEO_LOG_ERROR("Shaders", entry.error);
                 return entry.pipelineState != nullptr ? entry.pipelineState.Get() : defaultGeometryPso_.Get();
             }
 
@@ -129,9 +135,11 @@
                 entry.error = shaderSizeError
                     ? "Failed to size shader: " + resolvedShaderPath.generic_string()
                     : "Shader source is too large: " + resolvedShaderPath.generic_string();
+                NEO_LOG_ERROR("Shaders", entry.error);
                 return entry.pipelineState != nullptr ? entry.pipelineState.Get() : defaultGeometryPso_.Get();
             }
 
+            NEO_LOG_INFOF("Shaders", "Compiling project material shader: %s.", resolvedShaderPath.generic_string().c_str());
             std::string userShaderSource((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
             const std::string fullShaderSource = BuildMaterialPixelShaderSource(userShaderSource);
 
@@ -145,6 +153,7 @@
                 entry.lastValidatedFrame = textureStreamingTickMs_;
                 entry.dirty = false;
                 entry.error = errorMessage;
+                NEO_LOG_ERRORF("Shaders", "Project material shader failed: %s. Error=%s.", resolvedShaderPath.generic_string().c_str(), entry.error.c_str());
                 return entry.pipelineState != nullptr ? entry.pipelineState.Get() : defaultGeometryPso_.Get();
             }
 
@@ -155,8 +164,17 @@
             entry.lastValidatedFrame = textureStreamingTickMs_;
             entry.dirty = false;
             entry.error.clear();
-            entry.pipelineState = CreateGeometryPipelineState(pixelShader);
+            try
+            {
+                entry.pipelineState = CreateGeometryPipelineState(pixelShader);
+            }
+            catch (const std::exception& exception)
+            {
+                NEO_LOG_ERRORF("Shaders", "Could not create geometry pipeline for %s: %s.", resolvedShaderPath.generic_string().c_str(), exception.what());
+                throw;
+            }
             RegisterSceneDependencyChange();
+            NEO_LOG_INFOF("Shaders", "Project material shader ready: %s.", resolvedShaderPath.generic_string().c_str());
             return entry.pipelineState.Get();
         }
 
@@ -228,16 +246,19 @@
             {
                 result = sceneAssetHotReloadPollFuture_.get();
             }
-            catch (const std::exception&)
+            catch (const std::exception& exception)
             {
+                NEO_LOG_ERRORF("HotReload", "Scene asset hot-reload poll failed: %s.", exception.what());
                 return;
             }
             catch (...)
             {
+                NEO_LOG_ERROR("HotReload", "Scene asset hot-reload poll failed with an unknown exception.");
                 return;
             }
             if (result.changed)
             {
+                NEO_LOG_INFO("HotReload", "Tracked scene assets changed; invalidating shader, texture, and mesh caches.");
                 // The probe only reports that something in the tracked scene
                 // asset set changed. Mark cached shader entries dirty and
                 // request a full asset validation pass so timestamp-based
@@ -280,6 +301,7 @@
 
                 if (changed)
                 {
+                    NEO_LOG_INFO("HotReload", "Tracked scene assets changed; invalidating shader, texture, and mesh caches.");
                     textureAssetValidationDirty_ = true;
                     shaderTextureOverrideCache_.clear();
                     for (auto& [ignoredKey, entry] : shaderCache_)
@@ -294,6 +316,7 @@
 
             const std::vector<SceneAssetHotReloadProbe> trackedProbes = trackedSceneAssetHotReloadProbes_;
             sceneAssetHotReloadPollPending_ = true;
+            NEO_LOG_DEBUGF("HotReload", "Polling %zu tracked scene asset(s) for changes.", trackedProbes.size());
             sceneAssetHotReloadPollFuture_ = jobSystem_->EnqueueFuture([trackedProbes]()
             {
                 SceneAssetHotReloadPollResult result{};
@@ -479,14 +502,16 @@
                                 existingLastWriteTime,
                                 existingHasPipeline);
                         }
-                        catch (const std::exception& ex)
-                        {
-                            prepared.error = ex.what();
-                        }
-                        catch (...)
-                        {
-                            prepared.error = "Unknown shader preparation failure.";
-                        }
+                catch (const std::exception& ex)
+                {
+                    prepared.error = ex.what();
+                    NEO_LOG_ERRORF("Shaders", "Parallel shader preparation failed for %s: %s.", resolvedShaderPath.generic_string().c_str(), prepared.error.c_str());
+                }
+                catch (...)
+                {
+                    prepared.error = "Unknown shader preparation failure.";
+                    NEO_LOG_ERRORF("Shaders", "Parallel shader preparation failed for %s with an unknown exception.", resolvedShaderPath.generic_string().c_str());
+                }
                         return prepared;
                     }));
                 }
@@ -536,12 +561,22 @@
                 {
                     entry.compiled = false;
                     entry.error = preparedShader.error;
+                    NEO_LOG_ERRORF("Shaders", "Prepared project shader failed: %s. Error=%s.", preparedShader.resolvedShaderPath.generic_string().c_str(), entry.error.c_str());
                     continue;
                 }
 
-                entry.pipelineState = CreateGeometryPipelineState(preparedShader.compiledShader);
+                try
+                {
+                    entry.pipelineState = CreateGeometryPipelineState(preparedShader.compiledShader);
+                }
+                catch (const std::exception& exception)
+                {
+                    NEO_LOG_ERRORF("Shaders", "Hot-reloaded pipeline creation failed for %s: %s.", preparedShader.resolvedShaderPath.generic_string().c_str(), exception.what());
+                    throw;
+                }
                 entry.compiled = true;
                 entry.error.clear();
+                NEO_LOG_INFOF("Shaders", "Hot-reloaded project shader: %s.", preparedShader.resolvedShaderPath.generic_string().c_str());
                 RegisterSceneDependencyChange();
             }
 

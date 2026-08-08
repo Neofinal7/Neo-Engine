@@ -175,6 +175,7 @@
             {
                 if (!texture.IsValid())
                 {
+                    NEO_LOG_ERROR("RenderGraph", "SetFinalState received an invalid texture handle.");
                     throw std::runtime_error("Render graph texture handle is invalid.");
                 }
 
@@ -211,6 +212,7 @@
             void Execute()
             {
                 const std::vector<UINT> executionOrder = BuildExecutionOrder();
+                NEO_LOG_TRACEF("RenderGraph", "Executing render graph. Textures=%zu Passes=%zu.", textures_.size(), passes_.size());
                 std::vector<D3D12_RESOURCE_BARRIER> barriers;
                 std::vector<RenderGraphAccess> previousAccess(textures_.size(), RenderGraphAccess::ShaderRead);
                 std::vector<bool> hasPreviousAccess(textures_.size(), false);
@@ -293,14 +295,17 @@
             {
                 if (!texture.IsValid())
                 {
+                    NEO_LOG_ERROR("RenderGraph", "Render graph use referenced an invalid texture handle.");
                     throw std::runtime_error("Render graph texture handle is invalid.");
                 }
                 if (passIndex >= passes_.size())
                 {
+                    NEO_LOG_ERRORF("RenderGraph", "Render graph use referenced invalid pass index %u.", passIndex);
                     throw std::runtime_error("Render graph pass index is invalid.");
                 }
                 if (texture.index >= textures_.size())
                 {
+                    NEO_LOG_ERRORF("RenderGraph", "Render graph texture index %u is out of range.", texture.index);
                     throw std::runtime_error("Render graph texture handle is out of range.");
                 }
 
@@ -409,6 +414,7 @@
 
                 if (order.size() != passes_.size())
                 {
+                    NEO_LOG_ERRORF("RenderGraph", "Render graph contains a cycle. Passes=%zu Ordered=%zu.", passes_.size(), order.size());
                     throw std::runtime_error("Render graph contains a cyclic pass dependency.");
                 }
 

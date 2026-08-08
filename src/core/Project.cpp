@@ -1,4 +1,5 @@
 #include "neo/core/Project.h"
+#include "neo/core/Log.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -73,6 +74,7 @@ namespace Neo::Core
             std::ofstream file(filePath, std::ios::trunc);
             if (!file)
             {
+                NEO_LOG_ERRORF("Project", "Failed to open file for writing: %s.", filePath.generic_string().c_str());
                 if (errorMessage != nullptr)
                 {
                     *errorMessage = "Failed to open file for writing: " + filePath.generic_string();
@@ -83,6 +85,7 @@ namespace Neo::Core
             file << text;
             if (!file)
             {
+                NEO_LOG_ERRORF("Project", "Failed to write file: %s.", filePath.generic_string().c_str());
                 if (errorMessage != nullptr)
                 {
                     *errorMessage = "Failed to write file: " + filePath.generic_string();
@@ -704,9 +707,11 @@ namespace Neo::Core
 
     bool Project::Create(const std::filesystem::path& projectRoot, std::string_view name, std::string* errorMessage)
     {
+        NEO_LOG_INFOF("Project", "Creating project. Parent=%s RequestedName=%.*s.", projectRoot.generic_string().c_str(), static_cast<int>(name.size()), name.data());
         const std::string sanitizedName = SanitizeProjectName(name);
         if (sanitizedName.empty())
         {
+            NEO_LOG_ERROR("Project", "Project creation failed because the project name is empty after sanitization.");
             if (errorMessage != nullptr)
             {
                 *errorMessage = "Project name cannot be empty.";
@@ -716,6 +721,7 @@ namespace Neo::Core
 
         if (projectRoot.empty())
         {
+            NEO_LOG_ERROR("Project", "Project creation failed because the project location is empty.");
             if (errorMessage != nullptr)
             {
                 *errorMessage = "Project location cannot be empty.";
@@ -727,6 +733,7 @@ namespace Neo::Core
         const std::filesystem::path absoluteParent = std::filesystem::absolute(projectRoot, ec);
         if (ec)
         {
+            NEO_LOG_ERRORF("Project", "Could not resolve project location %s: %s.", projectRoot.generic_string().c_str(), ec.message().c_str());
             if (errorMessage != nullptr)
             {
                 *errorMessage = "Failed to resolve project location: " + projectRoot.generic_string();
@@ -743,6 +750,7 @@ namespace Neo::Core
             ec.clear();
             if (std::filesystem::exists(candidate.rootPath, ec))
             {
+                NEO_LOG_ERRORF("Project", "Project root already exists or could not be inspected: %s.", candidate.rootPath.generic_string().c_str());
                 if (errorMessage != nullptr)
                 {
                     *errorMessage = ec
@@ -753,6 +761,7 @@ namespace Neo::Core
             }
             if (ec)
             {
+                NEO_LOG_ERRORF("Project", "Could not inspect project root %s: %s.", candidate.rootPath.generic_string().c_str(), ec.message().c_str());
                 if (errorMessage != nullptr)
                 {
                     *errorMessage = "Failed to inspect project root: " + candidate.rootPath.generic_string();
@@ -763,6 +772,7 @@ namespace Neo::Core
             std::filesystem::create_directories(candidate.rootPath, ec);
         if (ec)
         {
+            NEO_LOG_ERRORF("Project", "Failed to create project root %s: %s.", candidate.rootPath.generic_string().c_str(), ec.message().c_str());
             if (errorMessage != nullptr)
             {
                 *errorMessage = "Failed to create project root: " + candidate.rootPath.generic_string();
@@ -774,6 +784,7 @@ namespace Neo::Core
         std::filesystem::create_directories(candidate.contentPath, ec);
         if (ec)
         {
+            NEO_LOG_ERRORF("Project", "Failed to create Content folder %s: %s.", candidate.contentPath.generic_string().c_str(), ec.message().c_str());
             if (errorMessage != nullptr)
             {
                 *errorMessage = "Failed to create Content folder: " + candidate.contentPath.generic_string();
@@ -785,6 +796,7 @@ namespace Neo::Core
         std::filesystem::create_directories(candidate.scenesPath, ec);
         if (ec)
         {
+            NEO_LOG_ERRORF("Project", "Failed to create Scenes folder %s: %s.", candidate.scenesPath.generic_string().c_str(), ec.message().c_str());
             if (errorMessage != nullptr)
             {
                 *errorMessage = "Failed to create Scenes folder: " + candidate.scenesPath.generic_string();
@@ -796,6 +808,7 @@ namespace Neo::Core
         std::filesystem::create_directories(candidate.savedPath, ec);
         if (ec)
         {
+            NEO_LOG_ERRORF("Project", "Failed to create Saved folder %s: %s.", candidate.savedPath.generic_string().c_str(), ec.message().c_str());
             if (errorMessage != nullptr)
             {
                 *errorMessage = "Failed to create Saved folder: " + candidate.savedPath.generic_string();
@@ -806,6 +819,7 @@ namespace Neo::Core
         std::string scaffoldError;
         if (!EnsureProjectWorkspaceScaffold(candidate, &scaffoldError))
         {
+            NEO_LOG_ERRORF("Project", "Failed to create project workspace scaffold for %s: %s.", candidate.rootPath.generic_string().c_str(), scaffoldError.c_str());
             if (errorMessage != nullptr)
             {
                 *errorMessage = scaffoldError.empty()
@@ -817,17 +831,21 @@ namespace Neo::Core
 
         if (!WriteManifest(candidate, errorMessage))
         {
+            NEO_LOG_ERRORF("Project", "Failed to write project manifest %s: %s.", candidate.projectFilePath.generic_string().c_str(), errorMessage != nullptr ? errorMessage->c_str() : "unknown error");
             return false;
         }
 
         info_ = std::move(candidate);
+        NEO_LOG_INFOF("Project", "Project created successfully. Name=%s Root=%s Manifest=%s.", info_.name.c_str(), info_.rootPath.generic_string().c_str(), info_.projectFilePath.generic_string().c_str());
         return true;
     }
 
     bool Project::Open(const std::filesystem::path& projectPath, std::string* errorMessage)
     {
+        NEO_LOG_INFOF("Project", "Opening project entry: %s.", projectPath.empty() ? "<empty>" : projectPath.generic_string().c_str());
         if (projectPath.empty())
         {
+            NEO_LOG_ERROR("Project", "Project open failed because the path is empty.");
             if (errorMessage != nullptr)
             {
                 *errorMessage = "Project path is empty.";
@@ -840,6 +858,7 @@ namespace Neo::Core
         const bool isDirectory = std::filesystem::is_directory(projectPath, ec);
         if (ec)
         {
+            NEO_LOG_ERRORF("Project", "Could not inspect project path %s: %s.", projectPath.generic_string().c_str(), ec.message().c_str());
             if (errorMessage != nullptr)
             {
                 *errorMessage = "Failed to inspect project path: " + projectPath.generic_string();
@@ -886,6 +905,7 @@ namespace Neo::Core
 
                     if (ec)
                     {
+                        NEO_LOG_ERRORF("Project", "Could not enumerate project directory %s: %s.", projectPath.generic_string().c_str(), ec.message().c_str());
                         if (errorMessage != nullptr)
                         {
                             *errorMessage = "Failed to enumerate project directory: " + projectPath.generic_string();
@@ -898,6 +918,7 @@ namespace Neo::Core
 
         if (manifestPath.empty())
         {
+            NEO_LOG_ERRORF("Project", "No project manifest found for entry: %s.", projectPath.generic_string().c_str());
             if (errorMessage != nullptr)
             {
                 *errorMessage = "No .project or .neo-project manifest was found in: " + projectPath.generic_string();
@@ -908,6 +929,7 @@ namespace Neo::Core
         ProjectInfo loadedInfo{};
         if (!ReadManifest(manifestPath, loadedInfo, errorMessage))
         {
+            NEO_LOG_ERRORF("Project", "Failed to read project manifest %s: %s.", manifestPath.generic_string().c_str(), errorMessage != nullptr ? errorMessage->c_str() : "unknown error");
             return false;
         }
 
@@ -930,6 +952,7 @@ namespace Neo::Core
         std::string scaffoldError;
         if (!EnsureProjectWorkspaceScaffold(loadedInfo, &scaffoldError))
         {
+            NEO_LOG_ERRORF("Project", "Failed to repair project workspace scaffold for %s: %s.", loadedInfo.rootPath.generic_string().c_str(), scaffoldError.c_str());
             if (errorMessage != nullptr)
             {
                 *errorMessage = scaffoldError.empty()
@@ -940,6 +963,7 @@ namespace Neo::Core
         }
 
         info_ = std::move(loadedInfo);
+        NEO_LOG_INFOF("Project", "Project opened successfully. Name=%s Root=%s.", info_.name.c_str(), info_.rootPath.generic_string().c_str());
         return true;
     }
 
@@ -947,6 +971,7 @@ namespace Neo::Core
     {
         if (!IsValid())
         {
+            NEO_LOG_ERROR("Project", "Cannot save project manifest because no project is loaded.");
             if (errorMessage != nullptr)
             {
                 *errorMessage = "No project is currently loaded.";
@@ -954,13 +979,23 @@ namespace Neo::Core
             return false;
         }
 
-        return WriteManifest(info_, errorMessage);
+        const bool saved = WriteManifest(info_, errorMessage);
+        if (saved)
+        {
+            NEO_LOG_INFOF("Project", "Project manifest saved: %s.", info_.projectFilePath.generic_string().c_str());
+        }
+        else
+        {
+            NEO_LOG_ERRORF("Project", "Project manifest save failed: %s.", errorMessage != nullptr ? errorMessage->c_str() : "unknown error");
+        }
+        return saved;
     }
 
     bool Project::SyncProjectExecutable(const std::filesystem::path& projectHostTemplatePath, std::string* errorMessage) const
     {
         if (!IsValid())
         {
+            NEO_LOG_ERROR("Project", "Cannot sync project executable because no project is loaded.");
             if (errorMessage != nullptr)
             {
                 *errorMessage = "No project is currently loaded.";
@@ -968,7 +1003,16 @@ namespace Neo::Core
             return false;
         }
 
-        return CopyFileIfStale(projectHostTemplatePath, ProjectExecutablePath(), errorMessage);
+        const bool synced = CopyFileIfStale(projectHostTemplatePath, ProjectExecutablePath(), errorMessage);
+        if (synced)
+        {
+            NEO_LOG_INFOF("Project", "Project executable synchronized: %s.", ProjectExecutablePath().generic_string().c_str());
+        }
+        else
+        {
+            NEO_LOG_ERRORF("Project", "Project executable synchronization failed: %s.", errorMessage != nullptr ? errorMessage->c_str() : "unknown error");
+        }
+        return synced;
     }
 
     bool Project::IsValid() const noexcept

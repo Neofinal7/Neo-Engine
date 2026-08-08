@@ -24,6 +24,7 @@
         {
             if (meshPath.empty())
             {
+                NEO_LOG_WARNING("Mesh", "Mesh load requested with an empty path.");
                 return false;
             }
 
@@ -42,6 +43,7 @@
             const std::filesystem::file_time_type lastWriteTime = std::filesystem::last_write_time(meshPath, ec);
             if (ec)
             {
+                NEO_LOG_ERRORF("Mesh", "Could not stat mesh %s: %s.", meshPath.generic_string().c_str(), ec.message().c_str());
                 return false;
             }
 
@@ -53,11 +55,13 @@
 
             Neo::Assets::ImportedModel importedModel;
             std::string errorMessage;
+            NEO_LOG_INFOF("Mesh", "Loading mesh into GPU cache: %s.", meshPath.generic_string().c_str());
             try
             {
                 if (!Neo::Assets::LoadModel(meshPath, importedModel, errorMessage))
                 {
                     entry.error = errorMessage;
+                    NEO_LOG_ERRORF("Mesh", "Mesh import failed for %s: %s.", meshPath.generic_string().c_str(), entry.error.c_str());
                     entry.lastValidatedFrame = textureStreamingTickMs_;
                     // Keep the last valid GPU mesh visible when a hot-reload file is
                     // temporarily incomplete or malformed.
@@ -67,12 +71,14 @@
             catch (const std::exception& ex)
             {
                 entry.error = ex.what();
+                NEO_LOG_ERRORF("Mesh", "Mesh import threw for %s: %s.", meshPath.generic_string().c_str(), entry.error.c_str());
                 entry.lastValidatedFrame = textureStreamingTickMs_;
                 return entry.loaded;
             }
             catch (...)
             {
                 entry.error = "Unknown mesh import failure: " + meshPath.generic_string();
+                NEO_LOG_ERROR("Mesh", entry.error);
                 entry.lastValidatedFrame = textureStreamingTickMs_;
                 return entry.loaded;
             }
@@ -145,6 +151,7 @@
                         RetireMeshGpuResources(newSubmeshes);
                         newSubmeshes.clear();
                         entry.error = "Failed to create GPU buffers for mesh: " + meshPath.generic_string();
+                        NEO_LOG_ERROR("Mesh", entry.error);
                         entry.lastValidatedFrame = textureStreamingTickMs_;
                         return entry.loaded;
                     }
@@ -163,6 +170,7 @@
                 if (newSubmeshes.empty())
                 {
                     entry.error = "Mesh contains no renderable submeshes: " + meshPath.generic_string();
+                    NEO_LOG_ERROR("Mesh", entry.error);
                     entry.lastValidatedFrame = textureStreamingTickMs_;
                     RetireMeshGpuResources(newSubmeshes);
                     newSubmeshes.clear();
@@ -173,6 +181,7 @@
             {
                 RetireMeshGpuResources(newSubmeshes);
                 entry.error = ex.what();
+                NEO_LOG_ERRORF("Mesh", "GPU mesh upload failed for %s: %s.", meshPath.generic_string().c_str(), entry.error.c_str());
                 entry.lastValidatedFrame = textureStreamingTickMs_;
                 return entry.loaded;
             }
@@ -180,6 +189,7 @@
             {
                 RetireMeshGpuResources(newSubmeshes);
                 entry.error = "Unknown GPU mesh upload failure: " + meshPath.generic_string();
+                NEO_LOG_ERROR("Mesh", entry.error);
                 entry.lastValidatedFrame = textureStreamingTickMs_;
                 return entry.loaded;
             }
@@ -197,5 +207,6 @@
             entry.pickSubmeshes = std::move(newPickSubmeshes);
             RegisterSceneDependencyChange();
 
+            NEO_LOG_INFOF("Mesh", "Mesh GPU cache ready: %s (submeshes=%zu materials=%zu).", meshPath.generic_string().c_str(), entry.submeshes.size(), entry.materials.size());
             return true;
         }

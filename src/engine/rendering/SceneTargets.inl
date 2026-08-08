@@ -29,6 +29,8 @@
                 return;
             }
 
+            NEO_LOG_DEBUGF("Renderer", "Scene target size change requested: %ux%u AllowShrink=%s.", width, height, allowShrink ? "yes" : "no");
+
             // Avoid shrinking scene targets while multiple editor panels render in
             // one frame. Reallocating to smaller sizes mid-frame can invalidate
             // resources still referenced by commands already recorded this frame.
@@ -83,6 +85,7 @@
                 pendingSceneResizeActive_ = false;
             }
 
+            NEO_LOG_INFOF("Renderer", "Allocating scene render targets. Size=%ux%u AllowShrink=%s.", width, height, allowShrink ? "yes" : "no");
             WaitForGpu();
 
             if (sceneColorDisplaySrvAllocated_)
@@ -328,4 +331,5 @@
             sceneGBufferMaterialState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
             ReleaseRenderGraphTransientTextures();
             ++sceneDependencyEpoch_;
+            NEO_LOG_INFOF("Renderer", "Scene render targets ready. Size=%ux%u DependencyEpoch=%llu.", sceneWidth_, sceneHeight_, static_cast<unsigned long long>(sceneDependencyEpoch_));
         }

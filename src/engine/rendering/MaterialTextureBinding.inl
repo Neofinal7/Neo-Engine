@@ -46,6 +46,7 @@
                 entry.dirty = true;
                 entry.error = "Failed to stat texture: " + loadPath.generic_string();
                 entry.lastValidatedFrame = textureStreamingTickMs_;
+                NEO_LOG_ERROR("Textures", entry.error);
                 return entry.loaded;
             }
 
@@ -78,6 +79,8 @@
             entry.hasLastAttemptTimestamp = true;
             entry.lastLoadAttemptTickMs = textureStreamingTickMs_;
             entry.lastLoadAttemptFailed = false;
+
+            NEO_LOG_INFOF("Textures", "Loading texture: %s (%s).", loadPath.generic_string().c_str(), srgb ? "sRGB" : "linear");
 
             if (hadLoadedResource && commandQueue_ != nullptr && fence_ != nullptr && fenceEvent_ != nullptr)
             {
@@ -129,11 +132,13 @@
             {
                 errorMessage = ex.what();
                 loaded = false;
+                NEO_LOG_ERRORF("Textures", "Texture load threw for %s: %s.", loadPath.generic_string().c_str(), errorMessage.c_str());
             }
             catch (...)
             {
                 errorMessage = "Unknown texture load failure: " + loadPath.generic_string();
                 loaded = false;
+                NEO_LOG_ERROR("Textures", errorMessage);
             }
 
             if (!loaded || newResource == nullptr)
@@ -148,6 +153,7 @@
                 entry.lastValidatedFrame = textureStreamingTickMs_;
                 entry.lastLoadAttemptFailed = true;
                 entry.error = errorMessage.empty() ? "Texture creation failed: " + loadPath.generic_string() : errorMessage;
+                NEO_LOG_ERROR("Textures", entry.error);
                 if (!hadLoadedResource && entry.descriptorAllocated)
                 {
                     textureStreamingHasUnloadedDescriptors_ = true;
@@ -178,6 +184,14 @@
             textureStreamingResidentBytesDirty_ = true;
             textureAssetValidationDirty_ = false;
             RegisterSceneDependencyChange();
+            NEO_LOG_INFOF(
+                "Textures",
+                "Texture loaded: %s (%ux%u, mips=%u, bytes=%llu).",
+                loadPath.generic_string().c_str(),
+                width,
+                height,
+                entry.mipCount,
+                static_cast<unsigned long long>(entry.estimatedBytes));
             return true;
         }
 
@@ -575,6 +589,7 @@
             std::sort(candidates.begin(), candidates.end());
             const std::filesystem::path& resolvedPath = candidates.front();
             shaderTextureOverrideCache_[overrideCacheKey] = ShaderTextureOverrideCacheEntry{ resolvedPath, directoryWriteTime, hasDirectoryTimestamp, true, textureStreamingTickMs_ };
+            NEO_LOG_DEBUGF("Textures", "Resolved shader texture override. Shader=%s Semantic=%s Path=%s.", shaderPath.c_str(), needle.c_str(), resolvedPath.generic_string().c_str());
             return tryLoadCachedPath(shaderTextureOverrideCache_[overrideCacheKey]);
         }
 

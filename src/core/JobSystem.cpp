@@ -1,5 +1,6 @@
 #include "neo/core/JobSystem.h"
 
+#include "neo/core/Log.h"
 #include "neo/core/Platform.h"
 
 #include <limits>
@@ -33,6 +34,7 @@ namespace Neo::Core
     {
         if (!workers_.empty())
         {
+            NEO_LOG_DEBUG("Jobs", "Start called while the JobSystem is already running.");
             return;
         }
 
@@ -43,6 +45,8 @@ namespace Neo::Core
             const SystemInfo info = Platform::QuerySystemInfo();
             workerCount = info.hardwareThreads > 1 ? info.hardwareThreads - 1 : 1;
         }
+
+        NEO_LOG_INFOF("Jobs", "Starting JobSystem with %u worker(s).", workerCount);
 
         workerCount_ = workerCount;
         workerQueues_.clear();
@@ -73,10 +77,17 @@ namespace Neo::Core
                 WorkerLoop(i);
             });
         }
+        NEO_LOG_INFO("Jobs", "JobSystem workers started.");
     }
 
     void JobSystem::Shutdown()
     {
+        if (workers_.empty() && workerQueues_.empty())
+        {
+            return;
+        }
+
+        NEO_LOG_INFOF("Jobs", "Stopping JobSystem. PendingJobs=%llu.", static_cast<unsigned long long>(PendingJobs()));
         bool wasStopping = false;
         {
             std::lock_guard<std::mutex> lock(wakeMutex_);
@@ -107,6 +118,7 @@ namespace Neo::Core
         pendingJobs_.notify_all();
         workerExecutedJobs_.reset();
         workerStolenJobs_.reset();
+        NEO_LOG_INFO("Jobs", "JobSystem stopped.");
     }
 
     void JobSystem::WaitIdle()
@@ -230,9 +242,13 @@ namespace Neo::Core
         {
             job();
         }
+        catch (const std::exception& exception)
+        {
+            NEO_LOG_ERRORF("Jobs", "JobSystem job threw an exception: %s", exception.what());
+        }
         catch (...)
         {
-            Platform::DebugPrint("JobSystem job threw an exception.\n");
+            NEO_LOG_ERROR("Jobs", "JobSystem job threw an unknown exception.");
         }
 
         totalCompletedJobs_.fetch_add(1, std::memory_order_acq_rel);
@@ -266,11 +282,13 @@ namespace Neo::Core
         std::unique_lock<std::mutex> wakeLock(wakeMutex_);
         if (stopping_.load(std::memory_order_acquire))
         {
+            NEO_LOG_WARNING("Jobs", "Rejected a job because the JobSystem is stopping.");
             return false;
         }
 
         if (workerQueues_.empty())
         {
+            NEO_LOG_WARNING("Jobs", "Rejected a job because the JobSystem has no workers.");
             return false;
         }
 
@@ -300,6 +318,7 @@ namespace Neo::Core
     void JobSystem::WorkerLoop(std::uint32_t workerIndex)
     {
         g_workerIndex = workerIndex;
+        NEO_LOG_DEBUGF("Jobs", "Worker %u started.", workerIndex);
 
         for (;;)
         {
@@ -328,5 +347,6 @@ namespace Neo::Core
         }
 
         g_workerIndex = kInvalidWorkerIndex;
+        NEO_LOG_DEBUGF("Jobs", "Worker %u stopped.", workerIndex);
     }
 }

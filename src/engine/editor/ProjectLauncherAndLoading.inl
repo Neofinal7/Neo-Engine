@@ -111,6 +111,7 @@
 
         void ReconcileRecentProjects()
         {
+            const std::size_t previousProjectCount = recentProjects_.size();
             std::vector<std::filesystem::path> resolvedProjects;
             resolvedProjects.reserve(recentProjects_.size());
             std::unordered_set<std::string> seenProjectKeys;
@@ -147,6 +148,7 @@
 
             if (changed)
             {
+                NEO_LOG_DEBUGF("Launcher", "Reconciled recent projects: before=%zu after=%zu.", previousProjectCount, recentProjects_.size());
                 SaveRecentProjects();
             }
         }
@@ -154,6 +156,7 @@
 
         void InitializeSharedStartupState()
         {
+            NEO_LOG_DEBUG("Editor", "Initializing shared launcher/editor state.");
             showDemoWindow_ = false;
             viewportFullscreen_ = false;
             contentDrawerOpen_ = false;
@@ -179,6 +182,9 @@
 
             LoadRecentProjects();
             launcherUiScale_ = 0.9f;
+            NEO_LOG_DEBUGF("Launcher", "Launcher state files: recent=%s settings=%s.",
+                recentProjectsFile_.generic_string().c_str(),
+                launcherSettingsFile_.generic_string().c_str());
         }
 
 
@@ -189,6 +195,7 @@
             ApplyLauncherUiScale();
             mode_ = AppMode::Launcher;
             UpdateWindowTitle();
+            NEO_LOG_INFOF("Launcher", "Launcher ready. Recent project count=%zu UI scale=%.2f.", recentProjects_.size(), launcherUiScale_);
         }
 
 
@@ -198,6 +205,7 @@
 
             if (launchOptions_.startupProjectPath.empty())
             {
+                NEO_LOG_WARNING("Editor", "Editor mode requested without a startup project path.");
                 ShowEngineMessageBox(
                     SDL_MESSAGEBOX_INFORMATION,
                     "Neo Engine Editor",
@@ -208,12 +216,15 @@
             std::string errorMessage;
             if (!currentProject_.Open(launchOptions_.startupProjectPath, &errorMessage))
             {
+                NEO_LOG_ERRORF("Editor", "Failed to open startup project: %s. Error=%s.",
+                    launchOptions_.startupProjectPath.generic_string().c_str(), errorMessage.c_str());
                 ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Open Project Failed", errorMessage.c_str());
                 return false;
             }
 
             AddRecentProject(currentProject_.ProjectFilePath());
             BeginProjectLoading();
+            NEO_LOG_INFOF("Editor", "Startup project accepted: %s.", currentProject_.ProjectFilePath().generic_string().c_str());
             return true;
         }
 
@@ -224,6 +235,7 @@
             std::ifstream file(recentProjectsFile_);
             if (!file)
             {
+                NEO_LOG_DEBUGF("Launcher", "Recent projects file not found: %s.", recentProjectsFile_.generic_string().c_str());
                 return;
             }
 
@@ -237,6 +249,7 @@
             }
 
             ReconcileRecentProjects();
+            NEO_LOG_DEBUGF("Launcher", "Loaded %zu recent project entries.", recentProjects_.size());
         }
 
 
@@ -247,6 +260,7 @@
             std::ifstream file(launcherSettingsFile_);
             if (!file)
             {
+                NEO_LOG_DEBUGF("Launcher", "Launcher settings file not found: %s.", launcherSettingsFile_.generic_string().c_str());
                 return;
             }
 
@@ -274,6 +288,7 @@
             }
             catch (...)
             {
+                NEO_LOG_WARNINGF("Launcher", "Failed to parse launcher settings: %s.", launcherSettingsFile_.generic_string().c_str());
                 launcherUiScale_ = 0.9f;
             }
         }
@@ -284,6 +299,7 @@
             std::ofstream file(launcherSettingsFile_, std::ios::trunc);
             if (!file)
             {
+                NEO_LOG_WARNINGF("Launcher", "Failed to write launcher settings: %s.", launcherSettingsFile_.generic_string().c_str());
                 return;
             }
 
@@ -305,6 +321,7 @@
             std::ofstream file(recentProjectsFile_, std::ios::trunc);
             if (!file)
             {
+                NEO_LOG_WARNINGF("Launcher", "Failed to write recent projects file: %s.", recentProjectsFile_.generic_string().c_str());
                 return;
             }
 
@@ -338,11 +355,13 @@
 
         bool PrepareProjectLaunchArtifacts()
         {
+            NEO_LOG_INFOF("Launcher", "Preparing launch artifacts for project: %s.", currentProject_.RootPath().generic_string().c_str());
             currentProject_.SetEngineRootPath(Neo::Core::Platform::ExecutableDirectory());
 
             std::string errorMessage;
             if (!currentProject_.SaveManifest(&errorMessage))
             {
+                NEO_LOG_ERRORF("Launcher", "Failed to save project manifest before launch: %s.", errorMessage.c_str());
                 ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Project Setup Failed", errorMessage.c_str());
                 return false;
             }
@@ -350,19 +369,23 @@
             const std::filesystem::path projectHostPath = Neo::Core::Platform::ExecutableDirectory() / "NeoProjectHost.exe";
             if (!currentProject_.SyncProjectExecutable(projectHostPath, &errorMessage))
             {
+                NEO_LOG_ERRORF("Launcher", "Failed to synchronize project host executable: %s.", errorMessage.c_str());
                 ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Project Setup Failed", errorMessage.c_str());
                 return false;
             }
 
+            NEO_LOG_INFO("Launcher", "Project launch artifacts are ready.");
             return true;
         }
 
 
         bool LaunchPreparedProject()
         {
+            NEO_LOG_INFOF("Launcher", "Launching project executable: %s.", currentProject_.ProjectExecutablePath().generic_string().c_str());
             std::string errorMessage;
             if (!Neo::Core::Platform::LaunchProcess(currentProject_.ProjectExecutablePath(), L"", &errorMessage))
             {
+                NEO_LOG_ERRORF("Launcher", "Project launch failed: %s.", errorMessage.c_str());
                 ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Launch Project Failed", errorMessage.c_str());
                 return false;
             }
@@ -373,16 +396,19 @@
             saveStatusTimer_ = 0.0f;
             mode_ = AppMode::Launcher;
             UpdateWindowTitle();
+            NEO_LOG_INFO("Launcher", "Project process launched; returning to launcher.");
             return true;
         }
 
 
         bool CreateProjectFromLauncher()
         {
+            NEO_LOG_INFOF("Launcher", "Creating project. Name=%s Location=%s.", launcherProjectName_.data(), launcherProjectLocation_.data());
             std::string errorMessage;
             const std::string locationText = launcherProjectLocation_.data();
             if (locationText.empty())
             {
+                NEO_LOG_WARNING("Launcher", "Create project requested without a destination folder.");
                 ShowEngineMessageBox(SDL_MESSAGEBOX_WARNING, "Create Project Failed", "Choose a project folder before creating a project.");
                 return false;
             }
@@ -398,6 +424,7 @@
             const std::string projectName = launcherProjectName_.data();
             if (!currentProject_.Create(projectRoot, projectName, &errorMessage))
             {
+                NEO_LOG_ERRORF("Launcher", "Project creation failed: %s.", errorMessage.c_str());
                 ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Create Project Failed", errorMessage.c_str());
                 return false;
             }
@@ -411,15 +438,18 @@
                 return false;
             }
 
+            NEO_LOG_INFOF("Launcher", "Project created successfully: %s.", currentProject_.ProjectFilePath().generic_string().c_str());
             return LaunchPreparedProject();
         }
 
 
         bool OpenProjectFromLauncher(const std::filesystem::path& projectPath)
         {
+            NEO_LOG_INFOF("Launcher", "Opening project entry: %s.", projectPath.empty() ? "<empty>" : projectPath.generic_string().c_str());
             const std::filesystem::path resolvedProjectPath = ResolveProjectEntry(projectPath);
             if (resolvedProjectPath.empty())
             {
+                NEO_LOG_WARNING("Launcher", "Project entry could not be resolved to a manifest.");
                 const std::string missingKey = ToLowerAsciiCopy(projectPath.lexically_normal().generic_string());
                 recentProjects_.erase(
                     std::remove_if(recentProjects_.begin(), recentProjects_.end(), [&](const std::filesystem::path& recentPath)
@@ -435,6 +465,7 @@
             std::string errorMessage;
             if (!currentProject_.Open(resolvedProjectPath, &errorMessage))
             {
+                NEO_LOG_ERRORF("Launcher", "Project open failed: %s.", errorMessage.c_str());
                 ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Open Project Failed", errorMessage.c_str());
                 return false;
             }
@@ -448,6 +479,7 @@
                 return false;
             }
 
+            NEO_LOG_INFOF("Launcher", "Project opened successfully: %s.", currentProject_.ProjectFilePath().generic_string().c_str());
             return LaunchPreparedProject();
         }
 
@@ -518,6 +550,7 @@
             QueueExistingProjectMeshesForConversion();
 
             UpdateWindowTitle();
+            NEO_LOG_INFOF("Editor", "Project activated. Level=%s.", currentLevelPath_.empty() ? "<none>" : currentLevelPath_.generic_string().c_str());
         }
 
 
@@ -541,6 +574,7 @@
             currentLevelPath_.clear();
             ResetSceneGraphToDefaults();
             UpdateWindowTitle();
+            NEO_LOG_INFOF("Editor", "Beginning asynchronous project load: %s.", currentProject_.ProjectFilePath().generic_string().c_str());
         }
 
 
@@ -601,6 +635,7 @@
 
                 ++projectLoadStage_;
                 projectLoadProgress_ = std::min(1.0f, static_cast<float>(projectLoadStage_) / static_cast<float>(kStageDurations.size()));
+                NEO_LOG_INFOF("Editor", "Project load stage %zu/%zu complete: %s.", projectLoadStage_, kStageDurations.size(), kStageLabels[projectLoadStage_ - 1]);
             }
 
             if (projectLoadStage_ < kStageDurations.size())
@@ -615,6 +650,7 @@
                 projectLoadMessage_ = "Finalizing editor";
                 projectLoadActive_ = false;
                 ActivateProject();
+                NEO_LOG_INFO("Editor", "Project load completed.");
             }
             else
             {
@@ -626,6 +662,7 @@
 
         bool ImportFilesIntoProject()
         {
+            NEO_LOG_INFO("Assets", "Import files requested from editor.");
             if (!currentProject_.IsValid())
             {
                 ShowEngineMessageBox(SDL_MESSAGEBOX_WARNING, "Import Files", "Open a project before importing files.");
@@ -693,6 +730,7 @@
 
             if (importedCount == 0)
             {
+                NEO_LOG_WARNING("Assets", "File import completed without copying any files.");
                 saveStatusMessage_ = "No files imported";
                 saveStatusTimer_ = 2.0f;
                 return false;
@@ -702,12 +740,14 @@
             MarkProjectDirty();
             saveStatusMessage_ = "Imported files";
             saveStatusTimer_ = 2.0f;
+            NEO_LOG_INFOF("Assets", "Imported %zu file(s) into %s.", importedCount, importDirectory.generic_string().c_str());
             return true;
         }
 
 
         bool DeleteProjectFromLauncher(const std::filesystem::path& projectPath)
         {
+            NEO_LOG_INFOF("Launcher", "Delete project requested: %s.", projectPath.empty() ? "<empty>" : projectPath.generic_string().c_str());
             if (projectPath.empty())
             {
                 return false;
@@ -738,6 +778,7 @@
 
             if (!ConfirmEngineMessageBox("Delete Project", message.c_str()))
             {
+                NEO_LOG_INFO("Launcher", "Project deletion cancelled by user.");
                 return false;
             }
 
@@ -745,6 +786,7 @@
             const std::uintmax_t removedCount = std::filesystem::remove_all(projectRoot, ec);
             if (ec)
             {
+                NEO_LOG_ERRORF("Launcher", "Failed to delete project folder: %s.", projectRoot.generic_string().c_str());
                 const std::string errorText = "Failed to delete project folder:\n" + projectRoot.generic_string();
                 ShowEngineMessageBox(SDL_MESSAGEBOX_ERROR, "Delete Project Failed", errorText.c_str());
                 return false;
@@ -764,5 +806,6 @@
             ReconcileRecentProjects();
             UpdateWindowTitle();
             (void)removedCount;
+            NEO_LOG_INFOF("Launcher", "Deleted project folder: %s.", projectRoot.generic_string().c_str());
             return true;
         }

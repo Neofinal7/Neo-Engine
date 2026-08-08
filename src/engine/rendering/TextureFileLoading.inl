@@ -17,6 +17,7 @@
             }
             else if (initHr != RPC_E_CHANGED_MODE)
             {
+                NEO_LOG_ERRORF("Textures", "Failed to initialize COM for WIC. HRESULT=0x%08lX.", static_cast<unsigned long>(initHr));
                 return false;
             }
 
@@ -30,6 +31,10 @@
                 CoUninitialize();
                 rendererComInitialized_ = false;
             }
+            if (FAILED(factoryResult))
+            {
+                NEO_LOG_ERRORF("Textures", "Failed to create WIC imaging factory. HRESULT=0x%08lX.", static_cast<unsigned long>(factoryResult));
+            }
             return SUCCEEDED(factoryResult);
         }
 
@@ -42,6 +47,8 @@
         {
             constexpr UINT kMaximumTextureDimension = 16384u;
             constexpr std::uint64_t kMaximumTextureBytes = 256ull * 1024ull * 1024ull;
+
+            NEO_LOG_DEBUGF("Textures", "Decoding image texture: %s.", texturePath.generic_string().c_str());
 
             if (!EnsureWicFactory())
             {
@@ -116,6 +123,7 @@
                 return false;
             }
 
+            NEO_LOG_DEBUGF("Textures", "Decoded image texture: %s (%ux%u).", texturePath.generic_string().c_str(), outWidth, outHeight);
             return true;
         }
 
@@ -138,8 +146,10 @@
                 || static_cast<std::uint64_t>(width) > kMaximumTextureBytes / 4ull / static_cast<std::uint64_t>(height))
             {
                 outError = "Invalid texture upload payload.";
+                NEO_LOG_ERROR("Textures", outError);
                 return false;
             }
+            NEO_LOG_DEBUGF("Textures", "Uploading RGBA texture to GPU: %ux%u (%s).", width, height, srgb ? "sRGB" : "linear");
             D3D12_HEAP_PROPERTIES defaultHeap{};
             defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
 
@@ -233,6 +243,7 @@
             device_->CreateShaderResourceView(outTexture.Get(), &srvDesc, srvCpu);
 
             frameUploadGarbage_[frameIndex_].push_back(uploadResource);
+            NEO_LOG_DEBUGF("Textures", "RGBA texture upload queued: %ux%u.", width, height);
             return true;
         }
 
@@ -241,6 +252,8 @@
             constexpr UINT kMaximumTextureDimension = 16384u;
             constexpr std::uint64_t kMaximumTextureBytes = 256ull * 1024ull * 1024ull;
             outTexture = {};
+
+            NEO_LOG_DEBUGF("Textures", "Reading DDS texture: %s (%s).", texturePath.generic_string().c_str(), srgb ? "sRGB" : "linear");
 
             std::ifstream file(texturePath, std::ios::binary);
             if (!file)
@@ -351,6 +364,7 @@
             outTexture.width = width;
             outTexture.height = height;
             outTexture.format = srgb ? DXGI_FORMAT_BC1_UNORM_SRGB : DXGI_FORMAT_BC1_UNORM;
+            NEO_LOG_DEBUGF("Textures", "DDS texture read: %s (%ux%u, mips=%u).", texturePath.generic_string().c_str(), width, height, safeMipCount);
             return true;
         }
 
@@ -363,6 +377,7 @@
             if (texture.mips.empty() || texture.width == 0 || texture.height == 0)
             {
                 outError = "Invalid compressed texture payload.";
+                NEO_LOG_ERROR("Textures", outError);
                 return false;
             }
 
@@ -486,6 +501,7 @@
             device_->CreateShaderResourceView(outTexture.Get(), &srvDesc, srvCpu);
 
             frameUploadGarbage_[frameIndex_].push_back(uploadResource);
+            NEO_LOG_DEBUGF("Textures", "Compressed texture upload queued: %ux%u, mips=%u.", texture.width, texture.height, mipCount);
             return true;
         }
 
@@ -504,8 +520,10 @@
             std::string errorMessage;
             if (!CreateTextureFromPixels(color.data(), 1, 1, srgb, outTexture, outCpu, errorMessage))
             {
+                NEO_LOG_ERRORF("Textures", "Failed to create fallback texture: %s.", errorMessage.c_str());
                 throw std::runtime_error(errorMessage.empty() ? "Failed to create fallback texture." : errorMessage);
             }
+            NEO_LOG_DEBUGF("Textures", "Created solid fallback texture (%u,%u,%u,%u).", color[0], color[1], color[2], color[3]);
         }
 
 

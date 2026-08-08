@@ -94,6 +94,7 @@
             engineJobSystem_ = &engineJobSystem;
             maxConcurrency_ = std::max(1, static_cast<int>(engineJobSystem.WorkerCount()) + 1);
             Init(maxBarriers);
+            NEO_LOG_DEBUGF("Physics", "Jolt job bridge initialized. MaxConcurrency=%d MaxBarriers=%u.", maxConcurrency_, maxBarriers);
         }
 
         int GetMaxConcurrency() const override
@@ -142,6 +143,7 @@
                     }
                     catch (...)
                     {
+                        NEO_LOG_ERROR("Physics", "Jolt job threw an exception.");
                         job->Release();
                         throw;
                     }
@@ -149,6 +151,7 @@
                 });
                 if (!queued)
                 {
+                    NEO_LOG_ERROR("Physics", "Failed to queue a Jolt job because the engine JobSystem is stopping.");
                     job->Release();
                 }
             }
@@ -192,14 +195,18 @@
             }
 
             engineJobSystem_ = jobSystem;
+            NEO_LOG_DEBUG("Physics", engineJobSystem_ != nullptr ? "Physics connected to the engine JobSystem." : "Physics configured without an engine JobSystem.");
         }
 
         void Initialize()
         {
             if (initialized_)
             {
+                NEO_LOG_DEBUG("Physics", "Initialize called on an already initialized physics world.");
                 return;
             }
+
+            NEO_LOG_INFO("Physics", "Initializing Jolt physics world.");
 
             RegisterDefaultAllocator();
             Trace = TraceImpl;
@@ -221,6 +228,7 @@
             }
             else
             {
+                NEO_LOG_INFOF("Physics", "Using Jolt's fallback thread pool with %u thread(s).", GetPhysicsThreadCount());
                 fallbackJobSystem_ = std::make_unique<JobSystemThreadPool>(
                     cMaxPhysicsJobs,
                     cMaxPhysicsBarriers,
@@ -246,6 +254,12 @@
 
             physicsSystem_.OptimizeBroadPhase();
             initialized_ = true;
+            NEO_LOG_INFOF(
+                "Physics",
+                "Jolt physics initialized. MaxBodies=%u MaxBodyPairs=%u MaxContacts=%u.",
+                kPhysicsMaxBodies,
+                kPhysicsMaxBodyPairs,
+                kPhysicsMaxContactConstraints);
         }
 
         void Shutdown()
@@ -255,6 +269,8 @@
             {
                 return;
             }
+
+            NEO_LOG_INFOF("Physics", "Shutting down physics world. SceneBodies=%zu.", sceneBodies_.size());
 
             ClearSceneBodies();
 
@@ -275,6 +291,7 @@
             sharedJobSystem_.reset();
             fallbackJobSystem_.reset();
             initialized_ = false;
+            NEO_LOG_INFO("Physics", "Physics world stopped.");
         }
 
         void Step(float deltaSeconds)
@@ -286,6 +303,7 @@
 
             if (!std::isfinite(deltaSeconds) || deltaSeconds <= 0.0f)
             {
+                NEO_LOG_WARNINGF("Physics", "Ignoring invalid physics delta time: %f.", deltaSeconds);
                 return;
             }
 
@@ -311,9 +329,11 @@
         {
             if (!initialized_)
             {
+                NEO_LOG_DEBUG("Physics", "Scene body rebuild skipped because physics is not initialized.");
                 return;
             }
 
+            NEO_LOG_DEBUG("Physics", "Rebuilding scene physics bodies.");
             ClearSceneBodies();
 
             struct PreparedSceneBody
@@ -487,10 +507,15 @@
             previousSceneBodyPoses_ = currentSceneBodyPoses_;
             accumulator_ = 0.0f;
             substepsThisFrame_ = 0;
+            NEO_LOG_INFOF("Physics", "Scene physics rebuild complete. Candidates=%zu Bodies=%zu CollisionMeshes=%zu.", candidateEntities.size(), sceneBodies_.size(), uniqueCollisionMeshPaths.size());
         }
 
         void ClearSceneBodies()
         {
+            if (!sceneBodies_.empty())
+            {
+                NEO_LOG_DEBUGF("Physics", "Clearing %zu scene physics body(ies).", sceneBodies_.size());
+            }
             if (!initialized_ || sceneBodies_.empty())
             {
                 sceneBodies_.clear();
