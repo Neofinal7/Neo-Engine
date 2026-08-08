@@ -78,22 +78,10 @@ namespace Neo::Engine::Internal
         state.smaaCornerRounding = std::clamp(state.smaaCornerRounding, 0, 100);
     }
 
-    void ClampTaaSettings(ProjectSettingsState& state)
-    {
-        state.taaHistoryWeight = ClampFinite(state.taaHistoryWeight, 0.94f, 0.0f, 0.995f);
-        state.taaClampGamma = ClampFinite(state.taaClampGamma, 1.25f, 0.0f, 4.0f);
-        state.taaMotionRejection = ClampFinite(state.taaMotionRejection, 128.0f, 1.0f, 2048.0f);
-        state.taaDepthRejection = ClampFinite(state.taaDepthRejection, 0.6f, 0.00001f, 1.0f);
-        state.taaJitterScale = ClampFinite(state.taaJitterScale, 1.0f, 0.0f, 2.0f);
-        state.taaSharpness = ClampFinite(state.taaSharpness, 0.0f, 0.0f, 1.0f);
-        state.taaJitterPhaseCount = std::clamp(state.taaJitterPhaseCount, 2, 64);
-    }
-
     void ClampProjectSettings(ProjectSettingsState& state)
     {
         state.editorScale = ClampFinite(state.editorScale, 0.9f, 0.5f, 1.5f);
         ClampSmaaSettings(state);
-        ClampTaaSettings(state);
         const int smaaPresetIndex = std::clamp(static_cast<int>(state.smaaPreset), 0, 4);
         state.smaaPreset = static_cast<SmaaPreset>(smaaPresetIndex);
         const int antiAliasingModeIndex = std::clamp(static_cast<int>(state.antiAliasingMode), 0, static_cast<int>(AntiAliasingMode::Count) - 1);
@@ -130,8 +118,6 @@ namespace Neo::Engine::Internal
             return "None";
         case AntiAliasingMode::Smaa:
             return "SMAA";
-        case AntiAliasingMode::Taa:
-            return "TAA";
         default:
             return "SMAA";
         }

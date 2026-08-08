@@ -72,7 +72,6 @@
         ComPtr<ID3D12RootSignature> sceneLightingRootSignature_;
         ComPtr<ID3D12RootSignature> sceneLineRootSignature_;
         ComPtr<ID3D12RootSignature> sceneSmaaRootSignature_;
-        ComPtr<ID3D12RootSignature> sceneTaaRootSignature_;
         ComPtr<ID3D12RootSignature> sceneTonemapRootSignature_;
         ComPtr<ID3D12PipelineState> defaultGeometryPso_;
         ComPtr<ID3D12PipelineState> sceneLightingPso_;
@@ -81,7 +80,6 @@
         ComPtr<ID3D12PipelineState> sceneSmaaEdgeDetectionPso_;
         ComPtr<ID3D12PipelineState> sceneSmaaBlendWeightsPso_;
         ComPtr<ID3D12PipelineState> sceneSmaaNeighborhoodBlendPso_;
-        ComPtr<ID3D12PipelineState> sceneTaaResolvePso_;
         ComPtr<ID3D12PipelineState> sceneCopyColorPso_;
         ComPtr<ID3D12PipelineState> sceneTonemapPso_;
         ComPtr<ID3D12PipelineState> sceneSelectionStencilPso_;
@@ -98,13 +96,6 @@
         ComPtr<ID3D12Resource> sceneGBufferMaterialTexture_;
         ComPtr<ID3D12Resource> sceneSmaaAreaTexture_;
         ComPtr<ID3D12Resource> sceneSmaaSearchTexture_;
-        ComPtr<ID3D12Resource> sceneTaaHistoryTextureA_;
-        ComPtr<ID3D12Resource> sceneTaaHistoryTextureB_;
-        ComPtr<ID3D12Resource> sceneTaaMetadataTextureA_;
-        ComPtr<ID3D12Resource> sceneTaaMetadataTextureB_;
-        ComPtr<ID3D12Resource> sceneTaaDepthTextureA_;
-        ComPtr<ID3D12Resource> sceneTaaDepthTextureB_;
-        ComPtr<ID3D12Resource> sceneMotionTexture_;
         ComPtr<ID3D12Resource> sceneFrameConstantBuffer_;
         ComPtr<ID3D12Resource> sceneObjectConstantBuffer_;
         ComPtr<ID3D12Resource> sceneGeometryInstanceBuffer_;
@@ -142,13 +133,6 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferAlbedoRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferNormalRtv_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferMaterialRtv_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneMotionRtv_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistoryRtvA_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistoryRtvB_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaMetadataRtvA_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaMetadataRtvB_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaDepthRtvA_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaDepthRtvB_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDsvHandle_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneColorSceneSrvCpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneColorSceneSrvGpu_{};
@@ -161,13 +145,6 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaAreaSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaSearchSrvCpu_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistorySrvCpuA_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaHistorySrvCpuB_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaMetadataSrvCpuA_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaMetadataSrvCpuB_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaDepthSrvCpuA_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneTaaDepthSrvCpuB_{};
-        D3D12_CPU_DESCRIPTOR_HANDLE sceneMotionSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE defaultWhiteTextureSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE defaultBlackTextureSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE defaultNormalTextureSrvCpu_{};
@@ -178,13 +155,6 @@
         D3D12_GPU_DESCRIPTOR_HANDLE sceneDepthSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaAreaSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaSearchSrvGpu_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaHistorySrvGpuA_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaHistorySrvGpuB_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaMetadataSrvGpuA_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaMetadataSrvGpuB_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaDepthSrvGpuA_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneTaaDepthSrvGpuB_{};
-        D3D12_GPU_DESCRIPTOR_HANDLE sceneMotionSrvGpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE scenePostProcessVolumeSrvCpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE scenePostProcessVolumeSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE defaultWhiteTextureSrv_{};
@@ -195,11 +165,6 @@
         bool scenePostProcessVolumeDisplaySrvAllocated_ = false;
         bool sceneAaResolvedThisFrame_ = false;
         D3D12_GPU_DESCRIPTOR_HANDLE sceneAaResolvedSrvGpu_{};
-        bool sceneTaaHistoryValid_ = false;
-        bool sceneTaaHistoryWriteToA_ = false;
-        std::uint64_t sceneTaaFrameIndex_ = 0;
-        std::array<float, 2> sceneTaaCurrentJitterPixels_{};
-        std::array<float, 2> sceneTaaPreviousJitterPixels_{};
         ImTextureID scenePresentationTextureId_ = 0;
         ComPtr<ID3D12Resource> materialPreviewTexture_{};
         D3D12_CPU_DESCRIPTOR_HANDLE materialPreviewTextureSrvCpu_{};
@@ -246,13 +211,6 @@
         D3D12_RESOURCE_STATES sceneGBufferAlbedoState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         D3D12_RESOURCE_STATES sceneGBufferNormalState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         D3D12_RESOURCE_STATES sceneGBufferMaterialState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        D3D12_RESOURCE_STATES sceneTaaHistoryStateA_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        D3D12_RESOURCE_STATES sceneTaaHistoryStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        D3D12_RESOURCE_STATES sceneTaaMetadataStateA_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        D3D12_RESOURCE_STATES sceneTaaMetadataStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        D3D12_RESOURCE_STATES sceneTaaDepthStateA_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        D3D12_RESOURCE_STATES sceneTaaDepthStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        D3D12_RESOURCE_STATES sceneMotionState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         UINT pendingSceneResizeWidth_ = 0;
         UINT pendingSceneResizeHeight_ = 0;
         std::uint64_t pendingSceneResizeTickMs_ = 0;
@@ -313,12 +271,6 @@
         UINT cachedInverseViewProjWidth_ = 0;
         UINT cachedInverseViewProjHeight_ = 0;
         bool cachedInverseViewProjValid_ = false;
-        Mat4f previousSceneViewProj_{};
-        Mat4f previousSceneViewProjUnjittered_{};
-        bool previousSceneViewProjValid_ = false;
-        std::vector<Mat4f> previousSceneObjectModels_{};
-        std::vector<bool> previousSceneObjectModelsValid_{};
-
         // Cached geometry draw items are rebuilt only when scene node assets
         // or material bindings change, not when transforms or the camera move.
         // This prevents

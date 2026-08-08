@@ -5,12 +5,8 @@
 cbuffer SceneFrameConstants : register(b0)
 {
     float4x4 viewProj;
-    float4x4 prevViewProj;
-    float4x4 viewProjUnjittered;
-    float4x4 prevViewProjUnjittered;
     float4 cameraPosition;
     float4 viewportSize;
-    float4 jitterPixels;
     float4 timeSeconds;
 };
 
@@ -69,8 +65,6 @@ struct VSOutput
     float3 worldNormal : TEXCOORD1;
     float4 worldTangent : TEXCOORD2;
     float2 uv : TEXCOORD3;
-    float4 currentClipPosition : TEXCOORD4;
-    float4 previousClipPosition : TEXCOORD5;
 };
 
 struct MaterialInput

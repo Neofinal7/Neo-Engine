@@ -2,12 +2,8 @@
 cbuffer SceneFrameConstants : register(b0)
 {
     float4x4 viewProj;
-    float4x4 prevViewProj;
-    float4x4 viewProjUnjittered;
-    float4x4 prevViewProjUnjittered;
     float4 cameraPosition;
     float4 viewportSize;
-    float4 jitterPixels;
     float4 timeSeconds;
 };
 
@@ -27,7 +23,7 @@ struct VSOutput
 VSOutput main(VSInput input)
 {
     VSOutput output;
-    output.position = mul(viewProjUnjittered, float4(input.position.xyz, 1.0));
+    output.position = mul(viewProj, float4(input.position.xyz, 1.0));
     output.color = input.color;
     return output;
 }

@@ -1,12 +1,8 @@
 cbuffer SceneFrameConstants : register(b0)
 {
     float4x4 viewProj;
-    float4x4 prevViewProj;
-    float4x4 viewProjUnjittered;
-    float4x4 prevViewProjUnjittered;
     float4 cameraPosition;
     float4 viewportSize;
-    float4 jitterPixels;
     float4 timeSeconds;
 };
 
@@ -23,10 +19,6 @@ struct VSInput
     float4 normalColumn0 : INSTANCE_NORMAL0;
     float4 normalColumn1 : INSTANCE_NORMAL1;
     float4 normalColumn2 : INSTANCE_NORMAL2;
-    float4 prevModelColumn0 : INSTANCE_PREV_MODEL0;
-    float4 prevModelColumn1 : INSTANCE_PREV_MODEL1;
-    float4 prevModelColumn2 : INSTANCE_PREV_MODEL2;
-    float4 prevModelColumn3 : INSTANCE_PREV_MODEL3;
 };
 
 struct VSOutput

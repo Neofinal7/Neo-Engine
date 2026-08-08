@@ -85,8 +85,7 @@
                 || sceneDepthTexture_ == nullptr
                 || sceneGBufferAlbedoTexture_ == nullptr
                 || sceneGBufferNormalTexture_ == nullptr
-                || sceneGBufferMaterialTexture_ == nullptr
-                || sceneMotionTexture_ == nullptr)
+                || sceneGBufferMaterialTexture_ == nullptr)
             {
                 return;
             }
@@ -112,43 +111,8 @@
             const Vec3f cameraTarget = cameraPosition + cameraForward;
             const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraTarget, Vec3f{ 0.0f, 1.0f, 0.0f });
             const Mat4f projectionMatrix = PerspectiveFovLHReverseZ(65.0f, static_cast<float>(sceneWidth_) / static_cast<float>(sceneHeight_), 0.1f, 500.0f);
-            const Mat4f viewProjUnjittered = Multiply(projectionMatrix, viewMatrix);
-
-            auto radicalInverse = [](std::uint32_t index, std::uint32_t base) -> float
-                {
-                    float result = 0.0f;
-                    float fraction = 1.0f / static_cast<float>(base);
-                    std::uint32_t remaining = index;
-                    while (remaining > 0)
-                    {
-                        const std::uint32_t digit = remaining % base;
-                        result += fraction * static_cast<float>(digit);
-                        remaining /= base;
-                        fraction /= static_cast<float>(base);
-                    }
-                    return result;
-                };
-
             const AntiAliasingMode renderAaMode = previewRender ? AntiAliasingMode::None : projectSettings.antiAliasingMode;
-            const bool taaEnabled = renderAaMode == AntiAliasingMode::Taa;
-            const int taaPhaseCount = std::max(2, projectSettings.taaJitterPhaseCount);
-            const std::uint64_t jitterFrame = sceneTaaFrameIndex_ % static_cast<std::uint64_t>(taaPhaseCount);
-            const float jitterScale = taaEnabled ? std::clamp(projectSettings.taaJitterScale, 0.0f, 2.0f) : 0.0f;
-            const float jitterX = (radicalInverse(static_cast<std::uint32_t>(jitterFrame + 1u), 2u) - 0.5f) * jitterScale;
-            const float jitterY = (radicalInverse(static_cast<std::uint32_t>(jitterFrame + 1u), 3u) - 0.5f) * jitterScale;
-
-            Mat4f projectionMatrixJittered = projectionMatrix;
-            if (taaEnabled && sceneWidth_ > 0 && sceneHeight_ > 0)
-            {
-                const float jitterNdcX = (2.0f * jitterX) / static_cast<float>(sceneWidth_);
-                const float jitterNdcY = (-2.0f * jitterY) / static_cast<float>(sceneHeight_);
-                projectionMatrixJittered.m[0][2] += jitterNdcX;
-                projectionMatrixJittered.m[1][2] += jitterNdcY;
-            }
-
-            const Mat4f viewProj = Multiply(projectionMatrixJittered, viewMatrix);
-            const Mat4f previousViewProj = !previewRender && previousSceneViewProjValid_ ? previousSceneViewProj_ : viewProj;
-            const Mat4f previousViewProjUnjittered = !previewRender && previousSceneViewProjValid_ ? previousSceneViewProjUnjittered_ : viewProjUnjittered;
+            const Mat4f viewProj = Multiply(projectionMatrix, viewMatrix);
             const Mat4f inverseViewProj = InverseMatrix(viewProj);
             if (!previewRender)
             {
@@ -160,8 +124,6 @@
                 cachedInverseViewProjHeight_ = sceneHeight_;
                 cachedInverseViewProjValid_ = true;
             }
-            sceneTaaCurrentJitterPixels_[0] = jitterX;
-            sceneTaaCurrentJitterPixels_[1] = jitterY;
 
             const std::array<float, 4> floorColor = MakeColor(0.27f, 0.31f, 0.36f, 1.0f);
             const std::array<float, 4> floorSelectedColor = MakeColor(0.30f, 0.42f, 0.50f, 1.0f);
@@ -487,24 +449,19 @@
                     constants.materialTextureFlags[3] = hasBaseColorTexture ? 1.0f : 0.0f;
                     return constants;
                 };
-            auto makeInstanceData = [&](std::size_t sceneNodeIndex, const TransformState& transform)
+            auto makeInstanceData = [&](const TransformState& transform)
                 {
                     const Mat4f model = ComposeTransform(transform);
-                    const Mat4f previousModel =
-                        !previewRender && sceneNodeIndex < previousSceneObjectModels_.size() && sceneNodeIndex < previousSceneObjectModelsValid_.size() && previousSceneObjectModelsValid_[sceneNodeIndex]
-                        ? previousSceneObjectModels_[sceneNodeIndex]
-                        : model;
                     GeometryInstanceData instanceData{};
                     ToColumnMajorMatrix(model, instanceData.model);
                     float fullNormalMatrix[16]{};
                     ToColumnMajorMatrix(ComposeNormalTransform(transform), fullNormalMatrix);
                     std::memcpy(instanceData.normalMatrix, fullNormalMatrix, sizeof(instanceData.normalMatrix));
-                    ToColumnMajorMatrix(previousModel, instanceData.prevModel);
                     return instanceData;
                 };
-            auto updateInstanceTransformData = [&](GeometryInstanceData& instanceData, std::size_t sceneNodeIndex, const TransformState& transform)
+            auto updateInstanceTransformData = [&](GeometryInstanceData& instanceData, const TransformState& transform)
                 {
-                    instanceData = makeInstanceData(sceneNodeIndex, transform);
+                    instanceData = makeInstanceData(transform);
                 };
             auto isAuthoredTexture = [&](D3D12_GPU_DESCRIPTOR_HANDLE handle, TextureSemantic semantic)
                 {
@@ -568,7 +525,7 @@
                         if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
                         if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                         if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                        drawItem.instanceData = makeInstanceData(index, transform);
+                        drawItem.instanceData = makeInstanceData(transform);
                         drawItem.constants = makeObjectConstants(index, nullptr, drawItem.baseColorSrv, drawItem.normalSrv, drawItem.metallicSrv, drawItem.roughnessSrv, drawItem.specularSrv, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
                         buildResult.drawItems.push_back(drawItem);
                     }
@@ -616,7 +573,7 @@
                                 if (drawItem.metallicSrv.ptr == 0) { drawItem.metallicSrv = defaultBlackTextureSrv_; }
                                 if (drawItem.roughnessSrv.ptr == 0) { drawItem.roughnessSrv = defaultWhiteTextureSrv_; }
                                 if (drawItem.specularSrv.ptr == 0) { drawItem.specularSrv = defaultWhiteTextureSrv_; }
-                                drawItem.instanceData = makeInstanceData(index, transform);
+                                drawItem.instanceData = makeInstanceData(transform);
                                 drawItem.constants = makeObjectConstants(index, meshMaterial, drawItem.baseColorSrv, drawItem.normalSrv, drawItem.metallicSrv, drawItem.roughnessSrv, drawItem.specularSrv, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
                                 buildResult.drawItems.push_back(drawItem);
                             }
@@ -815,7 +772,7 @@
                         return;
                     }
 
-                    updateInstanceTransformData(drawItem.instanceData, drawItem.sceneNodeIndex, resolvedTransforms[drawItem.sceneNodeIndex]);
+                    updateInstanceTransformData(drawItem.instanceData, resolvedTransforms[drawItem.sceneNodeIndex]);
                 });
                 UpdateCachedGeometryNodeTransforms(sceneRegistry, sceneEntities, resolvedTransforms);
             }
@@ -1067,9 +1024,6 @@
 
             SceneFrameConstants sceneFrameConstants{};
             ToColumnMajorMatrix(viewProj, sceneFrameConstants.viewProj);
-            ToColumnMajorMatrix(previousViewProj, sceneFrameConstants.prevViewProj);
-            ToColumnMajorMatrix(viewProjUnjittered, sceneFrameConstants.viewProjUnjittered);
-            ToColumnMajorMatrix(previousViewProjUnjittered, sceneFrameConstants.prevViewProjUnjittered);
             sceneFrameConstants.cameraPosition[0] = cameraPosition.x;
             sceneFrameConstants.cameraPosition[1] = cameraPosition.y;
             sceneFrameConstants.cameraPosition[2] = cameraPosition.z;
@@ -1078,10 +1032,6 @@
             sceneFrameConstants.viewportSize[1] = static_cast<float>(sceneHeight_);
             sceneFrameConstants.viewportSize[2] = sceneWidth_ > 0 ? 1.0f / static_cast<float>(sceneWidth_) : 0.0f;
             sceneFrameConstants.viewportSize[3] = sceneHeight_ > 0 ? 1.0f / static_cast<float>(sceneHeight_) : 0.0f;
-            sceneFrameConstants.jitterPixels[0] = sceneTaaCurrentJitterPixels_[0];
-            sceneFrameConstants.jitterPixels[1] = sceneTaaCurrentJitterPixels_[1];
-            sceneFrameConstants.jitterPixels[2] = sceneTaaPreviousJitterPixels_[0];
-            sceneFrameConstants.jitterPixels[3] = sceneTaaPreviousJitterPixels_[1];
             sceneFrameConstants.timeSeconds[0] = sceneTimeSeconds;
             sceneFrameConstants.timeSeconds[1] = sceneTimeSeconds * 0.5f;
             sceneFrameConstants.timeSeconds[2] = sceneTimeSeconds * 2.0f;
@@ -1298,9 +1248,7 @@
                         localGraph.Rtv(resources.gbufferAlbedo),
                         localGraph.Rtv(resources.gbufferNormal),
                         localGraph.Rtv(resources.gbufferMaterial),
-                        localGraph.Rtv(resources.motion)
                     };
-                    constexpr float kClearMotion[4]{ 0.0f, 0.0f, 0.0f, 0.0f };
                     ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
                     const D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthDsv = localGraph.Dsv(resources.sceneDepth);
 
@@ -1310,7 +1258,6 @@
                     commandList_->ClearRenderTargetView(localGraph.Rtv(resources.gbufferAlbedo), clearColor_.data(), 0, nullptr);
                     commandList_->ClearRenderTargetView(localGraph.Rtv(resources.gbufferNormal), kClearNormal_.data(), 0, nullptr);
                     commandList_->ClearRenderTargetView(localGraph.Rtv(resources.gbufferMaterial), kClearMaterial_.data(), 0, nullptr);
-                    commandList_->ClearRenderTargetView(localGraph.Rtv(resources.motion), kClearMotion, 0, nullptr);
                     commandList_->ClearDepthStencilView(sceneDepthDsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 0.0f, 0, 0, nullptr);
                     commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
                     commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
@@ -1355,7 +1302,6 @@
             graph.WriteRenderTarget(geometryPass, resources.gbufferAlbedo);
             graph.WriteRenderTarget(geometryPass, resources.gbufferNormal);
             graph.WriteRenderTarget(geometryPass, resources.gbufferMaterial);
-            graph.WriteRenderTarget(geometryPass, resources.motion);
             graph.WriteDepth(geometryPass, resources.sceneDepth);
 
             if (hasSelectedMeshGeometry && sceneSelectionStencilPso_ != nullptr)
@@ -1425,12 +1371,8 @@
             graph.ReadDepth(lightingPass, resources.sceneDepth);
             graph.WriteRenderTarget(lightingPass, resources.sceneColor);
 
-            ResetAntialiasingState();
-            if (!previewRender && renderAaMode != AntiAliasingMode::Taa)
-            {
-                sceneTaaHistoryValid_ = false;
-                sceneTaaHistoryWriteToA_ = false;
-            }
+            sceneAaResolvedThisFrame_ = false;
+            sceneAaResolvedSrvGpu_ = {};
 
             RenderGraphTextureHandle aaSource = resources.sceneColor;
             if (renderAaMode == AntiAliasingMode::Smaa)
@@ -1552,89 +1494,6 @@
                     aaSource = smaaOutput;
                 }
             }
-            else if (renderAaMode == AntiAliasingMode::Taa)
-            {
-                const bool taaReady = sceneTaaRootSignature_ != nullptr
-                    && sceneTaaResolvePso_ != nullptr
-                    && sceneTaaHistorySrvGpuA_.ptr != 0
-                    && sceneTaaHistorySrvGpuB_.ptr != 0
-                    && sceneTaaMetadataSrvGpuA_.ptr != 0
-                    && sceneTaaMetadataSrvGpuB_.ptr != 0;
-                if (taaReady)
-                {
-                    const bool writeHistoryA = sceneTaaHistoryWriteToA_;
-                    const RenderGraphTextureHandle historyWrite = writeHistoryA ? resources.taaHistoryA : resources.taaHistoryB;
-                    const RenderGraphTextureHandle historyRead = writeHistoryA ? resources.taaHistoryB : resources.taaHistoryA;
-                    const RenderGraphTextureHandle metadataWrite = writeHistoryA ? resources.taaMetadataA : resources.taaMetadataB;
-                    const RenderGraphTextureHandle metadataRead = writeHistoryA ? resources.taaMetadataB : resources.taaMetadataA;
-                    const RenderGraphTextureHandle depthWrite = writeHistoryA ? resources.taaDepthA : resources.taaDepthB;
-                    const RenderGraphTextureHandle depthRead = writeHistoryA ? resources.taaDepthB : resources.taaDepthA;
-
-                    UINT taaPass = graph.AddPass("TAA Resolve", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
-                        {
-                            const D3D12_CPU_DESCRIPTOR_HANDLE historyWriteRtvs[] =
-                            {
-                                localGraph.Rtv(historyWrite),
-                                localGraph.Rtv(metadataWrite),
-                                localGraph.Rtv(depthWrite)
-                            };
-                            ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
-                            std::array<float, 52> taaConstants{};
-                            const Mat4f inverseViewProjUnjittered = InverseMatrix(viewProjUnjittered);
-                            taaConstants[0] = 1.0f / static_cast<float>(sceneWidth_);
-                            taaConstants[1] = 1.0f / static_cast<float>(sceneHeight_);
-                            taaConstants[2] = static_cast<float>(sceneWidth_);
-                            taaConstants[3] = static_cast<float>(sceneHeight_);
-                            taaConstants[4] = sceneTaaCurrentJitterPixels_[0];
-                            taaConstants[5] = sceneTaaCurrentJitterPixels_[1];
-                            taaConstants[6] = sceneTaaPreviousJitterPixels_[0];
-                            taaConstants[7] = sceneTaaPreviousJitterPixels_[1];
-                            taaConstants[8] = std::clamp(projectSettings.taaHistoryWeight, 0.0f, 0.995f);
-                            taaConstants[9] = std::clamp(projectSettings.taaClampGamma, 0.0f, 4.0f);
-                            taaConstants[10] = std::clamp(projectSettings.taaMotionRejection, 1.0f, 2048.0f);
-                            taaConstants[11] = std::clamp(projectSettings.taaDepthRejection, 0.00001f, 1.0f);
-                            taaConstants[12] = std::clamp(projectSettings.taaSharpness, 0.0f, 1.0f);
-                            taaConstants[13] = sceneTaaHistoryValid_ ? 1.0f : 0.0f;
-                            ToColumnMajorMatrix(inverseViewProjUnjittered, taaConstants.data() + 16);
-                            ToColumnMajorMatrix(previousViewProjUnjittered, taaConstants.data() + 32);
-                            taaConstants[48] = cameraPosition.x;
-                            taaConstants[49] = cameraPosition.y;
-                            taaConstants[50] = cameraPosition.z;
-
-                            commandList_->RSSetViewports(1, &viewport);
-                            commandList_->RSSetScissorRects(1, &scissor);
-                            commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
-                            commandList_->OMSetRenderTargets(static_cast<UINT>(std::size(historyWriteRtvs)), historyWriteRtvs, FALSE, nullptr);
-                            commandList_->SetGraphicsRootSignature(sceneTaaRootSignature_.Get());
-                            commandList_->SetPipelineState(sceneTaaResolvePso_.Get());
-                            commandList_->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(taaConstants.size()), taaConstants.data(), 0);
-                            commandList_->SetGraphicsRootDescriptorTable(1, localGraph.Srv(resources.sceneColor));
-                            commandList_->SetGraphicsRootDescriptorTable(2, localGraph.Srv(historyRead));
-                            commandList_->SetGraphicsRootDescriptorTable(3, localGraph.Srv(resources.motion));
-                            commandList_->SetGraphicsRootDescriptorTable(4, localGraph.Srv(resources.sceneDepth));
-                            commandList_->SetGraphicsRootDescriptorTable(5, localGraph.Srv(metadataRead));
-                            commandList_->SetGraphicsRootDescriptorTable(6, localGraph.Srv(depthRead));
-                            commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                            GpuTimingScope taaScope(*this, "TAA Resolve");
-                            commandList_->DrawInstanced(3, 1, 0, 0);
-                            sceneAaResolvedThisFrame_ = true;
-                            sceneAaResolvedSrvGpu_ = localGraph.Srv(historyWrite);
-                            sceneTaaHistoryValid_ = true;
-                            sceneTaaHistoryWriteToA_ = !sceneTaaHistoryWriteToA_;
-                        });
-                    graph.ReadTexture(taaPass, resources.sceneColor);
-                    graph.ReadDepth(taaPass, resources.sceneDepth);
-                    graph.ReadTexture(taaPass, resources.motion);
-                    graph.ReadTexture(taaPass, historyRead);
-                    graph.ReadTexture(taaPass, metadataRead);
-                    graph.ReadTexture(taaPass, depthRead);
-                    graph.WriteRenderTarget(taaPass, historyWrite);
-                    graph.WriteRenderTarget(taaPass, metadataWrite);
-                    graph.WriteRenderTarget(taaPass, depthWrite);
-                    aaSource = historyWrite;
-                }
-            }
-
             UINT presentationPass = graph.AddPass(tonemapEnabled ? "Tonemap" : "Presentation Copy", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                 {
                     ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
@@ -1772,21 +1631,7 @@
                 nextTextureBudgetEnforcementTickMs_ = textureStreamingTickMs_ + kTextureBudgetEnforcementIntervalMs;
             }
 
-            if (!previewRender)
-            {
-                previousSceneViewProj_ = viewProj;
-                previousSceneViewProjUnjittered_ = viewProjUnjittered;
-                previousSceneViewProjValid_ = true;
-                sceneTaaPreviousJitterPixels_ = sceneTaaCurrentJitterPixels_;
-                ++sceneTaaFrameIndex_;
-                previousSceneObjectModels_.resize(sceneEntities.size());
-                previousSceneObjectModelsValid_.assign(sceneEntities.size(), true);
-                for (std::size_t index = 0; index < sceneEntities.size(); ++index)
-                {
-                    previousSceneObjectModels_[index] = ComposeTransform(nodeDisplayTransform(index, nodeAt(index)));
-                }
-            }
-            else
+            if (previewRender)
             {
                 cachedGeometryDrawItems_.clear();
                 cachedGeometryDrawItemsEpoch_ = std::numeric_limits<std::uint64_t>::max();

@@ -65,10 +65,6 @@
             const std::string kCopyColorPixelShaderSource =
                 loadRendererShaderSource("CopyColorPixel.hlsl");
 
-            const std::string kTaaResolvePixelShaderSource =
-                loadRendererShaderSource("TaaResolve.hlsl");
-
-
             auto compileShader = [&](std::string_view source, const char* sourceName, const char* entryPoint, const char* target) -> CompiledShader
                 {
                     std::string errorMessage;
@@ -94,8 +90,6 @@
             const CompiledShader lightingPixelShader = compileShader(kLightingPixelShaderSource, "EmbeddedLightingPS", "main", "ps_6_6");
             const CompiledShader tonemapPixelShader = compileShader(kTonemapPixelShaderSource, "EmbeddedTonemapPS", "main", "ps_6_6");
             const CompiledShader copyColorPixelShader = compileShader(kCopyColorPixelShaderSource, "EmbeddedCopyColorPS", "main", "ps_6_6");
-            const CompiledShader taaResolvePixelShader = compileShader(kTaaResolvePixelShaderSource, "EmbeddedTaaResolvePS", "main", "ps_6_6");
-
             D3D12_DESCRIPTOR_RANGE geometryTextureRange{};
             geometryTextureRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
             geometryTextureRange.NumDescriptors = kBindlessTextureDescriptorCount;
@@ -246,60 +240,6 @@
             tonemapRootSignatureDesc.pStaticSamplers = &tonemapSampler;
             tonemapRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 
-            D3D12_DESCRIPTOR_RANGE taaRanges[6]{};
-            for (UINT index = 0; index < 6; ++index)
-            {
-                taaRanges[index].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-                taaRanges[index].NumDescriptors = 1;
-                taaRanges[index].BaseShaderRegister = index;
-                taaRanges[index].OffsetInDescriptorsFromTableStart = 0;
-            }
-
-            D3D12_ROOT_PARAMETER taaRootParameters[7]{};
-            taaRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-            taaRootParameters[0].Constants.Num32BitValues = 52;
-            taaRootParameters[0].Constants.ShaderRegister = 0;
-            taaRootParameters[0].Constants.RegisterSpace = 0;
-            taaRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-            for (UINT index = 0; index < 6; ++index)
-            {
-                taaRootParameters[index + 1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-                taaRootParameters[index + 1].DescriptorTable.NumDescriptorRanges = 1;
-                taaRootParameters[index + 1].DescriptorTable.pDescriptorRanges = &taaRanges[index];
-                taaRootParameters[index + 1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-            }
-
-            D3D12_STATIC_SAMPLER_DESC taaSamplers[2]{};
-            taaSamplers[0].Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
-            taaSamplers[0].AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            taaSamplers[0].AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            taaSamplers[0].AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            taaSamplers[0].ShaderRegister = 0;
-            taaSamplers[0].RegisterSpace = 0;
-            taaSamplers[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-            taaSamplers[0].ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-            taaSamplers[0].MinLOD = 0.0f;
-            taaSamplers[0].MaxLOD = D3D12_FLOAT32_MAX;
-
-            taaSamplers[1].Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
-            taaSamplers[1].AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            taaSamplers[1].AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            taaSamplers[1].AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            taaSamplers[1].ShaderRegister = 1;
-            taaSamplers[1].RegisterSpace = 0;
-            taaSamplers[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-            taaSamplers[1].ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-            taaSamplers[1].MinLOD = 0.0f;
-            taaSamplers[1].MaxLOD = D3D12_FLOAT32_MAX;
-
-            D3D12_ROOT_SIGNATURE_DESC taaRootSignatureDesc{};
-            taaRootSignatureDesc.NumParameters = static_cast<UINT>(std::size(taaRootParameters));
-            taaRootSignatureDesc.pParameters = taaRootParameters;
-            taaRootSignatureDesc.NumStaticSamplers = static_cast<UINT>(std::size(taaSamplers));
-            taaRootSignatureDesc.pStaticSamplers = taaSamplers;
-            taaRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
-
-
             ValidateShaderRootSignature(geometryVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, geometryRootSignatureDesc, "geometry vertex root signature");
             ValidateShaderRootSignature(defaultGeometryPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, geometryRootSignatureDesc, "geometry pixel root signature");
             ValidateShaderRootSignature(selectionOutlineVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, geometryRootSignatureDesc, "selection outline vertex root signature");
@@ -311,9 +251,6 @@
             ValidateShaderRootSignature(lightingVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, tonemapRootSignatureDesc, "tonemap vertex root signature");
             ValidateShaderRootSignature(tonemapPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, tonemapRootSignatureDesc, "tonemap pixel root signature");
             ValidateShaderRootSignature(copyColorPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, tonemapRootSignatureDesc, "copy color pixel root signature");
-            ValidateShaderRootSignature(lightingVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, taaRootSignatureDesc, "taa vertex root signature");
-            ValidateShaderRootSignature(taaResolvePixelShader, D3D12_SHADER_VISIBILITY_PIXEL, taaRootSignatureDesc, "taa pixel root signature");
-
             ComPtr<ID3DBlob> lineRootSignatureBlob;
             ComPtr<ID3DBlob> lineRootSignatureError;
             ThrowIfFailed(
@@ -331,15 +268,6 @@
             ThrowIfFailed(
                 device_->CreateRootSignature(0, tonemapRootSignatureBlob->GetBufferPointer(), tonemapRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneTonemapRootSignature_)),
                 "Failed to create tonemap root signature.");
-
-            ComPtr<ID3DBlob> taaRootSignatureBlob;
-            ComPtr<ID3DBlob> taaRootSignatureError;
-            ThrowIfFailed(
-                D3D12SerializeRootSignature(&taaRootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &taaRootSignatureBlob, &taaRootSignatureError),
-                "Failed to serialize TAA root signature.");
-            ThrowIfFailed(
-                device_->CreateRootSignature(0, taaRootSignatureBlob->GetBufferPointer(), taaRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneTaaRootSignature_)),
-                "Failed to create TAA root signature.");
 
             const D3D12_INPUT_ELEMENT_DESC lineInputLayout[] =
             {
@@ -365,10 +293,6 @@
                     { "INSTANCE_NORMAL", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 16, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
                     { "INSTANCE_NORMAL", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 20, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
                     { "INSTANCE_NORMAL", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 24, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-                    { "INSTANCE_PREV_MODEL", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 28, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-                    { "INSTANCE_PREV_MODEL", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 32, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-                    { "INSTANCE_PREV_MODEL", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 36, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-                    { "INSTANCE_PREV_MODEL", 3, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 40, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
                 };
 
                 D3D12_GRAPHICS_PIPELINE_STATE_DESC selectionStencilPsoDesc{};
@@ -416,10 +340,6 @@
                     { "INSTANCE_NORMAL", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 16, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
                     { "INSTANCE_NORMAL", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 20, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
                     { "INSTANCE_NORMAL", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 24, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-                    { "INSTANCE_PREV_MODEL", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 28, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-                    { "INSTANCE_PREV_MODEL", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 32, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-                    { "INSTANCE_PREV_MODEL", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 36, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-                    { "INSTANCE_PREV_MODEL", 3, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 40, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
                 };
 
                 D3D12_GRAPHICS_PIPELINE_STATE_DESC selectionOutlinePsoDesc{};
@@ -527,35 +447,6 @@
                 ThrowIfFailed(
                     device_->CreateGraphicsPipelineState(&copyColorPsoDesc, IID_PPV_ARGS(&sceneCopyColorPso_)),
                     "Failed to create copy color pipeline state.");
-            }
-
-            {
-                D3D12_GRAPHICS_PIPELINE_STATE_DESC taaPsoDesc{};
-                taaPsoDesc.pRootSignature = sceneTaaRootSignature_.Get();
-                taaPsoDesc.VS = { lightingVertexShader.bytecode->GetBufferPointer(), lightingVertexShader.bytecode->GetBufferSize() };
-                taaPsoDesc.PS = { taaResolvePixelShader.bytecode->GetBufferPointer(), taaResolvePixelShader.bytecode->GetBufferSize() };
-                taaPsoDesc.BlendState = {};
-                taaPsoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-                taaPsoDesc.BlendState.RenderTarget[1].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-                taaPsoDesc.BlendState.RenderTarget[2].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-                taaPsoDesc.SampleMask = UINT_MAX;
-                taaPsoDesc.RasterizerState = {};
-                taaPsoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-                taaPsoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-                taaPsoDesc.RasterizerState.DepthClipEnable = TRUE;
-                taaPsoDesc.DepthStencilState = {};
-                taaPsoDesc.DepthStencilState.DepthEnable = FALSE;
-                taaPsoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-                taaPsoDesc.DepthStencilState.StencilEnable = FALSE;
-                taaPsoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-                taaPsoDesc.NumRenderTargets = 3;
-                taaPsoDesc.RTVFormats[0] = kSceneColorFormat;
-                taaPsoDesc.RTVFormats[1] = DXGI_FORMAT_R16G16B16A16_FLOAT;
-                taaPsoDesc.RTVFormats[2] = DXGI_FORMAT_R32_FLOAT;
-                taaPsoDesc.SampleDesc.Count = 1;
-                ThrowIfFailed(
-                    device_->CreateGraphicsPipelineState(&taaPsoDesc, IID_PPV_ARGS(&sceneTaaResolvePso_)),
-                    "Failed to create TAA resolve pipeline state.");
             }
 
             auto createLinePso = [&](bool enableDepth, ComPtr<ID3D12PipelineState>& outPso)

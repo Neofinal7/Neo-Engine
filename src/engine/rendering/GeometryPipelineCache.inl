@@ -20,10 +20,6 @@
                 { "INSTANCE_NORMAL", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 16, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
                 { "INSTANCE_NORMAL", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 20, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
                 { "INSTANCE_NORMAL", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 24, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-                { "INSTANCE_PREV_MODEL", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 28, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-                { "INSTANCE_PREV_MODEL", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 32, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-                { "INSTANCE_PREV_MODEL", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 36, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-                { "INSTANCE_PREV_MODEL", 3, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 40, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
             };
 
             D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc{};
@@ -31,7 +27,7 @@
             psoDesc.VS = { sceneGeometryVertexShader_->GetBufferPointer(), sceneGeometryVertexShader_->GetBufferSize() };
             psoDesc.PS = { pixelShader.bytecode->GetBufferPointer(), pixelShader.bytecode->GetBufferSize() };
             psoDesc.BlendState = {};
-            for (UINT index = 0; index < 4; ++index)
+            for (UINT index = 0; index < 3; ++index)
             {
                 psoDesc.BlendState.RenderTarget[index].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
             }
@@ -46,11 +42,10 @@
             psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
             psoDesc.InputLayout = { kGeometryInputLayout, static_cast<UINT>(std::size(kGeometryInputLayout)) };
             psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-            psoDesc.NumRenderTargets = 4;
+            psoDesc.NumRenderTargets = 3;
             psoDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
             psoDesc.RTVFormats[1] = DXGI_FORMAT_R8G8B8A8_UNORM;
             psoDesc.RTVFormats[2] = DXGI_FORMAT_R8G8B8A8_UNORM;
-            psoDesc.RTVFormats[3] = DXGI_FORMAT_R16G16B16A16_FLOAT;
             psoDesc.DSVFormat = kSceneDepthStencilFormat;
             psoDesc.SampleDesc.Count = 1;
 

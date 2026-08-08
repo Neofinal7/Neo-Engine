@@ -18,15 +18,8 @@
                 && sceneGBufferAlbedoTexture_ != nullptr
                 && sceneGBufferNormalTexture_ != nullptr
                 && sceneGBufferMaterialTexture_ != nullptr
-                && sceneMotionTexture_ != nullptr
                 && sceneSmaaAreaTexture_ != nullptr
-                && sceneSmaaSearchTexture_ != nullptr
-                && sceneTaaHistoryTextureA_ != nullptr
-                && sceneTaaHistoryTextureB_ != nullptr
-                && sceneTaaMetadataTextureA_ != nullptr
-                && sceneTaaMetadataTextureB_ != nullptr
-                && sceneTaaDepthTextureA_ != nullptr
-                && sceneTaaDepthTextureB_ != nullptr;
+                && sceneSmaaSearchTexture_ != nullptr;
 
             if (hasSceneResources
                 && ((allowShrink && sceneWidth_ == width && sceneHeight_ == height)
@@ -123,38 +116,17 @@
             releaseSceneDescriptor(sceneGBufferAlbedoSrvCpu_, sceneGBufferAlbedoSrvGpu_);
             releaseSceneDescriptor(sceneGBufferNormalSrvCpu_, sceneGBufferNormalSrvGpu_);
             releaseSceneDescriptor(sceneGBufferMaterialSrvCpu_, sceneGBufferMaterialSrvGpu_);
-            releaseSceneDescriptor(sceneMotionSrvCpu_, sceneMotionSrvGpu_);
             releaseSceneDescriptor(sceneDepthSrvCpu_, sceneDepthSrvGpu_);
-            releaseSceneDescriptor(sceneTaaHistorySrvCpuA_, sceneTaaHistorySrvGpuA_);
-            releaseSceneDescriptor(sceneTaaHistorySrvCpuB_, sceneTaaHistorySrvGpuB_);
-            releaseSceneDescriptor(sceneTaaMetadataSrvCpuA_, sceneTaaMetadataSrvGpuA_);
-            releaseSceneDescriptor(sceneTaaMetadataSrvCpuB_, sceneTaaMetadataSrvGpuB_);
-            releaseSceneDescriptor(sceneTaaDepthSrvCpuA_, sceneTaaDepthSrvGpuA_);
-            releaseSceneDescriptor(sceneTaaDepthSrvCpuB_, sceneTaaDepthSrvGpuB_);
 
             scenePresentationTextureId_ = 0;
             sceneAaResolvedThisFrame_ = false;
             sceneAaResolvedSrvGpu_ = {};
-            sceneTaaHistoryValid_ = false;
-            sceneTaaHistoryWriteToA_ = false;
-            sceneTaaFrameIndex_ = 0;
-            sceneTaaCurrentJitterPixels_ = { 0.0f, 0.0f };
-            sceneTaaPreviousJitterPixels_ = { 0.0f, 0.0f };
-            previousSceneViewProjValid_ = false;
-            previousSceneObjectModelsValid_.clear();
             sceneColorTexture_.Reset();
             scenePresentationTexture_.Reset();
             sceneDepthTexture_.Reset();
             sceneGBufferAlbedoTexture_.Reset();
             sceneGBufferNormalTexture_.Reset();
             sceneGBufferMaterialTexture_.Reset();
-            sceneMotionTexture_.Reset();
-            sceneTaaHistoryTextureA_.Reset();
-            sceneTaaHistoryTextureB_.Reset();
-            sceneTaaMetadataTextureA_.Reset();
-            sceneTaaMetadataTextureB_.Reset();
-            sceneTaaDepthTextureA_.Reset();
-            sceneTaaDepthTextureB_.Reset();
 
             if (sceneDsvHeap_ == nullptr)
             {
@@ -210,20 +182,6 @@
             sceneGBufferNormalRtv_ = sceneRtvHandle;
             sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
             sceneGBufferMaterialRtv_ = sceneRtvHandle;
-            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
-            sceneMotionRtv_ = sceneRtvHandle;
-            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
-            sceneTaaHistoryRtvA_ = sceneRtvHandle;
-            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
-            sceneTaaHistoryRtvB_ = sceneRtvHandle;
-            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
-            sceneTaaMetadataRtvA_ = sceneRtvHandle;
-            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
-            sceneTaaMetadataRtvB_ = sceneRtvHandle;
-            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
-            sceneTaaDepthRtvA_ = sceneRtvHandle;
-            sceneRtvHandle.ptr += sceneRtvDescriptorSize_;
-            sceneTaaDepthRtvB_ = sceneRtvHandle;
 
             D3D12_RESOURCE_DESC presentationDesc = colorDesc;
             presentationDesc.Format = kScenePresentationFormat;
@@ -277,95 +235,6 @@
                     IID_PPV_ARGS(&sceneGBufferMaterialTexture_)),
                 "Failed to create scene material texture.");
             device_->CreateRenderTargetView(sceneGBufferMaterialTexture_.Get(), nullptr, sceneGBufferMaterialRtv_);
-
-            D3D12_RESOURCE_DESC motionDesc = colorDesc;
-            motionDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-            D3D12_CLEAR_VALUE motionClear{};
-            motionClear.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-            ThrowIfFailed(
-                device_->CreateCommittedResource(
-                    &heapProps,
-                    D3D12_HEAP_FLAG_NONE,
-                    &motionDesc,
-                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                    &motionClear,
-                    IID_PPV_ARGS(&sceneMotionTexture_)),
-                "Failed to create scene motion vector texture.");
-            device_->CreateRenderTargetView(sceneMotionTexture_.Get(), nullptr, sceneMotionRtv_);
-
-            ThrowIfFailed(
-                device_->CreateCommittedResource(
-                    &heapProps,
-                    D3D12_HEAP_FLAG_NONE,
-                    &colorDesc,
-                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                    &colorClear,
-                    IID_PPV_ARGS(&sceneTaaHistoryTextureA_)),
-                "Failed to create TAA history texture A.");
-            device_->CreateRenderTargetView(sceneTaaHistoryTextureA_.Get(), nullptr, sceneTaaHistoryRtvA_);
-
-            ThrowIfFailed(
-                device_->CreateCommittedResource(
-                    &heapProps,
-                    D3D12_HEAP_FLAG_NONE,
-                    &colorDesc,
-                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                    &colorClear,
-                    IID_PPV_ARGS(&sceneTaaHistoryTextureB_)),
-                "Failed to create TAA history texture B.");
-            device_->CreateRenderTargetView(sceneTaaHistoryTextureB_.Get(), nullptr, sceneTaaHistoryRtvB_);
-
-            D3D12_RESOURCE_DESC taaMetadataDesc = colorDesc;
-            taaMetadataDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-            D3D12_CLEAR_VALUE taaMetadataClear{};
-            taaMetadataClear.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-            ThrowIfFailed(
-                device_->CreateCommittedResource(
-                    &heapProps,
-                    D3D12_HEAP_FLAG_NONE,
-                    &taaMetadataDesc,
-                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                    &taaMetadataClear,
-                    IID_PPV_ARGS(&sceneTaaMetadataTextureA_)),
-                "Failed to create TAA metadata texture A.");
-            device_->CreateRenderTargetView(sceneTaaMetadataTextureA_.Get(), nullptr, sceneTaaMetadataRtvA_);
-
-            ThrowIfFailed(
-                device_->CreateCommittedResource(
-                    &heapProps,
-                    D3D12_HEAP_FLAG_NONE,
-                    &taaMetadataDesc,
-                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                    &taaMetadataClear,
-                    IID_PPV_ARGS(&sceneTaaMetadataTextureB_)),
-                "Failed to create TAA metadata texture B.");
-            device_->CreateRenderTargetView(sceneTaaMetadataTextureB_.Get(), nullptr, sceneTaaMetadataRtvB_);
-
-            D3D12_RESOURCE_DESC taaDepthDesc = colorDesc;
-            taaDepthDesc.Format = DXGI_FORMAT_R32_FLOAT;
-            D3D12_CLEAR_VALUE taaDepthClear{};
-            taaDepthClear.Format = DXGI_FORMAT_R32_FLOAT;
-            ThrowIfFailed(
-                device_->CreateCommittedResource(
-                    &heapProps,
-                    D3D12_HEAP_FLAG_NONE,
-                    &taaDepthDesc,
-                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                    &taaDepthClear,
-                    IID_PPV_ARGS(&sceneTaaDepthTextureA_)),
-                "Failed to create TAA depth texture A.");
-            device_->CreateRenderTargetView(sceneTaaDepthTextureA_.Get(), nullptr, sceneTaaDepthRtvA_);
-
-            ThrowIfFailed(
-                device_->CreateCommittedResource(
-                    &heapProps,
-                    D3D12_HEAP_FLAG_NONE,
-                    &taaDepthDesc,
-                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                    &taaDepthClear,
-                    IID_PPV_ARGS(&sceneTaaDepthTextureB_)),
-                "Failed to create TAA depth texture B.");
-            device_->CreateRenderTargetView(sceneTaaDepthTextureB_.Get(), nullptr, sceneTaaDepthRtvB_);
 
             D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
             dsvDesc.Format = kSceneDepthStencilFormat;
@@ -435,14 +304,6 @@
             sceneDescriptorAllocator_.Allocate(&sceneGBufferMaterialSrvCpu_, &sceneGBufferMaterialSrvGpu_);
             device_->CreateShaderResourceView(sceneGBufferMaterialTexture_.Get(), &gBufferSrvDesc, sceneGBufferMaterialSrvCpu_);
 
-            D3D12_SHADER_RESOURCE_VIEW_DESC motionSrvDesc{};
-            motionSrvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-            motionSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-            motionSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            motionSrvDesc.Texture2D.MipLevels = 1;
-            sceneDescriptorAllocator_.Allocate(&sceneMotionSrvCpu_, &sceneMotionSrvGpu_);
-            device_->CreateShaderResourceView(sceneMotionTexture_.Get(), &motionSrvDesc, sceneMotionSrvCpu_);
-
             sceneDescriptorAllocator_.Allocate(&sceneDepthSrvCpu_, &sceneDepthSrvGpu_);
             D3D12_SHADER_RESOURCE_VIEW_DESC depthSrvDesc{};
             depthSrvDesc.Format = kSceneDepthSrvFormat;
@@ -450,36 +311,6 @@
             depthSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             depthSrvDesc.Texture2D.MipLevels = 1;
             device_->CreateShaderResourceView(sceneDepthTexture_.Get(), &depthSrvDesc, sceneDepthSrvCpu_);
-
-            sceneDescriptorAllocator_.Allocate(&sceneTaaHistorySrvCpuA_, &sceneTaaHistorySrvGpuA_);
-            device_->CreateShaderResourceView(sceneTaaHistoryTextureA_.Get(), &sceneColorSrvDesc, sceneTaaHistorySrvCpuA_);
-
-            sceneDescriptorAllocator_.Allocate(&sceneTaaHistorySrvCpuB_, &sceneTaaHistorySrvGpuB_);
-            device_->CreateShaderResourceView(sceneTaaHistoryTextureB_.Get(), &sceneColorSrvDesc, sceneTaaHistorySrvCpuB_);
-
-            D3D12_SHADER_RESOURCE_VIEW_DESC taaMetadataSrvDesc{};
-            taaMetadataSrvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-            taaMetadataSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-            taaMetadataSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            taaMetadataSrvDesc.Texture2D.MipLevels = 1;
-
-            sceneDescriptorAllocator_.Allocate(&sceneTaaMetadataSrvCpuA_, &sceneTaaMetadataSrvGpuA_);
-            device_->CreateShaderResourceView(sceneTaaMetadataTextureA_.Get(), &taaMetadataSrvDesc, sceneTaaMetadataSrvCpuA_);
-
-            sceneDescriptorAllocator_.Allocate(&sceneTaaMetadataSrvCpuB_, &sceneTaaMetadataSrvGpuB_);
-            device_->CreateShaderResourceView(sceneTaaMetadataTextureB_.Get(), &taaMetadataSrvDesc, sceneTaaMetadataSrvCpuB_);
-
-            D3D12_SHADER_RESOURCE_VIEW_DESC taaDepthSrvDesc{};
-            taaDepthSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
-            taaDepthSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-            taaDepthSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            taaDepthSrvDesc.Texture2D.MipLevels = 1;
-
-            sceneDescriptorAllocator_.Allocate(&sceneTaaDepthSrvCpuA_, &sceneTaaDepthSrvGpuA_);
-            device_->CreateShaderResourceView(sceneTaaDepthTextureA_.Get(), &taaDepthSrvDesc, sceneTaaDepthSrvCpuA_);
-
-            sceneDescriptorAllocator_.Allocate(&sceneTaaDepthSrvCpuB_, &sceneTaaDepthSrvGpuB_);
-            device_->CreateShaderResourceView(sceneTaaDepthTextureB_.Get(), &taaDepthSrvDesc, sceneTaaDepthSrvCpuB_);
 
             // Pre-allocate post-process volume buffer descriptor
             if (!scenePostProcessVolumeDisplaySrvAllocated_)
@@ -495,13 +326,6 @@
             sceneGBufferAlbedoState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
             sceneGBufferNormalState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
             sceneGBufferMaterialState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-            sceneTaaHistoryStateA_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-            sceneTaaHistoryStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-            sceneTaaMetadataStateA_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-            sceneTaaMetadataStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-            sceneTaaDepthStateA_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-            sceneTaaDepthStateB_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-            sceneMotionState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
             ReleaseRenderGraphTransientTextures();
             ++sceneDependencyEpoch_;
         }

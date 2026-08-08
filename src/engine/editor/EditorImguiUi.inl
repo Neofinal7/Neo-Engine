@@ -3368,7 +3368,7 @@
                     ImGui::TextDisabled("When VSync is off, the frame limit sets the editor pacing target.");
                 });
 
-            drawCategory("Anti-Aliasing", "anti aliasing aa method mode none smaa taa temporal smoothing preset threshold search steps diag corner rounding jitter history clamp sharpness", [&]
+            drawCategory("Anti-Aliasing", "anti aliasing aa method mode none smaa smoothing preset threshold search steps diag corner rounding", [&]
                 {
                     ImGui::TextDisabled("Project-wide anti-aliasing selection and quality controls.");
 
@@ -3379,7 +3379,7 @@
                         [&] { projectSettings_.antiAliasingMode = defaultSettings.antiAliasingMode; });
                     ImGui::Text("Current: %s", AntiAliasingModeLabel(projectSettings_.antiAliasingMode));
                     int antiAliasingModeIndex = static_cast<int>(projectSettings_.antiAliasingMode);
-                    if (ImGui::Combo("##ProjectAAMethod", &antiAliasingModeIndex, "None\0SMAA\0TAA\0"))
+                    if (ImGui::Combo("##ProjectAAMethod", &antiAliasingModeIndex, "None\0SMAA\0"))
                     {
                         projectSettings_.antiAliasingMode = static_cast<AntiAliasingMode>(
                             std::clamp(
@@ -3482,124 +3482,6 @@
                     ImGui::EndDisabled();
                     ImGui::EndDisabled();
 
-                    ImGui::Spacing();
-                    ImGui::TextDisabled("TAA Controls");
-                    ImGui::BeginDisabled(projectSettings_.antiAliasingMode != AntiAliasingMode::Taa);
-
-                    ImGui::TextUnformatted("History Weight");
-                    resetProjectProperty(
-                        "ProjectTaaHistoryWeight",
-                        InspectorFloatIsDefault(projectSettings_.taaHistoryWeight, defaultSettings.taaHistoryWeight),
-                        [&]
-                        {
-                            projectSettings_.taaHistoryWeight = defaultSettings.taaHistoryWeight;
-                            ClampTaaSettings(projectSettings_);
-                        });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##ProjectTaaHistoryWeight", &projectSettings_.taaHistoryWeight, 0.0025f, 0.0f, 0.995f, "%.3f"))
-                    {
-                        ClampTaaSettings(projectSettings_);
-                        MarkProjectDirty();
-                    }
-
-                    ImGui::TextUnformatted("Clamp Gamma");
-                    resetProjectProperty(
-                        "ProjectTaaClampGamma",
-                        InspectorFloatIsDefault(projectSettings_.taaClampGamma, defaultSettings.taaClampGamma),
-                        [&]
-                        {
-                            projectSettings_.taaClampGamma = defaultSettings.taaClampGamma;
-                            ClampTaaSettings(projectSettings_);
-                        });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##ProjectTaaClampGamma", &projectSettings_.taaClampGamma, 0.025f, 0.0f, 4.0f, "%.3f"))
-                    {
-                        ClampTaaSettings(projectSettings_);
-                        MarkProjectDirty();
-                    }
-
-                    ImGui::TextUnformatted("Motion Rejection (px)");
-                    resetProjectProperty(
-                        "ProjectTaaMotionRejection",
-                        InspectorFloatIsDefault(projectSettings_.taaMotionRejection, defaultSettings.taaMotionRejection),
-                        [&]
-                        {
-                            projectSettings_.taaMotionRejection = defaultSettings.taaMotionRejection;
-                            ClampTaaSettings(projectSettings_);
-                        });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##ProjectTaaMotionRejection", &projectSettings_.taaMotionRejection, 1.0f, 1.0f, 2048.0f, "%.1f"))
-                    {
-                        ClampTaaSettings(projectSettings_);
-                        MarkProjectDirty();
-                    }
-
-                    ImGui::TextUnformatted("Depth Rejection");
-                    resetProjectProperty(
-                        "ProjectTaaDepthRejection",
-                        InspectorFloatIsDefault(projectSettings_.taaDepthRejection, defaultSettings.taaDepthRejection),
-                        [&]
-                        {
-                            projectSettings_.taaDepthRejection = defaultSettings.taaDepthRejection;
-                            ClampTaaSettings(projectSettings_);
-                        });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##ProjectTaaDepthRejection", &projectSettings_.taaDepthRejection, 0.00005f, 0.00001f, 1.0f, "%.5f"))
-                    {
-                        ClampTaaSettings(projectSettings_);
-                        MarkProjectDirty();
-                    }
-
-                    ImGui::TextUnformatted("Jitter Scale");
-                    resetProjectProperty(
-                        "ProjectTaaJitterScale",
-                        InspectorFloatIsDefault(projectSettings_.taaJitterScale, defaultSettings.taaJitterScale),
-                        [&]
-                        {
-                            projectSettings_.taaJitterScale = defaultSettings.taaJitterScale;
-                            ClampTaaSettings(projectSettings_);
-                        });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##ProjectTaaJitterScale", &projectSettings_.taaJitterScale, 0.01f, 0.0f, 2.0f, "%.3f"))
-                    {
-                        ClampTaaSettings(projectSettings_);
-                        MarkProjectDirty();
-                    }
-
-                    ImGui::TextUnformatted("Sharpness");
-                    resetProjectProperty(
-                        "ProjectTaaSharpness",
-                        InspectorFloatIsDefault(projectSettings_.taaSharpness, defaultSettings.taaSharpness),
-                        [&]
-                        {
-                            projectSettings_.taaSharpness = defaultSettings.taaSharpness;
-                            ClampTaaSettings(projectSettings_);
-                        });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##ProjectTaaSharpness", &projectSettings_.taaSharpness, 0.01f, 0.0f, 1.0f, "%.3f"))
-                    {
-                        ClampTaaSettings(projectSettings_);
-                        MarkProjectDirty();
-                    }
-
-                    ImGui::TextUnformatted("Jitter Phases");
-                    resetProjectProperty(
-                        "ProjectTaaJitterPhaseCount",
-                        projectSettings_.taaJitterPhaseCount == defaultSettings.taaJitterPhaseCount,
-                        [&]
-                        {
-                            projectSettings_.taaJitterPhaseCount = defaultSettings.taaJitterPhaseCount;
-                            ClampTaaSettings(projectSettings_);
-                        });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragInt("##ProjectTaaJitterPhaseCount", &projectSettings_.taaJitterPhaseCount, 1.0f, 2, 64, "%d"))
-                    {
-                        ClampTaaSettings(projectSettings_);
-                        MarkProjectDirty();
-                    }
-
-                    ImGui::EndDisabled();
-                    ImGui::TextDisabled("These settings apply to the whole project instead of individual exposure volumes.");
                 });
 
             drawCategory("Post Processing", "post processing tonemap tonemapper aces reinhard none exposure gamma highlight contrast emissive", [&]
@@ -4889,7 +4771,7 @@
                         ImGui::Spacing();
                         const double geometryMilliseconds = sumGpuTimings({ "Geometry" }).second;
                         const double lightingMilliseconds = sumGpuTimings({ "Lighting" }).second;
-                        const double antiAliasingMilliseconds = sumGpuTimings({ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend", "TAA Resolve" }).second;
+                        const double antiAliasingMilliseconds = sumGpuTimings({ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend" }).second;
                         const double postProcessingMilliseconds = sumGpuTimings({ "Tonemap", "Presentation Copy" }).second;
                         const double selectionOverlayMilliseconds = sumGpuTimings({ "Selection Stencil", "Selection Outline", "Scene Lines", "Overlay Lines" }).second;
                         const double frameSetupMilliseconds = sumGpuTimings({ "Frame Setup / Clear" }).second;
@@ -4899,7 +4781,7 @@
 
                         drawGpuTimingLine("Geometry", { "Geometry" });
                         drawGpuTimingLine("Lighting", { "Lighting" });
-                        drawGpuTimingLine("Anti-Aliasing", { "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend", "TAA Resolve" });
+                        drawGpuTimingLine("Anti-Aliasing", { "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend" });
                         drawGpuTimingLine("Post Processing", { "Tonemap", "Presentation Copy" });
                         drawGpuTimingLine("Selection / Overlay", { "Selection Stencil", "Selection Outline", "Scene Lines", "Overlay Lines" });
                         drawGpuTimingLine("Frame Setup / Clear", { "Frame Setup / Clear" });
@@ -4930,7 +4812,6 @@
                             drawGpuTimingLine("SMAA edge detection", { "SMAA Edge Detection" });
                             drawGpuTimingLine("SMAA blend weights", { "SMAA Blend Weights" });
                             drawGpuTimingLine("SMAA neighborhood blend", { "SMAA Neighborhood Blend" });
-                            drawGpuTimingLine("TAA resolve", { "TAA Resolve" });
                             drawGpuTimingLine("Tonemap / color grading", { "Tonemap" });
                             drawGpuTimingLine("Presentation copy", { "Presentation Copy" });
                             drawGpuTimingLine("Frame setup / clear", { "Frame Setup / Clear" });

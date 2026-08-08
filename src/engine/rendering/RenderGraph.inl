@@ -428,13 +428,6 @@
             RenderGraphTextureHandle gbufferAlbedo{};
             RenderGraphTextureHandle gbufferNormal{};
             RenderGraphTextureHandle gbufferMaterial{};
-            RenderGraphTextureHandle motion{};
-            RenderGraphTextureHandle taaHistoryA{};
-            RenderGraphTextureHandle taaHistoryB{};
-            RenderGraphTextureHandle taaMetadataA{};
-            RenderGraphTextureHandle taaMetadataB{};
-            RenderGraphTextureHandle taaDepthA{};
-            RenderGraphTextureHandle taaDepthB{};
         };
 
         SceneGraphResources ImportSceneGraphResources(FrameRenderGraph& graph)
@@ -466,13 +459,6 @@
             resources.gbufferAlbedo = importTexture("GBufferAlbedo", sceneGBufferAlbedoTexture_.Get(), sceneGBufferAlbedoState_, sceneGBufferAlbedoSrvGpu_, sceneGBufferAlbedoRtv_, {}, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM);
             resources.gbufferNormal = importTexture("GBufferNormal", sceneGBufferNormalTexture_.Get(), sceneGBufferNormalState_, sceneGBufferNormalSrvGpu_, sceneGBufferNormalRtv_, {}, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM);
             resources.gbufferMaterial = importTexture("GBufferMaterial", sceneGBufferMaterialTexture_.Get(), sceneGBufferMaterialState_, sceneGBufferMaterialSrvGpu_, sceneGBufferMaterialRtv_, {}, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM);
-            resources.motion = importTexture("Motion", sceneMotionTexture_.Get(), sceneMotionState_, sceneMotionSrvGpu_, sceneMotionRtv_, {}, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT);
-            resources.taaHistoryA = importTexture("TaaHistoryA", sceneTaaHistoryTextureA_.Get(), sceneTaaHistoryStateA_, sceneTaaHistorySrvGpuA_, sceneTaaHistoryRtvA_, {}, kSceneColorFormat, kSceneColorFormat);
-            resources.taaHistoryB = importTexture("TaaHistoryB", sceneTaaHistoryTextureB_.Get(), sceneTaaHistoryStateB_, sceneTaaHistorySrvGpuB_, sceneTaaHistoryRtvB_, {}, kSceneColorFormat, kSceneColorFormat);
-            resources.taaMetadataA = importTexture("TaaMetadataA", sceneTaaMetadataTextureA_.Get(), sceneTaaMetadataStateA_, sceneTaaMetadataSrvGpuA_, sceneTaaMetadataRtvA_, {}, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT);
-            resources.taaMetadataB = importTexture("TaaMetadataB", sceneTaaMetadataTextureB_.Get(), sceneTaaMetadataStateB_, sceneTaaMetadataSrvGpuB_, sceneTaaMetadataRtvB_, {}, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT);
-            resources.taaDepthA = importTexture("TaaDepthA", sceneTaaDepthTextureA_.Get(), sceneTaaDepthStateA_, sceneTaaDepthSrvGpuA_, sceneTaaDepthRtvA_, {}, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_FLOAT);
-            resources.taaDepthB = importTexture("TaaDepthB", sceneTaaDepthTextureB_.Get(), sceneTaaDepthStateB_, sceneTaaDepthSrvGpuB_, sceneTaaDepthRtvB_, {}, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_FLOAT);
             return resources;
         }
 

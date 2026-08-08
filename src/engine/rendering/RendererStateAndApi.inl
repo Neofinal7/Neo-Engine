@@ -385,12 +385,8 @@
         struct SceneFrameConstants
         {
             float viewProj[16]{};
-            float prevViewProj[16]{};
-            float viewProjUnjittered[16]{};
-            float prevViewProjUnjittered[16]{};
             float cameraPosition[4]{};
             float viewportSize[4]{};
-            float jitterPixels[4]{};
             float timeSeconds[4]{};
         };
 
@@ -403,7 +399,6 @@
         {
             float model[16]{};
             float normalMatrix[12]{};
-            float prevModel[16]{};
         };
 
         struct ObjectConstants
@@ -951,13 +946,6 @@
             sceneGBufferMaterialTexture_.Reset();
             sceneSmaaAreaTexture_.Reset();
             sceneSmaaSearchTexture_.Reset();
-            sceneTaaHistoryTextureA_.Reset();
-            sceneTaaHistoryTextureB_.Reset();
-            sceneTaaMetadataTextureA_.Reset();
-            sceneTaaMetadataTextureB_.Reset();
-            sceneTaaDepthTextureA_.Reset();
-            sceneTaaDepthTextureB_.Reset();
-            sceneMotionTexture_.Reset();
             sceneFrameConstantBuffer_.Reset();
             sceneObjectConstantBuffer_.Reset();
             sceneGeometryInstanceBuffer_.Reset();
@@ -1037,13 +1025,6 @@
             releaseSceneDescriptor(sceneDepthSrvCpu_, sceneDepthSrvGpu_);
             releaseSceneDescriptor(sceneSmaaAreaSrvCpu_, sceneSmaaAreaSrvGpu_);
             releaseSceneDescriptor(sceneSmaaSearchSrvCpu_, sceneSmaaSearchSrvGpu_);
-            releaseSceneDescriptor(sceneTaaHistorySrvCpuA_, sceneTaaHistorySrvGpuA_);
-            releaseSceneDescriptor(sceneTaaHistorySrvCpuB_, sceneTaaHistorySrvGpuB_);
-            releaseSceneDescriptor(sceneTaaMetadataSrvCpuA_, sceneTaaMetadataSrvGpuA_);
-            releaseSceneDescriptor(sceneTaaMetadataSrvCpuB_, sceneTaaMetadataSrvGpuB_);
-            releaseSceneDescriptor(sceneTaaDepthSrvCpuA_, sceneTaaDepthSrvGpuA_);
-            releaseSceneDescriptor(sceneTaaDepthSrvCpuB_, sceneTaaDepthSrvGpuB_);
-            releaseSceneDescriptor(sceneMotionSrvCpu_, sceneMotionSrvGpu_);
             releaseSceneDescriptor(defaultWhiteTextureSrvCpu_, defaultWhiteTextureSrv_);
             releaseSceneDescriptor(defaultBlackTextureSrvCpu_, defaultBlackTextureSrv_);
             releaseSceneDescriptor(defaultNormalTextureSrvCpu_, defaultNormalTextureSrv_);
@@ -1054,12 +1035,6 @@
             scenePostProcessVolumeDisplaySrvAllocated_ = false;
             sceneAaResolvedThisFrame_ = false;
             sceneAaResolvedSrvGpu_ = {};
-            sceneTaaHistoryValid_ = false;
-            sceneTaaHistoryWriteToA_ = false;
-            sceneTaaFrameIndex_ = 0;
-            sceneTaaCurrentJitterPixels_ = { 0.0f, 0.0f };
-            sceneTaaPreviousJitterPixels_ = { 0.0f, 0.0f };
-            previousSceneViewProjUnjittered_ = Mat4f{};
             wicFactory_.Reset();
             if (rendererComInitialized_)
             {

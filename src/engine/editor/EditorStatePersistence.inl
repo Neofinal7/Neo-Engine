@@ -858,13 +858,6 @@
             file << "projectSmaaMaxSearchSteps=" << projectSettings_.smaaMaxSearchSteps << '\n';
             file << "projectSmaaMaxSearchStepsDiag=" << projectSettings_.smaaMaxSearchStepsDiag << '\n';
             file << "projectSmaaCornerRounding=" << projectSettings_.smaaCornerRounding << '\n';
-            file << "projectTaaHistoryWeight=" << projectSettings_.taaHistoryWeight << '\n';
-            file << "projectTaaClampGamma=" << projectSettings_.taaClampGamma << '\n';
-            file << "projectTaaMotionRejection=" << projectSettings_.taaMotionRejection << '\n';
-            file << "projectTaaDepthRejection=" << projectSettings_.taaDepthRejection << '\n';
-            file << "projectTaaJitterScale=" << projectSettings_.taaJitterScale << '\n';
-            file << "projectTaaSharpness=" << projectSettings_.taaSharpness << '\n';
-            file << "projectTaaJitterPhaseCount=" << projectSettings_.taaJitterPhaseCount << '\n';
             file << "projectTonemapOperator=" << static_cast<int>(projectSettings_.tonemapOperator) << '\n';
             file << "projectTonemapReinhardWhitePoint=" << projectSettings_.tonemapReinhardWhitePoint << '\n';
             file << "projectTonemapAcesStrength=" << projectSettings_.tonemapAcesStrength << '\n';
@@ -1035,34 +1028,6 @@
                     else if (key == "projectSmaaCornerRounding")
                     {
                         projectSettings_.smaaCornerRounding = std::stoi(value);
-                    }
-                    else if (key == "projectTaaHistoryWeight")
-                    {
-                        projectSettings_.taaHistoryWeight = std::stof(value);
-                    }
-                    else if (key == "projectTaaClampGamma")
-                    {
-                        projectSettings_.taaClampGamma = std::stof(value);
-                    }
-                    else if (key == "projectTaaMotionRejection")
-                    {
-                        projectSettings_.taaMotionRejection = std::stof(value);
-                    }
-                    else if (key == "projectTaaDepthRejection")
-                    {
-                        projectSettings_.taaDepthRejection = std::stof(value);
-                    }
-                    else if (key == "projectTaaJitterScale")
-                    {
-                        projectSettings_.taaJitterScale = std::stof(value);
-                    }
-                    else if (key == "projectTaaSharpness")
-                    {
-                        projectSettings_.taaSharpness = std::stof(value);
-                    }
-                    else if (key == "projectTaaJitterPhaseCount")
-                    {
-                        projectSettings_.taaJitterPhaseCount = std::stoi(value);
                     }
                     else if (key == "projectTonemapOperator")
                     {

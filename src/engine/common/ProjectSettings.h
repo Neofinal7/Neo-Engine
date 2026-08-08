@@ -51,7 +51,6 @@ namespace Neo::Engine::Internal
     {
         None = 0,
         Smaa,
-        Taa,
         Count
     };
 
@@ -74,13 +73,6 @@ namespace Neo::Engine::Internal
         int smaaMaxSearchSteps = 16;
         int smaaMaxSearchStepsDiag = 8;
         int smaaCornerRounding = 25;
-        float taaHistoryWeight = 0.94f;
-        float taaClampGamma = 1.25f;
-        float taaMotionRejection = 128.0f;
-        float taaDepthRejection = 0.6f;
-        float taaJitterScale = 1.0f;
-        float taaSharpness = 0.0f;
-        int taaJitterPhaseCount = 16;
         TonemapOperator tonemapOperator = TonemapOperator::Aces;
         float tonemapReinhardWhitePoint = 4.0f;
         float tonemapAcesStrength = 1.0f;
@@ -93,7 +85,6 @@ namespace Neo::Engine::Internal
     int FrameLimitFps(FrameLimitMode mode);
     bool IsUncappedFrameLimit(FrameLimitMode mode);
     void ClampSmaaSettings(ProjectSettingsState& state);
-    void ClampTaaSettings(ProjectSettingsState& state);
     void ClampProjectSettings(ProjectSettingsState& state);
     const char* TonemapOperatorLabel(ProjectSettingsState::TonemapOperator op);
     const char* AntiAliasingModeLabel(AntiAliasingMode mode);
