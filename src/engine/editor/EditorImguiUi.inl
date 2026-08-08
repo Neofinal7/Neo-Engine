@@ -5983,7 +5983,7 @@
 
             ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 14.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 8.0f));
             ImGui::Begin("##ContentDrawer", nullptr, drawerFlags);
             ImGui::PopStyleVar(3);
 
@@ -6008,15 +6008,6 @@
 
             if (contentDrawerAnimation_ > 0.35f)
             {
-                ImGui::PushItemWidth(-1.0f);
-                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 8.0f));
-                if (ImGui::InputTextWithHint("##ContentSearch", "Search content", contentSearch_.data(), contentSearch_.size()))
-                {
-                    MarkProjectDirty();
-                }
-                ImGui::PopStyleVar();
-                ImGui::PopItemWidth();
-
                 const std::size_t entryCount = assetDatabase_.EntryCount();
                 if (selectedContentItem_ >= static_cast<int>(entryCount))
                 {
@@ -6025,8 +6016,6 @@
 
                 if (ImGui::BeginChild("##ContentBrowser", ImVec2(0.0f, 0.0f), false))
                 {
-                    ImGui::Separator();
-
                     const std::filesystem::path contentRoot = currentProject_.ContentPath();
                     std::filesystem::path currentFolderPath = CurrentContentFolderPath();
                     std::error_code folderEc;
@@ -6037,6 +6026,21 @@
                         currentFolderPath = currentProject_.ContentPath();
                     }
 
+                    const bool compactToolbar = ImGui::GetContentRegionAvail().x >= 1024.0f;
+                    const auto drawContentSearch = [&]()
+                        {
+                            ImGui::SetNextItemWidth(-1.0f);
+                            if (ImGui::InputTextWithHint("##ContentSearch", "Search content", contentSearch_.data(), contentSearch_.size()))
+                            {
+                                MarkProjectDirty();
+                            }
+                        };
+
+                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 6.0f));
+                    if (!compactToolbar)
+                    {
+                        drawContentSearch();
+                    }
                     if (ImGui::Button("Refresh"))
                     {
                         assetDatabase_.Refresh();
@@ -6077,7 +6081,13 @@
                             SetContentFolder(parent.generic_string());
                         }
                     }
-                    ImGui::Spacing();
+
+                    if (compactToolbar)
+                    {
+                        ImGui::SameLine();
+                        drawContentSearch();
+                    }
+                    ImGui::PopStyleVar();
 
                     RefreshVisibleContentEntriesIfNeeded(contentRoot, currentFolderPath);
 
