@@ -2533,6 +2533,7 @@
                 DrawViewportWindow(deltaSeconds);
                 BeginProjectSettingsOverlayDockHost(rootPos, rootSize, viewport->ID);
                 DrawProjectSettingsWindow();
+                DrawProjectSettingsOverlayResizeHandle(rootPos, rootSize, viewport->ID);
                 DrawStaticMeshEditorWindow(deltaSeconds);
                 DrawMaterialEditorWindow(deltaSeconds);
                 if (mode_ == AppMode::Launcher)
@@ -3196,7 +3197,14 @@
                 return;
             }
 
-            const float overlayWidth = std::clamp(size.x * 0.28f, 360.0f, 620.0f);
+            constexpr float minOverlayWidth = 320.0f;
+            const float maxOverlayWidth = std::max(minOverlayWidth, size.x * 0.8f);
+            const float defaultOverlayWidth = std::clamp(size.x * 0.28f, 360.0f, 620.0f);
+            if (!std::isfinite(projectSettingsOverlayWidth_) || projectSettingsOverlayWidth_ <= 0.0f)
+            {
+                projectSettingsOverlayWidth_ = defaultOverlayWidth;
+            }
+            const float overlayWidth = std::clamp(projectSettingsOverlayWidth_, minOverlayWidth, maxOverlayWidth);
             ImGui::SetNextWindowPos(pos);
             ImGui::SetNextWindowSize(ImVec2(overlayWidth, size.y));
             ImGui::SetNextWindowViewport(viewportId);
@@ -3234,6 +3242,74 @@
             ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_PassthruCentralNode);
 
             ImGui::PopStyleVar(3);
+            ImGui::End();
+        }
+
+
+        void DrawProjectSettingsOverlayResizeHandle(const ImVec2& pos, const ImVec2& size, ImGuiID viewportId)
+        {
+            if (!projectSettingsWindowOpen_)
+            {
+                return;
+            }
+
+            constexpr float minOverlayWidth = 320.0f;
+            constexpr float splitterThickness = 6.0f;
+            const float maxOverlayWidth = std::max(minOverlayWidth, size.x * 0.8f);
+            const float overlayWidth = std::clamp(projectSettingsOverlayWidth_, minOverlayWidth, maxOverlayWidth);
+            const ImVec2 handlePos(
+                pos.x + overlayWidth - splitterThickness * 0.5f,
+                pos.y);
+
+            ImGui::SetNextWindowPos(handlePos);
+            ImGui::SetNextWindowSize(ImVec2(splitterThickness, size.y));
+            ImGui::SetNextWindowViewport(viewportId);
+
+            constexpr ImGuiWindowFlags handleFlags =
+                ImGuiWindowFlags_NoTitleBar |
+                ImGuiWindowFlags_NoCollapse |
+                ImGuiWindowFlags_NoResize |
+                ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_NoSavedSettings |
+                ImGuiWindowFlags_NoNavFocus |
+                ImGuiWindowFlags_NoDocking |
+                ImGuiWindowFlags_NoScrollbar |
+                ImGuiWindowFlags_NoScrollWithMouse |
+                ImGuiWindowFlags_NoBackground;
+
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            const bool visible = ImGui::Begin("##ProjectSettingsOverlayResizeHandle", nullptr, handleFlags);
+            ImGui::PopStyleVar(3);
+            if (!visible)
+            {
+                ImGui::End();
+                return;
+            }
+
+            ImGui::SetCursorPos(ImVec2(0.0f, 0.0f));
+            ImGui::InvisibleButton("##ProjectSettingsOverlayResize", ImVec2(splitterThickness, size.y));
+            const bool hovered = ImGui::IsItemHovered();
+            const bool active = ImGui::IsItemActive();
+            if (hovered || active)
+            {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            }
+            if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f))
+            {
+                projectSettingsOverlayWidth_ = std::clamp(
+                    projectSettingsOverlayWidth_ + ImGui::GetIO().MouseDelta.x,
+                    minOverlayWidth,
+                    maxOverlayWidth);
+            }
+
+            ImGui::GetWindowDrawList()->AddRectFilled(
+                ImGui::GetWindowPos(),
+                ImVec2(ImGui::GetWindowPos().x + splitterThickness, ImGui::GetWindowPos().y + size.y),
+                active ? ImGui::GetColorU32(UiAccentColor()) : IM_COL32(87, 96, 112, 220),
+                splitterThickness * 0.5f);
+
             ImGui::End();
         }
 

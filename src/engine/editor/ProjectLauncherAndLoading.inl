@@ -571,6 +571,7 @@
             viewportCameraActive_ = false;
             camera_ = CameraState{};
             projectSettings_ = DefaultProjectSettingsState();
+            projectSettingsOverlayWidth_ = 0.0f;
             currentLevelPath_.clear();
             ResetSceneGraphToDefaults();
             UpdateWindowTitle();

@@ -853,6 +853,7 @@
             file << "selectedContent=" << selectedContentItem_ << '\n';
             file << "contentDrawer=" << (contentDrawerOpen_ ? 1 : 0) << '\n';
             file << "contentDrawerHeight=" << contentDrawerHeight_ << '\n';
+            file << "projectSettingsOverlayWidth=" << projectSettingsOverlayWidth_ << '\n';
             file << "contentSearch=" << PersistenceLineValue(contentSearch_.data()) << '\n';
             file << "outlinerSearch=" << PersistenceLineValue(outlinerSearch_.data()) << '\n';
             file << "contentFolder=" << PersistenceLineValue(contentFolder_) << '\n';
@@ -937,6 +938,13 @@
                         contentDrawerHeight_ = std::isfinite(drawerHeight)
                             ? std::clamp(drawerHeight, 100.0f, 100000.0f)
                             : 320.0f;
+                    }
+                    else if (key == "projectSettingsOverlayWidth")
+                    {
+                        const float overlayWidth = std::stof(value);
+                        projectSettingsOverlayWidth_ = std::isfinite(overlayWidth)
+                            ? std::clamp(overlayWidth, 320.0f, 100000.0f)
+                            : 0.0f;
                     }
                     else if (key == "contentSearch")
                     {

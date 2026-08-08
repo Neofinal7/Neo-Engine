@@ -2046,6 +2046,8 @@
 
         float contentDrawerHeight_ = 320.0f;
 
+        float projectSettingsOverlayWidth_ = 0.0f;
+
         float rightSidebarWidth_ = 430.0f;
 
         float inspectorHeight_ = 280.0f;
