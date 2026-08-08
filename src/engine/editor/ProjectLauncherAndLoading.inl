@@ -572,6 +572,10 @@
             camera_ = CameraState{};
             projectSettings_ = DefaultProjectSettingsState();
             projectSettingsOverlayWidth_ = 0.0f;
+            rightSidebarWidth_ = 0.0f;
+            rightSidebarDockId_ = 0;
+            outlinerDockId_ = 0;
+            inspectorDockId_ = 0;
             currentLevelPath_.clear();
             ResetSceneGraphToDefaults();
             UpdateWindowTitle();

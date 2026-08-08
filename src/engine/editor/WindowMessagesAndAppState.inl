@@ -2090,7 +2090,7 @@
 
         float projectSettingsOverlayWidth_ = 0.0f;
 
-        float rightSidebarWidth_ = 430.0f;
+        float rightSidebarWidth_ = 0.0f;
 
         float inspectorHeight_ = 280.0f;
 
@@ -2104,6 +2104,9 @@
 
         ImGuiID viewportDockId_ = 0;
         ImGuiID projectSettingsDockId_ = 0;
+        ImGuiID rightSidebarDockId_ = 0;
+        ImGuiID outlinerDockId_ = 0;
+        ImGuiID inspectorDockId_ = 0;
         float saveStatusTimer_ = 0.0f;
         std::array<char, 128> projectSettingsSearch_{};
         std::chrono::steady_clock::time_point framePacingTargetTime_{};

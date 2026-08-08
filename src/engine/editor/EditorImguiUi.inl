@@ -2547,8 +2547,10 @@
                 {
                     return;
                 }
+                BeginRightSidebarOverlayDockHost(rootPos, ImVec2(rootSize.x, contentHeight), viewport->ID);
                 DrawInspectorWindow();
                 DrawOutlinerWindow();
+                DrawRightSidebarOverlayResizeHandle(rootPos, ImVec2(rootSize.x, contentHeight), viewport->ID);
 
                 DrawContentDrawer(ImVec2(rootPos.x, rootPos.y + rootSize.y - drawerHeight), ImVec2(rootSize.x, drawerHeight));
                 DrawTextureCompressionOverlay();
@@ -3237,13 +3239,16 @@
                 ImGui::DockBuilderRemoveNode(dockspaceId);
                 ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
                 ImGui::DockBuilderSetNodeSize(dockspaceId, ImVec2(overlayWidth, size.y));
-                if (ImGuiDockNode* settingsNode = ImGui::DockBuilderGetNode(dockspaceId))
-                {
-                    settingsNode->SetLocalFlags(settingsNode->LocalFlags | ImGuiDockNodeFlags_AutoHideTabBar);
-                }
                 ImGui::DockBuilderDockWindow("Project Settings", dockspaceId);
                 ImGui::DockBuilderFinish(dockspaceId);
                 projectSettingsDockId_ = dockspaceId;
+            }
+
+            // Keep the settings tab bar visible so the docked window does not
+            // require the node menu button to reveal its tab/title strip.
+            if (ImGuiDockNode* settingsNode = ImGui::DockBuilderGetNode(dockspaceId))
+            {
+                settingsNode->SetLocalFlags(settingsNode->LocalFlags & ~ImGuiDockNodeFlags_AutoHideTabBar);
             }
 
             ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_PassthruCentralNode);
@@ -3321,6 +3326,147 @@
         }
 
 
+        void BeginRightSidebarOverlayDockHost(const ImVec2& pos, const ImVec2& size, ImGuiID viewportId)
+        {
+            constexpr float reservedLeftRatio = 0.28f;
+            constexpr float baseRightSidebarRatio = 0.33f;
+            constexpr float rightSidebarWidthIncrease = 1.4125f;
+            constexpr float minSidebarWidth = 320.0f;
+            const float maxSidebarWidth = std::max(minSidebarWidth, size.x * 0.8f);
+            const float defaultSidebarWidth = std::clamp(
+                size.x * (1.0f - reservedLeftRatio) * baseRightSidebarRatio * rightSidebarWidthIncrease,
+                minSidebarWidth,
+                maxSidebarWidth);
+            if (!std::isfinite(rightSidebarWidth_) || rightSidebarWidth_ <= 0.0f)
+            {
+                rightSidebarWidth_ = defaultSidebarWidth;
+            }
+            const float sidebarWidth = std::clamp(rightSidebarWidth_, minSidebarWidth, maxSidebarWidth);
+            const ImVec2 hostPos(pos.x + size.x - sidebarWidth, pos.y);
+
+            ImGui::SetNextWindowPos(hostPos);
+            ImGui::SetNextWindowSize(ImVec2(sidebarWidth, size.y));
+            ImGui::SetNextWindowViewport(viewportId);
+
+            constexpr ImGuiWindowFlags hostFlags =
+                ImGuiWindowFlags_NoTitleBar |
+                ImGuiWindowFlags_NoCollapse |
+                ImGuiWindowFlags_NoResize |
+                ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_NoSavedSettings |
+                ImGuiWindowFlags_NoNavFocus |
+                ImGuiWindowFlags_NoDocking |
+                ImGuiWindowFlags_NoBackground;
+
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            ImGui::Begin("##NeoEngineRightSidebarDockHost", nullptr, hostFlags);
+
+            const ImGuiID dockspaceId = ImGui::GetID("NeoEngineRightSidebarDockSpace");
+            if (rightSidebarDockId_ != dockspaceId || ImGui::DockBuilderGetNode(dockspaceId) == nullptr)
+            {
+                ImGui::DockBuilderRemoveNode(dockspaceId);
+                ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
+                ImGui::DockBuilderSetNodeSize(dockspaceId, ImVec2(sidebarWidth, size.y));
+
+                ImGuiID outlinerDockId = dockspaceId;
+                const ImGuiID inspectorDockId = ImGui::DockBuilderSplitNode(
+                    dockspaceId,
+                    ImGuiDir_Down,
+                    0.60f,
+                    nullptr,
+                    &outlinerDockId);
+                ImGui::DockBuilderDockWindow("Outliner", outlinerDockId);
+                ImGui::DockBuilderDockWindow("Inspector", inspectorDockId);
+                ImGui::DockBuilderFinish(dockspaceId);
+
+                rightSidebarDockId_ = dockspaceId;
+                outlinerDockId_ = outlinerDockId;
+                inspectorDockId_ = inspectorDockId;
+            }
+
+            // Keep both side-panel tab bars visible and make sure an old layout
+            // cannot reattach these windows to the main viewport dockspace.
+            if (ImGuiDockNode* outlinerNode = ImGui::DockBuilderGetNode(outlinerDockId_))
+            {
+                outlinerNode->SetLocalFlags(outlinerNode->LocalFlags & ~ImGuiDockNodeFlags_AutoHideTabBar);
+            }
+            if (ImGuiDockNode* inspectorNode = ImGui::DockBuilderGetNode(inspectorDockId_))
+            {
+                inspectorNode->SetLocalFlags(inspectorNode->LocalFlags & ~ImGuiDockNodeFlags_AutoHideTabBar);
+            }
+
+            ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_PassthruCentralNode);
+
+            ImGui::PopStyleVar(3);
+            ImGui::End();
+        }
+
+
+        void DrawRightSidebarOverlayResizeHandle(const ImVec2& pos, const ImVec2& size, ImGuiID viewportId)
+        {
+            constexpr float minSidebarWidth = 320.0f;
+            constexpr float splitterThickness = 6.0f;
+            const float maxSidebarWidth = std::max(minSidebarWidth, size.x * 0.8f);
+            const float sidebarWidth = std::clamp(rightSidebarWidth_, minSidebarWidth, maxSidebarWidth);
+            const ImVec2 handlePos(
+                pos.x + size.x - sidebarWidth - splitterThickness * 0.5f,
+                pos.y);
+
+            ImGui::SetNextWindowPos(handlePos);
+            ImGui::SetNextWindowSize(ImVec2(splitterThickness, size.y));
+            ImGui::SetNextWindowViewport(viewportId);
+
+            constexpr ImGuiWindowFlags handleFlags =
+                ImGuiWindowFlags_NoTitleBar |
+                ImGuiWindowFlags_NoCollapse |
+                ImGuiWindowFlags_NoResize |
+                ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_NoSavedSettings |
+                ImGuiWindowFlags_NoNavFocus |
+                ImGuiWindowFlags_NoDocking |
+                ImGuiWindowFlags_NoScrollbar |
+                ImGuiWindowFlags_NoScrollWithMouse |
+                ImGuiWindowFlags_NoBackground;
+
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            const bool visible = ImGui::Begin("##RightSidebarOverlayResizeHandle", nullptr, handleFlags);
+            ImGui::PopStyleVar(3);
+            if (!visible)
+            {
+                ImGui::End();
+                return;
+            }
+
+            ImGui::SetCursorPos(ImVec2(0.0f, 0.0f));
+            ImGui::InvisibleButton("##RightSidebarOverlayResize", ImVec2(splitterThickness, size.y));
+            const bool hovered = ImGui::IsItemHovered();
+            const bool active = ImGui::IsItemActive();
+            if (hovered || active)
+            {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            }
+            if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f))
+            {
+                rightSidebarWidth_ = std::clamp(
+                    rightSidebarWidth_ - ImGui::GetIO().MouseDelta.x,
+                    minSidebarWidth,
+                    maxSidebarWidth);
+            }
+
+            ImGui::GetWindowDrawList()->AddRectFilled(
+                ImGui::GetWindowPos(),
+                ImVec2(ImGui::GetWindowPos().x + splitterThickness, ImGui::GetWindowPos().y + size.y),
+                active ? ImGui::GetColorU32(UiAccentColor()) : IM_COL32(87, 96, 112, 220),
+                splitterThickness * 0.5f);
+
+            ImGui::End();
+        }
+
+
         void SetupDockLayout(ImGuiID dockspaceId, const ImVec2& size)
         {
             ImGui::DockBuilderRemoveNode(dockspaceId);
@@ -3331,9 +3477,6 @@
             // Reserve the existing left-side layout region so opening the overlay does
             // not change the viewport's normal dock geometry.
             ImGui::DockBuilderSplitNode(dockMainId, ImGuiDir_Left, 0.28f, nullptr, &dockMainId);
-            ImGuiID dockRightId = ImGui::DockBuilderSplitNode(dockMainId, ImGuiDir_Right, 0.33f, nullptr, &dockMainId);
-            ImGuiID dockOutlinerId = dockRightId;
-            ImGuiID dockInspectorId = ImGui::DockBuilderSplitNode(dockRightId, ImGuiDir_Down, 0.45f, nullptr, &dockOutlinerId);
             if (ImGuiDockNode* viewportNode = ImGui::DockBuilderGetNode(dockMainId))
             {
                 viewportNode->SetLocalFlags(viewportNode->LocalFlags | ImGuiDockNodeFlags_AutoHideTabBar);
@@ -3341,8 +3484,6 @@
 
             ImGui::DockBuilderDockWindow("Viewport", dockMainId);
             ImGui::DockBuilderDockWindow("Static Mesh Editor", dockMainId);
-            ImGui::DockBuilderDockWindow("Outliner", dockOutlinerId);
-            ImGui::DockBuilderDockWindow("Inspector", dockInspectorId);
             ImGui::DockBuilderFinish(dockspaceId);
 
             viewportDockId_ = dockMainId;
