@@ -43,15 +43,21 @@
                 ? sceneHeight_
                 : requestedViewportHeight;
 
-            std::vector<entt::entity> sceneEntities;
-            sceneEntities.reserve(static_cast<std::size_t>(SceneNodeCount(sceneRegistry)));
-            std::vector<bool> selectedSceneNodes;
-            selectedSceneNodes.reserve(static_cast<std::size_t>(SceneNodeCount(sceneRegistry)));
-            ForEachSceneNode(sceneRegistry, [&](const entt::entity entity, const SceneNodeState&, const int)
+            sceneNodeSnapshot_.clear();
+            sceneEntities_.clear();
+            selectedSceneNodes_.clear();
+            const auto sceneNodeView = sceneRegistry.view<const SceneNodeState>();
+            sceneNodeSnapshot_.reserve(sceneNodeView.size());
+            sceneEntities_.reserve(sceneNodeView.size());
+            selectedSceneNodes_.reserve(sceneNodeView.size());
+            sceneNodeView.each([&](const entt::entity entity, const SceneNodeState& node)
                 {
-                    sceneEntities.push_back(entity);
-                    selectedSceneNodes.push_back(sceneRegistry.all_of<SelectedSceneNodeTag>(entity));
+                    sceneNodeSnapshot_.push_back(SceneNodeViewSnapshotEntry{ entity, &node });
+                    sceneEntities_.push_back(entity);
+                    selectedSceneNodes_.push_back(sceneRegistry.all_of<SelectedSceneNodeTag>(entity) ? 1u : 0u);
                 });
+            const std::vector<entt::entity>& sceneEntities = sceneEntities_;
+            const std::vector<std::uint8_t>& selectedSceneNodes = selectedSceneNodes_;
             NEO_LOG_TRACEF(
                 "Renderer",
                 "RenderScene frame=%llu Nodes=%zu Viewport=%ux%u Preview=%s.",
@@ -62,7 +68,7 @@
                 previewRender ? "yes" : "no");
             const auto nodeAt = [&](const std::size_t index) -> const SceneNodeState&
                 {
-                    return sceneRegistry.get<const SceneNodeState>(sceneEntities[index]);
+                    return *sceneNodeSnapshot_[index].state;
                 };
 
             BeginTextureStreamingFrame();
@@ -147,23 +153,26 @@
             // Cache physics transforms at start of frame to avoid repeated lookups during rendering
             // Reuse member buffers to avoid per-frame heap allocations
             physicsTransformsCache_.resize(sceneEntities.size());
-            physicsTransformsValid_.assign(sceneEntities.size(), 0u);
+            physicsTransformsValid_.resize(sceneEntities.size());
+            std::fill(physicsTransformsValid_.begin(), physicsTransformsValid_.end(), 0u);
             if (viewportMode == ViewportMode::Play)
             {
-                std::vector<entt::entity> physicsEntities(sceneEntities.size(), static_cast<entt::entity>(entt::null));
+                physicsEntities_.resize(sceneEntities.size());
+                std::fill(physicsEntities_.begin(), physicsEntities_.end(), static_cast<entt::entity>(entt::null));
                 RunRendererParallelFor(sceneEntities.size(), 128, [&](std::size_t index)
                 {
                     const SceneNodeState& node = nodeAt(index);
                     if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate)
                     {
-                        physicsEntities[index] = sceneEntities[index];
+                        physicsEntities_[index] = sceneEntities[index];
                     }
                 });
-                physics.GatherSceneBodyTransforms(physicsEntities, physicsTransformsCache_, physicsTransformsValid_);
+                physics.GatherSceneBodyTransforms(physicsEntities_, physicsTransformsCache_, physicsTransformsValid_);
             }
 
             currentNodeDisplayTransforms_.resize(sceneEntities.size());
-            currentNodeDisplayTransformsValid_.assign(sceneEntities.size(), 0u);
+            currentNodeDisplayTransformsValid_.resize(sceneEntities.size());
+            std::fill(currentNodeDisplayTransformsValid_.begin(), currentNodeDisplayTransformsValid_.end(), 0u);
             auto computeNodeDisplayTransform = [&](std::size_t index, const SceneNodeState& node) -> TransformState
                 {
                     TransformState transform = node.transform;
@@ -262,6 +271,7 @@
                 && (cachedGeometryDrawItemsEpoch_ == sceneDependencyEpoch_)
                 && (cachedGeometryNodeStates_.size() == sceneEntities.size());
             bool objectConstantsDirty = !drawItemsValid;
+            bool geometryInstanceDataDirty = !drawItemsValid;
 
             if (drawItemsValid)
             {
@@ -315,6 +325,7 @@
                         || c.transform.scale != currentTransform.scale)
                     {
                         objectConstantsDirty = true;
+                        geometryInstanceDataDirty = true;
                     }
                 }
             }
@@ -324,6 +335,8 @@
                 cachedGeometryDrawItems_.clear();
                 cachedGeometryDrawItems_.reserve(sceneEntities.size() * 4);
                 cachedGeometryDrawItemsValid_ = false;
+                geometrySubmissionCacheValid_ = false;
+                selectedGeometrySubmissionCacheValid_ = false;
             }
 
             LightingConstants lightingConstants{};
@@ -365,7 +378,8 @@
             UINT pointLightCount = 0;
             bool hasSkyAtmosphere = false;
             bool hasSkyLight = false;
-            std::vector<PostProcessVolumeGpu> postProcessVolumeData{};
+            std::vector<PostProcessVolumeGpu>& postProcessVolumeData = postProcessVolumeData_;
+            postProcessVolumeData.clear();
             postProcessVolumeData.reserve(sceneEntities.size());
             const UINT defaultWhiteIndex = SceneSrvDescriptorIndex(defaultWhiteTextureSrv_);
             const UINT defaultBlackIndex = SceneSrvDescriptorIndex(defaultBlackTextureSrv_);
@@ -478,27 +492,32 @@
                 };
             const std::vector<TransformState>& resolvedNodeDisplayTransforms = resolveNodeDisplayTransforms();
 
-            struct SceneTraversalBuildResult
+            if (traversalBuildResults_.size() < sceneEntities.size())
             {
-                std::vector<GeometryDrawItem> drawItems{};
-                bool hasDirectionalLight = false;
-                DirectionalLightGpu directionalLight{};
-                bool hasPointLight = false;
-                PointLightGpu pointLight{};
-                bool hasPostProcessVolume = false;
-                PostProcessVolumeGpu postProcessVolume{};
-                bool hasSkyAtmosphere = false;
-                std::array<float, 4> skyZenith{};
-                std::array<float, 4> skyHorizon{};
-                std::array<float, 4> skyGround{};
-                std::array<float, 4> atmosphereParams{};
-                std::array<float, 4> atmosphereBlendParams{};
-                bool hasSkyLight = false;
-                std::array<float, 4> skyLight{};
-                std::array<float, 4> skyLightGround{};
-            };
+                traversalBuildResults_.resize(sceneEntities.size());
+            }
+            for (std::size_t index = 0; index < sceneEntities.size(); ++index)
+            {
+                SceneTraversalBuildResult& buildResult = traversalBuildResults_[index];
+                buildResult.drawItems.clear();
+                buildResult.hasDirectionalLight = false;
+                buildResult.directionalLight = {};
+                buildResult.hasPointLight = false;
+                buildResult.pointLight = {};
+                buildResult.hasPostProcessVolume = false;
+                buildResult.postProcessVolume = {};
+                buildResult.hasSkyAtmosphere = false;
+                buildResult.skyZenith = {};
+                buildResult.skyHorizon = {};
+                buildResult.skyGround = {};
+                buildResult.atmosphereParams = {};
+                buildResult.atmosphereBlendParams = {};
+                buildResult.hasSkyLight = false;
+                buildResult.skyLight = {};
+                buildResult.skyLightGround = {};
+            }
 
-            std::vector<SceneTraversalBuildResult> traversalBuildResults(sceneEntities.size());
+            std::vector<SceneTraversalBuildResult>& traversalBuildResults = traversalBuildResults_;
             RunRendererParallelFor(sceneEntities.size(), 64, [&](std::size_t index)
             {
                 const SceneNodeState& node = nodeAt(index);
@@ -628,8 +647,9 @@
 
             if (!drawItemsValid)
             {
-                for (SceneTraversalBuildResult& buildResult : traversalBuildResults)
+                for (std::size_t index = 0; index < sceneEntities.size(); ++index)
                 {
+                    SceneTraversalBuildResult& buildResult = traversalBuildResults[index];
                     cachedGeometryDrawItems_.insert(
                         cachedGeometryDrawItems_.end(),
                         std::make_move_iterator(buildResult.drawItems.begin()),
@@ -639,8 +659,9 @@
 
             NEO_LOG_TRACEF("Renderer", "Scene draw list built. DrawItems=%zu DirectionalLights=%u PointLights=%u.", cachedGeometryDrawItems_.size(), directionalLightCount, pointLightCount);
 
-            for (const SceneTraversalBuildResult& buildResult : traversalBuildResults)
+            for (std::size_t index = 0; index < sceneEntities.size(); ++index)
             {
+                const SceneTraversalBuildResult& buildResult = traversalBuildResults[index];
                 if (buildResult.hasDirectionalLight && directionalLightCount < kMaxDirectionalLights)
                 {
                     lightingConstants.directionalLights[directionalLightCount++] = buildResult.directionalLight;
@@ -668,6 +689,25 @@
                 {
                     postProcessVolumeData.push_back(buildResult.postProcessVolume);
                 }
+            }
+
+            const bool postProcessDataChanged = cachedPostProcessVolumeData_.size() != postProcessVolumeData.size()
+                || ( !postProcessVolumeData.empty()
+                    && std::memcmp(
+                        cachedPostProcessVolumeData_.data(),
+                        postProcessVolumeData.data(),
+                        postProcessVolumeData.size() * sizeof(PostProcessVolumeGpu)) != 0);
+            if (postProcessDataChanged)
+            {
+                cachedPostProcessVolumeData_.resize(postProcessVolumeData.size());
+                if (!postProcessVolumeData.empty())
+                {
+                    std::memcpy(
+                        cachedPostProcessVolumeData_.data(),
+                        postProcessVolumeData.data(),
+                        postProcessVolumeData.size() * sizeof(PostProcessVolumeGpu));
+                }
+                ++postProcessVolumeDataVersion_;
             }
 
             for (std::size_t i = 0; i < sceneEntities.size(); ++i)
@@ -785,21 +825,25 @@
 
                     updateInstanceTransformData(drawItem.instanceData, resolvedTransforms[drawItem.sceneNodeIndex]);
                 });
-                UpdateCachedGeometryNodeTransforms(sceneRegistry, sceneEntities, resolvedTransforms);
+                UpdateCachedGeometryNodeTransforms(sceneNodeSnapshot_, resolvedTransforms);
+                geometryInstanceDataDirty = true;
             }
 
             if (!drawItemsValid)
             {
                 cachedGeometryDrawItemsEpoch_ = sceneDependencyEpoch_;
                 cachedGeometryDrawItemsValid_ = true;
-                UpdateCachedGeometryNodeState(sceneRegistry, sceneEntities, resolveNodeDisplayTransforms());
+                UpdateCachedGeometryNodeState(sceneNodeSnapshot_, resolveNodeDisplayTransforms());
+                geometryInstanceDataDirty = true;
             }
 
             const std::vector<GeometryDrawItem>& geometryDrawItems = cachedGeometryDrawItems_;
-            std::vector<GeometryInstanceData> geometryInstances{};
-            std::vector<InstancedGeometryBatch> geometryBatches{};
-            geometryInstances.reserve(geometryDrawItems.size());
-            geometryBatches.reserve(geometryDrawItems.size());
+            std::vector<std::size_t>& geometryDrawOrder = geometryDrawOrder_;
+            std::vector<GeometryInstanceData>& geometryInstances = geometryInstances_;
+            std::vector<InstancedGeometryBatch>& geometryBatches = geometryBatches_;
+            std::vector<std::size_t>& selectedDrawOrder = selectedGeometryDrawOrder_;
+            std::vector<GeometryInstanceData>& selectedGeometryInstances = selectedGeometryInstances_;
+            std::vector<InstancedSelectionBatch>& selectedGeometryBatches = selectedGeometryBatches_;
 
             const auto compareObjectConstants = [](const ObjectConstants& lhs, const ObjectConstants& rhs)
                 {
@@ -812,139 +856,179 @@
                         && compareObjectConstants(lhs.constants, rhs.constants) == 0;
                 };
 
-            std::vector<std::size_t> geometryDrawOrder{};
-            geometryDrawOrder.reserve(geometryDrawItems.size());
-            for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
+            const bool geometrySubmissionRebuilt = !geometrySubmissionCacheValid_;
+            if (geometrySubmissionRebuilt)
             {
-                if (geometryDrawItems[drawIndex].pipelineState != nullptr && geometryDrawItems[drawIndex].submesh != nullptr)
+                geometryDrawOrder.clear();
+                geometryDrawOrder.reserve(geometryDrawItems.size());
+                for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
                 {
-                    geometryDrawOrder.push_back(drawIndex);
+                    if (geometryDrawItems[drawIndex].pipelineState != nullptr && geometryDrawItems[drawIndex].submesh != nullptr)
+                    {
+                        geometryDrawOrder.push_back(drawIndex);
+                    }
                 }
+
+                std::sort(
+                    geometryDrawOrder.begin(),
+                    geometryDrawOrder.end(),
+                    [&](std::size_t lhsIndex, std::size_t rhsIndex)
+                    {
+                        const GeometryDrawItem& lhs = geometryDrawItems[lhsIndex];
+                        const GeometryDrawItem& rhs = geometryDrawItems[rhsIndex];
+                        const std::uintptr_t lhsPipeline = reinterpret_cast<std::uintptr_t>(lhs.pipelineState);
+                        const std::uintptr_t rhsPipeline = reinterpret_cast<std::uintptr_t>(rhs.pipelineState);
+                        if (lhsPipeline != rhsPipeline)
+                        {
+                            return lhsPipeline < rhsPipeline;
+                        }
+
+                        const std::uintptr_t lhsSubmesh = reinterpret_cast<std::uintptr_t>(lhs.submesh);
+                        const std::uintptr_t rhsSubmesh = reinterpret_cast<std::uintptr_t>(rhs.submesh);
+                        if (lhsSubmesh != rhsSubmesh)
+                        {
+                            return lhsSubmesh < rhsSubmesh;
+                        }
+
+                        const int constantCompare = compareObjectConstants(lhs.constants, rhs.constants);
+                        if (constantCompare != 0)
+                        {
+                            return constantCompare < 0;
+                        }
+
+                        return lhs.sceneNodeIndex < rhs.sceneNodeIndex;
+                    });
+
+                geometryInstances.clear();
+                geometryInstances.reserve(geometryDrawOrder.size());
+                geometryBatches.clear();
+                geometryBatches.reserve(geometryDrawOrder.size());
+                for (std::size_t sortedIndex = 0; sortedIndex < geometryDrawOrder.size(); ++sortedIndex)
+                {
+                    const GeometryDrawItem& drawItem = geometryDrawItems[geometryDrawOrder[sortedIndex]];
+                    const UINT firstInstance = CheckedSizeToUInt(geometryInstances.size(), "Geometry instance index overflow.");
+                    geometryInstances.push_back(drawItem.instanceData);
+
+                    if (!geometryBatches.empty())
+                    {
+                        InstancedGeometryBatch& previousBatch = geometryBatches.back();
+                        const GeometryDrawItem& previousDrawItem = geometryDrawItems[geometryDrawOrder[sortedIndex - 1]];
+                        if (sameBatchKey(previousDrawItem, drawItem))
+                        {
+                            if (previousBatch.instanceCount == std::numeric_limits<UINT>::max())
+                            {
+                                throw std::overflow_error("Geometry instance batch count overflow.");
+                            }
+                            ++previousBatch.instanceCount;
+                            continue;
+                        }
+                    }
+
+                    InstancedGeometryBatch batch{};
+                    batch.pipelineState = drawItem.pipelineState;
+                    batch.submesh = drawItem.submesh;
+                    batch.constants = drawItem.constants;
+                    batch.firstInstance = firstInstance;
+                    batch.instanceCount = 1;
+                    geometryBatches.push_back(batch);
+                }
+
+                geometrySubmissionCacheValid_ = true;
+                ++geometryObjectConstantsVersion_;
+                ++geometryInstanceDataVersion_;
+            }
+            else if (geometryInstanceDataDirty)
+            {
+                for (std::size_t instanceIndex = 0; instanceIndex < geometryDrawOrder.size(); ++instanceIndex)
+                {
+                    geometryInstances[instanceIndex] = geometryDrawItems[geometryDrawOrder[instanceIndex]].instanceData;
+                }
+                ++geometryInstanceDataVersion_;
             }
 
-            std::sort(
-                geometryDrawOrder.begin(),
-                geometryDrawOrder.end(),
-                [&](std::size_t lhsIndex, std::size_t rhsIndex)
-                {
-                    const GeometryDrawItem& lhs = geometryDrawItems[lhsIndex];
-                    const GeometryDrawItem& rhs = geometryDrawItems[rhsIndex];
-                    const std::uintptr_t lhsPipeline = reinterpret_cast<std::uintptr_t>(lhs.pipelineState);
-                    const std::uintptr_t rhsPipeline = reinterpret_cast<std::uintptr_t>(rhs.pipelineState);
-                    if (lhsPipeline != rhsPipeline)
-                    {
-                        return lhsPipeline < rhsPipeline;
-                    }
-
-                    const std::uintptr_t lhsSubmesh = reinterpret_cast<std::uintptr_t>(lhs.submesh);
-                    const std::uintptr_t rhsSubmesh = reinterpret_cast<std::uintptr_t>(rhs.submesh);
-                    if (lhsSubmesh != rhsSubmesh)
-                    {
-                        return lhsSubmesh < rhsSubmesh;
-                    }
-
-                    const int constantCompare = compareObjectConstants(lhs.constants, rhs.constants);
-                    if (constantCompare != 0)
-                    {
-                        return constantCompare < 0;
-                    }
-
-                    return lhs.sceneNodeIndex < rhs.sceneNodeIndex;
-                });
-
-            for (std::size_t sortedIndex = 0; sortedIndex < geometryDrawOrder.size(); ++sortedIndex)
+            const bool selectionChanged = cachedGeometrySelection_ != selectedSceneNodes;
+            const bool rebuildSelectedGeometrySubmission = !selectedGeometrySubmissionCacheValid_
+                || geometrySubmissionRebuilt
+                || selectionChanged;
+            if (rebuildSelectedGeometrySubmission)
             {
-                const GeometryDrawItem& drawItem = geometryDrawItems[geometryDrawOrder[sortedIndex]];
-                const UINT firstInstance = CheckedSizeToUInt(geometryInstances.size(), "Geometry instance index overflow.");
-                geometryInstances.push_back(drawItem.instanceData);
+                cachedGeometrySelection_.resize(selectedSceneNodes.size());
+                std::copy(selectedSceneNodes.begin(), selectedSceneNodes.end(), cachedGeometrySelection_.begin());
 
-                if (!geometryBatches.empty())
+                selectedDrawOrder.clear();
+                selectedDrawOrder.reserve(geometryDrawItems.size());
+                for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
                 {
-                    InstancedGeometryBatch& previousBatch = geometryBatches.back();
-                    const GeometryDrawItem& previousDrawItem = geometryDrawItems[geometryDrawOrder[sortedIndex - 1]];
-                    if (sameBatchKey(previousDrawItem, drawItem))
+                    const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
+                    if (drawItem.submesh == nullptr
+                        || drawItem.sceneNodeIndex >= selectedSceneNodes.size()
+                        || !selectedSceneNodes[drawItem.sceneNodeIndex])
                     {
-                        if (previousBatch.instanceCount == std::numeric_limits<UINT>::max())
-                        {
-                            throw std::overflow_error("Geometry instance batch count overflow.");
-                        }
-                        ++previousBatch.instanceCount;
                         continue;
                     }
+
+                    selectedDrawOrder.push_back(drawIndex);
                 }
 
-                InstancedGeometryBatch batch{};
-                batch.pipelineState = drawItem.pipelineState;
-                batch.submesh = drawItem.submesh;
-                batch.constants = drawItem.constants;
-                batch.firstInstance = firstInstance;
-                batch.instanceCount = 1;
-                geometryBatches.push_back(batch);
-            }
-
-            std::vector<GeometryInstanceData> selectedGeometryInstances{};
-            std::vector<InstancedSelectionBatch> selectedGeometryBatches{};
-            selectedGeometryInstances.reserve(geometryDrawItems.size());
-            selectedGeometryBatches.reserve(geometryDrawItems.size());
-
-            std::vector<std::size_t> selectedDrawOrder{};
-            selectedDrawOrder.reserve(geometryDrawItems.size());
-            for (std::size_t drawIndex = 0; drawIndex < geometryDrawItems.size(); ++drawIndex)
-            {
-                const GeometryDrawItem& drawItem = geometryDrawItems[drawIndex];
-                if (drawItem.submesh == nullptr
-                    || drawItem.sceneNodeIndex >= selectedSceneNodes.size()
-                    || !selectedSceneNodes[drawItem.sceneNodeIndex])
-                {
-                    continue;
-                }
-
-                selectedDrawOrder.push_back(drawIndex);
-            }
-
-            std::sort(
-                selectedDrawOrder.begin(),
-                selectedDrawOrder.end(),
-                [&](std::size_t lhsIndex, std::size_t rhsIndex)
-                {
-                    const GeometryDrawItem& lhs = geometryDrawItems[lhsIndex];
-                    const GeometryDrawItem& rhs = geometryDrawItems[rhsIndex];
-                    const std::uintptr_t lhsSubmesh = reinterpret_cast<std::uintptr_t>(lhs.submesh);
-                    const std::uintptr_t rhsSubmesh = reinterpret_cast<std::uintptr_t>(rhs.submesh);
-                    if (lhsSubmesh != rhsSubmesh)
+                std::sort(
+                    selectedDrawOrder.begin(),
+                    selectedDrawOrder.end(),
+                    [&](std::size_t lhsIndex, std::size_t rhsIndex)
                     {
-                        return lhsSubmesh < rhsSubmesh;
-                    }
-
-                    return lhs.sceneNodeIndex < rhs.sceneNodeIndex;
-                });
-
-            for (std::size_t sortedIndex = 0; sortedIndex < selectedDrawOrder.size(); ++sortedIndex)
-            {
-                const GeometryDrawItem& drawItem = geometryDrawItems[selectedDrawOrder[sortedIndex]];
-                const UINT firstInstance = CheckedSizeToUInt(selectedGeometryInstances.size(), "Selected geometry instance index overflow.");
-                selectedGeometryInstances.push_back(drawItem.instanceData);
-
-                if (!selectedGeometryBatches.empty())
-                {
-                    InstancedSelectionBatch& previousBatch = selectedGeometryBatches.back();
-                    const GeometryDrawItem& previousDrawItem = geometryDrawItems[selectedDrawOrder[sortedIndex - 1]];
-                    if (previousDrawItem.submesh == drawItem.submesh)
-                    {
-                        if (previousBatch.instanceCount == std::numeric_limits<UINT>::max())
+                        const GeometryDrawItem& lhs = geometryDrawItems[lhsIndex];
+                        const GeometryDrawItem& rhs = geometryDrawItems[rhsIndex];
+                        const std::uintptr_t lhsSubmesh = reinterpret_cast<std::uintptr_t>(lhs.submesh);
+                        const std::uintptr_t rhsSubmesh = reinterpret_cast<std::uintptr_t>(rhs.submesh);
+                        if (lhsSubmesh != rhsSubmesh)
                         {
-                            throw std::overflow_error("Selected geometry instance batch count overflow.");
+                            return lhsSubmesh < rhsSubmesh;
                         }
-                        ++previousBatch.instanceCount;
-                        continue;
+
+                        return lhs.sceneNodeIndex < rhs.sceneNodeIndex;
+                    });
+
+                selectedGeometryInstances.clear();
+                selectedGeometryInstances.reserve(selectedDrawOrder.size());
+                selectedGeometryBatches.clear();
+                selectedGeometryBatches.reserve(selectedDrawOrder.size());
+                for (std::size_t sortedIndex = 0; sortedIndex < selectedDrawOrder.size(); ++sortedIndex)
+                {
+                    const GeometryDrawItem& drawItem = geometryDrawItems[selectedDrawOrder[sortedIndex]];
+                    const UINT firstInstance = CheckedSizeToUInt(selectedGeometryInstances.size(), "Selected geometry instance index overflow.");
+                    selectedGeometryInstances.push_back(drawItem.instanceData);
+
+                    if (!selectedGeometryBatches.empty())
+                    {
+                        InstancedSelectionBatch& previousBatch = selectedGeometryBatches.back();
+                        const GeometryDrawItem& previousDrawItem = geometryDrawItems[selectedDrawOrder[sortedIndex - 1]];
+                        if (previousDrawItem.submesh == drawItem.submesh)
+                        {
+                            if (previousBatch.instanceCount == std::numeric_limits<UINT>::max())
+                            {
+                                throw std::overflow_error("Selected geometry instance batch count overflow.");
+                            }
+                            ++previousBatch.instanceCount;
+                            continue;
+                        }
                     }
+
+                    InstancedSelectionBatch batch{};
+                    batch.submesh = drawItem.submesh;
+                    batch.firstInstance = firstInstance;
+                    batch.instanceCount = 1;
+                    selectedGeometryBatches.push_back(batch);
                 }
 
-                InstancedSelectionBatch batch{};
-                batch.submesh = drawItem.submesh;
-                batch.firstInstance = firstInstance;
-                batch.instanceCount = 1;
-                selectedGeometryBatches.push_back(batch);
+                selectedGeometrySubmissionCacheValid_ = true;
+                ++selectedGeometryInstanceDataVersion_;
+            }
+            else if (geometryInstanceDataDirty)
+            {
+                for (std::size_t instanceIndex = 0; instanceIndex < selectedDrawOrder.size(); ++instanceIndex)
+                {
+                    selectedGeometryInstances[instanceIndex] = geometryDrawItems[selectedDrawOrder[instanceIndex]].instanceData;
+                }
+                ++selectedGeometryInstanceDataVersion_;
             }
 
             instancingStats_ = {};
@@ -1081,19 +1165,19 @@
                 sceneLightingConstantBufferCapacity_,
                 CheckedUIntProduct(sceneLightingConstantStride, static_cast<UINT>(kFrameCount), "Scene lighting constant buffer capacity overflow."),
                 CheckedUIntProduct(sceneLightingConstantStride, static_cast<UINT>(kFrameCount), "Scene lighting constant buffer alignment overflow."));
-            EnsureConstantBufferCapacity(
+            const bool sceneObjectBufferGrew = EnsureConstantBufferCapacity(
                 sceneObjectConstantBuffer_,
                 sceneObjectConstantBufferMapped_,
                 sceneObjectConstantBufferCapacity_,
                 CheckedUIntProduct(requiredObjectFrameStride, static_cast<UINT>(kFrameCount), "Object constant buffer capacity overflow."),
                 CheckedUIntProduct(requiredObjectFrameStride, static_cast<UINT>(kFrameCount), "Object constant buffer alignment overflow."));
-            EnsureUploadBufferCapacity(
+            const bool sceneGeometryInstanceBufferGrew = EnsureUploadBufferCapacity(
                 sceneGeometryInstanceBuffer_,
                 sceneGeometryInstanceBufferMapped_,
                 sceneGeometryInstanceBufferCapacity_,
                 CheckedUIntProduct(requiredGeometryInstanceFrameStride, static_cast<UINT>(kFrameCount), "Geometry instance buffer capacity overflow."),
                 CheckedUIntProduct(requiredGeometryInstanceFrameStride, static_cast<UINT>(kFrameCount), "Geometry instance buffer alignment overflow."));
-            EnsureUploadBufferCapacity(
+            const bool sceneSelectionInstanceBufferGrew = EnsureUploadBufferCapacity(
                 sceneSelectionInstanceBuffer_,
                 sceneSelectionInstanceBufferMapped_,
                 sceneSelectionInstanceBufferCapacity_,
@@ -1137,12 +1221,29 @@
                 postProcessVolumeFrameBytes,
                 static_cast<UINT>(kFrameCount),
                 "Post-process volume buffer capacity overflow.");
-            EnsureConstantBufferCapacity(
+            const bool scenePostProcessBufferGrew = EnsureConstantBufferCapacity(
                 scenePostProcessVolumeBuffer_,
                 scenePostProcessVolumeBufferMapped_,
                 scenePostProcessVolumeBufferCapacity_,
                 postProcessVolumeCapacityBytes,
                 postProcessVolumeCapacityBytes);
+
+            if (sceneObjectBufferGrew)
+            {
+                std::fill(uploadedObjectConstantsVersions_.begin(), uploadedObjectConstantsVersions_.end(), 0u);
+            }
+            if (sceneGeometryInstanceBufferGrew)
+            {
+                std::fill(uploadedGeometryInstanceVersions_.begin(), uploadedGeometryInstanceVersions_.end(), 0u);
+            }
+            if (sceneSelectionInstanceBufferGrew)
+            {
+                std::fill(uploadedSelectionInstanceVersions_.begin(), uploadedSelectionInstanceVersions_.end(), 0u);
+            }
+            if (scenePostProcessBufferGrew)
+            {
+                std::fill(uploadedPostProcessVolumeVersions_.begin(), uploadedPostProcessVolumeVersions_.end(), 0u);
+            }
             const UINT postProcessVolumeFrameStrideBytes =
                 std::max<UINT>(static_cast<UINT>(sizeof(PostProcessVolumeGpu)),
                     (scenePostProcessVolumeBufferCapacity_ / static_cast<UINT>(kFrameCount) / static_cast<UINT>(sizeof(PostProcessVolumeGpu)))
@@ -1166,51 +1267,67 @@
                 device_->CreateShaderResourceView(scenePostProcessVolumeBuffer_.Get(), &postProcessVolumeSrvDesc, scenePostProcessVolumeSrvCpu_);
             }
 
-            if (!postProcessVolumeData.empty())
+            if (uploadedPostProcessVolumeVersions_[frameUploadSlot] != postProcessVolumeDataVersion_)
             {
-                std::memcpy(
-                    scenePostProcessVolumeBufferMapped_ + static_cast<UINT64>(frameUploadSlot) * postProcessVolumeFrameStrideBytes,
-                    postProcessVolumeData.data(),
-                    postProcessVolumeDataBytes);
-            }
-            else if (scenePostProcessVolumeBufferMapped_ != nullptr)
-            {
-                std::memset(
-                    scenePostProcessVolumeBufferMapped_ + static_cast<UINT64>(frameUploadSlot) * postProcessVolumeFrameStrideBytes,
-                    0,
-                    sizeof(PostProcessVolumeGpu));
-            }
-
-            for (std::size_t batchIndex = 0; batchIndex < geometryBatches.size(); ++batchIndex)
-            {
-                std::memcpy(
-                    sceneObjectConstantBufferMapped_ + objectFrameOffset + static_cast<UINT64>(batchIndex) * objectStride,
-                    &geometryBatches[batchIndex].constants,
-                    sizeof(ObjectConstants));
+                if (!postProcessVolumeData.empty())
+                {
+                    std::memcpy(
+                        scenePostProcessVolumeBufferMapped_ + static_cast<UINT64>(frameUploadSlot) * postProcessVolumeFrameStrideBytes,
+                        postProcessVolumeData.data(),
+                        postProcessVolumeDataBytes);
+                }
+                else if (scenePostProcessVolumeBufferMapped_ != nullptr)
+                {
+                    std::memset(
+                        scenePostProcessVolumeBufferMapped_ + static_cast<UINT64>(frameUploadSlot) * postProcessVolumeFrameStrideBytes,
+                        0,
+                        sizeof(PostProcessVolumeGpu));
+                }
+                uploadedPostProcessVolumeVersions_[frameUploadSlot] = postProcessVolumeDataVersion_;
             }
 
-            if (!geometryInstances.empty())
+            if (uploadedObjectConstantsVersions_[frameUploadSlot] != geometryObjectConstantsVersion_)
             {
-                std::memcpy(
-                    sceneGeometryInstanceBufferMapped_ + geometryInstanceFrameOffset,
-                    geometryInstances.data(),
-                    geometryInstances.size() * sizeof(GeometryInstanceData));
-            }
-            else if (sceneGeometryInstanceBufferMapped_ != nullptr)
-            {
-                std::memset(sceneGeometryInstanceBufferMapped_ + geometryInstanceFrameOffset, 0, sizeof(GeometryInstanceData));
+                for (std::size_t batchIndex = 0; batchIndex < geometryBatches.size(); ++batchIndex)
+                {
+                    std::memcpy(
+                        sceneObjectConstantBufferMapped_ + objectFrameOffset + static_cast<UINT64>(batchIndex) * objectStride,
+                        &geometryBatches[batchIndex].constants,
+                        sizeof(ObjectConstants));
+                }
+                uploadedObjectConstantsVersions_[frameUploadSlot] = geometryObjectConstantsVersion_;
             }
 
-            if (!selectedGeometryInstances.empty())
+            if (uploadedGeometryInstanceVersions_[frameUploadSlot] != geometryInstanceDataVersion_)
             {
-                std::memcpy(
-                    sceneSelectionInstanceBufferMapped_ + selectionInstanceFrameOffset,
-                    selectedGeometryInstances.data(),
-                    selectedGeometryInstances.size() * sizeof(GeometryInstanceData));
+                if (!geometryInstances.empty())
+                {
+                    std::memcpy(
+                        sceneGeometryInstanceBufferMapped_ + geometryInstanceFrameOffset,
+                        geometryInstances.data(),
+                        geometryInstances.size() * sizeof(GeometryInstanceData));
+                }
+                else if (sceneGeometryInstanceBufferMapped_ != nullptr)
+                {
+                    std::memset(sceneGeometryInstanceBufferMapped_ + geometryInstanceFrameOffset, 0, sizeof(GeometryInstanceData));
+                }
+                uploadedGeometryInstanceVersions_[frameUploadSlot] = geometryInstanceDataVersion_;
             }
-            else if (sceneSelectionInstanceBufferMapped_ != nullptr)
+
+            if (uploadedSelectionInstanceVersions_[frameUploadSlot] != selectedGeometryInstanceDataVersion_)
             {
-                std::memset(sceneSelectionInstanceBufferMapped_ + selectionInstanceFrameOffset, 0, sizeof(GeometryInstanceData));
+                if (!selectedGeometryInstances.empty())
+                {
+                    std::memcpy(
+                        sceneSelectionInstanceBufferMapped_ + selectionInstanceFrameOffset,
+                        selectedGeometryInstances.data(),
+                        selectedGeometryInstances.size() * sizeof(GeometryInstanceData));
+                }
+                else if (sceneSelectionInstanceBufferMapped_ != nullptr)
+                {
+                    std::memset(sceneSelectionInstanceBufferMapped_ + selectionInstanceFrameOffset, 0, sizeof(GeometryInstanceData));
+                }
+                uploadedSelectionInstanceVersions_[frameUploadSlot] = selectedGeometryInstanceDataVersion_;
             }
 
             std::memcpy(sceneFrameConstantBufferMapped_ + sceneFrameConstantOffset, &sceneFrameConstants, sizeof(sceneFrameConstants));
@@ -1240,16 +1357,21 @@
             D3D12_VIEWPORT fullScreenViewport = viewport;
             fullScreenViewport.TopLeftX = 0.0f;
             fullScreenViewport.TopLeftY = 0.0f;
-            commandList_->RSSetViewports(1, &viewport);
+            SetTrackedViewport(viewport);
 
             D3D12_RECT scissor{};
             scissor.left = 0;
             scissor.top = 0;
             scissor.right = static_cast<LONG>(sceneWidth_);
             scissor.bottom = static_cast<LONG>(sceneHeight_);
-            commandList_->RSSetScissorRects(1, &scissor);
+            SetTrackedScissor(scissor);
 
-            FrameRenderGraph graph(*this);
+            if (sceneRenderGraph_ == nullptr)
+            {
+                sceneRenderGraph_ = std::make_unique<FrameRenderGraph>(*this);
+            }
+            FrameRenderGraph& graph = *sceneRenderGraph_;
+            graph.Reset();
             const SceneGraphResources resources = ImportSceneGraphResources(graph);
 
             UINT geometryPass = graph.AddPass("Geometry", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
@@ -1260,17 +1382,16 @@
                         localGraph.Rtv(resources.gbufferNormal),
                         localGraph.Rtv(resources.gbufferMaterial),
                     };
-                    ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
                     const D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthDsv = localGraph.Dsv(resources.sceneDepth);
 
-                    commandList_->RSSetViewports(1, &viewport);
-                    commandList_->RSSetScissorRects(1, &scissor);
+                    SetTrackedViewport(viewport);
+                    SetTrackedScissor(scissor);
                     commandList_->OMSetRenderTargets(static_cast<UINT>(std::size(geometryRtvs)), geometryRtvs, FALSE, &sceneDepthDsv);
                     commandList_->ClearRenderTargetView(localGraph.Rtv(resources.gbufferAlbedo), clearColor_.data(), 0, nullptr);
                     commandList_->ClearRenderTargetView(localGraph.Rtv(resources.gbufferNormal), kClearNormal_.data(), 0, nullptr);
                     commandList_->ClearRenderTargetView(localGraph.Rtv(resources.gbufferMaterial), kClearMaterial_.data(), 0, nullptr);
                     commandList_->ClearDepthStencilView(sceneDepthDsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 0.0f, 0, 0, nullptr);
-                    commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+                    SetTrackedDescriptorHeap(sceneSrvHeap_.Get());
                     commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
                     commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                     commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBufferAddress);
@@ -1319,8 +1440,8 @@
             {
                 UINT selectionStencilPass = graph.AddPass("Selection Stencil", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                     {
-                        commandList_->RSSetViewports(1, &viewport);
-                        commandList_->RSSetScissorRects(1, &scissor);
+                        SetTrackedViewport(viewport);
+                        SetTrackedScissor(scissor);
                         const D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthDsv = localGraph.Dsv(resources.sceneDepth);
                         commandList_->OMSetRenderTargets(0, nullptr, FALSE, &sceneDepthDsv);
                         commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
@@ -1358,10 +1479,9 @@
 
             UINT lightingPass = graph.AddPass("Lighting", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                 {
-                    ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
-                    commandList_->RSSetViewports(1, &fullScreenViewport);
-                    commandList_->RSSetScissorRects(1, &scissor);
-                    commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+                    SetTrackedViewport(fullScreenViewport);
+                    SetTrackedScissor(scissor);
+                    SetTrackedDescriptorHeap(sceneSrvHeap_.Get());
                     const D3D12_CPU_DESCRIPTOR_HANDLE sceneColorRtv = localGraph.Rtv(resources.sceneColor);
                     commandList_->OMSetRenderTargets(1, &sceneColorRtv, FALSE, nullptr);
                     commandList_->SetGraphicsRootSignature(sceneLightingRootSignature_.Get());
@@ -1421,16 +1541,15 @@
                     UINT smaaEdgePass = graph.AddPass("SMAA Edge Detection", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                         {
                             static constexpr float kClearSmaaBuffer[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-                            ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
                             std::array<float, 8> smaaConstants{};
                             smaaConstants[0] = 1.0f / static_cast<float>(sceneWidth_);
                             smaaConstants[1] = 1.0f / static_cast<float>(sceneHeight_);
                             smaaConstants[2] = static_cast<float>(sceneWidth_);
                             smaaConstants[3] = static_cast<float>(sceneHeight_);
 
-                            commandList_->RSSetViewports(1, &viewport);
-                            commandList_->RSSetScissorRects(1, &scissor);
-                            commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+                            SetTrackedViewport(viewport);
+                            SetTrackedScissor(scissor);
+                            SetTrackedDescriptorHeap(sceneSrvHeap_.Get());
                             commandList_->SetGraphicsRootSignature(sceneSmaaRootSignature_.Get());
                             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                             commandList_->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(smaaConstants.size()), smaaConstants.data(), 0);
@@ -1448,16 +1567,15 @@
                     UINT smaaBlendPass = graph.AddPass("SMAA Blend Weights", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                         {
                             static constexpr float kClearSmaaBuffer[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-                            ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
                             std::array<float, 8> smaaConstants{};
                             smaaConstants[0] = 1.0f / static_cast<float>(sceneWidth_);
                             smaaConstants[1] = 1.0f / static_cast<float>(sceneHeight_);
                             smaaConstants[2] = static_cast<float>(sceneWidth_);
                             smaaConstants[3] = static_cast<float>(sceneHeight_);
 
-                            commandList_->RSSetViewports(1, &viewport);
-                            commandList_->RSSetScissorRects(1, &scissor);
-                            commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+                            SetTrackedViewport(viewport);
+                            SetTrackedScissor(scissor);
+                            SetTrackedDescriptorHeap(sceneSrvHeap_.Get());
                             commandList_->SetGraphicsRootSignature(sceneSmaaRootSignature_.Get());
                             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                             commandList_->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(smaaConstants.size()), smaaConstants.data(), 0);
@@ -1476,16 +1594,15 @@
 
                     UINT smaaNeighborhoodPass = graph.AddPass("SMAA Neighborhood Blend", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                         {
-                            ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
                             std::array<float, 8> smaaConstants{};
                             smaaConstants[0] = 1.0f / static_cast<float>(sceneWidth_);
                             smaaConstants[1] = 1.0f / static_cast<float>(sceneHeight_);
                             smaaConstants[2] = static_cast<float>(sceneWidth_);
                             smaaConstants[3] = static_cast<float>(sceneHeight_);
 
-                            commandList_->RSSetViewports(1, &viewport);
-                            commandList_->RSSetScissorRects(1, &scissor);
-                            commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+                            SetTrackedViewport(viewport);
+                            SetTrackedScissor(scissor);
+                            SetTrackedDescriptorHeap(sceneSrvHeap_.Get());
                             commandList_->SetGraphicsRootSignature(sceneSmaaRootSignature_.Get());
                             commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                             commandList_->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(smaaConstants.size()), smaaConstants.data(), 0);
@@ -1507,10 +1624,9 @@
             }
             UINT presentationPass = graph.AddPass(tonemapEnabled ? "Tonemap" : "Presentation Copy", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                 {
-                    ID3D12DescriptorHeap* sceneDescriptorHeaps[] = { sceneSrvHeap_.Get() };
-                    commandList_->RSSetViewports(1, &viewport);
-                    commandList_->RSSetScissorRects(1, &scissor);
-                    commandList_->SetDescriptorHeaps(1, sceneDescriptorHeaps);
+                    SetTrackedViewport(viewport);
+                    SetTrackedScissor(scissor);
+                    SetTrackedDescriptorHeap(sceneSrvHeap_.Get());
                     const D3D12_CPU_DESCRIPTOR_HANDLE scenePresentationRtv = localGraph.Rtv(resources.scenePresentation);
                     commandList_->OMSetRenderTargets(1, &scenePresentationRtv, FALSE, nullptr);
                     commandList_->SetGraphicsRootSignature(sceneTonemapRootSignature_.Get());
@@ -1561,8 +1677,8 @@
                     {
                         const D3D12_CPU_DESCRIPTOR_HANDLE scenePresentationRtv = localGraph.Rtv(resources.scenePresentation);
                         const D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthDsv = localGraph.Dsv(resources.sceneDepth);
-                        commandList_->RSSetViewports(1, &viewport);
-                        commandList_->RSSetScissorRects(1, &scissor);
+                        SetTrackedViewport(viewport);
+                        SetTrackedScissor(scissor);
                         commandList_->OMSetRenderTargets(1, &scenePresentationRtv, FALSE, &sceneDepthDsv);
                         commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
                         commandList_->SetPipelineState(sceneSelectionOutlinePso_.Get());
@@ -1604,8 +1720,8 @@
                     {
                         const D3D12_CPU_DESCRIPTOR_HANDLE scenePresentationRtv = localGraph.Rtv(resources.scenePresentation);
                         const D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthDsv = localGraph.Dsv(resources.sceneDepth);
-                        commandList_->RSSetViewports(1, &viewport);
-                        commandList_->RSSetScissorRects(1, &scissor);
+                        SetTrackedViewport(viewport);
+                        SetTrackedScissor(scissor);
                         commandList_->OMSetRenderTargets(1, &scenePresentationRtv, FALSE, &sceneDepthDsv);
                         commandList_->SetGraphicsRootSignature(sceneLineRootSignature_.Get());
                         commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBufferAddress);
@@ -1648,6 +1764,9 @@
                 cachedGeometryDrawItemsEpoch_ = std::numeric_limits<std::uint64_t>::max();
                 cachedGeometryDrawItemsValid_ = false;
                 cachedGeometryNodeStates_.clear();
+                geometrySubmissionCacheValid_ = false;
+                selectedGeometrySubmissionCacheValid_ = false;
+                cachedGeometrySelection_.clear();
                 cachedSceneLineScratch_.clear();
                 cachedSceneOverlayLineScratch_.clear();
                 cachedLineScratchNodes_.clear();

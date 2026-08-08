@@ -3,6 +3,56 @@
 // Source: EngineAppRendererPart3.inl
 // This file is included by EngineAppRendererPart3.inl. Do not compile it as a separate translation unit.
 
+        void SetTrackedDescriptorHeap(ID3D12DescriptorHeap* descriptorHeap)
+        {
+            if (trackedCommandDescriptorHeap_ == descriptorHeap)
+            {
+                return;
+            }
+
+            if (descriptorHeap != nullptr)
+            {
+                commandList_->SetDescriptorHeaps(1, &descriptorHeap);
+            }
+            trackedCommandDescriptorHeap_ = descriptorHeap;
+        }
+
+        void SetTrackedViewport(const D3D12_VIEWPORT& viewport)
+        {
+            const bool unchanged = trackedCommandViewportValid_
+                && trackedCommandViewport_.TopLeftX == viewport.TopLeftX
+                && trackedCommandViewport_.TopLeftY == viewport.TopLeftY
+                && trackedCommandViewport_.Width == viewport.Width
+                && trackedCommandViewport_.Height == viewport.Height
+                && trackedCommandViewport_.MinDepth == viewport.MinDepth
+                && trackedCommandViewport_.MaxDepth == viewport.MaxDepth;
+            if (unchanged)
+            {
+                return;
+            }
+
+            commandList_->RSSetViewports(1, &viewport);
+            trackedCommandViewport_ = viewport;
+            trackedCommandViewportValid_ = true;
+        }
+
+        void SetTrackedScissor(const D3D12_RECT& scissor)
+        {
+            const bool unchanged = trackedCommandScissorValid_
+                && trackedCommandScissor_.left == scissor.left
+                && trackedCommandScissor_.top == scissor.top
+                && trackedCommandScissor_.right == scissor.right
+                && trackedCommandScissor_.bottom == scissor.bottom;
+            if (unchanged)
+            {
+                return;
+            }
+
+            commandList_->RSSetScissorRects(1, &scissor);
+            trackedCommandScissor_ = scissor;
+            trackedCommandScissorValid_ = true;
+        }
+
         template <typename Fn>
         void RunRendererParallelFor(std::size_t itemCount, std::size_t minParallelItems, Fn&& fn)
         {
@@ -12,7 +62,13 @@
             }
 
             const std::uint32_t workerCount = jobSystem_ != nullptr ? jobSystem_->WorkerCount() : 0;
-            if (jobSystem_ == nullptr || workerCount == 0 || itemCount < minParallelItems)
+            constexpr std::size_t kMinimumGrainSize = 64;
+            const std::size_t workerWorkThreshold = workerCount > 0
+                && static_cast<std::size_t>(workerCount) <= std::numeric_limits<std::size_t>::max() / kMinimumGrainSize
+                ? static_cast<std::size_t>(workerCount) * kMinimumGrainSize
+                : std::numeric_limits<std::size_t>::max();
+            const std::size_t parallelThreshold = std::max(minParallelItems, workerWorkThreshold);
+            if (jobSystem_ == nullptr || workerCount == 0 || itemCount < parallelThreshold)
             {
                 for (std::size_t index = 0; index < itemCount; ++index)
                 {
@@ -21,11 +77,13 @@
                 return;
             }
 
-            const std::size_t targetJobCount = std::max<std::size_t>(1, static_cast<std::size_t>(workerCount) * 4);
-            const std::size_t roundedItemCount = itemCount > std::numeric_limits<std::size_t>::max() - (targetJobCount - 1)
-                ? std::numeric_limits<std::size_t>::max()
-                : itemCount + targetJobCount - 1;
-            const std::size_t grainSize = std::max<std::size_t>(1, roundedItemCount / targetJobCount);
+            const std::size_t grainLimitedJobCount = std::max<std::size_t>(1, itemCount / kMinimumGrainSize);
+            const std::size_t targetJobCount = std::min<std::size_t>(
+                static_cast<std::size_t>(workerCount),
+                grainLimitedJobCount);
+            const std::size_t grainSize = std::max<std::size_t>(
+                kMinimumGrainSize,
+                itemCount / targetJobCount + (itemCount % targetJobCount != 0 ? 1u : 0u));
             jobSystem_->ParallelFor(0, itemCount, grainSize, fn);
         }
 
@@ -86,15 +144,14 @@
         }
 
         void UpdateCachedGeometryNodeState(
-            const entt::registry& sceneRegistry,
-            const std::vector<entt::entity>& sceneEntities,
+            const std::vector<SceneNodeViewSnapshotEntry>& sceneNodeSnapshot,
             const std::vector<TransformState>& renderTransforms)
         {
-            cachedGeometryNodeStates_.resize(sceneEntities.size());
+            cachedGeometryNodeStates_.resize(sceneNodeSnapshot.size());
             // This is CPU-only cache snapshot work, so it is safe to fan out across the engine job system.
-            RunRendererParallelFor(sceneEntities.size(), 128, [&](std::size_t index)
+            RunRendererParallelFor(sceneNodeSnapshot.size(), 128, [&](std::size_t index)
             {
-                const SceneNodeState& node = sceneRegistry.get<const SceneNodeState>(sceneEntities[index]);
+                const SceneNodeState& node = *sceneNodeSnapshot[index].state;
                 const TransformState& renderTransform = index < renderTransforms.size() ? renderTransforms[index] : node.transform;
                 CachedGeometryNodeState& cachedNode = cachedGeometryNodeStates_[index];
                 cachedNode.kind = node.kind;
@@ -117,18 +174,17 @@
         }
 
         void UpdateCachedGeometryNodeTransforms(
-            const entt::registry& sceneRegistry,
-            const std::vector<entt::entity>& sceneEntities,
+            const std::vector<SceneNodeViewSnapshotEntry>& sceneNodeSnapshot,
             const std::vector<TransformState>& renderTransforms)
         {
-            if (cachedGeometryNodeStates_.size() != sceneEntities.size())
+            if (cachedGeometryNodeStates_.size() != sceneNodeSnapshot.size())
             {
                 return;
             }
 
-            RunRendererParallelFor(sceneEntities.size(), 128, [&](std::size_t index)
+            RunRendererParallelFor(sceneNodeSnapshot.size(), 128, [&](std::size_t index)
             {
-                const SceneNodeState& node = sceneRegistry.get<const SceneNodeState>(sceneEntities[index]);
+                const SceneNodeState& node = *sceneNodeSnapshot[index].state;
                 const TransformState& renderTransform = index < renderTransforms.size() ? renderTransforms[index] : node.transform;
                 cachedGeometryNodeStates_[index].transform = renderTransform;
             });

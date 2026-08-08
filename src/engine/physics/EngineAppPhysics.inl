@@ -89,6 +89,14 @@
     class EngineJoltJobSystem final : public JobSystemWithBarrier
     {
     public:
+        ~EngineJoltJobSystem() override
+        {
+            for (EngineJoltJob* job : pooledJobs_)
+            {
+                delete job;
+            }
+        }
+
         void Initialize(Neo::Core::JobSystem& engineJobSystem, uint maxBarriers)
         {
             engineJobSystem_ = &engineJobSystem;
@@ -104,7 +112,7 @@
 
         JobHandle CreateJob(const char* inName, ColorArg inColor, const JobFunction& inJobFunction, uint32 inNumDependencies) override
         {
-            auto* job = new EngineJoltJob(inName, inColor, this, inJobFunction, inNumDependencies);
+            EngineJoltJob* job = AcquireJob(inName, inColor, inJobFunction, inNumDependencies);
             JobHandle handle(job);
             if (inNumDependencies == 0)
             {
@@ -159,7 +167,13 @@
 
         void FreeJob(Job* inJob) override
         {
-            delete static_cast<EngineJoltJob*>(inJob);
+            if (inJob == nullptr)
+            {
+                return;
+            }
+
+            std::lock_guard<std::mutex> lock(jobPoolMutex_);
+            pooledJobs_.push_back(static_cast<EngineJoltJob*>(inJob));
         }
 
     private:
@@ -172,8 +186,28 @@
             }
         };
 
+        EngineJoltJob* AcquireJob(
+            const char* inName,
+            ColorArg inColor,
+            const JobFunction& inJobFunction,
+            uint32 inNumDependencies)
+        {
+            std::lock_guard<std::mutex> lock(jobPoolMutex_);
+            if (pooledJobs_.empty())
+            {
+                return new EngineJoltJob(inName, inColor, this, inJobFunction, inNumDependencies);
+            }
+
+            EngineJoltJob* job = pooledJobs_.back();
+            pooledJobs_.pop_back();
+            job->~EngineJoltJob();
+            return new (job) EngineJoltJob(inName, inColor, this, inJobFunction, inNumDependencies);
+        }
+
         Neo::Core::JobSystem* engineJobSystem_ = nullptr;
         int maxConcurrency_ = 1;
+        std::mutex jobPoolMutex_{};
+        std::vector<EngineJoltJob*> pooledJobs_{};
     };
 
     class PhysicsWorld
@@ -590,7 +624,8 @@
             std::vector<std::uint8_t>& outValid) const
         {
             outTransforms.resize(entities.size());
-            outValid.assign(entities.size(), 0u);
+            outValid.resize(entities.size());
+            std::fill(outValid.begin(), outValid.end(), 0u);
             if (!initialized_ || entities.empty())
             {
                 return;
@@ -790,7 +825,13 @@
                 return;
             }
 
-            if (engineJobSystem_ == nullptr || engineJobSystem_->WorkerCount() == 0 || itemCount < minParallelItems)
+            const std::uint32_t workerCount = engineJobSystem_ != nullptr ? engineJobSystem_->WorkerCount() : 0;
+            constexpr std::size_t kMinimumGrainSize = 64;
+            const std::size_t workerWorkThreshold = workerCount > 0
+                && static_cast<std::size_t>(workerCount) <= std::numeric_limits<std::size_t>::max() / kMinimumGrainSize
+                ? static_cast<std::size_t>(workerCount) * kMinimumGrainSize
+                : std::numeric_limits<std::size_t>::max();
+            if (engineJobSystem_ == nullptr || workerCount == 0 || itemCount < std::max(minParallelItems, workerWorkThreshold))
             {
                 for (std::size_t index = 0; index < itemCount; ++index)
                 {
@@ -799,11 +840,12 @@
                 return;
             }
 
-            const std::size_t targetJobCount = std::max<std::size_t>(1, static_cast<std::size_t>(engineJobSystem_->WorkerCount()) * 4);
-            const std::size_t roundedItemCount = itemCount > std::numeric_limits<std::size_t>::max() - (targetJobCount - 1)
-                ? std::numeric_limits<std::size_t>::max()
-                : itemCount + targetJobCount - 1;
-            const std::size_t grainSize = std::max<std::size_t>(1, roundedItemCount / targetJobCount);
+            const std::size_t targetJobCount = std::min<std::size_t>(
+                static_cast<std::size_t>(workerCount),
+                std::max<std::size_t>(1, itemCount / kMinimumGrainSize));
+            const std::size_t grainSize = std::max<std::size_t>(
+                kMinimumGrainSize,
+                itemCount / targetJobCount + (itemCount % targetJobCount != 0 ? 1u : 0u));
             engineJobSystem_->ParallelFor(0, itemCount, grainSize, std::forward<Fn>(fn));
         }
 

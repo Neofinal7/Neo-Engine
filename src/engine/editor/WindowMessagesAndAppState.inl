@@ -1035,6 +1035,48 @@
             cacheEntry.uploadPending = false;
         }
 
+        bool NeedsContentFramePreparation() const
+        {
+            if (contentDrawerAnimation_ <= 0.35f || !currentProject_.IsValid())
+            {
+                return false;
+            }
+
+            const std::filesystem::path contentRoot = currentProject_.ContentPath();
+            return cachedVisibleContentRoot_ != contentRoot
+                || cachedVisibleContentFolder_ != contentFolder_
+                || !EqualsAsciiIgnoreCase(contentSearch_.data(), cachedVisibleContentSearch_)
+                || cachedVisibleContentCategory_ != contentCategory_
+                || cachedVisibleContentGeneration_ != assetDatabase_.Generation()
+                || cachedVisibleContentPendingLoads_ != assetDatabase_.PendingLoads();
+        }
+
+        bool NeedsMaterialEditorFramePreparation() const
+        {
+            if (!materialEditorOpen_ || materialEditorAssetPath_.empty() || materialEditorPreviewReloadPending_)
+            {
+                return false;
+            }
+
+            const std::filesystem::path materialPath = ResolveAssetPath(currentProject_.ContentPath(), materialEditorAssetPath_);
+            if (materialGraphEditorSession_
+                && materialGraphEditorSession_->IsOpen()
+                && materialGraphEditorSession_->MaterialPath() == std::filesystem::absolute(materialPath))
+            {
+                return false;
+            }
+
+            std::error_code previewEc;
+            const std::filesystem::file_time_type currentWriteTime = std::filesystem::last_write_time(materialPath, previewEc);
+            if (previewEc)
+            {
+                return true;
+            }
+
+            return !materialEditorPreviewTimestampValid_
+                || currentWriteTime != materialEditorPreviewTimestamp_;
+        }
+
         bool NeedsEditorFramePreparation() const
         {
             if (!currentProject_.IsValid())
@@ -1042,8 +1084,8 @@
                 return false;
             }
 
-            const bool contentPreparationNeeded = contentDrawerAnimation_ > 0.35f;
-            const bool materialPreparationNeeded = materialEditorOpen_ && !materialEditorAssetPath_.empty();
+            const bool contentPreparationNeeded = NeedsContentFramePreparation();
+            const bool materialPreparationNeeded = NeedsMaterialEditorFramePreparation();
             return contentPreparationNeeded || materialPreparationNeeded;
         }
 
@@ -1054,7 +1096,7 @@
                 return;
             }
 
-            if (contentDrawerAnimation_ > 0.35f)
+            if (NeedsContentFramePreparation())
             {
                 const std::filesystem::path contentRoot = currentProject_.ContentPath();
                 std::filesystem::path currentFolderPath = CurrentContentFolderPath();
@@ -1068,7 +1110,7 @@
                 RefreshVisibleContentEntriesIfNeeded(contentRoot, currentFolderPath);
             }
 
-            if (materialEditorOpen_ && !materialEditorAssetPath_.empty())
+            if (NeedsMaterialEditorFramePreparation())
             {
                 QueueMaterialEditorPreviewReload(ResolveAssetPath(currentProject_.ContentPath(), materialEditorAssetPath_));
             }
@@ -2229,6 +2271,13 @@
 
         std::uint64_t cachedVisibleContentPendingLoads_ = std::numeric_limits<std::uint64_t>::max();
 
+        std::vector<ContentCardTextLayout> contentFolderCardTextCache_{};
+        std::vector<ContentCardTextLayout> contentAssetCardTextCache_{};
+        std::uint64_t contentCardTextCacheGeneration_ = std::numeric_limits<std::uint64_t>::max();
+        std::uint64_t visibleContentLayoutGeneration_ = 1;
+        float contentCardTextCacheFontScale_ = -1.0f;
+        float contentCardTextCacheWidth_ = -1.0f;
+
         std::uint64_t rendererThumbnailGeneration_ = std::numeric_limits<std::uint64_t>::max();
 
         std::unordered_map<std::string, MeshCollisionSettings> meshCollisionSettings_{};
@@ -2272,6 +2321,8 @@
             SortSceneRegistry(registry);
             return registry;
         }();
+
+        std::vector<SceneNodeViewSnapshotEntry> outlinerSceneNodeSnapshot_{};
 
         GameObjectId nextGameObjectId_ = 2;
 

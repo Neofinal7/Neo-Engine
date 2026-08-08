@@ -1057,6 +1057,23 @@
             cachedGeometryDrawItemsEpoch_ = std::numeric_limits<std::uint64_t>::max();
             cachedGeometryDrawItemsValid_ = false;
             cachedGeometryNodeStates_.clear();
+            sceneNodeSnapshot_.clear();
+            sceneEntities_.clear();
+            selectedSceneNodes_.clear();
+            physicsEntities_.clear();
+            traversalBuildResults_.clear();
+            geometryDrawOrder_.clear();
+            geometryInstances_.clear();
+            geometryBatches_.clear();
+            selectedGeometryDrawOrder_.clear();
+            selectedGeometryInstances_.clear();
+            selectedGeometryBatches_.clear();
+            cachedGeometrySelection_.clear();
+            geometrySubmissionCacheValid_ = false;
+            selectedGeometrySubmissionCacheValid_ = false;
+            postProcessVolumeData_.clear();
+            cachedPostProcessVolumeData_.clear();
+            sceneRenderGraph_.reset();
             smaaPipelineVariants_.clear();
             cachedSceneDependencyEpoch_ = 0;
             cachedSceneLineScratch_.clear();
@@ -1126,6 +1143,9 @@
 
             ThrowIfFailed(commandAllocators_[frameIndex_]->Reset(), "Failed to reset command allocator.");
             ThrowIfFailed(commandList_->Reset(commandAllocators_[frameIndex_].Get(), nullptr), "Failed to reset command list.");
+            trackedCommandDescriptorHeap_ = nullptr;
+            trackedCommandViewportValid_ = false;
+            trackedCommandScissorValid_ = false;
 
             gpuTimingFrames_[frameIndex_] = {};
             if (gpuTimingEnabled_)

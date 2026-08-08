@@ -695,6 +695,15 @@
         TransformState playBackup{};
     };
 
+    // Ordered, non-owning scene traversal data for read-only frame work. The
+    // registry owns the SceneNodeState objects; this view only avoids repeating
+    // registry traversal and lookup for every consumer of the current frame.
+    struct SceneNodeViewSnapshotEntry
+    {
+        entt::entity entity = entt::null;
+        const SceneNodeState* state = nullptr;
+    };
+
     inline bool IsEditorCameraSceneNode(const SceneNodeState& node)
     {
         return node.kind == SceneNodeKind::EditorCamera;
@@ -787,6 +796,19 @@
         }
 
         return entt::null;
+    }
+
+    inline void BuildSceneNodeViewSnapshot(
+        const entt::registry& registry,
+        std::vector<SceneNodeViewSnapshotEntry>& outSnapshot)
+    {
+        outSnapshot.clear();
+        const auto view = registry.view<const SceneNodeState>();
+        outSnapshot.reserve(view.size());
+        view.each([&](const entt::entity entity, const SceneNodeState& node)
+            {
+                outSnapshot.push_back(SceneNodeViewSnapshotEntry{ entity, &node });
+            });
     }
 
     template <typename Func>

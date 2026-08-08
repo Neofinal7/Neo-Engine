@@ -448,6 +448,7 @@
             cachedVisibleContentCategory_ = contentCategory_;
             cachedVisibleContentGeneration_ = assetGeneration;
             cachedVisibleContentPendingLoads_ = pendingLoads;
+            ++visibleContentLayoutGeneration_;
         }
 
 

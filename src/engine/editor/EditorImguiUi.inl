@@ -3,6 +3,13 @@
 // Source: EngineAppImplPart1.inl.bak1, EngineAppImplPart2.inl.bak1
 // This file is included from EngineAppImplPart1.inl. Do not compile it separately.
 
+        struct ContentCardTextLayout
+        {
+            std::vector<std::string> titleLines{};
+            std::vector<std::string> subtitleLines{};
+            std::vector<std::string> metadataLines{};
+        };
+
         TransformState DefaultInspectorResetTransform(const SceneNodeState& node)
         {
             TransformState transform{};
@@ -5244,17 +5251,14 @@
 
             if (ImGui::BeginChild("##OutlinerList", ImVec2(0.0f, 0.0f), false))
             {
-                const int outlinerSceneNodeCount = SceneNodeCount(sceneRegistry_);
-                for (int i = 0; i < outlinerSceneNodeCount; ++i)
+                BuildSceneNodeViewSnapshot(sceneRegistry_, outlinerSceneNodeSnapshot_);
+                for (std::size_t snapshotIndex = 0; snapshotIndex < outlinerSceneNodeSnapshot_.size(); ++snapshotIndex)
                 {
-                    if (!IsUserFacingSceneNodeIndex(i))
-                    {
-                        continue;
-                    }
-
-                    const entt::entity entity = SceneNodeEntityAtIndex(sceneRegistry_, i);
-                    const SceneNodeState* node = SceneNodeAtIndex(sceneRegistry_, i);
-                    if (entity == entt::null || node == nullptr)
+                    const int i = static_cast<int>(snapshotIndex);
+                    const SceneNodeViewSnapshotEntry& snapshot = outlinerSceneNodeSnapshot_[snapshotIndex];
+                    const entt::entity entity = snapshot.entity;
+                    const SceneNodeState* node = snapshot.state;
+                    if (entity == entt::null || node == nullptr || node->kind == SceneNodeKind::EditorCamera)
                     {
                         continue;
                     }
@@ -5273,7 +5277,7 @@
 
                     ImGui::PushID(i);
                     const int nodeIndex = i;
-                    const bool selected = IsSceneNodeSelected(nodeIndex);
+                    const bool selected = sceneRegistry_.all_of<SelectedSceneNodeTag>(entity);
                     const bool renaming = renamingSceneNode_ == entity;
                     if (renaming)
                     {
@@ -5323,7 +5327,9 @@
 
                     if (outlinerPressed)
                     {
-                        if (IsSceneNodeSelected(nodeIndex) && PrimarySelectedSceneNodeIndex() == nodeIndex && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                        if (sceneRegistry_.all_of<SelectedSceneNodeTag>(entity)
+                            && PrimarySelectedSceneNodeIndex() == nodeIndex
+                            && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                         {
                             BeginRenameSceneNode(nodeIndex);
                         }
@@ -6441,10 +6447,8 @@
 
                                 return lines;
                             };
-                        auto drawCardTextBlock = [&](const ImVec2& min, const ImVec2& max, float y, const std::string& value, int maxLines, ImU32 color)
+                        auto drawCardTextBlock = [&](const ImVec2& min, const ImVec2& max, float y, const std::vector<std::string>& lines, int maxLines, ImU32 color)
                             {
-                                const float availableWidth = std::max(0.0f, max.x - min.x);
-                                const std::vector<std::string> lines = wrapCardTextLines(value, availableWidth, maxLines);
                                 const float blockHeight = textLineHeight * static_cast<float>(std::max(1, maxLines))
                                     + titleToSubtitleGap * static_cast<float>(std::max(0, maxLines - 1));
                                 const ImVec2 clipMin(min.x, y - 1.0f);
@@ -6457,10 +6461,63 @@
                                 }
                                 drawList->PopClipRect();
                             };
+
+                        const float cardTextWidth = std::max(0.0f, tileWidth - 12.0f);
+                        const bool cardTextCacheMatches = contentCardTextCacheGeneration_ == visibleContentLayoutGeneration_
+                            && contentCardTextCacheFontScale_ == fontScale
+                            && contentCardTextCacheWidth_ == cardTextWidth
+                            && contentFolderCardTextCache_.size() >= visibleContentFolders_.size()
+                            && contentAssetCardTextCache_.size() >= visibleContentAssets_.size();
+                        if (!cardTextCacheMatches)
+                        {
+                            if (contentFolderCardTextCache_.size() < visibleContentFolders_.size())
+                            {
+                                contentFolderCardTextCache_.resize(visibleContentFolders_.size());
+                            }
+                            for (std::size_t i = 0; i < visibleContentFolders_.size(); ++i)
+                            {
+                                ContentCardTextLayout& layout = contentFolderCardTextCache_[i];
+                                layout.titleLines = wrapCardTextLines(visibleContentFolders_[i].second, cardTextWidth, 2);
+                                layout.subtitleLines = wrapCardTextLines("Folder", cardTextWidth, 1);
+                                layout.metadataLines.clear();
+                            }
+
+                            if (contentAssetCardTextCache_.size() < visibleContentAssets_.size())
+                            {
+                                contentAssetCardTextCache_.resize(visibleContentAssets_.size());
+                            }
+                            for (std::size_t i = 0; i < visibleContentAssets_.size(); ++i)
+                            {
+                                const Neo::Core::AssetRecord& asset = visibleContentAssets_[i].second;
+                                ContentCardTextLayout& layout = contentAssetCardTextCache_[i];
+                                const std::string title = asset.path.stem().generic_string().empty() ? asset.fileName : asset.path.stem().generic_string();
+                                std::string metadata;
+                                if (!asset.status.empty())
+                                {
+                                    metadata += asset.status;
+                                }
+                                if (!asset.sizeLabel.empty())
+                                {
+                                    if (!metadata.empty())
+                                    {
+                                        metadata += " • ";
+                                    }
+                                    metadata += asset.sizeLabel;
+                                }
+
+                                layout.titleLines = wrapCardTextLines(title, cardTextWidth, 2);
+                                layout.subtitleLines = wrapCardTextLines(asset.type, cardTextWidth, 1);
+                                layout.metadataLines = wrapCardTextLines(metadata, cardTextWidth, 1);
+                            }
+
+                            contentCardTextCacheGeneration_ = visibleContentLayoutGeneration_;
+                            contentCardTextCacheFontScale_ = fontScale;
+                            contentCardTextCacheWidth_ = cardTextWidth;
+                        }
+
                         for (std::size_t i = 0; i < visibleContentFolders_.size(); ++i)
                         {
                             const std::string& relativeFolder = visibleContentFolders_[i].first;
-                            const std::string& folderName = visibleContentFolders_[i].second;
 
                             if (i % static_cast<std::size_t>(columns) != 0)
                             {
@@ -6487,8 +6544,9 @@
                                 drawList->AddRect(min, max, cardAccent, cardRounding, 0, 1.3f);
                             }
                             DrawToolbarIcon(drawList, ToolbarIconKind::Folder, iconBounds, cardAccent);
-                            drawCardTextBlock(textMin, textMax, titleY, folderName, 2, accent);
-                            drawCardTextBlock(textMin, textMax, subtitleY, "Folder", 1, subtle);
+                            const ContentCardTextLayout& textLayout = contentFolderCardTextCache_[i];
+                            drawCardTextBlock(textMin, textMax, titleY, textLayout.titleLines, 2, accent);
+                            drawCardTextBlock(textMin, textMax, subtitleY, textLayout.subtitleLines, 1, subtle);
 
                             if (hovered)
                             {
@@ -6529,7 +6587,7 @@
                             const float titleY = textMin.y;
                             const float subtitleY = titleY + (textLineHeight + titleToSubtitleGap) * 2.0f + 2.0f;
                             const float metadataY = subtitleY + textLineHeight + titleToSubtitleGap;
-                            const std::string title = asset.path.stem().generic_string().empty() ? asset.fileName : asset.path.stem().generic_string();
+                            const ContentCardTextLayout& textLayout = contentAssetCardTextCache_[i];
 
                             const ImU32 fill = selected ? cardSelected : (hovered ? cardHover : 0);
                             if (fill != 0)
@@ -6585,23 +6643,9 @@
                                 DrawToolbarIcon(drawList, ToolbarIconKind::Stats, visualBounds, subtle);
                             }
 
-                            drawCardTextBlock(textMin, textMax, titleY, title, 2, accent);
-                            drawCardTextBlock(textMin, textMax, subtitleY, asset.type, 1, text);
-
-                            std::string metadata;
-                            if (!asset.status.empty())
-                            {
-                                metadata += asset.status;
-                            }
-                            if (!asset.sizeLabel.empty())
-                            {
-                                if (!metadata.empty())
-                                {
-                                    metadata += " • ";
-                                }
-                                metadata += asset.sizeLabel;
-                            }
-                            drawCardTextBlock(textMin, textMax, metadataY, metadata, 1, subtle);
+                            drawCardTextBlock(textMin, textMax, titleY, textLayout.titleLines, 2, accent);
+                            drawCardTextBlock(textMin, textMax, subtitleY, textLayout.subtitleLines, 1, text);
+                            drawCardTextBlock(textMin, textMax, metadataY, textLayout.metadataLines, 1, subtle);
 
                             if (hovered)
                             {

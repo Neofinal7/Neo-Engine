@@ -448,6 +448,11 @@ namespace Neo::Core::Log
         const char* format,
         ...) noexcept
     {
+        if (!ShouldLog(level))
+        {
+            return;
+        }
+
         if (format == nullptr)
         {
             Write(level, category, "<null log format>", location);

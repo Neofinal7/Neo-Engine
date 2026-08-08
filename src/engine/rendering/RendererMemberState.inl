@@ -33,6 +33,26 @@
             float normalStrength = 1.0f;
         };
 
+        struct SceneTraversalBuildResult
+        {
+            std::vector<GeometryDrawItem> drawItems{};
+            bool hasDirectionalLight = false;
+            DirectionalLightGpu directionalLight{};
+            bool hasPointLight = false;
+            PointLightGpu pointLight{};
+            bool hasPostProcessVolume = false;
+            PostProcessVolumeGpu postProcessVolume{};
+            bool hasSkyAtmosphere = false;
+            std::array<float, 4> skyZenith{};
+            std::array<float, 4> skyHorizon{};
+            std::array<float, 4> skyGround{};
+            std::array<float, 4> atmosphereParams{};
+            std::array<float, 4> atmosphereBlendParams{};
+            bool hasSkyLight = false;
+            std::array<float, 4> skyLight{};
+            std::array<float, 4> skyLightGround{};
+        };
+
         SDL_Window* sdlWindow_ = nullptr;
         HWND nativeWindow_ = nullptr;
         UINT width_ = 0;
@@ -281,8 +301,48 @@
         std::uint64_t cachedGeometryDrawItemsEpoch_ = std::numeric_limits<std::uint64_t>::max();
         bool cachedGeometryDrawItemsValid_ = false;
         std::vector<CachedGeometryNodeState> cachedGeometryNodeStates_{};
+
+        // One ordered, non-owning scene view is built at the start of each
+        // render call and reused by all renderer traversal work below.
+        std::vector<SceneNodeViewSnapshotEntry> sceneNodeSnapshot_{};
+        std::vector<entt::entity> sceneEntities_{};
+        std::vector<std::uint8_t> selectedSceneNodes_{};
+        std::vector<entt::entity> physicsEntities_{};
+        std::vector<SceneTraversalBuildResult> traversalBuildResults_{};
+
+        // Geometry submission is stable across transform-only frames. Keep the
+        // sorted order, instance stream, and batch records in renderer-owned
+        // storage so a camera or physics update only rewrites instance data.
+        std::vector<std::size_t> geometryDrawOrder_{};
+        std::vector<GeometryInstanceData> geometryInstances_{};
+        std::vector<InstancedGeometryBatch> geometryBatches_{};
+        std::vector<std::size_t> selectedGeometryDrawOrder_{};
+        std::vector<GeometryInstanceData> selectedGeometryInstances_{};
+        std::vector<InstancedSelectionBatch> selectedGeometryBatches_{};
+        std::vector<std::uint8_t> cachedGeometrySelection_{};
+        bool geometrySubmissionCacheValid_ = false;
+        bool selectedGeometrySubmissionCacheValid_ = false;
+
+        std::vector<PostProcessVolumeGpu> postProcessVolumeData_{};
+        std::vector<PostProcessVolumeGpu> cachedPostProcessVolumeData_{};
+        std::uint64_t geometryObjectConstantsVersion_ = 1;
+        std::uint64_t geometryInstanceDataVersion_ = 1;
+        std::uint64_t selectedGeometryInstanceDataVersion_ = 1;
+        std::uint64_t postProcessVolumeDataVersion_ = 1;
+        std::array<std::uint64_t, kFrameCount> uploadedObjectConstantsVersions_{};
+        std::array<std::uint64_t, kFrameCount> uploadedGeometryInstanceVersions_{};
+        std::array<std::uint64_t, kFrameCount> uploadedSelectionInstanceVersions_{};
+        std::array<std::uint64_t, kFrameCount> uploadedPostProcessVolumeVersions_{};
+
+        std::unique_ptr<FrameRenderGraph> sceneRenderGraph_{};
+        ID3D12DescriptorHeap* trackedCommandDescriptorHeap_ = nullptr;
+        D3D12_VIEWPORT trackedCommandViewport_{};
+        D3D12_RECT trackedCommandScissor_{};
+        bool trackedCommandViewportValid_ = false;
+        bool trackedCommandScissorValid_ = false;
+
         std::vector<CachedLineSceneNodeState> cachedLineScratchNodes_{};
-        std::vector<bool> cachedLineScratchSelection_{};
+        std::vector<std::uint8_t> cachedLineScratchSelection_{};
         std::uint64_t cachedLineScratchEpoch_ = std::numeric_limits<std::uint64_t>::max();
         ViewportMode cachedLineScratchViewportMode_ = ViewportMode::Edit;
         bool cachedLineScratchShowEditorOverlays_ = true;

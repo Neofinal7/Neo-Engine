@@ -97,43 +97,78 @@
             {
             }
 
+            void Reset()
+            {
+                for (TextureRecord& texture : textures_)
+                {
+                    texture.name.clear();
+                    texture.resource = nullptr;
+                    texture.views = {};
+                    texture.currentState = D3D12_RESOURCE_STATE_COMMON;
+                    texture.finalState = D3D12_RESOURCE_STATE_COMMON;
+                    texture.externalState = nullptr;
+                    texture.cacheEntry = nullptr;
+                    texture.hasFinalState = false;
+                }
+                for (PassRecord& pass : passes_)
+                {
+                    pass.name.clear();
+                    pass.type = RenderGraphPassType::Graphics;
+                    pass.uses.clear();
+                    pass.execute = {};
+                }
+                textureCount_ = 0;
+                passCount_ = 0;
+                executionOrder_.clear();
+                barriers_.clear();
+            }
+
             RenderGraphTextureHandle ImportTexture(
                 std::string_view name,
                 ID3D12Resource* resource,
                 D3D12_RESOURCE_STATES& externalState,
                 const RenderGraphTextureViews& views)
             {
-                TextureRecord record{};
-                record.name = std::string(name);
+                TextureRecord& record = AcquireTextureRecord();
+                record.name.assign(name.data(), name.size());
                 record.resource = resource;
                 record.views = views;
                 record.currentState = externalState;
+                record.finalState = D3D12_RESOURCE_STATE_COMMON;
                 record.externalState = &externalState;
-                textures_.push_back(record);
-                return RenderGraphTextureHandle{ static_cast<UINT>(textures_.size() - 1) };
+                record.cacheEntry = nullptr;
+                record.hasFinalState = false;
+                return RenderGraphTextureHandle{ static_cast<UINT>(textureCount_ - 1) };
             }
 
             RenderGraphTextureHandle CreateTransientTexture(std::string_view name, const RenderGraphTextureDesc& desc)
             {
                 RenderGraphTextureCacheEntry& cacheEntry = renderer_.AcquireRenderGraphTransientTexture(name, desc);
-                TextureRecord record{};
-                record.name = std::string(name);
+                TextureRecord& record = AcquireTextureRecord();
+                record.name.assign(name.data(), name.size());
                 record.resource = cacheEntry.resource.Get();
                 record.views = cacheEntry.views;
                 record.currentState = cacheEntry.currentState;
+                record.finalState = D3D12_RESOURCE_STATE_COMMON;
+                record.externalState = nullptr;
                 record.cacheEntry = &cacheEntry;
-                textures_.push_back(record);
-                return RenderGraphTextureHandle{ static_cast<UINT>(textures_.size() - 1) };
+                record.hasFinalState = false;
+                return RenderGraphTextureHandle{ static_cast<UINT>(textureCount_ - 1) };
             }
 
             UINT AddPass(std::string_view name, RenderGraphPassType type, std::function<void(FrameRenderGraph&)> execute)
             {
-                PassRecord pass{};
+                if (passCount_ == passes_.size())
+                {
+                    passes_.emplace_back();
+                }
+
+                PassRecord& pass = passes_[passCount_++];
                 pass.name = std::string(name);
                 pass.type = type;
+                pass.uses.clear();
                 pass.execute = std::move(execute);
-                passes_.push_back(std::move(pass));
-                return static_cast<UINT>(passes_.size() - 1);
+                return static_cast<UINT>(passCount_ - 1);
             }
 
             void ReadTexture(UINT passIndex, RenderGraphTextureHandle texture)
@@ -179,48 +214,56 @@
                     throw std::runtime_error("Render graph texture handle is invalid.");
                 }
 
-                TextureRecord& record = textures_.at(texture.index);
+                TextureRecord& record = TextureAt(texture);
                 record.finalState = state;
                 record.hasFinalState = true;
             }
 
             ID3D12Resource* Resource(RenderGraphTextureHandle handle) const
             {
-                return textures_.at(handle.index).resource;
+                return TextureAt(handle).resource;
             }
 
             D3D12_GPU_DESCRIPTOR_HANDLE Srv(RenderGraphTextureHandle handle) const
             {
-                return textures_.at(handle.index).views.srvGpu;
+                return TextureAt(handle).views.srvGpu;
             }
 
             D3D12_GPU_DESCRIPTOR_HANDLE Uav(RenderGraphTextureHandle handle) const
             {
-                return textures_.at(handle.index).views.uavGpu;
+                return TextureAt(handle).views.uavGpu;
             }
 
             D3D12_CPU_DESCRIPTOR_HANDLE Rtv(RenderGraphTextureHandle handle) const
             {
-                return textures_.at(handle.index).views.rtv;
+                return TextureAt(handle).views.rtv;
             }
 
             D3D12_CPU_DESCRIPTOR_HANDLE Dsv(RenderGraphTextureHandle handle) const
             {
-                return textures_.at(handle.index).views.dsv;
+                return TextureAt(handle).views.dsv;
             }
 
             void Execute()
             {
-                const std::vector<UINT> executionOrder = BuildExecutionOrder();
-                NEO_LOG_TRACEF("RenderGraph", "Executing render graph. Textures=%zu Passes=%zu.", textures_.size(), passes_.size());
-                std::vector<D3D12_RESOURCE_BARRIER> barriers;
-                std::vector<RenderGraphAccess> previousAccess(textures_.size(), RenderGraphAccess::ShaderRead);
-                std::vector<bool> hasPreviousAccess(textures_.size(), false);
+                const std::vector<UINT>& executionOrder = BuildExecutionOrder();
+                NEO_LOG_TRACEF("RenderGraph", "Executing render graph. Textures=%zu Passes=%zu.", textureCount_, passCount_);
+                barriers_.clear();
+                if (previousAccess_.size() < textureCount_)
+                {
+                    previousAccess_.resize(textureCount_);
+                }
+                std::fill(previousAccess_.begin(), previousAccess_.begin() + textureCount_, RenderGraphAccess::ShaderRead);
+                if (hasPreviousAccess_.size() < textureCount_)
+                {
+                    hasPreviousAccess_.resize(textureCount_);
+                }
+                std::fill(hasPreviousAccess_.begin(), hasPreviousAccess_.begin() + textureCount_, false);
 
                 for (UINT passIndex : executionOrder)
                 {
                     PassRecord& pass = passes_[passIndex];
-                    barriers.clear();
+                    barriers_.clear();
 
                     for (const TextureUse& use : pass.uses)
                     {
@@ -233,24 +276,24 @@
                         const D3D12_RESOURCE_STATES desiredState = AccessToState(use.access, pass.type);
                         if (texture.currentState != desiredState)
                         {
-                            barriers.push_back(TransitionBarrier(texture.resource, texture.currentState, desiredState));
+                            barriers_.push_back(TransitionBarrier(texture.resource, texture.currentState, desiredState));
                             texture.currentState = desiredState;
                         }
                         else if (desiredState == D3D12_RESOURCE_STATE_UNORDERED_ACCESS
-                            && hasPreviousAccess[use.textureIndex]
-                            && previousAccess[use.textureIndex] == RenderGraphAccess::UnorderedAccess)
+                            && hasPreviousAccess_[use.textureIndex]
+                            && previousAccess_[use.textureIndex] == RenderGraphAccess::UnorderedAccess)
                         {
-                            barriers.push_back(UavBarrier(texture.resource));
+                            barriers_.push_back(UavBarrier(texture.resource));
                         }
 
-                        previousAccess[use.textureIndex] = use.access;
-                        hasPreviousAccess[use.textureIndex] = true;
+                        previousAccess_[use.textureIndex] = use.access;
+                        hasPreviousAccess_[use.textureIndex] = true;
                     }
 
-                    if (!barriers.empty())
+                    if (!barriers_.empty())
                     {
                         GpuTimingScope barrierScope(renderer_, "Render Graph Barriers");
-                        renderer_.commandList_->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
+                        renderer_.commandList_->ResourceBarrier(static_cast<UINT>(barriers_.size()), barriers_.data());
                     }
 
                     if (pass.execute)
@@ -259,26 +302,28 @@
                     }
                 }
 
-                barriers.clear();
-                for (TextureRecord& texture : textures_)
+                barriers_.clear();
+                for (std::size_t textureIndex = 0; textureIndex < textureCount_; ++textureIndex)
                 {
+                    TextureRecord& texture = textures_[textureIndex];
                     if (!texture.hasFinalState || texture.resource == nullptr || texture.currentState == texture.finalState)
                     {
                         continue;
                     }
 
-                    barriers.push_back(TransitionBarrier(texture.resource, texture.currentState, texture.finalState));
+                    barriers_.push_back(TransitionBarrier(texture.resource, texture.currentState, texture.finalState));
                     texture.currentState = texture.finalState;
                 }
 
-                if (!barriers.empty())
+                if (!barriers_.empty())
                 {
                     GpuTimingScope barrierScope(renderer_, "Render Graph Barriers");
-                    renderer_.commandList_->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
+                    renderer_.commandList_->ResourceBarrier(static_cast<UINT>(barriers_.size()), barriers_.data());
                 }
 
-                for (TextureRecord& texture : textures_)
+                for (std::size_t textureIndex = 0; textureIndex < textureCount_; ++textureIndex)
                 {
+                    TextureRecord& texture = textures_[textureIndex];
                     if (texture.externalState != nullptr)
                     {
                         *texture.externalState = texture.currentState;
@@ -291,6 +336,43 @@
             }
 
             private:
+            TextureRecord& AcquireTextureRecord()
+            {
+                if (textureCount_ == textures_.size())
+                {
+                    textures_.emplace_back();
+                }
+
+                TextureRecord& record = textures_[textureCount_++];
+                record.name.clear();
+                record.resource = nullptr;
+                record.views = {};
+                record.currentState = D3D12_RESOURCE_STATE_COMMON;
+                record.finalState = D3D12_RESOURCE_STATE_COMMON;
+                record.externalState = nullptr;
+                record.cacheEntry = nullptr;
+                record.hasFinalState = false;
+                return record;
+            }
+
+            TextureRecord& TextureAt(RenderGraphTextureHandle handle)
+            {
+                if (!handle.IsValid() || handle.index >= textureCount_)
+                {
+                    throw std::out_of_range("Render graph texture handle is out of range.");
+                }
+                return textures_[handle.index];
+            }
+
+            const TextureRecord& TextureAt(RenderGraphTextureHandle handle) const
+            {
+                if (!handle.IsValid() || handle.index >= textureCount_)
+                {
+                    throw std::out_of_range("Render graph texture handle is out of range.");
+                }
+                return textures_[handle.index];
+            }
+
             void RegisterUse(UINT passIndex, RenderGraphTextureHandle texture, RenderGraphAccess access)
             {
                 if (!texture.IsValid())
@@ -298,12 +380,12 @@
                     NEO_LOG_ERROR("RenderGraph", "Render graph use referenced an invalid texture handle.");
                     throw std::runtime_error("Render graph texture handle is invalid.");
                 }
-                if (passIndex >= passes_.size())
+                if (passIndex >= passCount_)
                 {
                     NEO_LOG_ERRORF("RenderGraph", "Render graph use referenced invalid pass index %u.", passIndex);
                     throw std::runtime_error("Render graph pass index is invalid.");
                 }
-                if (texture.index >= textures_.size())
+                if (texture.index >= textureCount_)
                 {
                     NEO_LOG_ERRORF("RenderGraph", "Render graph texture index %u is out of range.", texture.index);
                     throw std::runtime_error("Render graph texture handle is out of range.");
@@ -336,12 +418,34 @@
                 }
             }
 
-            std::vector<UINT> BuildExecutionOrder() const
+            const std::vector<UINT>& BuildExecutionOrder()
             {
-                std::vector<std::vector<UINT>> edges(passes_.size());
-                std::vector<UINT> indegree(passes_.size(), 0);
-                std::vector<std::vector<UINT>> lastUsers(textures_.size());
-                std::vector<UINT> lastWriter(textures_.size(), std::numeric_limits<UINT>::max());
+                if (edges_.size() < passCount_)
+                {
+                    edges_.resize(passCount_);
+                }
+                for (std::size_t index = 0; index < passCount_; ++index)
+                {
+                    edges_[index].clear();
+                }
+                if (indegree_.size() < passCount_)
+                {
+                    indegree_.resize(passCount_);
+                }
+                std::fill(indegree_.begin(), indegree_.begin() + passCount_, 0u);
+                if (lastUsers_.size() < textureCount_)
+                {
+                    lastUsers_.resize(textureCount_);
+                }
+                for (std::size_t index = 0; index < textureCount_; ++index)
+                {
+                    lastUsers_[index].clear();
+                }
+                if (lastWriter_.size() < textureCount_)
+                {
+                    lastWriter_.resize(textureCount_);
+                }
+                std::fill(lastWriter_.begin(), lastWriter_.begin() + textureCount_, std::numeric_limits<UINT>::max());
 
                 auto addDependency = [&](UINT before, UINT after)
                 {
@@ -350,11 +454,11 @@
                         return;
                     }
 
-                    std::vector<UINT>& passEdges = edges[before];
+                    std::vector<UINT>& passEdges = edges_[before];
                     if (std::find(passEdges.begin(), passEdges.end(), after) == passEdges.end())
                     {
                         passEdges.push_back(after);
-                        ++indegree[after];
+                        ++indegree_[after];
                     }
                 };
 
@@ -366,64 +470,79 @@
                         || access == RenderGraphAccess::CopyDest;
                 };
 
-                for (UINT passIndex = 0; passIndex < static_cast<UINT>(passes_.size()); ++passIndex)
+                for (UINT passIndex = 0; passIndex < static_cast<UINT>(passCount_); ++passIndex)
                 {
                     for (const TextureUse& use : passes_[passIndex].uses)
                     {
-                        if (use.textureIndex >= textures_.size())
+                        if (use.textureIndex >= textureCount_)
                         {
                             continue;
                         }
 
                         if (isWriteAccess(use.access))
                         {
-                            for (UINT userPass : lastUsers[use.textureIndex])
+                            for (UINT userPass : lastUsers_[use.textureIndex])
                             {
                                 addDependency(userPass, passIndex);
                             }
-                            lastWriter[use.textureIndex] = passIndex;
+                            lastWriter_[use.textureIndex] = passIndex;
                         }
                         else
                         {
-                            addDependency(lastWriter[use.textureIndex], passIndex);
+                            addDependency(lastWriter_[use.textureIndex], passIndex);
                         }
 
-                        lastUsers[use.textureIndex].push_back(passIndex);
+                        lastUsers_[use.textureIndex].push_back(passIndex);
                     }
                 }
 
-                std::vector<UINT> order;
-                order.reserve(passes_.size());
-                std::vector<bool> queued(passes_.size(), false);
-
-                for (UINT scan = 0; scan < static_cast<UINT>(passes_.size()); ++scan)
+                executionOrder_.clear();
+                executionOrder_.reserve(passCount_);
+                if (queued_.size() < passCount_)
                 {
-                    for (UINT passIndex = 0; passIndex < static_cast<UINT>(passes_.size()); ++passIndex)
+                    queued_.resize(passCount_);
+                }
+                std::fill(queued_.begin(), queued_.begin() + passCount_, false);
+
+                for (UINT scan = 0; scan < static_cast<UINT>(passCount_); ++scan)
+                {
+                    for (UINT passIndex = 0; passIndex < static_cast<UINT>(passCount_); ++passIndex)
                     {
-                        if (!queued[passIndex] && indegree[passIndex] == 0)
+                        if (!queued_[passIndex] && indegree_[passIndex] == 0)
                         {
-                            queued[passIndex] = true;
-                            order.push_back(passIndex);
-                            for (UINT dependent : edges[passIndex])
+                            queued_[passIndex] = true;
+                            executionOrder_.push_back(passIndex);
+                            for (UINT dependent : edges_[passIndex])
                             {
-                                --indegree[dependent];
+                                --indegree_[dependent];
                             }
                         }
                     }
                 }
 
-                if (order.size() != passes_.size())
+                if (executionOrder_.size() != passCount_)
                 {
-                    NEO_LOG_ERRORF("RenderGraph", "Render graph contains a cycle. Passes=%zu Ordered=%zu.", passes_.size(), order.size());
+                    NEO_LOG_ERRORF("RenderGraph", "Render graph contains a cycle. Passes=%zu Ordered=%zu.", passCount_, executionOrder_.size());
                     throw std::runtime_error("Render graph contains a cyclic pass dependency.");
                 }
 
-                return order;
+                return executionOrder_;
             }
 
             Dx12Renderer& renderer_;
             std::vector<TextureRecord> textures_{};
             std::vector<PassRecord> passes_{};
+            std::size_t textureCount_ = 0;
+            std::size_t passCount_ = 0;
+            std::vector<UINT> executionOrder_{};
+            std::vector<D3D12_RESOURCE_BARRIER> barriers_{};
+            std::vector<RenderGraphAccess> previousAccess_{};
+            std::vector<bool> hasPreviousAccess_{};
+            std::vector<std::vector<UINT>> edges_{};
+            std::vector<UINT> indegree_{};
+            std::vector<std::vector<UINT>> lastUsers_{};
+            std::vector<UINT> lastWriter_{};
+            std::vector<bool> queued_{};
         };
 
         struct SceneGraphResources
