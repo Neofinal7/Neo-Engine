@@ -468,7 +468,6 @@
         EditorCamera = 0,
         SceneCamera = 1,
         PhysicsFloor = 2,
-        DynamicBox = 3,
         StaticBox = 4,
         StaticMesh = 5,
         DirectionalLight = 6,
@@ -484,6 +483,12 @@
         Movable = 1
     };
 
+    enum class PhysicsMotionQuality
+    {
+        Normal = 0,
+        Precise = 1
+    };
+
     struct PhysicsState
     {
         bool simulate = false;
@@ -492,6 +497,16 @@
         float restitution = 0.05f;
         float linearDamping = 0.05f;
         float angularDamping = 0.05f;
+        // Mesh simulation is stable by default. Developers can turn this off when
+        // they explicitly want a fully rotating rigid body.
+        bool keepUpright = true;
+        bool allowSleeping = true;
+        float gravityFactor = 1.0f;
+        PhysicsMotionQuality motionQuality = PhysicsMotionQuality::Normal;
+        float maxLinearVelocity = 500.0f;
+        float maxAngularVelocity = 2700.0f;
+        int velocitySolverIterations = 0;
+        int positionSolverIterations = 0;
     };
 
     enum class MeshCollisionMode
@@ -570,7 +585,11 @@
         };
 
         const int kindIndex = std::clamp(static_cast<int>(node.kind), 0, 10);
-        node.kind = static_cast<SceneNodeKind>(kindIndex);
+        // Scene kind 3 was a removed legacy primitive. Keep old saved scenes loadable by
+        // converting it to the remaining primitive cube type.
+        node.kind = static_cast<SceneNodeKind>(kindIndex == 3
+            ? static_cast<int>(SceneNodeKind::StaticBox)
+            : kindIndex);
         node.mobility = static_cast<NodeMobility>(std::clamp(static_cast<int>(node.mobility), 0, 1));
         if (node.name.size() > 1024u * 1024u)
         {
@@ -632,6 +651,15 @@
         node.physics.restitution = sanitize(node.physics.restitution, 0.05f, 0.0f, 1.0f);
         node.physics.linearDamping = sanitize(node.physics.linearDamping, 0.05f, 0.0f, 100.0f);
         node.physics.angularDamping = sanitize(node.physics.angularDamping, 0.05f, 0.0f, 100.0f);
+        node.physics.gravityFactor = sanitize(node.physics.gravityFactor, 1.0f, 0.0f, 4.0f);
+        node.physics.motionQuality = static_cast<PhysicsMotionQuality>(std::clamp(
+            static_cast<int>(node.physics.motionQuality),
+            static_cast<int>(PhysicsMotionQuality::Normal),
+            static_cast<int>(PhysicsMotionQuality::Precise)));
+        node.physics.maxLinearVelocity = sanitize(node.physics.maxLinearVelocity, 500.0f, 0.0f, 10000.0f);
+        node.physics.maxAngularVelocity = sanitize(node.physics.maxAngularVelocity, 2700.0f, 0.0f, 10000.0f);
+        node.physics.velocitySolverIterations = std::clamp(node.physics.velocitySolverIterations, 0, 255);
+        node.physics.positionSolverIterations = std::clamp(node.physics.positionSolverIterations, 0, 255);
         ClampPostProcessVolumeState(node.postProcessVolume);
     }
 
@@ -1013,7 +1041,6 @@
             return "Camera";
         case SceneNodeKind::PhysicsFloor:
             return "Static Body";
-        case SceneNodeKind::DynamicBox:
         case SceneNodeKind::StaticBox:
             return "Cube";
         case SceneNodeKind::StaticMesh:
@@ -1046,18 +1073,28 @@
         }
     }
 
+    const char* PhysicsMotionQualityLabel(PhysicsMotionQuality quality)
+    {
+        switch (quality)
+        {
+        case PhysicsMotionQuality::Precise:
+            return "Precise (fast objects)";
+        case PhysicsMotionQuality::Normal:
+        default:
+            return "Normal";
+        }
+    }
+
     bool IsMaterialMeshNodeKind(SceneNodeKind kind)
     {
         return kind == SceneNodeKind::PhysicsFloor
-            || kind == SceneNodeKind::DynamicBox
             || kind == SceneNodeKind::StaticBox
             || kind == SceneNodeKind::StaticMesh;
     }
 
     bool IsPhysicsConfigurableNodeKind(SceneNodeKind kind)
     {
-        return kind == SceneNodeKind::DynamicBox
-            || kind == SceneNodeKind::StaticBox
+        return kind == SceneNodeKind::StaticBox
             || kind == SceneNodeKind::StaticMesh;
     }
 

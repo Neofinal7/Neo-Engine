@@ -17,9 +17,6 @@
                 transform.scale = { 1.0f, 1.0f, 1.0f };
                 break;
             }
-            case SceneNodeKind::DynamicBox:
-                transform.position = { 0.0f, 3.0f, 0.0f };
-                break;
             case SceneNodeKind::StaticBox:
                 transform.position = { 0.0f, 0.5f, 0.0f };
                 break;
@@ -462,7 +459,6 @@
             case SceneNodeKind::SceneCamera:
                 return ToolbarIconKind::Camera;
             case SceneNodeKind::PhysicsFloor:
-            case SceneNodeKind::DynamicBox:
             case SceneNodeKind::StaticBox:
             case SceneNodeKind::StaticMesh:
                 return ToolbarIconKind::StaticMesh;
@@ -513,7 +509,15 @@
                 && InspectorFloatIsDefault(physics.friction, defaults.friction)
                 && InspectorFloatIsDefault(physics.restitution, defaults.restitution)
                 && InspectorFloatIsDefault(physics.linearDamping, defaults.linearDamping)
-                && InspectorFloatIsDefault(physics.angularDamping, defaults.angularDamping);
+                && InspectorFloatIsDefault(physics.angularDamping, defaults.angularDamping)
+                && physics.keepUpright == defaults.keepUpright
+                && physics.allowSleeping == defaults.allowSleeping
+                && InspectorFloatIsDefault(physics.gravityFactor, defaults.gravityFactor)
+                && physics.motionQuality == defaults.motionQuality
+                && InspectorFloatIsDefault(physics.maxLinearVelocity, defaults.maxLinearVelocity)
+                && InspectorFloatIsDefault(physics.maxAngularVelocity, defaults.maxAngularVelocity)
+                && physics.velocitySolverIterations == defaults.velocitySolverIterations
+                && physics.positionSolverIterations == defaults.positionSolverIterations;
         }
 
 
@@ -552,7 +556,6 @@
             switch (node.kind)
             {
             case SceneNodeKind::PhysicsFloor:
-            case SceneNodeKind::DynamicBox:
             case SceneNodeKind::StaticBox:
                 for (const Vec3f& corner : kUnitCubeCorners)
                 {
@@ -629,9 +632,6 @@
             float padding = 12.0f;
             switch (node.kind)
             {
-            case SceneNodeKind::DynamicBox:
-                padding = 16.0f;
-                break;
             case SceneNodeKind::SceneCamera:
                 padding = 14.0f;
                 break;
@@ -827,7 +827,6 @@
                 }
 
                 if (node->kind == SceneNodeKind::PhysicsFloor
-                    || node->kind == SceneNodeKind::DynamicBox
                     || node->kind == SceneNodeKind::StaticBox)
                 {
                     const Mat4f inverseModel = InverseMatrix(modelMatrix);
@@ -1101,7 +1100,6 @@
                 }
 
                 if (node->kind == SceneNodeKind::PhysicsFloor
-                    || node->kind == SceneNodeKind::DynamicBox
                     || node->kind == SceneNodeKind::StaticBox)
                 {
                     tryRaycastLocalBounds(i, modelMatrix, unitCubeBounds);
@@ -1170,7 +1168,7 @@
                 {
                     threshold = 32.0f;
                 }
-                else if (node->kind == SceneNodeKind::DynamicBox || node->kind == SceneNodeKind::StaticBox)
+                else if (node->kind == SceneNodeKind::StaticBox)
                 {
                     threshold = 40.0f;
                 }
@@ -2121,12 +2119,78 @@
             }
 
             bool changed = false;
+            const PhysicsState defaults = DefaultPhysicsState(node.kind);
+            const auto applyPhysicsChange = [&](bool rebuildBodies)
+            {
+                ApplyPhysicsInspectorChange(nodeIndex, rebuildBodies);
+            };
+            const auto sanitizeFloat = [](float& value, float fallback, float minimum, float maximum)
+            {
+                value = std::isfinite(value) ? std::clamp(value, minimum, maximum) : fallback;
+            };
+            const auto drawPhysicsFloat = [&](const char* label,
+                                              const char* resetId,
+                                              const char* inputId,
+                                              float& value,
+                                              float defaultValue,
+                                              float step,
+                                              float fastStep,
+                                              const char* format,
+                                              float minimum,
+                                              float maximum,
+                                              const char* tooltip)
+            {
+                bool valueChanged = false;
+                ImGui::TextUnformatted(label);
+                if (DrawInspectorDefaultReset(resetId, InspectorFloatIsDefault(value, defaultValue)))
+                {
+                    value = defaultValue;
+                    applyPhysicsChange(false);
+                    valueChanged = true;
+                }
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::InputFloat(inputId, &value, step, fastStep, format))
+                {
+                    sanitizeFloat(value, defaultValue, minimum, maximum);
+                    applyPhysicsChange(false);
+                    valueChanged = true;
+                }
+                ImGui::SetItemTooltip("%s", tooltip);
+                return valueChanged;
+            };
+            const auto drawPhysicsInt = [&](const char* label,
+                                            const char* resetId,
+                                            const char* inputId,
+                                            int& value,
+                                            int defaultValue,
+                                            int minimum,
+                                            int maximum,
+                                            const char* tooltip)
+            {
+                bool valueChanged = false;
+                ImGui::TextUnformatted(label);
+                if (DrawInspectorDefaultReset(resetId, value == defaultValue))
+                {
+                    value = defaultValue;
+                    applyPhysicsChange(false);
+                    valueChanged = true;
+                }
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::InputInt(inputId, &value, 1, 2))
+                {
+                    value = std::clamp(value, minimum, maximum);
+                    applyPhysicsChange(false);
+                    valueChanged = true;
+                }
+                ImGui::SetItemTooltip("%s", tooltip);
+                return valueChanged;
+            };
             ImGui::Spacing();
             ImGui::TextDisabled("Mobility");
             if (DrawInspectorDefaultReset("Mobility", node.mobility == DefaultMobility(node.kind)))
             {
                 node.mobility = DefaultMobility(node.kind);
-                ApplyPhysicsInspectorChange(nodeIndex, true);
+                applyPhysicsChange(true);
                 changed = true;
             }
             ImGui::Separator();
@@ -2141,8 +2205,8 @@
                     {
                         if (!selected)
                         {
-                            ApplyPhysicsInspectorChange(nodeIndex, true);
                             node.mobility = mobility;
+                            applyPhysicsChange(true);
                             changed = true;
                         }
                     }
@@ -2159,88 +2223,203 @@
             ImGui::SameLine();
             if (ImGui::SmallButton("Reset All##Physics") && !PhysicsStateIsDefault(node.physics, node.kind))
             {
-                node.physics = DefaultPhysicsState(node.kind);
-                ApplyPhysicsInspectorChange(nodeIndex, true);
+                node.physics = defaults;
+                applyPhysicsChange(true);
                 changed = true;
             }
             ImGui::Separator();
             if (ImGui::Checkbox("Simulate Physics", &node.physics.simulate))
             {
-                ApplyPhysicsInspectorChange(nodeIndex, true);
+                applyPhysicsChange(true);
+                ImGui::SetItemTooltip("Turns gravity and collision simulation on for this object.");
                 changed = true;
             }
-            if (DrawInspectorDefaultReset("PhysicsSimulate", node.physics.simulate == DefaultPhysicsState(node.kind).simulate))
+            if (DrawInspectorDefaultReset("PhysicsSimulate", node.physics.simulate == defaults.simulate))
             {
-                node.physics.simulate = DefaultPhysicsState(node.kind).simulate;
-                ApplyPhysicsInspectorChange(nodeIndex, true);
+                node.physics.simulate = defaults.simulate;
+                applyPhysicsChange(true);
                 changed = true;
             }
 
             ImGui::BeginDisabled(!node.physics.simulate);
-            ImGui::TextUnformatted("Mass");
-            if (DrawInspectorDefaultReset("PhysicsMass", InspectorFloatIsDefault(node.physics.mass, DefaultPhysicsState(node.kind).mass)))
+            changed |= drawPhysicsFloat(
+                "Weight (kg)",
+                "PhysicsMass",
+                "##PhysicsMass",
+                node.physics.mass,
+                defaults.mass,
+                0.05f,
+                1.0f,
+                "%.3f",
+                0.001f,
+                1000000.0f,
+                "How heavy this object is. Heavier objects are harder for impacts to move.");
+            changed |= drawPhysicsFloat(
+                "Surface Grip",
+                "PhysicsFriction",
+                "##PhysicsFriction",
+                node.physics.friction,
+                defaults.friction,
+                0.05f,
+                1.0f,
+                "%.3f",
+                0.0f,
+                4.0f,
+                "How strongly surfaces resist sliding against each other. 0 means ice-like; around 1 is strong grip.");
+            changed |= drawPhysicsFloat(
+                "Bounce",
+                "PhysicsRestitution",
+                "##PhysicsRestitution",
+                node.physics.restitution,
+                defaults.restitution,
+                0.05f,
+                1.0f,
+                "%.3f",
+                0.0f,
+                1.0f,
+                "How much speed is kept after a collision. 0 does not bounce; 1 is very bouncy.");
+            changed |= drawPhysicsFloat(
+                "Movement Slowdown",
+                "PhysicsLinearDamping",
+                "##PhysicsLinearDamping",
+                node.physics.linearDamping,
+                defaults.linearDamping,
+                0.005f,
+                0.1f,
+                "%.3f",
+                0.0f,
+                100.0f,
+                "Gradually removes movement speed over time. Small values feel natural; large values stop the object quickly.");
+            changed |= drawPhysicsFloat(
+                "Spin Slowdown",
+                "PhysicsAngularDamping",
+                "##PhysicsAngularDamping",
+                node.physics.angularDamping,
+                defaults.angularDamping,
+                0.005f,
+                0.1f,
+                "%.3f",
+                0.0f,
+                100.0f,
+                "Gradually removes spinning over time. Increase this when an object should stop rotating sooner.");
+
+            ImGui::Spacing();
+            if (DrawInspectorDefaultReset("PhysicsKeepUpright", node.physics.keepUpright == defaults.keepUpright))
             {
-                node.physics.mass = DefaultPhysicsState(node.kind).mass;
-                ApplyPhysicsInspectorChange(nodeIndex, false);
+                node.physics.keepUpright = defaults.keepUpright;
+                applyPhysicsChange(true);
+                changed = true;
+            }
+            if (ImGui::Checkbox("Keep Upright##PhysicsKeepUpright", &node.physics.keepUpright))
+            {
+                applyPhysicsChange(true);
+                ImGui::SetItemTooltip("Prevents tipping and rocking. The object can still move and turn around the world up axis.");
+                changed = true;
+            }
+            if (DrawInspectorDefaultReset("PhysicsAllowSleeping", node.physics.allowSleeping == defaults.allowSleeping))
+            {
+                node.physics.allowSleeping = defaults.allowSleeping;
+                applyPhysicsChange(false);
+                changed = true;
+            }
+            if (ImGui::Checkbox("Can Settle When Still##PhysicsAllowSleeping", &node.physics.allowSleeping))
+            {
+                applyPhysicsChange(false);
+                ImGui::SetItemTooltip("Lets Jolt pause this object when it has been still for a while, saving CPU time and reducing tiny contact wiggles.");
+                changed = true;
+            }
+            changed |= drawPhysicsFloat(
+                "Gravity Strength",
+                "PhysicsGravityFactor",
+                "##PhysicsGravityFactor",
+                node.physics.gravityFactor,
+                defaults.gravityFactor,
+                0.05f,
+                0.5f,
+                "%.3f",
+                0.0f,
+                4.0f,
+                "Multiplier for world gravity. 1 is normal gravity, 0 is weightless, and 2 falls twice as fast.");
+
+            ImGui::TextUnformatted("Collision Quality");
+            if (DrawInspectorDefaultReset("PhysicsMotionQuality", node.physics.motionQuality == defaults.motionQuality))
+            {
+                node.physics.motionQuality = defaults.motionQuality;
+                applyPhysicsChange(false);
                 changed = true;
             }
             ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::InputFloat("##PhysicsMass", &node.physics.mass, 0.05f, 1.0f, "%.3f"))
+            if (ImGui::BeginCombo("##PhysicsMotionQuality", PhysicsMotionQualityLabel(node.physics.motionQuality)))
             {
-                ApplyPhysicsInspectorChange(nodeIndex, false);
-                changed = true;
+                for (int option = static_cast<int>(PhysicsMotionQuality::Normal);
+                     option <= static_cast<int>(PhysicsMotionQuality::Precise);
+                     ++option)
+                {
+                    const PhysicsMotionQuality quality = static_cast<PhysicsMotionQuality>(option);
+                    const bool selected = node.physics.motionQuality == quality;
+                    if (ImGui::Selectable(PhysicsMotionQualityLabel(quality), selected))
+                    {
+                        if (!selected)
+                        {
+                            node.physics.motionQuality = quality;
+                            applyPhysicsChange(false);
+                            changed = true;
+                        }
+                    }
+                    if (selected)
+                    {
+                        ImGui::SetItemDefaultFocus();
+                    }
+                }
+                ImGui::EndCombo();
             }
-            ImGui::TextUnformatted("Friction");
-            if (DrawInspectorDefaultReset("PhysicsFriction", InspectorFloatIsDefault(node.physics.friction, DefaultPhysicsState(node.kind).friction)))
+            ImGui::SetItemTooltip("Normal is the cheapest option. Precise uses extra collision checking for very fast-moving objects.");
+
+            changed |= drawPhysicsFloat(
+                "Maximum Movement Speed (m/s)",
+                "PhysicsMaxLinearVelocity",
+                "##PhysicsMaxLinearVelocity",
+                node.physics.maxLinearVelocity,
+                defaults.maxLinearVelocity,
+                1.0f,
+                10.0f,
+                "%.1f",
+                0.0f,
+                10000.0f,
+                "Safety limit for movement speed. It helps prevent unstable physics when an object is launched very fast.");
+            changed |= drawPhysicsFloat(
+                "Maximum Spin Speed (degrees/s)",
+                "PhysicsMaxAngularVelocity",
+                "##PhysicsMaxAngularVelocity",
+                node.physics.maxAngularVelocity,
+                defaults.maxAngularVelocity,
+                5.0f,
+                90.0f,
+                "%.1f",
+                0.0f,
+                10000.0f,
+                "Safety limit for spinning speed. Lower it when an object can gain an unrealistic or unstable spin.");
+
+            if (ImGui::CollapsingHeader("Advanced Contact Accuracy"))
             {
-                node.physics.friction = DefaultPhysicsState(node.kind).friction;
-                ApplyPhysicsInspectorChange(nodeIndex, false);
-                changed = true;
-            }
-            ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::InputFloat("##PhysicsFriction", &node.physics.friction, 0.05f, 1.0f, "%.3f"))
-            {
-                ApplyPhysicsInspectorChange(nodeIndex, false);
-                changed = true;
-            }
-            ImGui::TextUnformatted("Restitution");
-            if (DrawInspectorDefaultReset("PhysicsRestitution", InspectorFloatIsDefault(node.physics.restitution, DefaultPhysicsState(node.kind).restitution)))
-            {
-                node.physics.restitution = DefaultPhysicsState(node.kind).restitution;
-                ApplyPhysicsInspectorChange(nodeIndex, false);
-                changed = true;
-            }
-            ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::InputFloat("##PhysicsRestitution", &node.physics.restitution, 0.05f, 1.0f, "%.3f"))
-            {
-                ApplyPhysicsInspectorChange(nodeIndex, false);
-                changed = true;
-            }
-            ImGui::TextUnformatted("Linear Damping");
-            if (DrawInspectorDefaultReset("PhysicsLinearDamping", InspectorFloatIsDefault(node.physics.linearDamping, DefaultPhysicsState(node.kind).linearDamping)))
-            {
-                node.physics.linearDamping = DefaultPhysicsState(node.kind).linearDamping;
-                ApplyPhysicsInspectorChange(nodeIndex, false);
-                changed = true;
-            }
-            ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::InputFloat("##PhysicsLinearDamping", &node.physics.linearDamping, 0.005f, 0.1f, "%.3f"))
-            {
-                ApplyPhysicsInspectorChange(nodeIndex, false);
-                changed = true;
-            }
-            ImGui::TextUnformatted("Angular Damping");
-            if (DrawInspectorDefaultReset("PhysicsAngularDamping", InspectorFloatIsDefault(node.physics.angularDamping, DefaultPhysicsState(node.kind).angularDamping)))
-            {
-                node.physics.angularDamping = DefaultPhysicsState(node.kind).angularDamping;
-                ApplyPhysicsInspectorChange(nodeIndex, false);
-                changed = true;
-            }
-            ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::InputFloat("##PhysicsAngularDamping", &node.physics.angularDamping, 0.005f, 0.1f, "%.3f"))
-            {
-                ApplyPhysicsInspectorChange(nodeIndex, false);
-                changed = true;
+                changed |= drawPhysicsInt(
+                    "Velocity Solver Passes",
+                    "PhysicsVelocitySolverIterations",
+                    "##PhysicsVelocitySolverIterations",
+                    node.physics.velocitySolverIterations,
+                    defaults.velocitySolverIterations,
+                    0,
+                    255,
+                    "How many solver passes handle collision speed. 0 uses the project default; otherwise this is the exact number. Use at least 2 for reliable surface grip.");
+                changed |= drawPhysicsInt(
+                    "Position Solver Passes",
+                    "PhysicsPositionSolverIterations",
+                    "##PhysicsPositionSolverIterations",
+                    node.physics.positionSolverIterations,
+                    defaults.positionSolverIterations,
+                    0,
+                    255,
+                    "How many solver passes remove small overlaps. 0 uses the project default; higher values improve contact precision at a CPU cost.");
             }
             ImGui::EndDisabled();
             ImGui::EndDisabled();
@@ -3678,7 +3857,6 @@
                         node.transform.scale[2]);
                     break;
                 }
-                case SceneNodeKind::DynamicBox:
                 case SceneNodeKind::StaticBox:
                 {
                     ImGui::TextDisabled("Cube");
@@ -3695,7 +3873,7 @@
                     ImGui::TextUnformatted("Position");
                     resetNodeProperty("CubePosition", InspectorFloatArrayIsDefault(node.transform.position, defaultTransform.position), [&] { node.transform.position = defaultTransform.position; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat3("##DynamicBoxPosition", node.transform.position.data(), 0.05f, -10000.0f, 10000.0f, "%.2f"))
+                    if (ImGui::DragFloat3("##CubePosition", node.transform.position.data(), 0.05f, -10000.0f, 10000.0f, "%.2f"))
                     {
                         BeginSceneEditTransaction();
                         ApplySceneNodeEdits(node);
@@ -3704,7 +3882,7 @@
                     ImGui::TextUnformatted("Rotation");
                     resetNodeProperty("CubeRotation", InspectorFloatArrayIsDefault(node.transform.rotation, defaultTransform.rotation), [&] { node.transform.rotation = defaultTransform.rotation; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat3("##DynamicBoxRotation", node.transform.rotation.data(), 0.25f, -360.0f, 360.0f, "%.1f deg"))
+                    if (ImGui::DragFloat3("##CubeRotation", node.transform.rotation.data(), 0.25f, -360.0f, 360.0f, "%.1f deg"))
                     {
                         BeginSceneEditTransaction();
                         ApplySceneNodeEdits(node);
@@ -3713,7 +3891,7 @@
                     ImGui::TextUnformatted("Scale");
                     resetNodeProperty("CubeScale", InspectorFloatArrayIsDefault(node.transform.scale, defaultTransform.scale), [&] { node.transform.scale = defaultTransform.scale; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat3("##DynamicBoxScale", node.transform.scale.data(), 0.02f, 0.05f, 100.0f, "%.2f"))
+                    if (ImGui::DragFloat3("##CubeScale", node.transform.scale.data(), 0.02f, 0.05f, 100.0f, "%.2f"))
                     {
                         BeginSceneEditTransaction();
                         node.transform.scale[0] = std::max(0.05f, node.transform.scale[0]);
@@ -3726,11 +3904,14 @@
 
                     if (node.physics.simulate)
                     {
-                        const int nodeIndex = PrimarySelectedSceneNodeIndex();
+                        const entt::entity entity = PrimarySelectedSceneNodeEntity(sceneRegistry_);
                         TransformState physicsTransform = node.transform;
                         const bool hasRuntimeBody = viewportMode_ == ViewportMode::Play
-                            && physics_.TryGetSceneBodyTransform(nodeIndex, physicsTransform);
-                        const Vec3 boxVelocity = physics_.GetSceneBodyVelocity(nodeIndex);
+                            && entity != entt::null
+                            && physics_.TryGetSceneBodyTransform(entity, physicsTransform);
+                        const Vec3 boxVelocity = entity != entt::null
+                            ? physics_.GetSceneBodyVelocity(entity)
+                            : Vec3::sZero();
                         ImGui::Spacing();
                         ImGui::Separator();
                         ImGui::TextDisabled("Physics Snapshot");
@@ -5202,7 +5383,7 @@
                         {
                             ImGui::Text("Static collider preview.");
                         }
-                        else if (node->kind == SceneNodeKind::DynamicBox || node->kind == SceneNodeKind::StaticBox)
+                        else if (node->kind == SceneNodeKind::StaticBox)
                         {
                             ImGui::Text("Mobility: %s", NodeMobilityLabel(node->mobility));
                             ImGui::Text("Physics: %s", node->physics.simulate ? "Simulated" : "Off");

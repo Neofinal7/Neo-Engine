@@ -218,6 +218,12 @@
 
             if (launchOptions_.hostMode == Neo::EngineAppHostMode::Editor && currentProject_.IsValid())
             {
+                // Play mode owns temporary runtime transforms. Never persist a
+                // falling object's live pose just because the editor is closing.
+                if (viewportMode_ == ViewportMode::Play)
+                {
+                    StopSimulation();
+                }
                 SaveAll();
             }
 

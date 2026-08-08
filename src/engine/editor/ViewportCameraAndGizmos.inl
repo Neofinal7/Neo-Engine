@@ -123,7 +123,6 @@
 
             return node.kind == SceneNodeKind::EditorCamera
                 || node.kind == SceneNodeKind::SceneCamera
-                || node.kind == SceneNodeKind::DynamicBox
                 || node.kind == SceneNodeKind::StaticBox
                 || node.kind == SceneNodeKind::StaticMesh
                 || node.kind == SceneNodeKind::DirectionalLight
@@ -138,7 +137,6 @@
             return viewportMode_ == ViewportMode::Edit
                 && (node.kind == SceneNodeKind::EditorCamera
                     || node.kind == SceneNodeKind::SceneCamera
-                    || node.kind == SceneNodeKind::DynamicBox
                     || node.kind == SceneNodeKind::StaticBox
                     || node.kind == SceneNodeKind::StaticMesh
                     || node.kind == SceneNodeKind::DirectionalLight);
@@ -148,8 +146,7 @@
         bool SupportsScaleEditing(const SceneNodeState& node) const
         {
             return viewportMode_ == ViewportMode::Edit && (
-                node.kind == SceneNodeKind::DynamicBox
-                || node.kind == SceneNodeKind::StaticBox
+                node.kind == SceneNodeKind::StaticBox
                 || node.kind == SceneNodeKind::StaticMesh
                 || node.kind == SceneNodeKind::PostProcessVolume);
         }
@@ -160,7 +157,8 @@
             if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate && viewportMode_ == ViewportMode::Play)
             {
                 TransformState physicsTransform = node.transform;
-                if (physics_.TryGetSceneBodyTransform(index, physicsTransform))
+                const entt::entity entity = SceneNodeEntityAtIndex(sceneRegistry_, index);
+                if (entity != entt::null && physics_.TryGetSceneBodyTransform(entity, physicsTransform))
                 {
                     return Vec3f{ physicsTransform.position[0], physicsTransform.position[1], physicsTransform.position[2] };
                 }
@@ -176,7 +174,8 @@
             if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate && viewportMode_ == ViewportMode::Play)
             {
                 TransformState physicsTransform = transform;
-                if (physics_.TryGetSceneBodyTransform(index, physicsTransform))
+                const entt::entity entity = SceneNodeEntityAtIndex(sceneRegistry_, index);
+                if (entity != entt::null && physics_.TryGetSceneBodyTransform(entity, physicsTransform))
                 {
                     transform.position = physicsTransform.position;
                     transform.rotation = physicsTransform.rotation;
@@ -201,7 +200,6 @@
 
             switch (node.kind)
             {
-            case SceneNodeKind::DynamicBox:
             case SceneNodeKind::StaticBox:
             case SceneNodeKind::PostProcessVolume:
                 addUnitCubeBounds();

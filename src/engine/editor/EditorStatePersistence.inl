@@ -261,7 +261,15 @@
                     << node.physics.friction << ','
                     << node.physics.restitution << ','
                     << node.physics.linearDamping << ','
-                    << node.physics.angularDamping << '\n';
+                    << node.physics.angularDamping << ','
+                    << node.physics.gravityFactor << ','
+                    << (node.physics.keepUpright ? 1 : 0) << ','
+                    << (node.physics.allowSleeping ? 1 : 0) << ','
+                    << static_cast<int>(node.physics.motionQuality) << ','
+                    << node.physics.maxLinearVelocity << ','
+                    << node.physics.maxAngularVelocity << ','
+                    << node.physics.velocitySolverIterations << ','
+                    << node.physics.positionSolverIterations << '\n';
                 file << "scene." << serializedIndex << ".lightColor=" << node.light.color[0] << ',' << node.light.color[1] << ',' << node.light.color[2] << '\n';
                 file << "scene." << serializedIndex << ".lightParams=" << node.light.intensity << ',' << node.light.range << '\n';
                 file << "scene." << serializedIndex << ".lightTuning=" << node.light.sourceRadius << ',' << node.light.falloff << ',' << node.light.diffuseStrength << ',' << node.light.specularStrength << '\n';
@@ -306,19 +314,27 @@
                 return false;
             }
 
-            file << "version=1\n";
+            file << "version=2\n";
             WriteSerializedSceneNodes(file, nodes);
             return static_cast<bool>(file);
         }
 
 
-        void ApplySerializedSceneField(SceneNodeState& node, int runtimeIndex, const std::string& field, const std::string& value)
+        void ApplySerializedSceneField(
+            SceneNodeState& node,
+            int runtimeIndex,
+            const std::string& field,
+            const std::string& value,
+            bool* outLegacyPhysicsParams = nullptr)
         {
             if (field == "kind")
             {
                 if (runtimeIndex != kEditorCameraNodeIndex)
                 {
-                    node.kind = static_cast<SceneNodeKind>(std::clamp(std::stoi(value), 0, 10));
+                    const int kindValue = std::clamp(std::stoi(value), 0, 10);
+                    node.kind = static_cast<SceneNodeKind>(kindValue == 3
+                        ? static_cast<int>(SceneNodeKind::StaticBox)
+                        : kindValue);
                     if (node.kind == SceneNodeKind::PostProcessVolume)
                     {
                         node.postProcessVolume = DefaultPostProcessVolumeState();
@@ -406,12 +422,54 @@
             }
             else if (field == "physicsParams")
             {
-                ParseEditorStateScalars(value, "%f,%f,%f,%f,%f",
+                int keepUpright = node.physics.keepUpright ? 1 : 0;
+                int allowSleeping = node.physics.allowSleeping ? 1 : 0;
+                int motionQuality = static_cast<int>(node.physics.motionQuality);
+                int velocitySolverIterations = node.physics.velocitySolverIterations;
+                int positionSolverIterations = node.physics.positionSolverIterations;
+                const int parsed = ParseEditorStateScalars(value, "%f,%f,%f,%f,%f,%f,%d,%d,%d,%f,%f,%d,%d",
                     &node.physics.mass,
                     &node.physics.friction,
                     &node.physics.restitution,
                     &node.physics.linearDamping,
-                    &node.physics.angularDamping);
+                    &node.physics.angularDamping,
+                    &node.physics.gravityFactor,
+                    &keepUpright,
+                    &allowSleeping,
+                    &motionQuality,
+                    &node.physics.maxLinearVelocity,
+                    &node.physics.maxAngularVelocity,
+                    &velocitySolverIterations,
+                    &positionSolverIterations);
+                if (parsed < 7)
+                {
+                    // The node kind may appear later because persistence fields are
+                    // read from a map. Defer this migration until all fields are read.
+                    if (outLegacyPhysicsParams != nullptr)
+                    {
+                        *outLegacyPhysicsParams = true;
+                    }
+                }
+                else
+                {
+                    node.physics.keepUpright = keepUpright != 0;
+                }
+                if (parsed >= 8)
+                {
+                    node.physics.allowSleeping = allowSleeping != 0;
+                }
+                if (parsed >= 9)
+                {
+                    node.physics.motionQuality = static_cast<PhysicsMotionQuality>(motionQuality);
+                }
+                if (parsed >= 12)
+                {
+                    node.physics.velocitySolverIterations = velocitySolverIterations;
+                }
+                if (parsed >= 13)
+                {
+                    node.physics.positionSolverIterations = positionSolverIterations;
+                }
             }
             else if (field == "lightColor")
             {
@@ -601,6 +659,20 @@
                 sceneCount = 0;
             }
 
+            int persistenceVersion = 0;
+            if (const auto versionIt = values.find("version"); versionIt != values.end())
+            {
+                try
+                {
+                    persistenceVersion = std::max(0, std::stoi(versionIt->second));
+                }
+                catch (...)
+                {
+                    persistenceVersion = 0;
+                }
+            }
+            const bool migrateStablePhysicsDefaults = persistenceVersion < 2;
+
             std::vector<SceneNodeState> sceneNodes;
             if (includesEditorCamera)
             {
@@ -611,6 +683,8 @@
                 sceneNodes.assign(1, DefaultEditorCameraNodeState());
                 sceneNodes.resize(1 + static_cast<std::size_t>(sceneCount));
             }
+
+            std::vector<std::uint8_t> legacyPhysicsParams(sceneNodes.size(), 0u);
 
             try
             {
@@ -649,7 +723,17 @@
 
                     try
                     {
-                        ApplySerializedSceneField(sceneNodes[static_cast<std::size_t>(runtimeIndex)], runtimeIndex, key.substr(dot + 1), value);
+                        bool legacyPhysicsParamsForNode = false;
+                        ApplySerializedSceneField(
+                            sceneNodes[static_cast<std::size_t>(runtimeIndex)],
+                            runtimeIndex,
+                            key.substr(dot + 1),
+                            value,
+                            &legacyPhysicsParamsForNode);
+                        if (legacyPhysicsParamsForNode)
+                        {
+                            legacyPhysicsParams[static_cast<std::size_t>(runtimeIndex)] = 1u;
+                        }
                     }
                     catch (...)
                     {
@@ -660,6 +744,24 @@
             }
             catch (...)
             {
+            }
+
+            for (std::size_t index = 0; index < sceneNodes.size(); ++index)
+            {
+                if (migrateStablePhysicsDefaults && IsPhysicsConfigurableNodeKind(sceneNodes[index].kind))
+                {
+                    // Version 1 did not have a stable rigid-body default. Treat its
+                    // simulated cubes and meshes as upright unless a future file
+                    // version explicitly stores another choice.
+                    sceneNodes[index].physics.keepUpright = true;
+                }
+                else if (legacyPhysicsParams[index] != 0u)
+                {
+                    // Old files did not store this option. Apply the stable default
+                    // after the node kind has definitely been restored.
+                    sceneNodes[index].physics.keepUpright = IsPhysicsConfigurableNodeKind(sceneNodes[index].kind);
+                }
+                SanitizeSceneNodeState(sceneNodes[index]);
             }
 
             sceneRegistry_.clear();
@@ -683,7 +785,26 @@
 
             currentLevelPath_ = NormalizeLevelPath(currentLevelPath_);
             EnsureGameObjectIds();
-            return WriteLevelFile(currentLevelPath_, CaptureSceneNodeStates(sceneRegistry_));
+            std::vector<SceneNodeState> nodes = CaptureSceneNodeStates(sceneRegistry_);
+            if (viewportMode_ == ViewportMode::Play)
+            {
+                // Runtime transforms are intentionally transient. Save the edit-time
+                // backup captured when Play started, even if the user presses Save
+                // while the simulation is still running.
+                ForEachSceneNode(sceneRegistry_, [&](const entt::entity entity, const SceneNodeState&, const int index)
+                    {
+                        if (index < 0 || static_cast<std::size_t>(index) >= nodes.size())
+                        {
+                            return;
+                        }
+
+                        if (const auto* backup = sceneRegistry_.try_get<PlaySessionTransformBackupComponent>(entity))
+                        {
+                            nodes[static_cast<std::size_t>(index)].transform = backup->transform;
+                        }
+                    });
+            }
+            return WriteLevelFile(currentLevelPath_, nodes);
         }
 
 
@@ -717,7 +838,12 @@
             file << "cameraPitch=" << camera_.pitchDegrees << '\n';
             file << "contentCategory=" << static_cast<int>(contentCategory_) << '\n';
             file << "statsDisplayMode=" << static_cast<int>(statsDisplayMode_) << '\n';
-            file << "viewportMode=" << static_cast<int>(viewportMode_) << '\n';
+            // Play mode is a temporary runtime state and cannot be restored safely
+            // without its physics bodies, so reopen the editor in Edit mode.
+            const ViewportMode savedViewportMode = viewportMode_ == ViewportMode::Play
+                ? ViewportMode::Edit
+                : viewportMode_;
+            file << "viewportMode=" << static_cast<int>(savedViewportMode) << '\n';
             file << "gizmoMode=" << static_cast<int>(gizmoMode_) << '\n';
             file << "snapEnabled=" << (transformSnapSettings_.enabled ? 1 : 0) << '\n';
             file << "snapTranslate=" << transformSnapSettings_.translationStep << '\n';
@@ -1120,10 +1246,10 @@
                 std::vector<SceneNodeState> defaultNodes =
                 {
                     DefaultEditorCameraNodeState(),
-                    SceneNodeState{ SceneNodeKind::DynamicBox, "Cube", TransformState{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } }
+                    SceneNodeState{ SceneNodeKind::StaticBox, "Cube", TransformState{ { 0.0f, 0.5f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } }
                 };
-                defaultNodes[1].mobility = NodeMobility::Movable;
-                defaultNodes[1].physics.simulate = true;
+                defaultNodes[1].mobility = DefaultMobility(defaultNodes[1].kind);
+                defaultNodes[1].physics = DefaultPhysicsState(defaultNodes[1].kind);
                 if (IsMaterialMeshNodeKind(defaultNodes[1].kind))
                 {
                     defaultNodes[1].material = DefaultMaterialState();

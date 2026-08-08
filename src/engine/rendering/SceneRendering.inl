@@ -542,7 +542,6 @@
                 switch (node.kind)
                 {
                 case SceneNodeKind::PhysicsFloor:
-                case SceneNodeKind::DynamicBox:
                 case SceneNodeKind::StaticBox:
                 {
                     if (!drawItemsValid)
@@ -733,9 +732,6 @@
                 switch (node.kind)
                 {
                 case SceneNodeKind::PhysicsFloor:
-                    break;
-
-                case SceneNodeKind::DynamicBox:
                     break;
 
                 case SceneNodeKind::StaticBox:

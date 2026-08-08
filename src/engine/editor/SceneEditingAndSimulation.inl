@@ -26,14 +26,16 @@
 
         NodeMobility DefaultMobility(SceneNodeKind kind) const
         {
-            return kind == SceneNodeKind::DynamicBox ? NodeMobility::Movable : NodeMobility::Static;
+            (void)kind;
+            return NodeMobility::Static;
         }
 
 
         PhysicsState DefaultPhysicsState(SceneNodeKind kind) const
         {
             PhysicsState physics{};
-            physics.simulate = kind == SceneNodeKind::DynamicBox;
+            physics.keepUpright = kind == SceneNodeKind::StaticBox
+                || kind == SceneNodeKind::StaticMesh;
             return physics;
         }
 
@@ -248,22 +250,6 @@
             case SceneNodeKind::StaticBox:
             case SceneNodeKind::StaticMesh:
                 break;
-            case SceneNodeKind::DynamicBox:
-            {
-                entt::entity entity = entt::null;
-                sceneRegistry_.view<SceneNodeState>().each([&](const entt::entity candidateEntity, SceneNodeState& candidate)
-                    {
-                        if (&candidate == &node)
-                        {
-                            entity = candidateEntity;
-                        }
-                    });
-                if (entity != entt::null)
-                {
-                    physics_.SetSceneBodyTransform(entity, node.transform);
-                }
-                break;
-            }
             case SceneNodeKind::PhysicsFloor:
             default:
                 break;
@@ -467,6 +453,15 @@
 
         void ApplyPhysicsInspectorChange(int nodeIndex, bool rebuildBodies)
         {
+            if (IsValidSceneNodeIndex(nodeIndex))
+            {
+                const entt::entity entity = SceneNodeEntityAtIndex(sceneRegistry_, nodeIndex);
+                if (entity != entt::null)
+                {
+                    SanitizeSceneNodeState(sceneRegistry_.get<SceneNodeState>(entity));
+                }
+            }
+
             if (viewportMode_ == ViewportMode::Play)
             {
                 if (rebuildBodies)

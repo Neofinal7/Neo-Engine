@@ -463,16 +463,16 @@
             };
             CreateSceneNodeEntity(sceneRegistry_, editorCamera);
 
-            SceneNodeState dynamicBox{
-                SceneNodeKind::DynamicBox,
+            SceneNodeState staticBox{
+                SceneNodeKind::StaticBox,
                 "Cube",
-                TransformState{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } }
+                TransformState{ { 0.0f, 0.5f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } }
             };
-            dynamicBox.material = DefaultMaterialState();
-            dynamicBox.mobility = NodeMobility::Movable;
-            dynamicBox.physics.simulate = true;
-            dynamicBox.gameObjectId = 1;
-            CreateSceneNodeEntity(sceneRegistry_, dynamicBox);
+            staticBox.material = DefaultMaterialState();
+            staticBox.mobility = DefaultMobility(staticBox.kind);
+            staticBox.physics = DefaultPhysicsState(staticBox.kind);
+            staticBox.gameObjectId = 1;
+            CreateSceneNodeEntity(sceneRegistry_, staticBox);
             nextGameObjectId_ = 2;
             EnsureGameObjectIds();
             sceneRegistry_.clear<SelectedSceneNodeTag>();

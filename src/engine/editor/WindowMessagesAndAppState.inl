@@ -12,7 +12,6 @@
             case SceneNodeKind::SceneCamera:
                 baseName = "Camera";
                 break;
-            case SceneNodeKind::DynamicBox:
             case SceneNodeKind::StaticBox:
                 baseName = "Cube";
                 break;
@@ -41,9 +40,7 @@
             int suffix = 1;
             ForEachSceneNode(sceneRegistry_, [&](const entt::entity, const SceneNodeState& node, const int)
                 {
-                    if (node.kind == kind
-                        || ((kind == SceneNodeKind::StaticBox || kind == SceneNodeKind::DynamicBox)
-                            && (node.kind == SceneNodeKind::StaticBox || node.kind == SceneNodeKind::DynamicBox)))
+                    if (node.kind == kind)
                     {
                         ++suffix;
                     }
@@ -2240,13 +2237,13 @@
             };
             CreateSceneNodeEntity(registry, editorCamera);
 
-            SceneNodeState dynamicBox{
-                SceneNodeKind::DynamicBox,
+            SceneNodeState staticBox{
+                SceneNodeKind::StaticBox,
                 "Cube",
-                TransformState{ { 0.0f, 3.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } }
+                TransformState{ { 0.0f, 0.5f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } }
             };
-            dynamicBox.gameObjectId = 1;
-            CreateSceneNodeEntity(registry, dynamicBox);
+            staticBox.gameObjectId = 1;
+            CreateSceneNodeEntity(registry, staticBox);
             SortSceneRegistry(registry);
             return registry;
         }();

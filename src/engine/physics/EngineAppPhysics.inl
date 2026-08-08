@@ -175,6 +175,14 @@
 
     class PhysicsWorld
     {
+        struct PhysicsPose
+        {
+            RVec3 position = RVec3::sZero();
+            Quat rotation = Quat::sIdentity();
+            bool keepUpright = false;
+            bool valid = false;
+        };
+
     public:
         void SetJobSystem(Neo::Core::JobSystem* jobSystem)
         {
@@ -229,6 +237,13 @@
                 objectVsBroadPhaseLayerFilter_,
                 objectLayerPairFilter_);
 
+            // A resting rigid body benefits from a few more position corrections than
+            // Jolt's general-purpose default. Keep velocity iterations at the normal
+            // default while making stacked/contacting objects settle more decisively.
+            PhysicsSettings physicsSettings = physicsSystem_.GetPhysicsSettings();
+            physicsSettings.mNumPositionSteps = std::max<uint>(physicsSettings.mNumPositionSteps, 4u);
+            physicsSystem_.SetPhysicsSettings(physicsSettings);
+
             physicsSystem_.OptimizeBroadPhase();
             initialized_ = true;
         }
@@ -274,12 +289,16 @@
                 return;
             }
 
-            accumulator_ += std::min(deltaSeconds, 0.25f);
+            accumulator_ = std::min(
+                accumulator_ + std::min(deltaSeconds, 0.25f),
+                kPhysicsFixedDelta * static_cast<float>(kPhysicsMaxSubsteps));
             substepsThisFrame_ = 0;
 
             while (accumulator_ >= kPhysicsFixedDelta && substepsThisFrame_ < kPhysicsMaxSubsteps)
             {
+                previousSceneBodyPoses_ = currentSceneBodyPoses_;
                 physicsSystem_.Update(kPhysicsFixedDelta, 1, tempAllocator_.get(), physicsJobSystem_);
+                CaptureSceneBodyPoses(currentSceneBodyPoses_);
                 accumulator_ -= kPhysicsFixedDelta;
                 ++substepsThisFrame_;
             }
@@ -296,8 +315,6 @@
             }
 
             ClearSceneBodies();
-            sceneBodyEntities_.clear();
-            dynamicBoxEntity_ = entt::null;
 
             struct PreparedSceneBody
             {
@@ -317,13 +334,11 @@
 
             ForEachSceneNode(sceneRegistry, [&](const entt::entity entity, const SceneNodeState& node, const int)
             {
-                sceneBodyEntities_.push_back(entity);
                 const MeshCollisionSettings meshCollision = MeshCollisionSettingsForNode(node, meshCollisionSettings);
                 const bool hasStaticMeshCollision = node.kind == SceneNodeKind::StaticMesh
                     && !node.assetPath.empty()
                     && meshCollision.mode != MeshCollisionMode::None;
-                const bool hasPrimitiveCubeCollision = node.kind == SceneNodeKind::DynamicBox
-                    || node.kind == SceneNodeKind::StaticBox;
+                const bool hasPrimitiveCubeCollision = node.kind == SceneNodeKind::StaticBox;
                 const bool hasSimulatedBody = IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate;
                 if (!hasSimulatedBody && !hasStaticMeshCollision && !hasPrimitiveCubeCollision)
                 {
@@ -409,10 +424,20 @@
                     continue;
                 }
 
+                std::array<float, 3> initialRotation = prepared.transform.rotation;
+                if (prepared.dynamicBody && prepared.physics.keepUpright)
+                {
+                    // Keep Upright is a world-space stability option. Do not let an
+                    // old tilted editor pose become the starting orientation of a
+                    // constrained body.
+                    initialRotation[0] = 0.0f;
+                    initialRotation[2] = 0.0f;
+                }
+
                 BodyCreationSettings bodySettings(
                     prepared.shape,
                     RVec3(prepared.transform.position[0], prepared.transform.position[1], prepared.transform.position[2]),
-                    ToPhysicsRotation(prepared.transform.rotation),
+                    ToPhysicsRotation(initialRotation),
                     prepared.dynamicBody ? EMotionType::Dynamic : EMotionType::Static,
                     prepared.objectLayer);
 
@@ -422,8 +447,18 @@
                 };
                 bodySettings.mFriction = clampFinite(prepared.physics.friction, 0.45f, 0.0f, 4.0f);
                 bodySettings.mRestitution = clampFinite(prepared.physics.restitution, 0.05f, 0.0f, 1.0f);
+                bodySettings.mEnhancedInternalEdgeRemoval = prepared.objectLayer == PhysicsLayers::NON_MOVING
+                    && prepared.shape->GetType() == EShapeType::Mesh;
                 if (prepared.dynamicBody)
                 {
+                    bodySettings.mAllowedDOFs = AllowedDOFsForPhysics(prepared.physics);
+                    bodySettings.mAllowSleeping = prepared.physics.allowSleeping;
+                    bodySettings.mMotionQuality = MotionQualityForPhysics(prepared.physics);
+                    bodySettings.mGravityFactor = clampFinite(prepared.physics.gravityFactor, 1.0f, 0.0f, 4.0f);
+                    bodySettings.mMaxLinearVelocity = clampFinite(prepared.physics.maxLinearVelocity, 500.0f, 0.0f, 10000.0f);
+                    bodySettings.mMaxAngularVelocity = DegreesToRadians(clampFinite(prepared.physics.maxAngularVelocity, 2700.0f, 0.0f, 10000.0f));
+                    bodySettings.mNumVelocityStepsOverride = static_cast<uint>(std::clamp(prepared.physics.velocitySolverIterations, 0, 255));
+                    bodySettings.mNumPositionStepsOverride = static_cast<uint>(std::clamp(prepared.physics.positionSolverIterations, 0, 255));
                     bodySettings.mLinearDamping = clampFinite(prepared.physics.linearDamping, 0.05f, 0.0f, 100.0f);
                     bodySettings.mAngularDamping = clampFinite(prepared.physics.angularDamping, 0.05f, 0.0f, 100.0f);
                     bodySettings.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
@@ -441,16 +476,15 @@
                 if (prepared.dynamicBody)
                 {
                     bodyInterface.SetLinearAndAngularVelocity(bodyId, Vec3::sZero(), Vec3::sZero());
-                    if (dynamicBoxEntity_ == entt::null
-                        && candidateNodes[preparedIndex].kind == SceneNodeKind::DynamicBox)
-                    {
-                        dynamicBoxEntity_ = prepared.entity;
-                    }
                 }
-                sceneBodies_.emplace(entt::to_integral(prepared.entity), bodyId);
+                const entt::id_type bodyKey = entt::to_integral(prepared.entity);
+                sceneBodies_.emplace(bodyKey, bodyId);
+                sceneBodyKeepUpright_[bodyKey] = prepared.dynamicBody && prepared.physics.keepUpright;
             }
 
             physicsSystem_.OptimizeBroadPhase();
+            CaptureSceneBodyPoses(currentSceneBodyPoses_);
+            previousSceneBodyPoses_ = currentSceneBodyPoses_;
             accumulator_ = 0.0f;
             substepsThisFrame_ = 0;
         }
@@ -460,8 +494,9 @@
             if (!initialized_ || sceneBodies_.empty())
             {
                 sceneBodies_.clear();
-                sceneBodyEntities_.clear();
-                dynamicBoxEntity_ = entt::null;
+                currentSceneBodyPoses_.clear();
+                previousSceneBodyPoses_.clear();
+                sceneBodyKeepUpright_.clear();
                 accumulator_ = 0.0f;
                 substepsThisFrame_ = 0;
                 return;
@@ -474,16 +509,11 @@
                 bodyInterface.DestroyBody(pair.second);
             }
             sceneBodies_.clear();
-            sceneBodyEntities_.clear();
-            dynamicBoxEntity_ = entt::null;
+            currentSceneBodyPoses_.clear();
+            previousSceneBodyPoses_.clear();
+            sceneBodyKeepUpright_.clear();
             accumulator_ = 0.0f;
             substepsThisFrame_ = 0;
-        }
-
-        bool TryGetSceneBodyTransform(int sceneNodeIndex, TransformState& outTransform) const
-        {
-            const entt::entity entity = SceneEntityForBodyIndex(sceneNodeIndex);
-            return entity != entt::null ? TryGetSceneBodyTransform(entity, outTransform) : false;
         }
 
         bool TryGetSceneBodyTransform(entt::entity entity, TransformState& outTransform) const
@@ -499,7 +529,34 @@
                 return false;
             }
 
-            return TryReadBodyTransform(*bodyId, outTransform);
+            const entt::id_type bodyKey = entt::to_integral(entity);
+            const auto currentPose = currentSceneBodyPoses_.find(bodyKey);
+            if (currentPose != currentSceneBodyPoses_.end() && currentPose->second.valid)
+            {
+                PhysicsPose renderPose = currentPose->second;
+                const auto previousPose = previousSceneBodyPoses_.find(bodyKey);
+                if (previousPose != previousSceneBodyPoses_.end() && previousPose->second.valid)
+                {
+                    const float alpha = std::clamp(accumulator_ / kPhysicsFixedDelta, 0.0f, 1.0f);
+                    renderPose.position = RVec3(
+                        previousPose->second.position.GetX()
+                            + (renderPose.position.GetX() - previousPose->second.position.GetX()) * alpha,
+                        previousPose->second.position.GetY()
+                            + (renderPose.position.GetY() - previousPose->second.position.GetY()) * alpha,
+                        previousPose->second.position.GetZ()
+                            + (renderPose.position.GetZ() - previousPose->second.position.GetZ()) * alpha);
+                    renderPose.rotation = previousPose->second.rotation.SLERP(renderPose.rotation, alpha);
+                }
+                return TryConvertBodyPose(renderPose, outTransform);
+            }
+
+            PhysicsPose pose;
+            if (!TryReadBodyPose(*bodyId, pose))
+            {
+                return false;
+            }
+            pose.keepUpright = SceneBodyKeepsUpright(bodyKey);
+            return TryConvertBodyPose(pose, outTransform);
         }
 
         void GatherSceneBodyTransforms(
@@ -514,24 +571,10 @@
                 return;
             }
 
-            std::vector<const BodyID*> bodyIds(entities.size(), nullptr);
-            for (std::size_t index = 0; index < entities.size(); ++index)
-            {
-                bodyIds[index] = FindBodyId(entities[index]);
-            }
-
             RunPhysicsParallelFor(entities.size(), 64, [&](std::size_t index)
             {
-                const BodyID* bodyId = bodyIds[index];
-                if (bodyId == nullptr)
+                if (TryGetSceneBodyTransform(entities[index], outTransforms[index]))
                 {
-                    return;
-                }
-
-                TransformState transform{};
-                if (TryReadBodyTransform(*bodyId, transform))
-                {
-                    outTransforms[index] = transform;
                     outValid[index] = 1u;
                 }
             });
@@ -546,12 +589,6 @@
 
             const BodyID* bodyId = FindBodyId(entity);
             return bodyId != nullptr ? physicsSystem_.GetBodyInterface().GetLinearVelocity(*bodyId) : Vec3::sZero();
-        }
-
-        Vec3 GetSceneBodyVelocity(int sceneNodeIndex) const
-        {
-            const entt::entity entity = SceneEntityForBodyIndex(sceneNodeIndex);
-            return entity != entt::null ? GetSceneBodyVelocity(entity) : Vec3::sZero();
         }
 
         void SetSceneBodyTransform(entt::entity entity, const TransformState& transform)
@@ -587,22 +624,28 @@
                 sanitizeRotation(transform.rotation[1]),
                 sanitizeRotation(transform.rotation[2])
             };
+            std::array<float, 3> physicsRotation = safeRotation;
+            if (SceneBodyKeepsUpright(entt::to_integral(entity)))
+            {
+                physicsRotation[0] = 0.0f;
+                physicsRotation[2] = 0.0f;
+            }
             BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
             bodyInterface.SetPositionAndRotation(
                 *bodyId,
                 RVec3(safePosition[0], safePosition[1], safePosition[2]),
-                ToPhysicsRotation(safeRotation),
+                ToPhysicsRotation(physicsRotation),
                 EActivation::Activate);
             bodyInterface.SetLinearAndAngularVelocity(*bodyId, Vec3::sZero(), Vec3::sZero());
-        }
 
-        void SetSceneBodyTransform(int sceneNodeIndex, const TransformState& transform)
-        {
-            const entt::entity entity = SceneEntityForBodyIndex(sceneNodeIndex);
-            if (entity != entt::null)
-            {
-                SetSceneBodyTransform(entity, transform);
-            }
+            PhysicsPose pose;
+            pose.position = RVec3(safePosition[0], safePosition[1], safePosition[2]);
+            pose.rotation = ToPhysicsRotation(physicsRotation);
+            pose.keepUpright = SceneBodyKeepsUpright(entt::to_integral(entity));
+            pose.valid = true;
+            const entt::id_type bodyKey = entt::to_integral(entity);
+            currentSceneBodyPoses_[bodyKey] = pose;
+            previousSceneBodyPoses_[bodyKey] = pose;
         }
 
         void ApplySceneBodyPhysics(entt::entity entity, const PhysicsState& physics)
@@ -627,9 +670,23 @@
             const float linearDamping = clampFinite(physics.linearDamping, 0.05f, 0.0f, 100.0f);
             const float angularDamping = clampFinite(physics.angularDamping, 0.05f, 0.0f, 100.0f);
             const float mass = clampFinite(physics.mass, 1.0f, 0.001f, 1000000.0f);
+            const float gravityFactor = clampFinite(physics.gravityFactor, 1.0f, 0.0f, 4.0f);
+            const float maxLinearVelocity = clampFinite(physics.maxLinearVelocity, 500.0f, 0.0f, 10000.0f);
+            const float maxAngularVelocity = DegreesToRadians(clampFinite(physics.maxAngularVelocity, 2700.0f, 0.0f, 10000.0f));
+            const uint velocitySolverIterations = static_cast<uint>(std::clamp(physics.velocitySolverIterations, 0, 255));
+            const uint positionSolverIterations = static_cast<uint>(std::clamp(physics.positionSolverIterations, 0, 255));
             BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
             bodyInterface.SetFriction(*bodyId, friction);
             bodyInterface.SetRestitution(*bodyId, restitution);
+
+            const bool dynamicBody = bodyInterface.GetMotionType(*bodyId) == EMotionType::Dynamic;
+            if (dynamicBody)
+            {
+                bodyInterface.SetMotionQuality(*bodyId, MotionQualityForPhysics(physics));
+                bodyInterface.SetGravityFactor(*bodyId, gravityFactor);
+                bodyInterface.SetMaxLinearVelocity(*bodyId, maxLinearVelocity);
+                bodyInterface.SetMaxAngularVelocity(*bodyId, maxAngularVelocity);
+            }
 
             BodyLockWrite lock(physicsSystem_.GetBodyLockInterface(), *bodyId);
             if (lock.Succeeded())
@@ -638,54 +695,17 @@
                 MotionProperties* motion = lockedBody.GetMotionPropertiesUnchecked();
                 if (motion != nullptr)
                 {
+                    lockedBody.SetAllowSleeping(physics.allowSleeping);
+                    motion->SetMassProperties(AllowedDOFsForPhysics(physics), lockedBody.GetShape()->GetMassProperties());
                     motion->SetLinearDamping(linearDamping);
                     motion->SetAngularDamping(angularDamping);
+                    motion->SetNumVelocityStepsOverride(velocitySolverIterations);
+                    motion->SetNumPositionStepsOverride(positionSolverIterations);
                     motion->ScaleToMass(mass);
                 }
             }
 
             bodyInterface.ActivateBody(*bodyId);
-        }
-
-        void ApplySceneBodyPhysics(int sceneNodeIndex, const PhysicsState& physics)
-        {
-            const entt::entity entity = SceneEntityForBodyIndex(sceneNodeIndex);
-            if (entity != entt::null)
-            {
-                ApplySceneBodyPhysics(entity, physics);
-            }
-        }
-
-        RVec3 GetDynamicBoxPosition() const
-        {
-            if (dynamicBoxEntity_ != entt::null)
-            {
-                TransformState transform{};
-                if (TryGetSceneBodyTransform(dynamicBoxEntity_, transform))
-                {
-                    return RVec3(transform.position[0], transform.position[1], transform.position[2]);
-                }
-            }
-            return RVec3(0.0, 0.0, 0.0);
-        }
-
-        Vec3 GetDynamicBoxVelocity() const
-        {
-            return dynamicBoxEntity_ != entt::null
-                ? GetSceneBodyVelocity(dynamicBoxEntity_)
-                : Vec3::sZero();
-        }
-
-        void SetDynamicBoxPosition(const Vec3f& position)
-        {
-            TransformState transform{};
-            transform.position = { position.x, position.y, position.z };
-            transform.rotation = { 0.0f, 0.0f, 0.0f };
-            transform.scale = { 1.0f, 1.0f, 1.0f };
-            if (dynamicBoxEntity_ != entt::null)
-            {
-                SetSceneBodyTransform(dynamicBoxEntity_, transform);
-            }
         }
 
         bool IsInitialized() const
@@ -709,9 +729,23 @@
             return radians * 180.0f / kPhysicsPi;
         }
 
-            static Quat ToPhysicsRotation(const std::array<float, 3>& rotationDegrees)
-            {
-                return Quat::sEulerAngles(Vec3(
+        static EAllowedDOFs AllowedDOFsForPhysics(const PhysicsState& physics)
+        {
+            return physics.keepUpright
+                ? (EAllowedDOFs::TranslationX | EAllowedDOFs::TranslationY | EAllowedDOFs::TranslationZ | EAllowedDOFs::RotationY)
+                : EAllowedDOFs::All;
+        }
+
+        static EMotionQuality MotionQualityForPhysics(const PhysicsState& physics)
+        {
+            return physics.motionQuality == PhysicsMotionQuality::Precise
+                ? EMotionQuality::LinearCast
+                : EMotionQuality::Discrete;
+        }
+
+        static Quat ToPhysicsRotation(const std::array<float, 3>& rotationDegrees)
+        {
+            return Quat::sEulerAngles(Vec3(
                 DegreesToRadians(rotationDegrees[0]),
                 DegreesToRadians(rotationDegrees[1]),
                 DegreesToRadians(rotationDegrees[2])));
@@ -721,16 +755,6 @@
         {
             const auto it = sceneBodies_.find(entt::to_integral(entity));
             return it != sceneBodies_.end() ? &it->second : nullptr;
-        }
-
-        entt::entity SceneEntityForBodyIndex(int sceneNodeIndex) const
-        {
-            if (sceneNodeIndex < 0 || static_cast<std::size_t>(sceneNodeIndex) >= sceneBodyEntities_.size())
-            {
-                return entt::null;
-            }
-
-            return sceneBodyEntities_[static_cast<std::size_t>(sceneNodeIndex)];
         }
 
         template <typename Fn>
@@ -758,7 +782,22 @@
             engineJobSystem_->ParallelFor(0, itemCount, grainSize, std::forward<Fn>(fn));
         }
 
-        bool TryReadBodyTransform(const BodyID& bodyId, TransformState& outTransform) const
+        void CaptureSceneBodyPoses(std::unordered_map<entt::id_type, PhysicsPose>& outPoses) const
+        {
+            outPoses.clear();
+            outPoses.reserve(sceneBodies_.size());
+            for (const auto& pair : sceneBodies_)
+            {
+                PhysicsPose pose;
+                if (TryReadBodyPose(pair.second, pose))
+                {
+                    pose.keepUpright = SceneBodyKeepsUpright(pair.first);
+                    outPoses.emplace(pair.first, pose);
+                }
+            }
+        }
+
+        bool TryReadBodyPose(const BodyID& bodyId, PhysicsPose& outPose) const
         {
             BodyLockRead lock(physicsSystem_.GetBodyLockInterface(), bodyId);
             if (!lock.Succeeded())
@@ -768,10 +807,41 @@
 
             const Body& body = lock.GetBody();
             const RVec3 position = body.GetPosition();
-            const Vec3 rotationRadians = body.GetRotation().GetEulerAngles();
-            const float positionX = static_cast<float>(position.GetX());
-            const float positionY = static_cast<float>(position.GetY());
-            const float positionZ = static_cast<float>(position.GetZ());
+            const Quat rotation = body.GetRotation();
+            if (!std::isfinite(static_cast<float>(position.GetX()))
+                || !std::isfinite(static_cast<float>(position.GetY()))
+                || !std::isfinite(static_cast<float>(position.GetZ()))
+                || !std::isfinite(rotation.GetX())
+                || !std::isfinite(rotation.GetY())
+                || !std::isfinite(rotation.GetZ())
+                || !std::isfinite(rotation.GetW()))
+            {
+                return false;
+            }
+            outPose.position = position;
+            outPose.rotation = rotation;
+            outPose.valid = true;
+            return true;
+        }
+
+        bool TryConvertBodyPose(const PhysicsPose& pose, TransformState& outTransform) const
+        {
+            if (!pose.valid)
+            {
+                return false;
+            }
+
+            Vec3 rotationRadians = pose.rotation.GetEulerAngles();
+            if (pose.keepUpright)
+            {
+                // The body is constrained to world-space Y rotation. Apply the same
+                // rule to the display pose so solver noise cannot make a cube appear
+                // to wobble while it is resting on a surface.
+                rotationRadians = Vec3(0.0f, rotationRadians.GetY(), 0.0f);
+            }
+            const float positionX = static_cast<float>(pose.position.GetX());
+            const float positionY = static_cast<float>(pose.position.GetY());
+            const float positionZ = static_cast<float>(pose.position.GetZ());
             const float rotationX = RadiansToDegrees(rotationRadians.GetX());
             const float rotationY = RadiansToDegrees(rotationRadians.GetY());
             const float rotationZ = RadiansToDegrees(rotationRadians.GetZ());
@@ -784,19 +854,15 @@
             {
                 return false;
             }
-            outTransform.position =
-            {
-                positionX,
-                positionY,
-                positionZ
-            };
-            outTransform.rotation =
-            {
-                rotationX,
-                rotationY,
-                rotationZ
-            };
+            outTransform.position = { positionX, positionY, positionZ };
+            outTransform.rotation = { rotationX, rotationY, rotationZ };
             return true;
+        }
+
+        bool SceneBodyKeepsUpright(entt::id_type bodyKey) const
+        {
+            const auto it = sceneBodyKeepUpright_.find(bodyKey);
+            return it != sceneBodyKeepUpright_.end() && it->second;
         }
 
         static std::string MeshCollisionKey(const std::string& assetPath)
@@ -1231,9 +1297,10 @@
         bool factoryCreated_ = false;
         bool typesRegistered_ = false;
         std::unordered_map<entt::id_type, BodyID> sceneBodies_{};
+        std::unordered_map<entt::id_type, PhysicsPose> currentSceneBodyPoses_{};
+        std::unordered_map<entt::id_type, PhysicsPose> previousSceneBodyPoses_{};
+        std::unordered_map<entt::id_type, bool> sceneBodyKeepUpright_{};
         std::unordered_map<std::string, CollisionMeshCacheEntry> collisionMeshCache_{};
-        std::vector<entt::entity> sceneBodyEntities_{};
-        entt::entity dynamicBoxEntity_ = entt::null;
         float accumulator_ = 0.0f;
         int substepsThisFrame_ = 0;
     };
