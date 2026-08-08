@@ -28,3 +28,8 @@ dxil.dll
 WinPixEventRuntime.dll
 NeoEngine.recent
 imgui.ini
+
+# Jolt's vendored source tree contains a tracked Build directory. Keep it
+# visible to the parent repository despite the generic build/ output rule.
+!third_party/JoltPhysics/Build/
+!third_party/JoltPhysics/Build/**
