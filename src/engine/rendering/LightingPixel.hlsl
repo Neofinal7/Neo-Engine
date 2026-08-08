@@ -91,6 +91,11 @@ float GetSunElevation()
     return 1.0;
 }
 
+float3 GetSunDirection()
+{
+    return normalize(directionalLights[0].direction.xyz);
+}
+
 float3 EvaluateSkyBase(float3 viewDirection)
 {
     float sunHeight = GetSunElevation();
@@ -149,28 +154,60 @@ float3 EvaluateSunDisk(float3 viewDirection, float3 skyColor)
     }
 
     float sunHeight = GetSunElevation();
-    float3 sunDirection = normalize(directionalLights[0].direction.xyz);
-    float sunVisible = smoothstep(-0.25, 0.08, sunHeight);
-    if (sunVisible <= 0.0)
-    {
-        return float3(0.0, 0.0, 0.0);
-    }
-
-    float sunDot = saturate(dot(viewDirection, sunDirection));
+    float3 sunDirection = GetSunDirection();
     float sunIntensity = max(directionalLights[0].sun.x, 0.0) * SunDiskHdrScale();
     float sunSize = clamp(directionalLights[0].sun.y, 0.0001, 2.0);
     float sharpnessControl = max(directionalLights[0].sun.z, 0.0);
     float sharpness = sharpnessControl / (1.0 + sharpnessControl);
-    float sunAngle = sqrt(max(2.0 * (1.0 - sunDot), 0.0));
-    float pixelFeather = max(fwidth(sunAngle) * 1.5, 0.00035);
-    float diskFeather = max(pixelFeather, sunSize * lerp(0.32, 0.015, sharpness));
-    float sunDisk = 1.0 - smoothstep(sunSize - diskFeather, sunSize + diskFeather, sunAngle);
+
+    // Project both directions onto the camera's tangent plane. A large
+    // stylized sun size is otherwise a perspective-distorted cone: its
+    // apparent diameter and circularity change as the sun moves toward the
+    // horizon. The inverse view-projection's first two columns contain the
+    // camera right/up axes, including the vertical projection scale.
+    float3 cameraRight = normalize(float3(
+        inverseViewProj[0][0],
+        inverseViewProj[1][0],
+        inverseViewProj[2][0]));
+    float3 cameraUp = normalize(float3(
+        inverseViewProj[0][1],
+        inverseViewProj[1][1],
+        inverseViewProj[2][1]));
+    float3 cameraForward = normalize(cross(cameraRight, cameraUp));
+    float verticalProjectionScale = max(length(float3(
+        inverseViewProj[0][1],
+        inverseViewProj[1][1],
+        inverseViewProj[2][1])), 0.0001);
+
+    float viewForward = dot(viewDirection, cameraForward);
+    float sunForward = dot(sunDirection, cameraForward);
+    if (viewForward <= 0.0001 || sunForward <= 0.0001)
+    {
+        return float3(0.0, 0.0, 0.0);
+    }
+
+    float2 viewTangent = float2(dot(viewDirection, cameraRight), dot(viewDirection, cameraUp)) / viewForward;
+    float2 sunTangent = float2(dot(sunDirection, cameraRight), dot(sunDirection, cameraUp)) / sunForward;
+    float2 screenDelta = (viewTangent - sunTangent) / verticalProjectionScale;
+    float screenDistance = length(screenDelta);
+    float sunRadius = tan(clamp(sunSize, 0.0001, 1.45)) / verticalProjectionScale;
+    float pixelFeather = max(fwidth(screenDistance) * 1.5, 0.00035);
+    float diskFeather = max(pixelFeather, sunRadius * lerp(0.32, 0.015, sharpness));
+    float sunDisk = 1.0 - smoothstep(sunRadius - diskFeather, sunRadius + diskFeather, screenDistance);
+
+    // Do not fade the whole disc as its centre approaches the horizon. That
+    // changes the radiance of pixels that are still above the horizon and can
+    // even make the disc darker than the sky behind it. Clip only the part of
+    // the angular disc below the geometric horizon instead.
+    float horizonFeather = max(fwidth(viewDirection.y) * 1.5, 0.00035);
+    float aboveHorizon = smoothstep(-horizonFeather, horizonFeather, viewDirection.y);
+    sunDisk *= aboveHorizon;
 
     float twilightRange = max(atmosphereBlendParams.x, 0.01);
-    float sunTintStrength = max(atmosphereBlendParams.z, 0.0);
-    float sunsetBlend = max((1.0 - smoothstep(0.04, twilightRange, sunHeight)) * sunTintStrength, 0.0);
+    float sunTintStrength = saturate(atmosphereBlendParams.z);
+    float sunsetBlend = saturate((1.0 - smoothstep(0.04, twilightRange, sunHeight)) * sunTintStrength);
     float3 sunColor = lerp(float3(1.0, 0.985, 0.92), float3(1.0, 0.74, 0.34), sunsetBlend);
-    float3 diskColor = sunColor * sunIntensity * sunVisible;
+    float3 diskColor = sunColor * sunIntensity;
     float3 diskOverSky = (diskColor - skyColor) * sunDisk;
     return diskOverSky;
 }
