@@ -2525,10 +2525,13 @@
             else
             {
                 const float drawerHeight = 28.0f + (contentDrawerHeight_ - 28.0f) * contentDrawerAnimation_;
-                const float contentHeight = std::max(rootSize.y - drawerHeight, 200.0f);
+                // Keep the dock host at its closed-state height. The content browser
+                // is an overlay, so opening it must not resize the viewport behind it.
+                const float contentHeight = std::max(rootSize.y - 28.0f, 200.0f);
 
                 BeginEditorDockHost(rootPos, ImVec2(rootSize.x, contentHeight), viewport->ID);
                 DrawViewportWindow(deltaSeconds);
+                BeginProjectSettingsOverlayDockHost(rootPos, rootSize, viewport->ID);
                 DrawProjectSettingsWindow();
                 DrawStaticMeshEditorWindow(deltaSeconds);
                 DrawMaterialEditorWindow(deltaSeconds);
@@ -2539,7 +2542,7 @@
                 DrawInspectorWindow();
                 DrawOutlinerWindow();
 
-                DrawContentDrawer(ImVec2(rootPos.x, rootPos.y + contentHeight), ImVec2(rootSize.x, drawerHeight));
+                DrawContentDrawer(ImVec2(rootPos.x, rootPos.y + rootSize.y - drawerHeight), ImVec2(rootSize.x, drawerHeight));
                 DrawTextureCompressionOverlay();
                 DrawMeshConversionOverlay();
             }
@@ -3186,6 +3189,55 @@
         }
 
 
+        void BeginProjectSettingsOverlayDockHost(const ImVec2& pos, const ImVec2& size, ImGuiID viewportId)
+        {
+            if (!projectSettingsWindowOpen_)
+            {
+                return;
+            }
+
+            const float overlayWidth = std::clamp(size.x * 0.28f, 360.0f, 620.0f);
+            ImGui::SetNextWindowPos(pos);
+            ImGui::SetNextWindowSize(ImVec2(overlayWidth, size.y));
+            ImGui::SetNextWindowViewport(viewportId);
+
+            constexpr ImGuiWindowFlags hostFlags =
+                ImGuiWindowFlags_NoTitleBar |
+                ImGuiWindowFlags_NoCollapse |
+                ImGuiWindowFlags_NoResize |
+                ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_NoSavedSettings |
+                ImGuiWindowFlags_NoNavFocus |
+                ImGuiWindowFlags_NoDocking |
+                ImGuiWindowFlags_NoBackground;
+
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            ImGui::Begin("##NeoEngineProjectSettingsDockHost", nullptr, hostFlags);
+
+            const ImGuiID dockspaceId = ImGui::GetID("NeoEngineProjectSettingsDockSpace");
+            if (projectSettingsDockId_ != dockspaceId || ImGui::DockBuilderGetNode(dockspaceId) == nullptr)
+            {
+                ImGui::DockBuilderRemoveNode(dockspaceId);
+                ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
+                ImGui::DockBuilderSetNodeSize(dockspaceId, ImVec2(overlayWidth, size.y));
+                if (ImGuiDockNode* settingsNode = ImGui::DockBuilderGetNode(dockspaceId))
+                {
+                    settingsNode->SetLocalFlags(settingsNode->LocalFlags | ImGuiDockNodeFlags_AutoHideTabBar);
+                }
+                ImGui::DockBuilderDockWindow("Project Settings", dockspaceId);
+                ImGui::DockBuilderFinish(dockspaceId);
+                projectSettingsDockId_ = dockspaceId;
+            }
+
+            ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_PassthruCentralNode);
+
+            ImGui::PopStyleVar(3);
+            ImGui::End();
+        }
+
+
         void SetupDockLayout(ImGuiID dockspaceId, const ImVec2& size)
         {
             ImGui::DockBuilderRemoveNode(dockspaceId);
@@ -3193,7 +3245,9 @@
             ImGui::DockBuilderSetNodeSize(dockspaceId, size);
 
             ImGuiID dockMainId = dockspaceId;
-            ImGuiID dockLeftId = ImGui::DockBuilderSplitNode(dockMainId, ImGuiDir_Left, 0.28f, nullptr, &dockMainId);
+            // Reserve the existing left-side layout region so opening the overlay does
+            // not change the viewport's normal dock geometry.
+            ImGui::DockBuilderSplitNode(dockMainId, ImGuiDir_Left, 0.28f, nullptr, &dockMainId);
             ImGuiID dockRightId = ImGui::DockBuilderSplitNode(dockMainId, ImGuiDir_Right, 0.33f, nullptr, &dockMainId);
             ImGuiID dockOutlinerId = dockRightId;
             ImGuiID dockInspectorId = ImGui::DockBuilderSplitNode(dockRightId, ImGuiDir_Down, 0.45f, nullptr, &dockOutlinerId);
@@ -3203,14 +3257,12 @@
             }
 
             ImGui::DockBuilderDockWindow("Viewport", dockMainId);
-            ImGui::DockBuilderDockWindow("Project Settings", dockLeftId);
             ImGui::DockBuilderDockWindow("Static Mesh Editor", dockMainId);
             ImGui::DockBuilderDockWindow("Outliner", dockOutlinerId);
             ImGui::DockBuilderDockWindow("Inspector", dockInspectorId);
             ImGui::DockBuilderFinish(dockspaceId);
 
             viewportDockId_ = dockMainId;
-            projectSettingsDockId_ = dockLeftId;
             dockLayoutInitialized_ = true;
         }
 
@@ -3224,7 +3276,7 @@
 
             if (projectSettingsDockId_ != 0)
             {
-                ImGui::SetNextWindowDockID(projectSettingsDockId_, ImGuiCond_FirstUseEver);
+                ImGui::SetNextWindowDockID(projectSettingsDockId_, ImGuiCond_Always);
             }
 
             bool open = projectSettingsWindowOpen_;
@@ -5968,6 +6020,11 @@
 
             ImGui::SetNextWindowPos(pos);
             ImGui::SetNextWindowSize(ImVec2(size.x, animatedHeight));
+            ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+            if (contentDrawerOpen_ && contentDrawerAnimation_ < 0.99f)
+            {
+                ImGui::SetNextWindowFocus();
+            }
 
             constexpr ImGuiWindowFlags drawerFlags =
                 ImGuiWindowFlags_NoTitleBar |
@@ -5975,7 +6032,6 @@
                 ImGuiWindowFlags_NoResize |
                 ImGuiWindowFlags_NoMove |
                 ImGuiWindowFlags_NoSavedSettings |
-                ImGuiWindowFlags_NoBringToFrontOnFocus |
                 ImGuiWindowFlags_NoNavFocus |
                 ImGuiWindowFlags_NoDocking |
                 ImGuiWindowFlags_NoScrollbar |
