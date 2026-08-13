@@ -108,30 +108,6 @@
         }
 
 
-        void StartSimulation()
-        {
-            NEO_LOG_INFO("Physics", "Starting play simulation.");
-            if (viewportMode_ != ViewportMode::Play)
-            {
-                sceneRegistry_.clear<PlaySessionTransformBackupComponent>();
-                sceneRegistry_.view<SceneNodeState>().each([&](const entt::entity entity, const SceneNodeState& node)
-                    {
-                        sceneRegistry_.emplace<PlaySessionTransformBackupComponent>(
-                            entity,
-                            PlaySessionTransformBackupComponent{ node.transform });
-                    });
-                EnsureMeshCollisionSettingsLoadedForScene();
-                physics_.RebuildSceneBodies(sceneRegistry_, currentProject_.ContentPath(), meshCollisionSettings_);
-                SetViewportMode(ViewportMode::Play);
-            }
-
-            simulationPaused_ = false;
-            InitializePhysicsBallTest();
-            MarkProjectDirty();
-            NEO_LOG_INFO("Physics", "Play simulation is running.");
-        }
-
-
         static const char* MeshCollisionModeLabel(MeshCollisionMode mode)
         {
             switch (mode)
@@ -395,6 +371,106 @@
             {
                 NEO_LOG_DEBUGF("Assets", "Saved mesh collision settings: %s.", settingsPath.generic_string().c_str());
             }
+        }
+
+        std::string DumpMeshCollisionSettingsMarkdown(const std::string& relativePath) const
+        {
+            const MeshCollisionSettings settings = LoadMeshCollisionSettings(relativePath);
+            std::ostringstream ss;
+            ss << std::fixed << std::setprecision(3);
+            ss << "### Mesh Collision & Asset Settings: `" << relativePath << "`\n\n";
+            ss << "| Property | Value |\n";
+            ss << "|---|---|\n";
+            ss << "| **Collision Mode** | `" << MeshCollisionModeLabel(settings.mode) << "` |\n";
+            ss << "| **Custom Box Center** | `[" << settings.customBoxCenter[0] << ", " << settings.customBoxCenter[1] << ", " << settings.customBoxCenter[2] << "]` |\n";
+            ss << "| **Custom Box Half Extent** | `[" << settings.customBoxHalfExtent[0] << ", " << settings.customBoxHalfExtent[1] << ", " << settings.customBoxHalfExtent[2] << "]` |\n";
+            ss << "| **Custom Sphere Radius** | `" << settings.customSphereRadius << "` |\n";
+            ss << "| **Custom Capsule Radius** | `" << settings.customCapsuleRadius << "` |\n";
+            ss << "| **Custom Capsule Half Height** | `" << settings.customCapsuleHalfHeight << "` |\n";
+            ss << "| **Default Scale** | `[" << settings.defaultScale[0] << ", " << settings.defaultScale[1] << ", " << settings.defaultScale[2] << "]` |\n";
+            ss << "| **Default Material Roughness** | `" << settings.defaultMaterial.roughnessFactor << "` |\n";
+            ss << "| **Default Material Metallic** | `" << settings.defaultMaterial.metallicFactor << "` |\n";
+            ss << "| **Default Material Tint** | `[" << settings.defaultMaterial.baseColorTint[0] << ", " << settings.defaultMaterial.baseColorTint[1] << ", " << settings.defaultMaterial.baseColorTint[2] << "]` |\n";
+            return ss.str();
+        }
+
+        std::string GetMeshCollisionProperty(const std::string& relativePath, std::string_view propertyPath) const
+        {
+            const MeshCollisionSettings settings = LoadMeshCollisionSettings(relativePath);
+            const std::string pathLower = ToLowerAsciiCopy(std::string(propertyPath));
+            char buffer[128];
+            if (pathLower == "mode" || pathLower == "collisionmode") return MeshCollisionModeLabel(settings.mode);
+            if (pathLower == "customboxcenter") { std::snprintf(buffer, sizeof(buffer), "%.4f,%.4f,%.4f", settings.customBoxCenter[0], settings.customBoxCenter[1], settings.customBoxCenter[2]); return buffer; }
+            if (pathLower == "customboxhalfextent") { std::snprintf(buffer, sizeof(buffer), "%.4f,%.4f,%.4f", settings.customBoxHalfExtent[0], settings.customBoxHalfExtent[1], settings.customBoxHalfExtent[2]); return buffer; }
+            if (pathLower == "customsphereradius" || pathLower == "sphereradius") { std::snprintf(buffer, sizeof(buffer), "%.4f", settings.customSphereRadius); return buffer; }
+            if (pathLower == "customcapsuleradius" || pathLower == "capsuleradius") { std::snprintf(buffer, sizeof(buffer), "%.4f", settings.customCapsuleRadius); return buffer; }
+            if (pathLower == "customcapsulehalfheight" || pathLower == "capsulehalfheight") { std::snprintf(buffer, sizeof(buffer), "%.4f", settings.customCapsuleHalfHeight); return buffer; }
+            if (pathLower == "defaultscale" || pathLower == "scale") { std::snprintf(buffer, sizeof(buffer), "%.4f,%.4f,%.4f", settings.defaultScale[0], settings.defaultScale[1], settings.defaultScale[2]); return buffer; }
+            return "";
+        }
+
+        bool SetMeshCollisionProperty(const std::string& relativePath, std::string_view propertyPath, std::string_view valueString)
+        {
+            if (relativePath.empty()) return false;
+            MeshCollisionSettings& settings = MeshCollisionSettingsForAsset(relativePath);
+            PushStaticMeshEditorUndoSnapshot(relativePath, settings);
+            const std::string pathLower = ToLowerAsciiCopy(std::string(propertyPath));
+            const std::string valStr = std::string(valueString);
+            const auto parseFloat = [](const std::string& val, float fallback = 0.0f) -> float
+            {
+                try { return std::stof(val); } catch (...) { return fallback; }
+            };
+
+            bool changed = false;
+            if (pathLower == "mode" || pathLower == "collisionmode")
+            {
+                const std::string valLower = ToLowerAsciiCopy(valStr);
+                if (valLower == "none" || valLower == "0") settings.mode = MeshCollisionMode::None;
+                else if (valLower == "simplebox" || valLower == "box" || valLower == "1") settings.mode = MeshCollisionMode::SimpleBox;
+                else if (valLower == "custombox" || valLower == "2") settings.mode = MeshCollisionMode::CustomBox;
+                else if (valLower == "complexmesh" || valLower == "mesh" || valLower == "complex" || valLower == "3") settings.mode = MeshCollisionMode::ComplexMesh;
+                else if (valLower == "customsphere" || valLower == "sphere" || valLower == "4") settings.mode = MeshCollisionMode::CustomSphere;
+                else if (valLower == "customcapsule" || valLower == "capsule" || valLower == "5") settings.mode = MeshCollisionMode::CustomCapsule;
+                changed = true;
+            }
+            else if (pathLower == "customboxcenter")
+            {
+                ParseStaticMeshAssetScalars(valStr, "%f,%f,%f", &settings.customBoxCenter[0], &settings.customBoxCenter[1], &settings.customBoxCenter[2]);
+                changed = true;
+            }
+            else if (pathLower == "customboxhalfextent")
+            {
+                ParseStaticMeshAssetScalars(valStr, "%f,%f,%f", &settings.customBoxHalfExtent[0], &settings.customBoxHalfExtent[1], &settings.customBoxHalfExtent[2]);
+                changed = true;
+            }
+            else if (pathLower == "customsphereradius" || pathLower == "sphereradius")
+            {
+                settings.customSphereRadius = std::max(0.025f, parseFloat(valStr, 0.5f));
+                changed = true;
+            }
+            else if (pathLower == "customcapsuleradius" || pathLower == "capsuleradius")
+            {
+                settings.customCapsuleRadius = std::max(0.025f, parseFloat(valStr, 0.35f));
+                changed = true;
+            }
+            else if (pathLower == "customcapsulehalfheight" || pathLower == "capsulehalfheight")
+            {
+                settings.customCapsuleHalfHeight = std::max(0.0f, parseFloat(valStr, 0.75f));
+                changed = true;
+            }
+            else if (pathLower == "defaultscale" || pathLower == "scale")
+            {
+                ParseStaticMeshAssetScalars(valStr, "%f,%f,%f", &settings.defaultScale[0], &settings.defaultScale[1], &settings.defaultScale[2]);
+                changed = true;
+            }
+
+            if (changed)
+            {
+                SaveMeshCollisionSettings(relativePath, settings);
+                RebuildPhysicsBodiesIfPlaying();
+                MarkProjectDirty();
+            }
+            return changed;
         }
 
 
