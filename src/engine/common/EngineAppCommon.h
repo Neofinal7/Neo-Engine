@@ -38,11 +38,11 @@ namespace Neo::Engine::Internal
     inline constexpr float kPhysicsFixedDelta = 1.0f / 60.0f;
     inline constexpr float kPhysicsPi = 3.14159265358979323846f;
     inline constexpr int kPhysicsMaxSubsteps = 8;
-    inline constexpr uint32_t kPhysicsMaxBodies = 1024;
+    inline constexpr uint32_t kPhysicsMaxBodies = 32768;
     // Leave enough room for dense scenes so Jolt does not drop narrow-phase work
     // when several moving bodies touch the same floor or stack.
-    inline constexpr uint32_t kPhysicsMaxBodyPairs = 16384;
-    inline constexpr uint32_t kPhysicsMaxContactConstraints = 8192;
+    inline constexpr uint32_t kPhysicsMaxBodyPairs = 131072;
+    inline constexpr uint32_t kPhysicsMaxContactConstraints = 65536;
     inline constexpr uint32_t kPhysicsBodyMutexes = 0;
 
     void ThrowIfFailed(HRESULT hr, const char* message);

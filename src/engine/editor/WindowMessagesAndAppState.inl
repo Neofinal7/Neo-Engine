@@ -745,9 +745,11 @@
         std::size_t SelectedSceneNodeCount() const
         {
             std::size_t count = 0;
-            ForEachSceneNode(sceneRegistry_, [&](const entt::entity entity, const SceneNodeState& node, const int)
+            sceneRegistry_.view<const SceneNodeState, const SelectedSceneNodeTag>().each(
+                [&](const entt::entity entity, const SceneNodeState& node)
                 {
-                    if (node.kind != SceneNodeKind::EditorCamera && sceneRegistry_.all_of<SelectedSceneNodeTag>(entity))
+                    if (node.kind != SceneNodeKind::EditorCamera
+                        && !sceneRegistry_.all_of<RuntimeOnlySceneNodeTag>(entity))
                     {
                         ++count;
                     }
@@ -2084,6 +2086,18 @@
 
         bool simulationPaused_ = false;
 
+        struct PhysicsBallTestState
+        {
+            bool active = false;
+            float spawnAccumulator = 0.0f;
+            std::size_t nextPoolIndex = 0;
+            std::uint64_t totalSpawned = 0;
+            std::vector<entt::entity> pool{};
+            std::vector<entt::entity> runtimePoolEntities{};
+        };
+
+        PhysicsBallTestState physicsBallTest_{};
+
         float contentDrawerAnimation_ = 0.0f;
 
         float contentDrawerHeight_ = 320.0f;
@@ -2326,6 +2340,8 @@
         }();
 
         std::vector<SceneNodeViewSnapshotEntry> outlinerSceneNodeSnapshot_{};
+
+        std::vector<SceneNodeViewSnapshotEntry> outlinerVisibleSceneNodeSnapshot_{};
 
         GameObjectId nextGameObjectId_ = 2;
 

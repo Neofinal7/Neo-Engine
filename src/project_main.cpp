@@ -150,7 +150,15 @@ int main(int argc, char** argv)
         return Fail("This project does not know which Neo Engine installation to use. Open it once from NeoLauncher.exe to repair it.", "Neo Project");
     }
 
-    const std::wstring arguments = L"--project \"" + project.ProjectFilePath().wstring() + L"\"";
+    std::wstring arguments = L"--project \"" + project.ProjectFilePath().wstring() + L"\"";
+    if (project.StartInPlayMode())
+    {
+        arguments += L" --play";
+    }
+    if (project.PhysicsTestBalls())
+    {
+        arguments += L" --physics-test-balls";
+    }
     NEO_LOG_INFOF(
         "ProjectHost",
         "Launching editor executable=%s",

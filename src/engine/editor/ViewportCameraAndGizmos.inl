@@ -397,6 +397,7 @@
 
             viewportMode_ = ViewportMode::Edit;
             simulationPaused_ = false;
+            ResetPhysicsBallTest();
             sceneRegistry_.view<SceneNodeState, PlaySessionTransformBackupComponent>().each(
                 [&](const entt::entity, SceneNodeState& node, const PlaySessionTransformBackupComponent& backup)
                 {

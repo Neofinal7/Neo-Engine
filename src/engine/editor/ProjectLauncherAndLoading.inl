@@ -549,6 +549,12 @@
             QueueExistingProjectTexturesForCompression();
             QueueExistingProjectMeshesForConversion();
 
+            if (launchOptions_.startInPlayMode)
+            {
+                NEO_LOG_INFO("Editor", "Project requested automatic play mode; starting physics simulation.");
+                StartSimulation();
+            }
+
             UpdateWindowTitle();
             NEO_LOG_INFOF("Editor", "Project activated. Level=%s.", currentLevelPath_.empty() ? "<none>" : currentLevelPath_.generic_string().c_str());
         }

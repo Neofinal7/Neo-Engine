@@ -39,6 +39,34 @@ namespace
 
         return startupProjectPath;
     }
+
+    bool ParseStartInPlayMode(int argumentCount, char** argumentValues)
+    {
+        for (int index = 1; index < argumentCount; ++index)
+        {
+            const std::string_view argument(argumentValues[index] != nullptr ? argumentValues[index] : "");
+            if (argument == "--play")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool ParsePhysicsTestBalls(int argumentCount, char** argumentValues)
+    {
+        for (int index = 1; index < argumentCount; ++index)
+        {
+            const std::string_view argument(argumentValues[index] != nullptr ? argumentValues[index] : "");
+            if (argument == "--physics-test-balls")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }
 
 int main(int argc, char** argv)
@@ -47,5 +75,7 @@ int main(int argc, char** argv)
     Neo::EngineAppLaunchOptions options{};
     options.hostMode = Neo::EngineAppHostMode::Editor;
     options.startupProjectPath = ParseStartupProjectPath(argc, argv);
+    options.startInPlayMode = ParseStartInPlayMode(argc, argv);
+    options.physicsTestBalls = ParsePhysicsTestBalls(argc, argv);
     return app.Run(options);
 }

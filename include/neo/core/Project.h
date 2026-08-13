@@ -16,6 +16,8 @@ namespace Neo::Core
         std::filesystem::path scenesPath;
         std::filesystem::path startupScenePath;
         std::filesystem::path savedPath;
+        bool startInPlayMode = false;
+        bool physicsTestBalls = false;
     };
 
     class Project
@@ -42,6 +44,8 @@ namespace Neo::Core
         std::filesystem::path EditorExecutablePath() const;
         std::filesystem::path ProjectExecutablePath() const;
         std::filesystem::path EditorStatePath() const;
+        bool StartInPlayMode() const noexcept;
+        bool PhysicsTestBalls() const noexcept;
 
     private:
         static std::string SanitizeProjectName(std::string_view name);

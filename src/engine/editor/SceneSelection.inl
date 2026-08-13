@@ -17,8 +17,11 @@
 
         bool IsUserFacingSceneNodeIndex(int index) const
         {
-            const SceneNodeState* node = SceneNodeAtIndex(sceneRegistry_, index);
-            return node != nullptr && node->kind != SceneNodeKind::EditorCamera;
+            const entt::entity entity = SceneNodeEntityAtIndex(sceneRegistry_, index);
+            const SceneNodeState* node = entity != entt::null ? sceneRegistry_.try_get<const SceneNodeState>(entity) : nullptr;
+            return node != nullptr
+                && node->kind != SceneNodeKind::EditorCamera
+                && !sceneRegistry_.all_of<RuntimeOnlySceneNodeTag>(entity);
         }
 
 
@@ -28,7 +31,8 @@
             sceneRegistry_.view<SceneNodeState, SelectedSceneNodeTag>().each(
                 [&](const entt::entity entity, SceneNodeState& node)
                 {
-                    if (node.kind == SceneNodeKind::EditorCamera)
+                    if (node.kind == SceneNodeKind::EditorCamera
+                        || sceneRegistry_.all_of<RuntimeOnlySceneNodeTag>(entity))
                     {
                         invalidSelections.push_back(entity);
                     }

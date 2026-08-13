@@ -179,6 +179,7 @@
                             {
                                 materialEditorStatus_ = frameContext->editorPrepError.data();
                             }
+                            UpdatePhysicsBallTest(frameContext->deltaSeconds);
                             renderer_.BeginFrame();
                             BuildUi(frameContext->deltaSeconds);
                             renderer_.EndFrame(projectSettings_.vsyncEnabled);

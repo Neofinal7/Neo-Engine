@@ -40,6 +40,204 @@
         }
 
 
+        bool IsPhysicsBallTestNode(const SceneNodeState& node) const
+        {
+            if (node.kind != SceneNodeKind::StaticMesh || node.assetPath.empty())
+            {
+                return false;
+            }
+
+            const std::string assetStem = ToLowerAsciiCopy(std::filesystem::path(node.assetPath).stem().generic_string());
+            return assetStem == "physicsball";
+        }
+
+
+        void ResetPhysicsBallTest()
+        {
+            for (const entt::entity entity : physicsBallTest_.runtimePoolEntities)
+            {
+                if (entity != entt::null && sceneRegistry_.valid(entity))
+                {
+                    sceneRegistry_.destroy(entity);
+                }
+            }
+
+            physicsBallTest_.active = false;
+            physicsBallTest_.spawnAccumulator = 0.0f;
+            physicsBallTest_.nextPoolIndex = 0;
+            physicsBallTest_.totalSpawned = 0;
+            physicsBallTest_.pool.clear();
+            physicsBallTest_.runtimePoolEntities.clear();
+        }
+
+
+        void SpawnPhysicsTestBall()
+        {
+            if (!physicsBallTest_.active || physicsBallTest_.pool.empty())
+            {
+                return;
+            }
+
+            const std::size_t poolIndex = physicsBallTest_.nextPoolIndex % physicsBallTest_.pool.size();
+            physicsBallTest_.nextPoolIndex = (poolIndex + 1) % physicsBallTest_.pool.size();
+            const entt::entity entity = physicsBallTest_.pool[poolIndex];
+            SceneNodeState* node = sceneRegistry_.try_get<SceneNodeState>(entity);
+            if (node == nullptr)
+            {
+                return;
+            }
+
+            constexpr float kPi = 3.14159265358979323846f;
+            const std::uint64_t spawnNumber = physicsBallTest_.totalSpawned++;
+            const std::size_t laneIndex = static_cast<std::size_t>(spawnNumber % 9u);
+            const float lane = static_cast<float>(laneIndex) - 4.0f;
+            const float phase = static_cast<float>(spawnNumber % 17u) / 17.0f;
+            const float phaseAngle = phase * kPi * 2.0f;
+
+            TransformState spawnTransform = node->transform;
+            spawnTransform.position =
+            {
+                lane * 1.05f,
+                8.5f + static_cast<float>((spawnNumber / 9u) % 3u) * 0.45f,
+                0.5f + std::sin(phaseAngle) * 1.6f
+            };
+            spawnTransform.rotation = { 0.0f, phase * 360.0f, 0.0f };
+            physics_.SetSceneBodyTransform(entity, spawnTransform);
+
+            // Give each release a distinct trajectory so the test exercises
+            // rolling, glancing impacts, and ball-to-ball collisions instead
+            // of producing a nearly vertical column of identical drops.
+            const float lateralVelocity = std::sin(phaseAngle) * 2.0f + std::cos(phaseAngle * 0.5f) * 0.65f;
+            const float forwardVelocity = 0.8f + std::cos(phaseAngle) * 0.6f;
+            const float downwardVelocity = -2.0f - static_cast<float>(spawnNumber % 3u) * 0.35f;
+            const float spin = 4.0f + static_cast<float>(spawnNumber % 5u) * 0.75f;
+            physics_.SetSceneBodyVelocity(
+                entity,
+                Vec3(lateralVelocity, downwardVelocity, forwardVelocity),
+                Vec3(std::cos(phaseAngle) * spin * 0.7f, spin, std::sin(phaseAngle) * spin * 0.8f));
+
+            if (physicsBallTest_.totalSpawned == 1 || physicsBallTest_.totalSpawned % 32u == 0u)
+            {
+                NEO_LOG_INFOF(
+                    "Physics",
+                    "Physics ball spawned. Count=%llu PoolIndex=%zu PoolSize=%zu.",
+                    static_cast<unsigned long long>(physicsBallTest_.totalSpawned),
+                    poolIndex,
+                    physicsBallTest_.pool.size());
+            }
+        }
+
+
+        void InitializePhysicsBallTest()
+        {
+            if (!launchOptions_.physicsTestBalls || physicsBallTest_.active)
+            {
+                return;
+            }
+
+            physicsBallTest_.pool.clear();
+            ForEachSceneNode(sceneRegistry_, [&](const entt::entity entity, const SceneNodeState& node, const int)
+                {
+                    if (IsPhysicsBallTestNode(node))
+                    {
+                        physicsBallTest_.pool.push_back(entity);
+                    }
+                });
+
+            if (physicsBallTest_.pool.empty())
+            {
+                NEO_LOG_WARNING("Physics", "Ball physics test requested, but no PhysicsBall mesh nodes were found.");
+                return;
+            }
+
+            constexpr std::size_t kPhysicsBallPoolSize = 17920;
+            const entt::entity templateEntity = physicsBallTest_.pool.front();
+            const SceneNodeState* templateNode = sceneRegistry_.try_get<const SceneNodeState>(templateEntity);
+            PhysicsState physicsBallTestPhysics = templateNode != nullptr ? templateNode->physics : PhysicsState{};
+            physicsBallTestPhysics.simulate = true;
+            physicsBallTestPhysics.friction = 0.38f;
+            physicsBallTestPhysics.restitution = 0.72f;
+            physicsBallTestPhysics.linearDamping = 0.012f;
+            physicsBallTestPhysics.angularDamping = 0.008f;
+            physicsBallTestPhysics.keepUpright = false;
+            physicsBallTestPhysics.allowSleeping = false;
+            physicsBallTestPhysics.gravityFactor = 1.15f;
+            physicsBallTestPhysics.maxLinearVelocity = 150.0f;
+            physicsBallTestPhysics.maxAngularVelocity = 5400.0f;
+            if (templateNode != nullptr && physicsBallTest_.pool.size() < kPhysicsBallPoolSize)
+            {
+                const SceneNodeState templateNodeCopy = *templateNode;
+                const std::size_t additionalBallCount = kPhysicsBallPoolSize - physicsBallTest_.pool.size();
+                physicsBallTest_.runtimePoolEntities.reserve(additionalBallCount);
+                for (std::size_t index = 0; index < additionalBallCount; ++index)
+                {
+                    SceneNodeState runtimeBall = templateNodeCopy;
+                    runtimeBall.physics = physicsBallTestPhysics;
+                    runtimeBall.name = "PhysicsBall_Runtime_" + std::to_string(index + 1);
+                    runtimeBall.gameObjectId = AllocateGameObjectId();
+                    const entt::entity runtimeEntity = CreateSceneNodeEntity(sceneRegistry_, std::move(runtimeBall));
+                    sceneRegistry_.emplace<RuntimeOnlySceneNodeTag>(runtimeEntity);
+                    physicsBallTest_.pool.push_back(runtimeEntity);
+                    physicsBallTest_.runtimePoolEntities.push_back(runtimeEntity);
+                }
+                SortSceneRegistry(sceneRegistry_);
+
+                EnsureMeshCollisionSettingsLoadedForScene();
+                physics_.RebuildSceneBodies(sceneRegistry_, currentProject_.ContentPath(), meshCollisionSettings_);
+            }
+
+            physicsBallTest_.active = true;
+            physicsBallTest_.spawnAccumulator = 0.0f;
+            physicsBallTest_.nextPoolIndex = 0;
+            physicsBallTest_.totalSpawned = 0;
+
+            // Park the reusable pool out of view and deactivate it. Each ball is
+            // activated only when the spawner releases it into the chute.
+            for (std::size_t index = 0; index < physicsBallTest_.pool.size(); ++index)
+            {
+                const entt::entity entity = physicsBallTest_.pool[index];
+                SceneNodeState* node = sceneRegistry_.try_get<SceneNodeState>(entity);
+                if (node == nullptr)
+                {
+                    continue;
+                }
+
+                TransformState parkedTransform = node->transform;
+                parkedTransform.position = { 0.0f, -1000.0f - static_cast<float>(index) * 2.0f, 0.0f };
+                parkedTransform.rotation = { 0.0f, 0.0f, 0.0f };
+                physics_.SetSceneBodyTransform(entity, parkedTransform);
+                physics_.DeactivateSceneBody(entity);
+            }
+
+            NEO_LOG_INFOF("Physics", "Physics ball spawner initialized. PoolSize=%zu Interval=0.033s.", physicsBallTest_.pool.size());
+            SpawnPhysicsTestBall();
+        }
+
+
+        void UpdatePhysicsBallTest(float deltaSeconds)
+        {
+            if (!physicsBallTest_.active || viewportMode_ != ViewportMode::Play || simulationPaused_)
+            {
+                return;
+            }
+
+            if (!std::isfinite(deltaSeconds) || deltaSeconds <= 0.0f)
+            {
+                return;
+            }
+
+            constexpr float kSpawnInterval = 1.0f / 30.0f;
+            physicsBallTest_.spawnAccumulator += std::min(deltaSeconds, 0.25f);
+            int spawnCount = 0;
+            while (physicsBallTest_.spawnAccumulator >= kSpawnInterval && spawnCount < 4)
+            {
+                physicsBallTest_.spawnAccumulator -= kSpawnInterval;
+                SpawnPhysicsTestBall();
+                ++spawnCount;
+            }
+        }
+
+
 
         LightState DefaultLightState(SceneNodeKind kind) const
         {

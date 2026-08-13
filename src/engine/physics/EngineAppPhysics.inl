@@ -373,7 +373,13 @@
             RegisterTypes();
             typesRegistered_ = true;
 
-            tempAllocator_ = std::make_unique<TempAllocatorImpl>(10 * 1024 * 1024);
+            // A fixed 10 MiB allocator is enough for small scenes but can
+            // exhaust during a broad-phase/update pass when a large pooled
+            // physics scene is loaded. Keep a sizeable fast path and let
+            // Jolt fall back to aligned heap allocations instead of aborting
+            // the whole process on a transient peak.
+            constexpr uint kPhysicsTempAllocatorBytes = 32u * 1024u * 1024u;
+            tempAllocator_ = std::make_unique<TempAllocatorImplWithMallocFallback>(kPhysicsTempAllocatorBytes);
             if (engineJobSystem_ != nullptr && engineJobSystem_->WorkerCount() > 0)
             {
                 sharedJobSystem_ = std::make_unique<EngineJoltJobSystem>();
@@ -826,6 +832,38 @@
             const entt::id_type bodyKey = entt::to_integral(entity);
             currentSceneBodyPoses_[bodyKey] = pose;
             previousSceneBodyPoses_[bodyKey] = pose;
+        }
+
+        void SetSceneBodyVelocity(entt::entity entity, const Vec3& linearVelocity, const Vec3& angularVelocity)
+        {
+            if (!initialized_)
+            {
+                return;
+            }
+
+            const BodyID* bodyId = FindBodyId(entity);
+            if (bodyId == nullptr)
+            {
+                return;
+            }
+
+            BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
+            bodyInterface.SetLinearAndAngularVelocity(*bodyId, linearVelocity, angularVelocity);
+            bodyInterface.ActivateBody(*bodyId);
+        }
+
+        void DeactivateSceneBody(entt::entity entity)
+        {
+            if (!initialized_)
+            {
+                return;
+            }
+
+            const BodyID* bodyId = FindBodyId(entity);
+            if (bodyId != nullptr)
+            {
+                physicsSystem_.GetBodyInterface().DeactivateBody(*bodyId);
+            }
         }
 
         void ApplySceneBodyPhysics(entt::entity entity, const PhysicsState& physics)
@@ -1475,7 +1513,7 @@
         ObjectVsBroadPhaseLayerFilterImpl objectVsBroadPhaseLayerFilter_;
         ObjectLayerPairFilterImpl objectLayerPairFilter_;
         PhysicsSystem physicsSystem_;
-        std::unique_ptr<TempAllocatorImpl> tempAllocator_;
+        std::unique_ptr<TempAllocatorImplWithMallocFallback> tempAllocator_;
         Neo::Core::JobSystem* engineJobSystem_ = nullptr;
         std::unique_ptr<EngineJoltJobSystem> sharedJobSystem_;
         std::unique_ptr<JobSystemThreadPool> fallbackJobSystem_;

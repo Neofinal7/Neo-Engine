@@ -584,6 +584,14 @@ namespace Neo::Core
         stream << "scenes=" << makeRelativeToRoot(info.scenesPath).generic_string() << "\n";
         stream << "startup_scene=" << makeRelativeToRoot(info.startupScenePath).generic_string() << "\n";
         stream << "saved=" << makeRelativeToRoot(info.savedPath).generic_string() << "\n";
+        if (info.startInPlayMode)
+        {
+            stream << "startup_mode=play\n";
+        }
+        if (info.physicsTestBalls)
+        {
+            stream << "physics_test=balls\n";
+        }
         return WriteTextFile(info.projectFilePath, stream.str(), errorMessage);
     }
 
@@ -700,6 +708,26 @@ namespace Neo::Core
             {
                 info.engineRootPath = normalizedManifestPath.parent_path() / info.engineRootPath;
             }
+        }
+        const auto startupModeIt = values.find("startup_mode");
+        if (startupModeIt != values.end())
+        {
+            std::string startupMode = startupModeIt->second;
+            std::transform(startupMode.begin(), startupMode.end(), startupMode.begin(), [](unsigned char ch)
+            {
+                return static_cast<char>(std::tolower(ch));
+            });
+            info.startInPlayMode = startupMode == "play" || startupMode == "simulation";
+        }
+        const auto physicsTestIt = values.find("physics_test");
+        if (physicsTestIt != values.end())
+        {
+            std::string physicsTest = physicsTestIt->second;
+            std::transform(physicsTest.begin(), physicsTest.end(), physicsTest.begin(), [](unsigned char ch)
+            {
+                return static_cast<char>(std::tolower(ch));
+            });
+            info.physicsTestBalls = physicsTest == "balls" || physicsTest == "ball";
         }
         UpdateDerivedPaths(info);
         return true;
@@ -1084,5 +1112,15 @@ namespace Neo::Core
     std::filesystem::path Project::EditorStatePath() const
     {
         return info_.savedPath / "EditorState.neo";
+    }
+
+    bool Project::StartInPlayMode() const noexcept
+    {
+        return info_.startInPlayMode;
+    }
+
+    bool Project::PhysicsTestBalls() const noexcept
+    {
+        return info_.physicsTestBalls;
     }
 }

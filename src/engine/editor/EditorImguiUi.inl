@@ -5394,13 +5394,16 @@
             if (ImGui::BeginChild("##OutlinerList", ImVec2(0.0f, 0.0f), false))
             {
                 BuildSceneNodeViewSnapshot(sceneRegistry_, outlinerSceneNodeSnapshot_);
-                for (std::size_t snapshotIndex = 0; snapshotIndex < outlinerSceneNodeSnapshot_.size(); ++snapshotIndex)
+                outlinerVisibleSceneNodeSnapshot_.clear();
+                outlinerVisibleSceneNodeSnapshot_.reserve(outlinerSceneNodeSnapshot_.size());
+                for (const SceneNodeViewSnapshotEntry& snapshot : outlinerSceneNodeSnapshot_)
                 {
-                    const int i = static_cast<int>(snapshotIndex);
-                    const SceneNodeViewSnapshotEntry& snapshot = outlinerSceneNodeSnapshot_[snapshotIndex];
                     const entt::entity entity = snapshot.entity;
                     const SceneNodeState* node = snapshot.state;
-                    if (entity == entt::null || node == nullptr || node->kind == SceneNodeKind::EditorCamera)
+                    if (entity == entt::null
+                        || node == nullptr
+                        || node->kind == SceneNodeKind::EditorCamera
+                        || sceneRegistry_.all_of<RuntimeOnlySceneNodeTag>(entity))
                     {
                         continue;
                     }
@@ -5417,8 +5420,28 @@
                         }
                     }
 
-                    ImGui::PushID(i);
-                    const int nodeIndex = i;
+                    outlinerVisibleSceneNodeSnapshot_.push_back(snapshot);
+                }
+
+                ImGuiListClipper outlinerClipper;
+                outlinerClipper.Begin(static_cast<int>(outlinerVisibleSceneNodeSnapshot_.size()));
+                while (outlinerClipper.Step())
+                {
+                    for (int visibleIndex = outlinerClipper.DisplayStart;
+                         visibleIndex < outlinerClipper.DisplayEnd;
+                         ++visibleIndex)
+                    {
+                        const SceneNodeViewSnapshotEntry& snapshot = outlinerVisibleSceneNodeSnapshot_[static_cast<std::size_t>(visibleIndex)];
+                        const entt::entity entity = snapshot.entity;
+                        const SceneNodeState* node = snapshot.state;
+                        if (entity == entt::null || node == nullptr)
+                        {
+                            continue;
+                        }
+
+                        const int i = snapshot.sceneIndex;
+                        ImGui::PushID(i);
+                        const int nodeIndex = i;
                     const bool selected = sceneRegistry_.all_of<SelectedSceneNodeTag>(entity);
                     const bool renaming = renamingSceneNode_ == entity;
                     if (renaming)
@@ -5526,7 +5549,8 @@
                     {
                         ImGui::SetItemDefaultFocus();
                     }
-                    ImGui::PopID();
+                        ImGui::PopID();
+                    }
                 }
 
                 ImGui::Spacing();

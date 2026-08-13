@@ -126,6 +126,7 @@
             }
 
             simulationPaused_ = false;
+            InitializePhysicsBallTest();
             MarkProjectDirty();
             NEO_LOG_INFO("Physics", "Play simulation is running.");
         }

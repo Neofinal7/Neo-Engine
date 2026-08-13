@@ -667,6 +667,10 @@
     {
     };
 
+    struct RuntimeOnlySceneNodeTag
+    {
+    };
+
     struct SelectedSceneNodeTag
     {
     };
@@ -702,6 +706,7 @@
     {
         entt::entity entity = entt::null;
         const SceneNodeState* state = nullptr;
+        int sceneIndex = -1;
     };
 
     inline bool IsEditorCameraSceneNode(const SceneNodeState& node)
@@ -805,9 +810,10 @@
         outSnapshot.clear();
         const auto view = registry.view<const SceneNodeState>();
         outSnapshot.reserve(view.size());
+        int sceneIndex = 0;
         view.each([&](const entt::entity entity, const SceneNodeState& node)
             {
-                outSnapshot.push_back(SceneNodeViewSnapshotEntry{ entity, &node });
+                outSnapshot.push_back(SceneNodeViewSnapshotEntry{ entity, &node, sceneIndex++ });
             });
     }
 

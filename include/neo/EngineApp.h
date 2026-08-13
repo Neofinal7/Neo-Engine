@@ -14,6 +14,8 @@ namespace Neo
     {
         EngineAppHostMode hostMode = EngineAppHostMode::Editor;
         std::filesystem::path startupProjectPath{};
+        bool startInPlayMode = false;
+        bool physicsTestBalls = false;
     };
 
     class EngineApp
