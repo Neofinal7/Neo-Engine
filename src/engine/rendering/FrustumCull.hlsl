@@ -127,8 +127,11 @@ bool IsBoxOccluded(float3 worldCenter, float3 worldExtent)
         return false;
     }
 
-    // Select conservative mip level where 1 texel is smaller than or equal to the box footprint
-    const float mip = clamp(floor(log2(maxDim)), 0.0f, (float)hiZMaxMip);
+    // Select a mip whose texel is at least as large as the projected box.
+    // The four corner taps then cover the complete rectangle (at most 2x2
+    // texels, including cell-boundary cases) instead of sampling only corner
+    // texels from a finer mip and potentially missing an interior gap.
+    const float mip = clamp(ceil(log2(maxDim)), 0.0f, (float)hiZMaxMip);
 
     // 4 conservative taps at footprint corners
     const float d0 = hiZDepthTexture.SampleLevel(pointClampSampler, float2(minUv.x, minUv.y), mip);

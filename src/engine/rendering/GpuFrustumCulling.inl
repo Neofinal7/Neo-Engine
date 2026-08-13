@@ -390,17 +390,11 @@
 
             GpuTimingScope hiZScope(*this, "Hi-Z Depth Pyramid");
 
-            // Transition sceneDepthTexture_ to NON_PIXEL_SHADER_RESOURCE if needed
-            if (sceneDepthState_ != D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
-                && sceneDepthState_ != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
-            {
-                const D3D12_RESOURCE_BARRIER depthBarrier = TransitionBarrier(
-                    sceneDepthTexture_.Get(),
-                    sceneDepthState_,
-                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-                commandList_->ResourceBarrier(1, &depthBarrier);
-                sceneDepthState_ = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-            }
+            // The render graph declares this pass as a depth read and performs
+            // the scene-depth transition before invoking this callback. Do not
+            // transition it again here using sceneDepthState_, which is only
+            // updated after the graph finishes and can describe the previous
+            // pass/frame rather than the state already active on the command list.
 
             SetTrackedDescriptorHeap(sceneSrvHeap_.Get());
             commandList_->SetComputeRootSignature(sceneHiZRootSignature_.Get());

@@ -1325,10 +1325,30 @@
             const Vec3f worldUp{ 0.0f, 1.0f, 0.0f };
             const Vec3f cameraRight = Normalize(Cross(worldUp, cameraForward));
             const Vec3f cameraUp = Normalize(Cross(cameraForward, cameraRight));
+
+            // The Hi-Z texture contains the completed depth image from the
+            // previous scene render. It is only a valid occlusion source when
+            // the view and every rendered instance are unchanged. In
+            // particular, physics updates must not test current geometry
+            // against a depth image containing its old positions.
+            const bool cameraPositionStable =
+                sceneOcclusionHistoryValid_
+                && std::fabs(cameraPosition.x - sceneOcclusionPreviousCameraPosition_[0]) <= 0.0001f
+                && std::fabs(cameraPosition.y - sceneOcclusionPreviousCameraPosition_[1]) <= 0.0001f
+                && std::fabs(cameraPosition.z - sceneOcclusionPreviousCameraPosition_[2]) <= 0.0001f;
+            const bool cameraRotationStable =
+                sceneOcclusionHistoryValid_
+                && std::fabs(NormalizeDegrees(cameraYawDegrees - sceneOcclusionPreviousCameraYaw_)) <= 0.01f
+                && std::fabs(cameraPitchDegrees - sceneOcclusionPreviousCameraPitch_) <= 0.01f;
             const bool occlusionCullThisFrame =
                 !previewRender
                 && sceneOcclusionDepthValid_
                 && sceneOcclusionHistoryValid_
+                && cameraPositionStable
+                && cameraRotationStable
+                && sceneOcclusionPreviousWidth_ == sceneWidth_
+                && sceneOcclusionPreviousHeight_ == sceneHeight_
+                && sceneOcclusionPreviousGeometryInstanceDataVersion_ == geometryInstanceDataVersion_
                 && sceneHiZValid_
                 && scenePreviousViewProjValid_
                 && sceneHiZTexture_ != nullptr;

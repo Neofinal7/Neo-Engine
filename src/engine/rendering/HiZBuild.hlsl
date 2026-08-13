@@ -23,6 +23,16 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         return;
     }
 
+    // Mip 0 is a copy of the full-resolution depth buffer.  The later mips
+    // are reduced by 2x2, but applying that reduction here would sample
+    // dstCoord * 2 from a source with the same dimensions and corrupt the
+    // pyramid (the right/bottom half would clamp to the source edge).
+    if (srcSize.x == dstSize.x && srcSize.y == dstSize.y)
+    {
+        outputMip[dstCoord] = inputDepth.Load(int3(dstCoord, 0));
+        return;
+    }
+
     const uint2 srcCoord0 = dstCoord * 2;
     const uint2 maxCoord = srcSize - 1;
     const uint2 srcCoord1 = min(srcCoord0 + uint2(1, 0), maxCoord);
