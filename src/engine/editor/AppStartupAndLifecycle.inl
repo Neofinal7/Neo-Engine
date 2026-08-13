@@ -86,54 +86,77 @@
 
                     frameArena_.BeginFrame();
                     const Neo::Core::FrameInfo frameInfo = framePipeline_.BeginFrame();
-                    const float deltaSeconds = static_cast<float>(frameInfo.deltaSeconds);
-                    std::future<void> editorPrepFuture{};
-                    const bool needsEditorPrep = NeedsEditorFramePreparation();
-                    const bool runEditorPrepAsync = needsEditorPrep && engineJobSystem_.WorkerCount() > 0;
 
-                    framePipeline_.RunStage("EditorPrep", [this, &editorPrepFuture, runEditorPrepAsync, needsEditorPrep]()
+                    struct FrameTaskContext
+                    {
+                        float deltaSeconds = 0.0f;
+                        bool needsEditorPrep = false;
+                        bool simulatePhysics = false;
+                        bool frameDataReady = false;
+                        Neo::Core::TaskGraph::TaskId editorPrepTask = 0;
+                        Neo::Core::TaskGraph::TaskId physicsTask = 0;
+                        Neo::Core::TaskGraph::TaskId frameDataReadyTask = 0;
+                    };
+
+                    // The graph tasks and the main-thread UI continuation share this
+                    // frame-lifetime state. The graph is always waited before the
+                    // next BeginFrame(), so the arena can safely recycle this buffer.
+                    void* frameContextStorage = frameArena_.Current().Allocate(
+                        sizeof(FrameTaskContext),
+                        alignof(FrameTaskContext));
+                    if (frameContextStorage == nullptr)
+                    {
+                        throw std::runtime_error("Failed to allocate frame task context from the frame arena.");
+                    }
+                    FrameTaskContext* frameContext = new (frameContextStorage) FrameTaskContext{
+                        static_cast<float>(frameInfo.deltaSeconds),
+                        NeedsEditorFramePreparation(),
+                        viewportMode_ == ViewportMode::Play && !simulationPaused_,
+                        false,
+                        0,
+                        0,
+                        0
+                    };
+
+                    frameContext->editorPrepTask = frameTaskGraph_.AddTask("EditorPrep", [this, frameContext]()
                         {
-                            if (runEditorPrepAsync)
-                            {
-                                editorPrepFuture = engineJobSystem_.EnqueueFuture([this]()
-                                {
-                                    PrepareEditorFrameData();
-                                });
-                            }
-                            else if (needsEditorPrep)
+                            if (frameContext->needsEditorPrep)
                             {
                                 PrepareEditorFrameData();
                             }
                         });
 
-                    framePipeline_.RunStage("Physics", [this, deltaSeconds]()
+                    frameContext->physicsTask = frameTaskGraph_.AddTask("Physics", [this, frameContext]()
                         {
-                            if (viewportMode_ == ViewportMode::Play && !simulationPaused_)
+                            if (frameContext->simulatePhysics)
                             {
-                                physics_.Step(deltaSeconds);
+                                physics_.Step(frameContext->deltaSeconds);
                             }
                         });
 
-                    framePipeline_.RunStage("Editor", [this, deltaSeconds, &editorPrepFuture]()
+                    frameContext->frameDataReadyTask = frameTaskGraph_.AddTask("FrameDataReady", [frameContext]()
+                        {
+                            frameContext->frameDataReady = true;
+                        });
+                    frameTaskGraph_.AddDependency(frameContext->frameDataReadyTask, frameContext->editorPrepTask);
+                    frameTaskGraph_.AddDependency(frameContext->frameDataReadyTask, frameContext->physicsTask);
+
+                    framePipeline_.RunStage("FrameTasks", [this]()
+                        {
+                            frameTaskGraph_.Dispatch(engineJobSystem_);
+                            frameTaskGraph_.Wait();
+                        });
+
+                    if (!frameContext->frameDataReady)
+                    {
+                        throw std::runtime_error("Frame task graph completed without publishing frame data.");
+                    }
+
+                    framePipeline_.RunStage("Editor", [this, frameContext]()
                         {
                             PumpMaterialEditorPreviewReload();
-                            if (editorPrepFuture.valid())
-                            {
-                                try
-                                {
-                                    editorPrepFuture.get();
-                                }
-                                catch (const std::exception& ex)
-                                {
-                                    materialEditorStatus_ = ex.what();
-                                }
-                                catch (...)
-                                {
-                                    materialEditorStatus_ = "Editor preparation failed.";
-                                }
-                            }
                             renderer_.BeginFrame();
-                            BuildUi(deltaSeconds);
+                            BuildUi(frameContext->deltaSeconds);
                             renderer_.EndFrame(projectSettings_.vsyncEnabled);
                         });
 

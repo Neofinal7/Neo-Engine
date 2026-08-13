@@ -91,6 +91,54 @@ namespace Neo::Core
 
         NEO_LOG_DEBUGF("TaskGraph", "Dispatching %zu task(s).", definitions_.size());
 
+        // Validate the dependency graph before any worker can start. Runtime
+        // active-task counts are inherently racy while roots are being queued,
+        // so use a deterministic topological walk for cycle detection instead
+        // of treating a transient zero count as a deadlock.
+        std::vector<std::uint32_t> validationPrerequisites;
+        validationPrerequisites.reserve(definitions_.size());
+        std::vector<TaskId> validationReady;
+        validationReady.reserve(definitions_.size());
+        for (TaskDefinition& definition : definitions_)
+        {
+            validationPrerequisites.push_back(definition.remainingPrerequisites);
+        }
+        for (TaskId index = 0; index < validationPrerequisites.size(); ++index)
+        {
+            if (validationPrerequisites[index] == 0)
+            {
+                validationReady.push_back(index);
+            }
+        }
+
+        std::size_t validatedTaskCount = 0;
+        while (!validationReady.empty())
+        {
+            const TaskId index = validationReady.back();
+            validationReady.pop_back();
+            ++validatedTaskCount;
+
+            for (TaskId dependentIndex : definitions_[index].dependents)
+            {
+                if (dependentIndex >= validationPrerequisites.size())
+                {
+                    continue;
+                }
+
+                if (validationPrerequisites[dependentIndex] > 0
+                    && --validationPrerequisites[dependentIndex] == 0)
+                {
+                    validationReady.push_back(dependentIndex);
+                }
+            }
+        }
+
+        if (validatedTaskCount != definitions_.size())
+        {
+            NEO_LOG_ERROR("TaskGraph", "TaskGraph dispatch found a cyclic dependency graph.");
+            throw std::logic_error("TaskGraph dispatch found a cyclic dependency graph.");
+        }
+
         auto state = std::make_shared<ExecutionState>(definitions_.size());
         state->jobSystem = &jobSystem;
         state->remainingTasks.store(definitions_.size(), std::memory_order_release);
@@ -320,13 +368,9 @@ namespace Neo::Core
             return;
         }
 
-        if (activeTasks == 0)
+        if (state->failed.load(std::memory_order_acquire) && activeTasks == 0)
         {
-            MarkExecutionFailed(
-                state,
-                "TaskGraph deadlocked during execution: "
-                    + std::to_string(remainingTasks)
-                    + " task(s) could not become runnable. Check for cyclic or unsatisfied dependencies.");
+            MarkExecutionFailed(state, "TaskGraph execution failed.");
         }
     }
 

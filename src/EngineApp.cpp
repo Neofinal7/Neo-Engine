@@ -16,6 +16,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <new>
 #include <map>
 #include <stdexcept>
 #include <unordered_map>
@@ -51,6 +52,7 @@
 #include <neo/core/Assets.h>
 #include <neo/core/JobSystem.h>
 #include <neo/core/Memory.h>
+#include <neo/core/TaskGraph.h>
 #include <neo/core/Log.h>
 #include <neo/core/Project.h>
 #include <neo/core/Platform.h>

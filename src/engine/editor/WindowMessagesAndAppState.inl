@@ -2399,6 +2399,8 @@
 
         Neo::Core::FrameArena frameArena_{ 2 * 1024 * 1024 };
 
+        Neo::Core::TaskGraph frameTaskGraph_{ 3 };
+
         Dx12Renderer renderer_{};
 
         PhysicsWorld physics_{};
