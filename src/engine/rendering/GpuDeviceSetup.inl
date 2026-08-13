@@ -43,14 +43,18 @@
                 }
             }
 
-            textureStreamingBudgetBytes_ = std::clamp<std::uint64_t>(
+            textureStreamingBaseBudgetBytes_ = std::clamp<std::uint64_t>(
                 memoryBudget,
                 96ull * 1024ull * 1024ull,
                 4096ull * 1024ull * 1024ull);
+            textureStreamingBudgetBytes_ = static_cast<std::uint64_t>(
+                static_cast<double>(textureStreamingBaseBudgetBytes_) * TextureQualityBudgetMultiplier(currentTextureQualityPreset_));
             NEO_LOG_INFOF(
                 "GPU",
-                "Texture streaming budget configured: %llu MiB.",
-                static_cast<unsigned long long>(textureStreamingBudgetBytes_ / (1024ull * 1024ull)));
+                "Texture streaming budget configured: %llu MiB (Base=%llu MiB Preset=%s).",
+                static_cast<unsigned long long>(textureStreamingBudgetBytes_ / (1024ull * 1024ull)),
+                static_cast<unsigned long long>(textureStreamingBaseBudgetBytes_ / (1024ull * 1024ull)),
+                TextureQualityLabel(currentTextureQualityPreset_));
         }
 
         void ConfigureSceneVrsSupport()

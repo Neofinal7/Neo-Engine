@@ -1164,6 +1164,8 @@
             lightingConstants.postProcessParams[2] = 1.0f;
             lightingConstants.postProcessParams[3] = 0.0f;
 
+            ApplyTextureQualitySettings(projectSettings.textureQuality);
+
             SceneFrameConstants sceneFrameConstants{};
             ToColumnMajorMatrix(viewProj, sceneFrameConstants.viewProj);
             sceneFrameConstants.cameraPosition[0] = cameraPosition.x;

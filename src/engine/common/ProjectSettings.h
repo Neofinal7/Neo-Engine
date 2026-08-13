@@ -47,6 +47,25 @@ namespace Neo::Engine::Internal
         "540 FPS"
     };
 
+    enum class TextureQualityPreset : int
+    {
+        Low = 0,
+        Medium,
+        High,
+        Ultra,
+        Max,
+        Count
+    };
+
+    inline constexpr std::array<const char*, static_cast<std::size_t>(TextureQualityPreset::Count)> kTextureQualityLabels
+    {
+        "Low",
+        "Medium",
+        "High",
+        "Ultra",
+        "Max"
+    };
+
     enum class AntiAliasingMode : int
     {
         None = 0,
@@ -67,6 +86,7 @@ namespace Neo::Engine::Internal
         float editorScale = 0.9f;
         bool vsyncEnabled = true;
         FrameLimitMode frameLimit = FrameLimitMode::Uncapped;
+        TextureQualityPreset textureQuality = TextureQualityPreset::Ultra;
         AntiAliasingMode antiAliasingMode = AntiAliasingMode::Smaa;
         SmaaPreset smaaPreset = SmaaPreset::High;
         float smaaThreshold = 0.1f;
@@ -84,6 +104,10 @@ namespace Neo::Engine::Internal
     const char* FrameLimitLabel(FrameLimitMode mode);
     int FrameLimitFps(FrameLimitMode mode);
     bool IsUncappedFrameLimit(FrameLimitMode mode);
+    const char* TextureQualityLabel(TextureQualityPreset preset);
+    unsigned int TextureQualityMaxDimension(TextureQualityPreset preset);
+    unsigned int TextureQualityMipDrop(TextureQualityPreset preset);
+    float TextureQualityBudgetMultiplier(TextureQualityPreset preset);
     void ClampSmaaSettings(ProjectSettingsState& state);
     void ClampProjectSettings(ProjectSettingsState& state);
     const char* TonemapOperatorLabel(ProjectSettingsState::TonemapOperator op);

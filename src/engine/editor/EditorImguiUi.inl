@@ -3781,6 +3781,34 @@
 
                 });
 
+            drawCategory("Textures", "texture quality streaming mip vram budget resolution mips compression", [&]
+                {
+                    ImGui::TextDisabled("Texture streaming quality, resolution caps, and VRAM budget controls.");
+
+                    ImGui::TextUnformatted("Quality Preset");
+                    resetProjectProperty(
+                        "ProjectTextureQuality",
+                        projectSettings_.textureQuality == defaultSettings.textureQuality,
+                        [&] { projectSettings_.textureQuality = defaultSettings.textureQuality; });
+                    ImGui::Text("Current: %s", TextureQualityLabel(projectSettings_.textureQuality));
+                    int textureQualityIndex = static_cast<int>(projectSettings_.textureQuality);
+                    if (ImGui::Combo("##ProjectTextureQuality", &textureQualityIndex, "Low (512 max)\0Medium (1024 max)\0High (2048 max)\0Ultra (4096 max)\0Max (Uncapped)\0"))
+                    {
+                        projectSettings_.textureQuality = static_cast<TextureQualityPreset>(
+                            std::clamp(
+                                textureQualityIndex,
+                                0,
+                                static_cast<int>(TextureQualityPreset::Count) - 1));
+                        ClampProjectSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+
+                    ImGui::Spacing();
+                    ImGui::BulletText("Max Resolution: %ux%u", TextureQualityMaxDimension(projectSettings_.textureQuality), TextureQualityMaxDimension(projectSettings_.textureQuality));
+                    ImGui::BulletText("Mip Bias/Drop: %u mip level(s)", TextureQualityMipDrop(projectSettings_.textureQuality));
+                    ImGui::BulletText("Streaming Budget: %.0f%% scale", TextureQualityBudgetMultiplier(projectSettings_.textureQuality) * 100.0f);
+                });
+
             drawCategory("Post Processing", "post processing tonemap tonemapper aces reinhard none exposure gamma highlight contrast emissive", [&]
                 {
                     ImGui::TextDisabled("Final fullscreen post pass controls.");

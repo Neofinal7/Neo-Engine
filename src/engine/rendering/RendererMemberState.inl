@@ -289,7 +289,6 @@
         std::vector<SceneVertex> sceneLineScratch_{};
         std::vector<SceneVertex> sceneOverlayLineScratch_{};
         std::vector<SceneVertex> cachedSceneLineScratch_{};
-        std::vector<SceneVertex> cachedSceneOverlayLineScratch_{};
         std::unordered_map<std::string, SmaaPipelineVariant> smaaPipelineVariants_{};
         GpuSubmesh cubeMesh_{};
         Bounds3f cubeMeshBounds_{};
@@ -301,13 +300,8 @@
         std::unordered_map<std::string, std::vector<std::size_t>> textureArrayBatchLookup_{};
         std::unordered_map<std::string, ShaderTextureOverrideCacheEntry> shaderTextureOverrideCache_{};
         std::unordered_map<std::string, ShaderCacheEntry> shaderCache_{};
-        // FrameRenderGraph records retain pointers to cache entries while a
-        // graph is being built. std::unordered_map rehashing would invalidate
-        // those pointers as additional transient textures are created.
         std::map<std::string, RenderGraphTextureCacheEntry> renderGraphTransientTextures_{};
 
-        // Reserve capacity for caches to reduce hash map reallocations and improve cache locality
-        // Note: For future optimization, consider path-based integer IDs with dense hash maps (e.g., Abseil flat_hash_map)
         void InitializeCacheReserves()
         {
             meshCache_.reserve(128);
@@ -315,15 +309,18 @@
             textureArrayBatchLookup_.reserve(64);
             shaderTextureOverrideCache_.reserve(64);
             shaderCache_.reserve(32);
-            textureArrayBatches_.reserve(64);  // Reserve to prevent reallocations that invalidate indices in textureArrayBatchLookup_
+            textureArrayBatches_.reserve(64);
         }
+
         std::uint64_t textureStreamingFrame_ = 0;
         std::uint64_t textureStreamingTickMs_ = 0;
         std::uint64_t nextSceneAssetRefreshTickMs_ = 0;
         std::uint64_t nextSceneAssetHotReloadPollTickMs_ = 0;
         std::uint64_t nextTextureBudgetEnforcementTickMs_ = 0;
         std::uint64_t textureStreamingResidentBytes_ = 0;
+        std::uint64_t textureStreamingBaseBudgetBytes_ = 96ull * 1024ull * 1024ull;
         std::uint64_t textureStreamingBudgetBytes_ = 96ull * 1024ull * 1024ull;
+        TextureQualityPreset currentTextureQualityPreset_ = TextureQualityPreset::Ultra;
         bool textureStreamingResidentBytesDirty_ = true;
         bool textureStreamingHasUnloadedDescriptors_ = false;
         bool textureAssetValidationDirty_ = true;
@@ -342,21 +339,13 @@
         UINT cachedInverseViewProjWidth_ = 0;
         UINT cachedInverseViewProjHeight_ = 0;
         bool cachedInverseViewProjValid_ = false;
-        // Cached geometry draw items are rebuilt only when scene node assets
-        // or material bindings change, not when transforms or the camera move.
-        // This prevents
-        // ResolveGeometryPipeline / ResolveNodeTexture (which allocate strings,
-        // probe hash maps, and periodically issue filesystem syscalls) from
-        // running on every frame during camera movement.
         std::vector<GeometryDrawItem> cachedGeometryDrawItems_{};
         std::uint64_t cachedGeometryDrawItemsEpoch_ = std::numeric_limits<std::uint64_t>::max();
         bool cachedGeometryDrawItemsValid_ = false;
         std::vector<CachedGeometryNodeState> cachedGeometryNodeStates_{};
-
-        // One ordered, non-owning scene view is built at the start of each
-        // render call and reused by all renderer traversal work below.
         std::vector<SceneNodeViewSnapshotEntry> sceneNodeSnapshot_{};
         std::vector<entt::entity> sceneEntities_{};
+        std::vector<SceneVertex> cachedSceneOverlayLineScratch_{};
         std::vector<std::uint8_t> selectedSceneNodes_{};
         std::vector<entt::entity> physicsEntities_{};
         std::vector<SceneTraversalBuildResult> traversalBuildResults_{};

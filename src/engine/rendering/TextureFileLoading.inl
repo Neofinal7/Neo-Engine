@@ -46,7 +46,7 @@
             std::string& outError)
         {
             constexpr UINT kMaximumTextureDimension = 16384u;
-            constexpr std::uint64_t kMaximumTextureBytes = 256ull * 1024ull * 1024ull;
+            constexpr std::uint64_t kMaximumTextureBytes = 1024ull * 1024ull * 1024ull;
 
             NEO_LOG_DEBUGF("Textures", "Decoding image texture: %s.", texturePath.generic_string().c_str());
 
@@ -127,6 +127,66 @@
             return true;
         }
 
+        void GenerateRgba8MipChain(
+            const std::uint8_t* topPixels,
+            UINT width,
+            UINT height,
+            std::vector<std::vector<std::uint8_t>>& outMips)
+        {
+            const UINT mipCount = ExpectedMipCount(width, height);
+            outMips.clear();
+            outMips.resize(mipCount);
+
+            const std::size_t topBytes = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u;
+            outMips[0].resize(topBytes);
+            std::memcpy(outMips[0].data(), topPixels, topBytes);
+
+            UINT prevWidth = width;
+            UINT prevHeight = height;
+
+            for (UINT mip = 1; mip < mipCount; ++mip)
+            {
+                const UINT curWidth = std::max(1u, prevWidth >> 1u);
+                const UINT curHeight = std::max(1u, prevHeight >> 1u);
+                const std::size_t curBytes = static_cast<std::size_t>(curWidth) * static_cast<std::size_t>(curHeight) * 4u;
+                outMips[mip].resize(curBytes);
+
+                const std::uint8_t* src = outMips[mip - 1].data();
+                std::uint8_t* dst = outMips[mip].data();
+
+                for (UINT y = 0; y < curHeight; ++y)
+                {
+                    const UINT srcY0 = std::min(y * 2u, prevHeight - 1u);
+                    const UINT srcY1 = std::min(y * 2u + 1u, prevHeight - 1u);
+
+                    for (UINT x = 0; x < curWidth; ++x)
+                    {
+                        const UINT srcX0 = std::min(x * 2u, prevWidth - 1u);
+                        const UINT srcX1 = std::min(x * 2u + 1u, prevWidth - 1u);
+
+                        const std::uint8_t* p00 = src + (static_cast<std::size_t>(srcY0) * prevWidth + srcX0) * 4u;
+                        const std::uint8_t* p10 = src + (static_cast<std::size_t>(srcY0) * prevWidth + srcX1) * 4u;
+                        const std::uint8_t* p01 = src + (static_cast<std::size_t>(srcY1) * prevWidth + srcX0) * 4u;
+                        const std::uint8_t* p11 = src + (static_cast<std::size_t>(srcY1) * prevWidth + srcX1) * 4u;
+
+                        std::uint8_t* outPixel = dst + (static_cast<std::size_t>(y) * curWidth + x) * 4u;
+
+                        for (int c = 0; c < 4; ++c)
+                        {
+                            const std::uint32_t sum = static_cast<std::uint32_t>(p00[c])
+                                + static_cast<std::uint32_t>(p10[c])
+                                + static_cast<std::uint32_t>(p01[c])
+                                + static_cast<std::uint32_t>(p11[c]);
+                            outPixel[c] = static_cast<std::uint8_t>((sum + 2u) >> 2u);
+                        }
+                    }
+                }
+
+                prevWidth = curWidth;
+                prevHeight = curHeight;
+            }
+        }
+
         bool CreateTextureFromPixels(
             const std::uint8_t* pixels,
             UINT width,
@@ -137,7 +197,7 @@
             std::string& outError)
         {
             constexpr UINT kMaximumTextureDimension = 16384u;
-            constexpr std::uint64_t kMaximumTextureBytes = 256ull * 1024ull * 1024ull;
+            constexpr std::uint64_t kMaximumTextureBytes = 1024ull * 1024ull * 1024ull;
             if (pixels == nullptr
                 || width == 0
                 || height == 0
@@ -149,7 +209,12 @@
                 NEO_LOG_ERROR("Textures", outError);
                 return false;
             }
-            NEO_LOG_DEBUGF("Textures", "Uploading RGBA texture to GPU: %ux%u (%s).", width, height, srgb ? "sRGB" : "linear");
+
+            std::vector<std::vector<std::uint8_t>> mipChain;
+            GenerateRgba8MipChain(pixels, width, height, mipChain);
+            const UINT mipCount = static_cast<UINT>(mipChain.size());
+
+            NEO_LOG_DEBUGF("Textures", "Uploading RGBA texture to GPU: %ux%u mips=%u (%s).", width, height, mipCount, srgb ? "sRGB" : "linear");
             D3D12_HEAP_PROPERTIES defaultHeap{};
             defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
 
@@ -158,7 +223,7 @@
             textureDesc.Width = width;
             textureDesc.Height = height;
             textureDesc.DepthOrArraySize = 1;
-            textureDesc.MipLevels = 1;
+            textureDesc.MipLevels = static_cast<UINT16>(mipCount);
             textureDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
             textureDesc.SampleDesc.Count = 1;
             textureDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
@@ -173,12 +238,12 @@
                     IID_PPV_ARGS(&outTexture)),
                 "Failed to create texture resource.");
 
+            std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(mipCount);
+            std::vector<UINT> numRows(mipCount);
+            std::vector<UINT64> rowBytes(mipCount);
             UINT64 uploadBytes = 0;
-            D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
-            UINT numRows = 0;
-            UINT64 rowBytes = 0;
-            device_->GetCopyableFootprints(&textureDesc, 0, 1, 0, &footprint, &numRows, &rowBytes, &uploadBytes);
-            if (uploadBytes == 0 || uploadBytes > 512ull * 1024ull * 1024ull || footprint.Footprint.RowPitch < width * 4u)
+            device_->GetCopyableFootprints(&textureDesc, 0, mipCount, 0, footprints.data(), numRows.data(), rowBytes.data(), &uploadBytes);
+            if (uploadBytes == 0 || uploadBytes > 1024ull * 1024ull * 1024ull)
             {
                 outError = "Texture upload footprint is invalid.";
                 outTexture.Reset();
@@ -210,25 +275,39 @@
 
             std::uint8_t* mapped = nullptr;
             ThrowIfFailed(uploadResource->Map(0, nullptr, reinterpret_cast<void**>(&mapped)), "Failed to map texture upload buffer.");
-            for (UINT row = 0; row < height; ++row)
+            
+            UINT curWidth = width;
+            UINT curHeight = height;
+            for (UINT mip = 0; mip < mipCount; ++mip)
             {
-                const std::uint8_t* sourceRow = pixels + static_cast<std::size_t>(row) * static_cast<std::size_t>(width) * 4u;
-                std::uint8_t* destinationRow = mapped + footprint.Offset + static_cast<std::size_t>(row) * footprint.Footprint.RowPitch;
-                std::memcpy(destinationRow, sourceRow, static_cast<std::size_t>(width) * 4u);
+                const auto& footprint = footprints[mip];
+                const std::uint8_t* mipPixels = mipChain[mip].data();
+                for (UINT row = 0; row < curHeight; ++row)
+                {
+                    const std::uint8_t* sourceRow = mipPixels + static_cast<std::size_t>(row) * static_cast<std::size_t>(curWidth) * 4u;
+                    std::uint8_t* destinationRow = mapped + footprint.Offset + static_cast<std::size_t>(row) * footprint.Footprint.RowPitch;
+                    std::memcpy(destinationRow, sourceRow, static_cast<std::size_t>(curWidth) * 4u);
+                }
+                curWidth = std::max(1u, curWidth >> 1u);
+                curHeight = std::max(1u, curHeight >> 1u);
             }
             uploadResource->Unmap(0, nullptr);
 
-            D3D12_TEXTURE_COPY_LOCATION destination{};
-            destination.pResource = outTexture.Get();
-            destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-            destination.SubresourceIndex = 0;
+            for (UINT mip = 0; mip < mipCount; ++mip)
+            {
+                D3D12_TEXTURE_COPY_LOCATION destination{};
+                destination.pResource = outTexture.Get();
+                destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                destination.SubresourceIndex = mip;
 
-            D3D12_TEXTURE_COPY_LOCATION source{};
-            source.pResource = uploadResource.Get();
-            source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-            source.PlacedFootprint = footprint;
+                D3D12_TEXTURE_COPY_LOCATION source{};
+                source.pResource = uploadResource.Get();
+                source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+                source.PlacedFootprint = footprints[mip];
 
-            commandList_->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+                commandList_->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+            }
+
             const D3D12_RESOURCE_BARRIER toShaderResource = TransitionBarrier(outTexture.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             commandList_->ResourceBarrier(1, &toShaderResource);
 
@@ -237,20 +316,20 @@
             srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
             srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             srvDesc.Texture2D.MostDetailedMip = 0;
-            srvDesc.Texture2D.MipLevels = 1;
+            srvDesc.Texture2D.MipLevels = mipCount;
             srvDesc.Texture2D.PlaneSlice = 0;
             srvDesc.Texture2D.ResourceMinLODClamp = 0.0f;
             device_->CreateShaderResourceView(outTexture.Get(), &srvDesc, srvCpu);
 
             frameUploadGarbage_[frameIndex_].push_back(uploadResource);
-            NEO_LOG_DEBUGF("Textures", "RGBA texture upload queued: %ux%u.", width, height);
+            NEO_LOG_DEBUGF("Textures", "RGBA texture upload queued with full mip chain: %ux%u (mips=%u).", width, height, mipCount);
             return true;
         }
 
         bool LoadDdsDxt1(const std::filesystem::path& texturePath, bool srgb, DdsTextureData& outTexture, std::string& outError)
         {
             constexpr UINT kMaximumTextureDimension = 16384u;
-            constexpr std::uint64_t kMaximumTextureBytes = 256ull * 1024ull * 1024ull;
+            constexpr std::uint64_t kMaximumTextureBytes = 1024ull * 1024ull * 1024ull;
             outTexture = {};
 
             NEO_LOG_DEBUGF("Textures", "Reading DDS texture: %s (%s).", texturePath.generic_string().c_str(), srgb ? "sRGB" : "linear");

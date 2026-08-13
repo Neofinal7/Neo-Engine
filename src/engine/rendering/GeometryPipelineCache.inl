@@ -595,11 +595,6 @@
                     }
                 }
 
-                if (!validateTextures)
-                {
-                    break;
-                }
-
                 static constexpr std::array<bool, 5> kTextureSrgbFlags{ true, false, false, false, false };
                 for (std::size_t textureIndex = 0; textureIndex < plannedNode.explicitTexturePaths.size(); ++textureIndex)
                 {

@@ -878,6 +878,7 @@
             file << "projectVsyncEnabled=" << (projectSettings_.vsyncEnabled ? 1 : 0) << '\n';
             file << "projectFrameLimitMode=" << static_cast<int>(projectSettings_.frameLimit) << '\n';
             file << "projectAntiAliasingMode=" << static_cast<int>(projectSettings_.antiAliasingMode) << '\n';
+            file << "projectTextureQuality=" << static_cast<int>(projectSettings_.textureQuality) << '\n';
             file << "projectSmaaPreset=" << static_cast<int>(projectSettings_.smaaPreset) << '\n';
             file << "projectSmaaThreshold=" << projectSettings_.smaaThreshold << '\n';
             file << "projectSmaaMaxSearchSteps=" << projectSettings_.smaaMaxSearchSteps << '\n';
@@ -1076,6 +1077,14 @@
                     else if (key == "projectSmaaCornerRounding")
                     {
                         projectSettings_.smaaCornerRounding = std::stoi(value);
+                    }
+                    else if (key == "projectTextureQuality")
+                    {
+                        projectSettings_.textureQuality = static_cast<TextureQualityPreset>(
+                            std::clamp(
+                                std::stoi(value),
+                                0,
+                                static_cast<int>(TextureQualityPreset::Count) - 1));
                     }
                     else if (key == "projectTonemapOperator")
                     {

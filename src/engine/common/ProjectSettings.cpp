@@ -70,6 +70,64 @@ namespace Neo::Engine::Internal
         return mode == FrameLimitMode::Uncapped;
     }
 
+    const char* TextureQualityLabel(TextureQualityPreset preset)
+    {
+        const int index = std::clamp(static_cast<int>(preset), 0, static_cast<int>(TextureQualityPreset::Count) - 1);
+        return kTextureQualityLabels[static_cast<std::size_t>(index)];
+    }
+
+    unsigned int TextureQualityMaxDimension(TextureQualityPreset preset)
+    {
+        switch (preset)
+        {
+        case TextureQualityPreset::Low:
+            return 512u;
+        case TextureQualityPreset::Medium:
+            return 1024u;
+        case TextureQualityPreset::High:
+            return 2048u;
+        case TextureQualityPreset::Ultra:
+            return 4096u;
+        case TextureQualityPreset::Max:
+        default:
+            return 16384u;
+        }
+    }
+
+    unsigned int TextureQualityMipDrop(TextureQualityPreset preset)
+    {
+        switch (preset)
+        {
+        case TextureQualityPreset::Low:
+            return 2u;
+        case TextureQualityPreset::Medium:
+            return 1u;
+        case TextureQualityPreset::High:
+        case TextureQualityPreset::Ultra:
+        case TextureQualityPreset::Max:
+        default:
+            return 0u;
+        }
+    }
+
+    float TextureQualityBudgetMultiplier(TextureQualityPreset preset)
+    {
+        switch (preset)
+        {
+        case TextureQualityPreset::Low:
+            return 0.35f;
+        case TextureQualityPreset::Medium:
+            return 0.60f;
+        case TextureQualityPreset::High:
+            return 1.00f;
+        case TextureQualityPreset::Ultra:
+            return 1.50f;
+        case TextureQualityPreset::Max:
+        default:
+            return 2.00f;
+        }
+    }
+
     void ClampSmaaSettings(ProjectSettingsState& state)
     {
         state.smaaThreshold = ClampFinite(state.smaaThreshold, 0.10f, 0.01f, 1.0f);
@@ -86,6 +144,8 @@ namespace Neo::Engine::Internal
         state.smaaPreset = static_cast<SmaaPreset>(smaaPresetIndex);
         const int antiAliasingModeIndex = std::clamp(static_cast<int>(state.antiAliasingMode), 0, static_cast<int>(AntiAliasingMode::Count) - 1);
         state.antiAliasingMode = static_cast<AntiAliasingMode>(antiAliasingModeIndex);
+        const int textureQualityIndex = std::clamp(static_cast<int>(state.textureQuality), 0, static_cast<int>(TextureQualityPreset::Count) - 1);
+        state.textureQuality = static_cast<TextureQualityPreset>(textureQualityIndex);
         const int frameLimitIndex = std::clamp(static_cast<int>(state.frameLimit), 0, static_cast<int>(FrameLimitMode::Count) - 1);
         state.frameLimit = static_cast<FrameLimitMode>(frameLimitIndex);
         const int tonemapIndex = std::clamp(static_cast<int>(state.tonemapOperator), 0, static_cast<int>(ProjectSettingsState::TonemapOperator::Count) - 1);

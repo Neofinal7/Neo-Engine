@@ -260,18 +260,71 @@
                 return false;
             }
 
+            const UINT mipDrop = std::min(
+                TextureQualityMipDrop(currentTextureQualityPreset_),
+                batch.mipCount > 1u ? batch.mipCount - 1u : 0u);
+
             D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
             srvDesc.Format = batch.format;
             srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
             srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            srvDesc.Texture2DArray.MostDetailedMip = 0;
-            srvDesc.Texture2DArray.MipLevels = batch.mipCount;
+            srvDesc.Texture2DArray.MostDetailedMip = mipDrop;
+            srvDesc.Texture2DArray.MipLevels = batch.mipCount > mipDrop ? batch.mipCount - mipDrop : 1u;
             srvDesc.Texture2DArray.FirstArraySlice = entry.arraySlice;
             srvDesc.Texture2DArray.ArraySize = 1;
             srvDesc.Texture2DArray.PlaneSlice = 0;
-            srvDesc.Texture2DArray.ResourceMinLODClamp = 0.0f;
+            srvDesc.Texture2DArray.ResourceMinLODClamp = static_cast<float>(mipDrop);
             device_->CreateShaderResourceView(batch.resource.Get(), &srvDesc, entry.srvCpu);
             return true;
+        }
+
+        void ApplyTextureQualitySettings(TextureQualityPreset preset)
+        {
+            if (currentTextureQualityPreset_ == preset)
+            {
+                return;
+            }
+
+            currentTextureQualityPreset_ = preset;
+            textureStreamingBudgetBytes_ = static_cast<std::uint64_t>(
+                static_cast<double>(textureStreamingBaseBudgetBytes_) * TextureQualityBudgetMultiplier(preset));
+
+            NEO_LOG_INFOF(
+                "Textures",
+                "Applied texture quality preset: %s (MaxDim=%u MipDrop=%u Budget=%llu MiB).",
+                TextureQualityLabel(preset),
+                TextureQualityMaxDimension(preset),
+                TextureQualityMipDrop(preset),
+                static_cast<unsigned long long>(textureStreamingBudgetBytes_ / (1024ull * 1024ull)));
+
+            for (auto& [key, entry] : textureCache_)
+            {
+                (void)key;
+                if (entry.loaded && entry.arrayAllocated && entry.descriptorAllocated)
+                {
+                    std::string error;
+                    CreateTextureArraySliceView(entry, error);
+                }
+                else if (entry.loaded && entry.resource != nullptr && entry.descriptorAllocated)
+                {
+                    const UINT mipDrop = std::min(
+                        TextureQualityMipDrop(currentTextureQualityPreset_),
+                        entry.mipCount > 1u ? entry.mipCount - 1u : 0u);
+
+                    D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+                    srvDesc.Format = entry.format;
+                    srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+                    srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                    srvDesc.Texture2D.MostDetailedMip = mipDrop;
+                    srvDesc.Texture2D.MipLevels = entry.mipCount > mipDrop ? entry.mipCount - mipDrop : 1u;
+                    srvDesc.Texture2D.PlaneSlice = 0;
+                    srvDesc.Texture2D.ResourceMinLODClamp = static_cast<float>(mipDrop);
+                    device_->CreateShaderResourceView(entry.resource.Get(), &srvDesc, entry.srvCpu);
+                }
+            }
+
+            textureStreamingResidentBytesDirty_ = true;
+            RegisterSceneDependencyChange();
         }
 
         struct UploadMipData
