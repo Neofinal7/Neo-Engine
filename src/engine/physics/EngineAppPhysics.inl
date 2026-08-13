@@ -341,6 +341,14 @@
         };
 
     public:
+        struct FrameStats
+        {
+            double stepMilliseconds = 0.0;
+            std::uint32_t bodyCount = 0;
+            std::uint32_t substeps = 0;
+            bool active = false;
+        };
+
         void SetJobSystem(Neo::Core::JobSystem* jobSystem)
         {
             if (initialized_)
@@ -451,6 +459,7 @@
             sharedJobSystem_.reset();
             fallbackJobSystem_.reset();
             initialized_ = false;
+            frameStats_ = {};
             NEO_LOG_INFO("Physics", "Physics world stopped.");
         }
 
@@ -458,15 +467,21 @@
         {
             if (!initialized_)
             {
+                frameStats_ = {};
                 return;
             }
 
             if (!std::isfinite(deltaSeconds) || deltaSeconds <= 0.0f)
             {
                 NEO_LOG_WARNINGF("Physics", "Ignoring invalid physics delta time: %f.", deltaSeconds);
+                frameStats_.stepMilliseconds = 0.0;
+                frameStats_.bodyCount = static_cast<std::uint32_t>(sceneBodies_.size());
+                frameStats_.substeps = 0;
+                frameStats_.active = false;
                 return;
             }
 
+            const auto stepStart = std::chrono::steady_clock::now();
             accumulator_ = std::min(
                 accumulator_ + std::min(deltaSeconds, 0.25f),
                 kPhysicsFixedDelta * static_cast<float>(kPhysicsMaxSubsteps));
@@ -480,6 +495,25 @@
                 accumulator_ -= kPhysicsFixedDelta;
                 ++substepsThisFrame_;
             }
+
+            const auto stepEnd = std::chrono::steady_clock::now();
+            frameStats_.stepMilliseconds = std::chrono::duration<double, std::milli>(stepEnd - stepStart).count();
+            frameStats_.bodyCount = static_cast<std::uint32_t>(sceneBodies_.size());
+            frameStats_.substeps = static_cast<std::uint32_t>(substepsThisFrame_);
+            frameStats_.active = true;
+        }
+
+        void MarkFrameInactive()
+        {
+            frameStats_.stepMilliseconds = 0.0;
+            frameStats_.bodyCount = static_cast<std::uint32_t>(sceneBodies_.size());
+            frameStats_.substeps = 0;
+            frameStats_.active = false;
+        }
+
+        const FrameStats& GetFrameStats() const noexcept
+        {
+            return frameStats_;
         }
 
         void RebuildSceneBodies(
@@ -667,6 +701,8 @@
             previousSceneBodyPoses_ = currentSceneBodyPoses_;
             accumulator_ = 0.0f;
             substepsThisFrame_ = 0;
+            frameStats_.bodyCount = static_cast<std::uint32_t>(sceneBodies_.size());
+            frameStats_.substeps = 0;
             NEO_LOG_INFOF("Physics", "Scene physics rebuild complete. Candidates=%zu Bodies=%zu CollisionMeshes=%zu.", candidateEntities.size(), sceneBodies_.size(), uniqueCollisionMeshPaths.size());
         }
 
@@ -684,6 +720,8 @@
                 sceneBodyKeepUpright_.clear();
                 accumulator_ = 0.0f;
                 substepsThisFrame_ = 0;
+                frameStats_.bodyCount = 0;
+                frameStats_.substeps = 0;
                 return;
             }
 
@@ -699,6 +737,8 @@
             sceneBodyKeepUpright_.clear();
             accumulator_ = 0.0f;
             substepsThisFrame_ = 0;
+            frameStats_.bodyCount = 0;
+            frameStats_.substeps = 0;
         }
 
         bool TryGetSceneBodyTransform(entt::entity entity, TransformState& outTransform) const
@@ -1528,5 +1568,6 @@
         std::unordered_map<std::string, CollisionMeshCacheEntry> collisionMeshCache_{};
         float accumulator_ = 0.0f;
         int substepsThisFrame_ = 0;
+        FrameStats frameStats_{};
     };
 

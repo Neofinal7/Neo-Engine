@@ -130,6 +130,8 @@
             sceneGBufferAlbedoTexture_.Reset();
             sceneGBufferNormalTexture_.Reset();
             sceneGBufferMaterialTexture_.Reset();
+            sceneOcclusionDepthValid_ = false;
+            sceneOcclusionHistoryValid_ = false;
 
             if (sceneDsvHeap_ == nullptr)
             {
@@ -318,7 +320,10 @@
             // Pre-allocate post-process volume buffer descriptor
             if (!scenePostProcessVolumeDisplaySrvAllocated_)
             {
-                sceneDescriptorAllocator_.Allocate(&scenePostProcessVolumeSrvCpu_, &scenePostProcessVolumeSrvGpu_);
+                sceneDescriptorAllocator_.AllocateRange(
+                    kSceneRenderSlotCount,
+                    &scenePostProcessVolumeSrvCpu_,
+                    &scenePostProcessVolumeSrvGpu_);
                 scenePostProcessVolumeDisplaySrvAllocated_ = true;
             }
 

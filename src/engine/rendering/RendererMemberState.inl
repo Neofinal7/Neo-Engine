@@ -72,6 +72,13 @@
         HANDLE fenceEvent_ = nullptr;
         UINT rtvDescriptorSize_ = 0;
         UINT frameIndex_ = 0;
+        // A frame can record the main viewport and editor previews before the
+        // command list is submitted. Keep each render call in its own upload,
+        // descriptor, and indirect-buffer slice so later calls cannot rewrite
+        // data referenced by earlier commands.
+        static constexpr UINT kSceneRenderCallsPerFrame = 4;
+        static constexpr UINT kSceneRenderSlotCount = kFrameCount * kSceneRenderCallsPerFrame;
+        UINT sceneRenderCallIndex_ = 0;
         UINT64 nextFenceValue_ = 1;
         std::array<UINT64, kFrameCount> fenceValues_{};
         std::array<float, 4> clearColor_{ 0.03f, 0.07f, 0.12f, 1.0f };
@@ -89,11 +96,14 @@
         bool sceneVrs1AdditionalRatesSupported_ = false;
         bool sceneVrs1CanChange_ = false;
         ComPtr<ID3D12RootSignature> sceneGeometryRootSignature_;
+        ComPtr<ID3D12RootSignature> sceneFrustumCullRootSignature_;
         ComPtr<ID3D12RootSignature> sceneLightingRootSignature_;
         ComPtr<ID3D12RootSignature> sceneLineRootSignature_;
         ComPtr<ID3D12RootSignature> sceneSmaaRootSignature_;
         ComPtr<ID3D12RootSignature> sceneTonemapRootSignature_;
         ComPtr<ID3D12PipelineState> defaultGeometryPso_;
+        ComPtr<ID3D12PipelineState> sceneFrustumCullPso_;
+        ComPtr<ID3D12CommandSignature> sceneGeometryIndirectCommandSignature_;
         ComPtr<ID3D12PipelineState> sceneLightingPso_;
         ComPtr<ID3D12PipelineState> sceneLinePso_;
         ComPtr<ID3D12PipelineState> sceneOverlayLinePso_;
@@ -105,6 +115,7 @@
         ComPtr<ID3D12PipelineState> sceneSelectionStencilPso_;
         ComPtr<ID3D12PipelineState> sceneSelectionOutlinePso_;
         ComPtr<IDxcBlob> sceneGeometryVertexShader_;
+        ComPtr<IDxcBlob> sceneFrustumCullShader_;
         ComPtr<ID3D12DescriptorHeap> sceneSrvHeap_;
         ComPtr<ID3D12DescriptorHeap> sceneRtvHeap_;
         ComPtr<ID3D12DescriptorHeap> sceneDsvHeap_;
@@ -120,6 +131,12 @@
         ComPtr<ID3D12Resource> sceneObjectConstantBuffer_;
         ComPtr<ID3D12Resource> sceneGeometryInstanceBuffer_;
         ComPtr<ID3D12Resource> sceneSelectionInstanceBuffer_;
+        ComPtr<ID3D12Resource> sceneGeometryCullingDataBuffer_;
+        ComPtr<ID3D12Resource> sceneGeometryVisibleInstanceBuffer_;
+        ComPtr<ID3D12Resource> sceneGeometryIndirectCommandBuffer_;
+        ComPtr<ID3D12Resource> sceneGeometryIndirectCommandUploadBuffer_;
+        ComPtr<ID3D12Resource> sceneGeometryIndirectCommandReadbackBuffer_;
+        ComPtr<ID3D12Resource> sceneFrustumCullConstantBuffer_;
         ComPtr<ID3D12Resource> sceneLightingConstantBuffer_;
         ComPtr<ID3D12Resource> scenePostProcessVolumeBuffer_;
         ComPtr<ID3D12Resource> defaultWhiteTexture_;
@@ -131,6 +148,10 @@
         std::uint8_t* sceneObjectConstantBufferMapped_ = nullptr;
         std::uint8_t* sceneGeometryInstanceBufferMapped_ = nullptr;
         std::uint8_t* sceneSelectionInstanceBufferMapped_ = nullptr;
+        std::uint8_t* sceneGeometryCullingDataBufferMapped_ = nullptr;
+        std::uint8_t* sceneGeometryIndirectCommandUploadMapped_ = nullptr;
+        std::uint8_t* sceneGeometryIndirectCommandReadbackMapped_ = nullptr;
+        std::uint8_t* sceneFrustumCullConstantBufferMapped_ = nullptr;
         std::uint8_t* sceneLightingConstantBufferMapped_ = nullptr;
         std::uint8_t* scenePostProcessVolumeBufferMapped_ = nullptr;
         SceneVertex* sceneLineMapped_ = nullptr;
@@ -140,6 +161,12 @@
         UINT sceneObjectConstantBufferCapacity_ = 0;
         UINT sceneGeometryInstanceBufferCapacity_ = 0;
         UINT sceneSelectionInstanceBufferCapacity_ = 0;
+        UINT sceneGeometryCullingDataBufferCapacity_ = 0;
+        UINT sceneGeometryVisibleInstanceBufferCapacity_ = 0;
+        UINT sceneGeometryIndirectCommandBufferCapacity_ = 0;
+        UINT sceneGeometryIndirectCommandUploadCapacity_ = 0;
+        UINT sceneGeometryIndirectCommandReadbackCapacity_ = 0;
+        UINT sceneFrustumCullConstantBufferCapacity_ = 0;
         UINT sceneLightingConstantBufferCapacity_ = 0;
         UINT scenePostProcessVolumeBufferCapacity_ = 0;
         UINT sceneLineVertexCapacity_ = 0;
@@ -163,6 +190,10 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferNormalSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneGBufferMaterialSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthSrvCpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneFrustumCullSrvRangeCpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneFrustumCullSrvRangeGpu_{};
+        D3D12_CPU_DESCRIPTOR_HANDLE sceneFrustumCullUavRangeCpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE sceneFrustumCullUavRangeGpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaAreaSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE sceneSmaaSearchSrvCpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE defaultWhiteTextureSrvCpu_{};
@@ -173,6 +204,7 @@
         D3D12_GPU_DESCRIPTOR_HANDLE sceneGBufferNormalSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneGBufferMaterialSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneDepthSrvGpu_{};
+        bool sceneFrustumCullDescriptorsAllocated_ = false;
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaAreaSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaSearchSrvGpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE scenePostProcessVolumeSrvCpu_{};
@@ -231,6 +263,8 @@
         D3D12_RESOURCE_STATES sceneGBufferAlbedoState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         D3D12_RESOURCE_STATES sceneGBufferNormalState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         D3D12_RESOURCE_STATES sceneGBufferMaterialState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_RESOURCE_STATES sceneGeometryVisibleInstanceState_ = D3D12_RESOURCE_STATE_COMMON;
+        D3D12_RESOURCE_STATES sceneGeometryIndirectCommandState_ = D3D12_RESOURCE_STATE_COPY_DEST;
         UINT pendingSceneResizeWidth_ = 0;
         UINT pendingSceneResizeHeight_ = 0;
         std::uint64_t pendingSceneResizeTickMs_ = 0;
@@ -315,6 +349,7 @@
         // storage so a camera or physics update only rewrites instance data.
         std::vector<std::size_t> geometryDrawOrder_{};
         std::vector<GeometryInstanceData> geometryInstances_{};
+        std::vector<GeometryCullingInstanceData> geometryCullingInstances_{};
         std::vector<InstancedGeometryBatch> geometryBatches_{};
         std::vector<std::size_t> selectedGeometryDrawOrder_{};
         std::vector<GeometryInstanceData> selectedGeometryInstances_{};
@@ -327,12 +362,56 @@
         std::vector<PostProcessVolumeGpu> cachedPostProcessVolumeData_{};
         std::uint64_t geometryObjectConstantsVersion_ = 1;
         std::uint64_t geometryInstanceDataVersion_ = 1;
+        std::uint64_t geometryCullingDataVersion_ = 1;
         std::uint64_t selectedGeometryInstanceDataVersion_ = 1;
         std::uint64_t postProcessVolumeDataVersion_ = 1;
-        std::array<std::uint64_t, kFrameCount> uploadedObjectConstantsVersions_{};
-        std::array<std::uint64_t, kFrameCount> uploadedGeometryInstanceVersions_{};
-        std::array<std::uint64_t, kFrameCount> uploadedSelectionInstanceVersions_{};
-        std::array<std::uint64_t, kFrameCount> uploadedPostProcessVolumeVersions_{};
+        std::array<std::uint64_t, kSceneRenderSlotCount> uploadedObjectConstantsVersions_{};
+        std::array<std::uint64_t, kSceneRenderSlotCount> uploadedGeometryInstanceVersions_{};
+        std::array<std::uint64_t, kSceneRenderSlotCount> uploadedGeometryCullingDataVersions_{};
+        std::array<std::uint64_t, kSceneRenderSlotCount> uploadedSelectionInstanceVersions_{};
+        std::array<std::uint64_t, kSceneRenderSlotCount> uploadedPostProcessVolumeVersions_{};
+
+        bool gpuFrustumCullingEnabled_ = false;
+        bool gpuFrustumCullFrameReady_ = false;
+        bool gpuFrustumCullOcclusionEnabled_ = false;
+        UINT gpuFrustumCullInstanceCount_ = 0;
+        UINT gpuFrustumCullBatchCount_ = 0;
+        UINT64 gpuFrustumCullVisibleInstanceFrameOffset_ = 0;
+        UINT64 gpuFrustumCullIndirectCommandFrameOffset_ = 0;
+        UINT64 gpuFrustumCullIndirectCommandUploadFrameOffset_ = 0;
+        UINT gpuFrustumCullVisibleInstanceFrameStride_ = 0;
+        UINT gpuFrustumCullIndirectCommandFrameStride_ = 0;
+        D3D12_GPU_VIRTUAL_ADDRESS gpuFrustumCullVisibleInstanceFrameAddress_ = 0;
+        D3D12_GPU_VIRTUAL_ADDRESS gpuFrustumCullConstantAddress_ = 0;
+        UINT64 gpuFrustumCullIndirectCommandReadbackFrameOffset_ = 0;
+        UINT gpuFrustumCullIndirectCommandReadbackFrameStride_ = 0;
+        D3D12_GPU_DESCRIPTOR_HANDLE gpuFrustumCullSrvTableGpu_{};
+        D3D12_GPU_DESCRIPTOR_HANDLE gpuFrustumCullUavTableGpu_{};
+        std::array<UINT, kSceneRenderSlotCount> gpuFrustumCullReadbackBatchCounts_{};
+        std::array<UINT, kSceneRenderSlotCount> gpuFrustumCullReadbackSourceInstanceCounts_{};
+        std::array<UINT, kSceneRenderSlotCount> gpuFrustumCullReadbackFrameStrides_{};
+        struct GpuFrustumCullMainReadbackFrame
+        {
+            ComPtr<ID3D12Resource> buffer{};
+            std::uint8_t* mapped = nullptr;
+            UINT batchCount = 0;
+            UINT sourceInstanceCount = 0;
+            UINT frameStride = 0;
+            bool valid = false;
+        };
+        std::array<GpuFrustumCullMainReadbackFrame, kFrameCount> gpuFrustumCullMainReadbackFrames_{};
+        UINT gpuFrustumCullVisibleInstancesLastFrame_ = 0;
+        UINT gpuFrustumCullSourceInstancesLastFrame_ = 0;
+        bool gpuFrustumCullLastReadbackValid_ = false;
+
+        bool sceneOcclusionDepthValid_ = false;
+        bool sceneOcclusionHistoryValid_ = false;
+        std::array<float, 3> sceneOcclusionPreviousCameraPosition_{};
+        float sceneOcclusionPreviousCameraYaw_ = 0.0f;
+        float sceneOcclusionPreviousCameraPitch_ = 0.0f;
+        UINT sceneOcclusionPreviousWidth_ = 0;
+        UINT sceneOcclusionPreviousHeight_ = 0;
+        std::uint64_t sceneOcclusionPreviousGeometryInstanceDataVersion_ = 0;
 
         std::unique_ptr<FrameRenderGraph> sceneRenderGraph_{};
         ID3D12DescriptorHeap* trackedCommandDescriptorHeap_ = nullptr;

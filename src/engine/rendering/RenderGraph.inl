@@ -89,6 +89,7 @@
                 std::string name{};
                 RenderGraphPassType type = RenderGraphPassType::Graphics;
                 std::vector<TextureUse> uses{};
+                std::vector<UINT> explicitDependencies{};
                 std::function<void(FrameRenderGraph&)> execute{};
             };
 
@@ -115,6 +116,7 @@
                     pass.name.clear();
                     pass.type = RenderGraphPassType::Graphics;
                     pass.uses.clear();
+                    pass.explicitDependencies.clear();
                     pass.execute = {};
                 }
                 textureCount_ = 0;
@@ -167,8 +169,29 @@
                 pass.name = std::string(name);
                 pass.type = type;
                 pass.uses.clear();
+                pass.explicitDependencies.clear();
                 pass.execute = std::move(execute);
                 return static_cast<UINT>(passCount_ - 1);
+            }
+
+            void AddDependency(UINT beforePass, UINT afterPass)
+            {
+                if (beforePass >= passCount_ || afterPass >= passCount_)
+                {
+                    NEO_LOG_ERRORF(
+                        "RenderGraph",
+                        "Explicit dependency referenced invalid pass. Before=%u After=%u Passes=%zu.",
+                        beforePass,
+                        afterPass,
+                        passCount_);
+                    throw std::runtime_error("Render graph pass dependency is invalid.");
+                }
+
+                std::vector<UINT>& dependencies = passes_[afterPass].explicitDependencies;
+                if (std::find(dependencies.begin(), dependencies.end(), beforePass) == dependencies.end())
+                {
+                    dependencies.push_back(beforePass);
+                }
             }
 
             void ReadTexture(UINT passIndex, RenderGraphTextureHandle texture)
@@ -461,6 +484,14 @@
                         ++indegree_[after];
                     }
                 };
+
+                for (UINT passIndex = 0; passIndex < static_cast<UINT>(passCount_); ++passIndex)
+                {
+                    for (UINT dependency : passes_[passIndex].explicitDependencies)
+                    {
+                        addDependency(dependency, passIndex);
+                    }
+                }
 
                 auto isWriteAccess = [](RenderGraphAccess access)
                 {

@@ -105,6 +105,18 @@
                 return;
             }
 
+            if (frameIndex_ >= kFrameCount || sceneRenderCallIndex_ >= kSceneRenderCallsPerFrame)
+            {
+                NEO_LOG_WARNINGF(
+                    "Renderer",
+                    "Skipping scene render because the per-frame render-call slice budget was exceeded. Frame=%u Call=%u MaxCalls=%u.",
+                    frameIndex_,
+                    sceneRenderCallIndex_,
+                    kSceneRenderCallsPerFrame);
+                return;
+            }
+            const UINT frameUploadSlot = frameIndex_ * kSceneRenderCallsPerFrame + sceneRenderCallIndex_++;
+
             const auto sanitizeCameraPosition = [](float value)
                 {
                     return std::isfinite(value) ? std::clamp(value, -1000000.0f, 1000000.0f) : 0.0f;
@@ -901,6 +913,8 @@
 
                 geometryInstances.clear();
                 geometryInstances.reserve(geometryDrawOrder.size());
+                geometryCullingInstances_.clear();
+                geometryCullingInstances_.reserve(geometryDrawOrder.size());
                 geometryBatches.clear();
                 geometryBatches.reserve(geometryDrawOrder.size());
                 for (std::size_t sortedIndex = 0; sortedIndex < geometryDrawOrder.size(); ++sortedIndex)
@@ -908,6 +922,9 @@
                     const GeometryDrawItem& drawItem = geometryDrawItems[geometryDrawOrder[sortedIndex]];
                     const UINT firstInstance = CheckedSizeToUInt(geometryInstances.size(), "Geometry instance index overflow.");
                     geometryInstances.push_back(drawItem.instanceData);
+
+                    UINT cullingBatchIndex = 0;
+                    UINT cullingOutputFirstInstance = firstInstance;
 
                     if (!geometryBatches.empty())
                     {
@@ -920,22 +937,48 @@
                                 throw std::overflow_error("Geometry instance batch count overflow.");
                             }
                             ++previousBatch.instanceCount;
-                            continue;
+                            cullingBatchIndex = CheckedSizeToUInt(geometryBatches.size() - 1, "Geometry batch index overflow.");
+                            cullingOutputFirstInstance = previousBatch.firstInstance;
+                        }
+                        else
+                        {
+                            cullingBatchIndex = CheckedSizeToUInt(geometryBatches.size(), "Geometry batch index overflow.");
                         }
                     }
+                    else
+                    {
+                        cullingBatchIndex = 0;
+                    }
 
-                    InstancedGeometryBatch batch{};
-                    batch.pipelineState = drawItem.pipelineState;
-                    batch.submesh = drawItem.submesh;
-                    batch.constants = drawItem.constants;
-                    batch.firstInstance = firstInstance;
-                    batch.instanceCount = 1;
-                    geometryBatches.push_back(batch);
+                    if (geometryBatches.empty()
+                        || geometryBatches.back().instanceCount == 0
+                        || geometryBatches.back().firstInstance != cullingOutputFirstInstance
+                        || geometryBatches.back().submesh != drawItem.submesh
+                        || geometryBatches.back().pipelineState != drawItem.pipelineState
+                        || compareObjectConstants(geometryBatches.back().constants, drawItem.constants) != 0)
+                    {
+                        InstancedGeometryBatch batch{};
+                        batch.pipelineState = drawItem.pipelineState;
+                        batch.submesh = drawItem.submesh;
+                        batch.constants = drawItem.constants;
+                        batch.firstInstance = firstInstance;
+                        batch.instanceCount = 1;
+                        geometryBatches.push_back(batch);
+                        cullingBatchIndex = CheckedSizeToUInt(geometryBatches.size() - 1, "Geometry batch index overflow.");
+                        cullingOutputFirstInstance = firstInstance;
+                    }
+
+                    geometryCullingInstances_.push_back(
+                        MakeGeometryCullingInstanceData(
+                            drawItem.submesh,
+                            cullingBatchIndex,
+                            cullingOutputFirstInstance));
                 }
 
                 geometrySubmissionCacheValid_ = true;
                 ++geometryObjectConstantsVersion_;
                 ++geometryInstanceDataVersion_;
+                ++geometryCullingDataVersion_;
             }
             else if (geometryInstanceDataDirty)
             {
@@ -1031,17 +1074,21 @@
                 ++selectedGeometryInstanceDataVersion_;
             }
 
-            instancingStats_ = {};
-            instancingStats_.drawItems = CheckedSizeToUInt(geometryDrawItems.size(), "Geometry draw item count overflow.");
-            instancingStats_.batches = CheckedSizeToUInt(geometryBatches.size(), "Geometry batch count overflow.");
-            instancingStats_.totalInstances = CheckedSizeToUInt(geometryInstances.size(), "Geometry instance count overflow.");
-            for (const InstancedGeometryBatch& batch : geometryBatches)
+            if (!previewRender)
             {
-                instancingStats_.maxInstancesPerBatch = std::max(instancingStats_.maxInstancesPerBatch, batch.instanceCount);
-                if (batch.instanceCount > 1)
+                instancingStats_ = {};
+                instancingStats_.drawItems = CheckedSizeToUInt(geometryDrawItems.size(), "Geometry draw item count overflow.");
+                instancingStats_.sourceInstances = CheckedSizeToUInt(geometryInstances.size(), "Geometry source instance count overflow.");
+                instancingStats_.batches = CheckedSizeToUInt(geometryBatches.size(), "Geometry batch count overflow.");
+                instancingStats_.totalInstances = CheckedSizeToUInt(geometryInstances.size(), "Geometry instance count overflow.");
+                for (const InstancedGeometryBatch& batch : geometryBatches)
                 {
-                    ++instancingStats_.instancedBatches;
-                    instancingStats_.instancedInstances += batch.instanceCount;
+                    instancingStats_.maxInstancesPerBatch = std::max(instancingStats_.maxInstancesPerBatch, batch.instanceCount);
+                    if (batch.instanceCount > 1)
+                    {
+                        ++instancingStats_.instancedBatches;
+                        instancingStats_.instancedInstances += batch.instanceCount;
+                    }
                 }
             }
 
@@ -1054,11 +1101,11 @@
 
             const UINT requiredLineVertexCapacity = CheckedUIntProduct(
                 std::max<UINT>(1u, lineVertexCount),
-                static_cast<UINT>(kFrameCount),
+                static_cast<UINT>(kSceneRenderSlotCount),
                 "Scene line vertex capacity overflow.");
             const UINT requiredOverlayLineVertexCapacity = CheckedUIntProduct(
                 std::max<UINT>(1u, overlayLineVertexCount),
-                static_cast<UINT>(kFrameCount),
+                static_cast<UINT>(kSceneRenderSlotCount),
                 "Scene overlay line vertex capacity overflow.");
 
             if (requiredLineVertexCapacity > sceneLineVertexCapacity_)
@@ -1070,10 +1117,10 @@
                 ResizeSceneVertexBuffer(sceneOverlayLineVertexBuffer_, sceneOverlayLineMapped_, sceneOverlayLineVertexCapacity_, requiredOverlayLineVertexCapacity);
             }
 
-            const UINT lineFrameVertexCapacity = std::max<UINT>(1u, sceneLineVertexCapacity_ / static_cast<UINT>(kFrameCount));
-            const UINT overlayLineFrameVertexCapacity = std::max<UINT>(1u, sceneOverlayLineVertexCapacity_ / static_cast<UINT>(kFrameCount));
-            const UINT64 lineFrameOffsetVertices = static_cast<UINT64>(frameIndex_) * static_cast<UINT64>(lineFrameVertexCapacity);
-            const UINT64 overlayLineFrameOffsetVertices = static_cast<UINT64>(frameIndex_) * static_cast<UINT64>(overlayLineFrameVertexCapacity);
+            const UINT lineFrameVertexCapacity = std::max<UINT>(1u, sceneLineVertexCapacity_ / static_cast<UINT>(kSceneRenderSlotCount));
+            const UINT overlayLineFrameVertexCapacity = std::max<UINT>(1u, sceneOverlayLineVertexCapacity_ / static_cast<UINT>(kSceneRenderSlotCount));
+            const UINT64 lineFrameOffsetVertices = static_cast<UINT64>(frameUploadSlot) * static_cast<UINT64>(lineFrameVertexCapacity);
+            const UINT64 overlayLineFrameOffsetVertices = static_cast<UINT64>(frameUploadSlot) * static_cast<UINT64>(overlayLineFrameVertexCapacity);
 
             if (lineVertexCount > 0)
             {
@@ -1132,10 +1179,9 @@
             sceneFrameConstants.timeSeconds[2] = sceneTimeSeconds * 2.0f;
             sceneFrameConstants.timeSeconds[3] = 1.0f;
 
-            // The renderer permits multiple swap-chain frames to be in flight.
-            // Keep the upload data consumed by queued command lists isolated per
-            // DXGI back-buffer slot instead of rewriting one shared memory range.
-            const UINT frameUploadSlot = frameIndex_;
+            // The renderer permits multiple swap-chain frames and multiple scene
+            // render calls to be in flight. Keep every upload slice isolated from
+            // all other scene calls recorded before submission.
             const UINT sceneFrameConstantStride = AlignConstantBufferSize(sizeof(SceneFrameConstants));
             const UINT sceneLightingConstantStride = AlignConstantBufferSize(sizeof(LightingConstants));
             const UINT objectStride = AlignConstantBufferSize(sizeof(ObjectConstants));
@@ -1157,42 +1203,42 @@
                 sceneFrameConstantBuffer_,
                 sceneFrameConstantBufferMapped_,
                 sceneFrameConstantBufferCapacity_,
-                CheckedUIntProduct(sceneFrameConstantStride, static_cast<UINT>(kFrameCount), "Scene frame constant buffer capacity overflow."),
-                CheckedUIntProduct(sceneFrameConstantStride, static_cast<UINT>(kFrameCount), "Scene frame constant buffer alignment overflow."));
+                CheckedUIntProduct(sceneFrameConstantStride, static_cast<UINT>(kSceneRenderSlotCount), "Scene frame constant buffer capacity overflow."),
+                CheckedUIntProduct(sceneFrameConstantStride, static_cast<UINT>(kSceneRenderSlotCount), "Scene frame constant buffer alignment overflow."));
             EnsureConstantBufferCapacity(
                 sceneLightingConstantBuffer_,
                 sceneLightingConstantBufferMapped_,
                 sceneLightingConstantBufferCapacity_,
-                CheckedUIntProduct(sceneLightingConstantStride, static_cast<UINT>(kFrameCount), "Scene lighting constant buffer capacity overflow."),
-                CheckedUIntProduct(sceneLightingConstantStride, static_cast<UINT>(kFrameCount), "Scene lighting constant buffer alignment overflow."));
+                CheckedUIntProduct(sceneLightingConstantStride, static_cast<UINT>(kSceneRenderSlotCount), "Scene lighting constant buffer capacity overflow."),
+                CheckedUIntProduct(sceneLightingConstantStride, static_cast<UINT>(kSceneRenderSlotCount), "Scene lighting constant buffer alignment overflow."));
             const bool sceneObjectBufferGrew = EnsureConstantBufferCapacity(
                 sceneObjectConstantBuffer_,
                 sceneObjectConstantBufferMapped_,
                 sceneObjectConstantBufferCapacity_,
-                CheckedUIntProduct(requiredObjectFrameStride, static_cast<UINT>(kFrameCount), "Object constant buffer capacity overflow."),
-                CheckedUIntProduct(requiredObjectFrameStride, static_cast<UINT>(kFrameCount), "Object constant buffer alignment overflow."));
+                CheckedUIntProduct(requiredObjectFrameStride, static_cast<UINT>(kSceneRenderSlotCount), "Object constant buffer capacity overflow."),
+                CheckedUIntProduct(requiredObjectFrameStride, static_cast<UINT>(kSceneRenderSlotCount), "Object constant buffer alignment overflow."));
             const bool sceneGeometryInstanceBufferGrew = EnsureUploadBufferCapacity(
                 sceneGeometryInstanceBuffer_,
                 sceneGeometryInstanceBufferMapped_,
                 sceneGeometryInstanceBufferCapacity_,
-                CheckedUIntProduct(requiredGeometryInstanceFrameStride, static_cast<UINT>(kFrameCount), "Geometry instance buffer capacity overflow."),
-                CheckedUIntProduct(requiredGeometryInstanceFrameStride, static_cast<UINT>(kFrameCount), "Geometry instance buffer alignment overflow."));
+                CheckedUIntProduct(requiredGeometryInstanceFrameStride, static_cast<UINT>(kSceneRenderSlotCount), "Geometry instance buffer capacity overflow."),
+                CheckedUIntProduct(requiredGeometryInstanceFrameStride, static_cast<UINT>(kSceneRenderSlotCount), "Geometry instance buffer alignment overflow."));
             const bool sceneSelectionInstanceBufferGrew = EnsureUploadBufferCapacity(
                 sceneSelectionInstanceBuffer_,
                 sceneSelectionInstanceBufferMapped_,
                 sceneSelectionInstanceBufferCapacity_,
-                CheckedUIntProduct(requiredSelectionInstanceFrameStride, static_cast<UINT>(kFrameCount), "Selection instance buffer capacity overflow."),
-                CheckedUIntProduct(requiredSelectionInstanceFrameStride, static_cast<UINT>(kFrameCount), "Selection instance buffer alignment overflow."));
+                CheckedUIntProduct(requiredSelectionInstanceFrameStride, static_cast<UINT>(kSceneRenderSlotCount), "Selection instance buffer capacity overflow."),
+                CheckedUIntProduct(requiredSelectionInstanceFrameStride, static_cast<UINT>(kSceneRenderSlotCount), "Selection instance buffer alignment overflow."));
 
             // Capacity can grow beyond the exact requested byte count. Derive a
             // stable, aligned slice stride from the allocated capacity so frame
             // regions cannot overlap if draw count changes while older work is queued.
             const UINT objectFrameStride =
-                (sceneObjectConstantBufferCapacity_ / static_cast<UINT>(kFrameCount) / objectStride) * objectStride;
+                (sceneObjectConstantBufferCapacity_ / static_cast<UINT>(kSceneRenderSlotCount) / objectStride) * objectStride;
             const UINT geometryInstanceFrameStride =
-                (sceneGeometryInstanceBufferCapacity_ / static_cast<UINT>(kFrameCount) / instanceStride) * instanceStride;
+                (sceneGeometryInstanceBufferCapacity_ / static_cast<UINT>(kSceneRenderSlotCount) / instanceStride) * instanceStride;
             const UINT selectionInstanceFrameStride =
-                (sceneSelectionInstanceBufferCapacity_ / static_cast<UINT>(kFrameCount) / instanceStride) * instanceStride;
+                (sceneSelectionInstanceBufferCapacity_ / static_cast<UINT>(kSceneRenderSlotCount) / instanceStride) * instanceStride;
 
             const UINT64 sceneFrameConstantOffset = static_cast<UINT64>(frameUploadSlot) * sceneFrameConstantStride;
             const UINT64 sceneLightingConstantOffset = static_cast<UINT64>(frameUploadSlot) * sceneLightingConstantStride;
@@ -1219,7 +1265,7 @@
                 postProcessVolumeDataBytes);
             const UINT postProcessVolumeCapacityBytes = CheckedUIntProduct(
                 postProcessVolumeFrameBytes,
-                static_cast<UINT>(kFrameCount),
+                static_cast<UINT>(kSceneRenderSlotCount),
                 "Post-process volume buffer capacity overflow.");
             const bool scenePostProcessBufferGrew = EnsureConstantBufferCapacity(
                 scenePostProcessVolumeBuffer_,
@@ -1246,7 +1292,7 @@
             }
             const UINT postProcessVolumeFrameStrideBytes =
                 std::max<UINT>(static_cast<UINT>(sizeof(PostProcessVolumeGpu)),
-                    (scenePostProcessVolumeBufferCapacity_ / static_cast<UINT>(kFrameCount) / static_cast<UINT>(sizeof(PostProcessVolumeGpu)))
+                    (scenePostProcessVolumeBufferCapacity_ / static_cast<UINT>(kSceneRenderSlotCount) / static_cast<UINT>(sizeof(PostProcessVolumeGpu)))
                     * static_cast<UINT>(sizeof(PostProcessVolumeGpu)));
             const UINT postProcessVolumeFirstElement =
                 static_cast<UINT>(
@@ -1264,7 +1310,70 @@
                 postProcessVolumeSrvDesc.Buffer.NumElements = postProcessVolumeElementCount;
                 postProcessVolumeSrvDesc.Buffer.StructureByteStride = sizeof(PostProcessVolumeGpu);
                 postProcessVolumeSrvDesc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_NONE;
-                device_->CreateShaderResourceView(scenePostProcessVolumeBuffer_.Get(), &postProcessVolumeSrvDesc, scenePostProcessVolumeSrvCpu_);
+                D3D12_CPU_DESCRIPTOR_HANDLE postProcessVolumeSrvCpu = scenePostProcessVolumeSrvCpu_;
+                postProcessVolumeSrvCpu.ptr += static_cast<SIZE_T>(sceneSrvDescriptorSize_)
+                    * static_cast<SIZE_T>(frameUploadSlot);
+                device_->CreateShaderResourceView(scenePostProcessVolumeBuffer_.Get(), &postProcessVolumeSrvDesc, postProcessVolumeSrvCpu);
+            }
+
+            D3D12_GPU_DESCRIPTOR_HANDLE postProcessVolumeSrvGpu = scenePostProcessVolumeSrvGpu_;
+            postProcessVolumeSrvGpu.ptr += static_cast<UINT64>(sceneSrvDescriptorSize_)
+                * static_cast<UINT64>(frameUploadSlot);
+
+            const Vec3f worldUp{ 0.0f, 1.0f, 0.0f };
+            const Vec3f cameraRight = Normalize(Cross(worldUp, cameraForward));
+            const Vec3f cameraUp = Normalize(Cross(cameraForward, cameraRight));
+            const bool cameraPositionStable =
+                sceneOcclusionHistoryValid_
+                && std::fabs(cameraPosition.x - sceneOcclusionPreviousCameraPosition_[0]) <= 0.0001f
+                && std::fabs(cameraPosition.y - sceneOcclusionPreviousCameraPosition_[1]) <= 0.0001f
+                && std::fabs(cameraPosition.z - sceneOcclusionPreviousCameraPosition_[2]) <= 0.0001f;
+            const bool cameraRotationStable =
+                sceneOcclusionHistoryValid_
+                && std::fabs(NormalizeDegrees(cameraYawDegrees - sceneOcclusionPreviousCameraYaw_)) <= 0.01f
+                && std::fabs(cameraPitchDegrees - sceneOcclusionPreviousCameraPitch_) <= 0.01f;
+            const bool occlusionCullThisFrame =
+                !previewRender
+                && sceneOcclusionDepthValid_
+                && cameraPositionStable
+                && cameraRotationStable
+                && sceneOcclusionPreviousWidth_ == sceneWidth_
+                && sceneOcclusionPreviousHeight_ == sceneHeight_
+                && sceneOcclusionPreviousGeometryInstanceDataVersion_ == geometryInstanceDataVersion_;
+            const bool gpuFrustumCullThisFrame = PrepareGpuFrustumCulling(
+                viewProj,
+                cameraForward,
+                cameraRight,
+                cameraUp,
+                sceneWidth_,
+                sceneHeight_,
+                frameUploadSlot,
+                geometryInstanceFrameStride,
+                objectBufferBaseAddress,
+                objectStride,
+                occlusionCullThisFrame,
+                geometryInstances,
+                geometryBatches);
+
+            if (!previewRender)
+            {
+                instancingStats_.gpuCullingActive = gpuFrustumCullThisFrame;
+                instancingStats_.occlusionCullingActive = gpuFrustumCullThisFrame && gpuFrustumCullOcclusionEnabled_;
+                if (!gpuFrustumCullThisFrame)
+                {
+                    instancingStats_.visibleInstances = instancingStats_.sourceInstances;
+                    instancingStats_.culledInstances = 0;
+                    instancingStats_.visibleInstancesValid = true;
+                }
+                else if (gpuFrustumCullLastReadbackValid_
+                    && gpuFrustumCullSourceInstancesLastFrame_ == instancingStats_.sourceInstances)
+                {
+                    instancingStats_.visibleInstances = gpuFrustumCullVisibleInstancesLastFrame_;
+                    instancingStats_.culledInstances = instancingStats_.sourceInstances >= instancingStats_.visibleInstances
+                        ? instancingStats_.sourceInstances - instancingStats_.visibleInstances
+                        : 0;
+                    instancingStats_.visibleInstancesValid = true;
+                }
             }
 
             if (uploadedPostProcessVolumeVersions_[frameUploadSlot] != postProcessVolumeDataVersion_)
@@ -1333,7 +1442,9 @@
             std::memcpy(sceneFrameConstantBufferMapped_ + sceneFrameConstantOffset, &sceneFrameConstants, sizeof(sceneFrameConstants));
             std::memcpy(sceneLightingConstantBufferMapped_ + sceneLightingConstantOffset, &lightingConstants, sizeof(lightingConstants));
 
-            sceneGeometryInstanceVbv_.BufferLocation = geometryInstanceBufferBaseAddress;
+            sceneGeometryInstanceVbv_.BufferLocation = gpuFrustumCullThisFrame
+                ? gpuFrustumCullVisibleInstanceFrameAddress_
+                : geometryInstanceBufferBaseAddress;
             sceneGeometryInstanceVbv_.StrideInBytes = sizeof(GeometryInstanceData);
             sceneGeometryInstanceVbv_.SizeInBytes = CheckedUIntProduct(
                 CheckedSizeToUInt(geometryInstances.size(), "Geometry instance view count overflow."),
@@ -1374,6 +1485,19 @@
             graph.Reset();
             const SceneGraphResources resources = ImportSceneGraphResources(graph);
 
+            UINT gpuFrustumCullPass = std::numeric_limits<UINT>::max();
+            if (gpuFrustumCullThisFrame)
+            {
+                gpuFrustumCullPass = graph.AddPass("GPU Frustum Culling", RenderGraphPassType::Compute, [&](FrameRenderGraph&)
+                    {
+                        RecordGpuFrustumCulling();
+                    });
+                if (gpuFrustumCullOcclusionEnabled_)
+                {
+                    graph.ReadDepth(gpuFrustumCullPass, resources.sceneDepth);
+                }
+            }
+
             UINT geometryPass = graph.AddPass("Geometry", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                 {
                     const D3D12_CPU_DESCRIPTOR_HANDLE geometryRtvs[] =
@@ -1397,44 +1521,105 @@
                     commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBufferAddress);
                     commandList_->SetGraphicsRootDescriptorTable(2, sceneSrvHeap_->GetGPUDescriptorHandleForHeapStart());
 
-                    GpuTimingScope geometryPassScope(*this, "Geometry");
-                    ID3D12PipelineState* currentPipelineState = nullptr;
-                    const GpuSubmesh* currentSubmesh = nullptr;
+                     GpuTimingScope geometryPassScope(*this, "Geometry");
+                     if (gpuFrustumCullThisFrame)
+                     {
+                         // The compute pass compacted each batch into its own
+                         // reserved instance range and filled the per-batch
+                         // instance counts. Root CBV addresses and indexed draw
+                         // fields are supplied by the indirect command stream.
+                         ID3D12PipelineState* currentPipelineState = nullptr;
+                         const GpuSubmesh* currentSubmesh = nullptr;
+                         std::size_t batchIndex = 0;
+                         while (batchIndex < geometryBatches.size())
+                         {
+                             const InstancedGeometryBatch& firstBatch = geometryBatches[batchIndex];
+                             if (firstBatch.pipelineState == nullptr || firstBatch.submesh == nullptr)
+                             {
+                                 ++batchIndex;
+                                 continue;
+                             }
 
-                    for (std::size_t batchIndex = 0; batchIndex < geometryBatches.size(); ++batchIndex)
-                    {
-                        const InstancedGeometryBatch& batch = geometryBatches[batchIndex];
-                        if (batch.pipelineState == nullptr || batch.submesh == nullptr || batch.instanceCount == 0)
-                        {
-                            continue;
-                        }
+                             if (firstBatch.pipelineState != currentPipelineState)
+                             {
+                                 commandList_->SetPipelineState(firstBatch.pipelineState);
+                                 currentPipelineState = firstBatch.pipelineState;
+                             }
+                             if (firstBatch.submesh != currentSubmesh)
+                             {
+                                 const D3D12_VERTEX_BUFFER_VIEW vertexBuffers[] =
+                                 {
+                                     firstBatch.submesh->vertexBufferView,
+                                     sceneGeometryInstanceVbv_
+                                 };
+                                 commandList_->IASetVertexBuffers(0, static_cast<UINT>(std::size(vertexBuffers)), vertexBuffers);
+                                 commandList_->IASetIndexBuffer(&firstBatch.submesh->indexBufferView);
+                                 currentSubmesh = firstBatch.submesh;
+                             }
 
-                        if (batch.pipelineState != currentPipelineState)
-                        {
-                            commandList_->SetPipelineState(batch.pipelineState);
-                            currentPipelineState = batch.pipelineState;
-                        }
+                             std::size_t groupEnd = batchIndex + 1;
+                             while (groupEnd < geometryBatches.size()
+                                 && geometryBatches[groupEnd].pipelineState == firstBatch.pipelineState
+                                 && geometryBatches[groupEnd].submesh == firstBatch.submesh)
+                             {
+                                 ++groupEnd;
+                             }
 
-                        if (batch.submesh != currentSubmesh)
-                        {
-                            const D3D12_VERTEX_BUFFER_VIEW vertexBuffers[] =
-                            {
-                                batch.submesh->vertexBufferView,
-                                sceneGeometryInstanceVbv_
-                            };
-                            commandList_->IASetVertexBuffers(0, static_cast<UINT>(std::size(vertexBuffers)), vertexBuffers);
-                            commandList_->IASetIndexBuffer(&batch.submesh->indexBufferView);
-                            currentSubmesh = batch.submesh;
-                        }
+                             commandList_->ExecuteIndirect(
+                                 sceneGeometryIndirectCommandSignature_.Get(),
+                                 CheckedSizeToUInt(groupEnd - batchIndex, "GPU indirect command group count overflow."),
+                                 sceneGeometryIndirectCommandBuffer_.Get(),
+                                 gpuFrustumCullIndirectCommandFrameOffset_
+                                     + static_cast<UINT64>(batchIndex) * static_cast<UINT64>(sizeof(GpuIndirectGeometryCommand)),
+                                 nullptr,
+                                 0);
+                             batchIndex = groupEnd;
+                         }
+                     }
+                     else
+                     {
+                         ID3D12PipelineState* currentPipelineState = nullptr;
+                         const GpuSubmesh* currentSubmesh = nullptr;
 
-                        commandList_->SetGraphicsRootConstantBufferView(1, objectBufferBaseAddress + static_cast<UINT64>(batchIndex) * objectStride);
-                        commandList_->DrawIndexedInstanced(batch.submesh->indexCount, batch.instanceCount, 0, 0, batch.firstInstance);
-                    }
+                         for (std::size_t batchIndex = 0; batchIndex < geometryBatches.size(); ++batchIndex)
+                         {
+                             const InstancedGeometryBatch& batch = geometryBatches[batchIndex];
+                             if (batch.pipelineState == nullptr || batch.submesh == nullptr || batch.instanceCount == 0)
+                             {
+                                 continue;
+                             }
+
+                             if (batch.pipelineState != currentPipelineState)
+                             {
+                                 commandList_->SetPipelineState(batch.pipelineState);
+                                 currentPipelineState = batch.pipelineState;
+                             }
+
+                             if (batch.submesh != currentSubmesh)
+                             {
+                                 const D3D12_VERTEX_BUFFER_VIEW vertexBuffers[] =
+                                 {
+                                     batch.submesh->vertexBufferView,
+                                     sceneGeometryInstanceVbv_
+                                 };
+                                 commandList_->IASetVertexBuffers(0, static_cast<UINT>(std::size(vertexBuffers)), vertexBuffers);
+                                 commandList_->IASetIndexBuffer(&batch.submesh->indexBufferView);
+                                 currentSubmesh = batch.submesh;
+                             }
+
+                             commandList_->SetGraphicsRootConstantBufferView(1, objectBufferBaseAddress + static_cast<UINT64>(batchIndex) * objectStride);
+                             commandList_->DrawIndexedInstanced(batch.submesh->indexCount, batch.instanceCount, 0, 0, batch.firstInstance);
+                         }
+                     }
                 });
             graph.WriteRenderTarget(geometryPass, resources.gbufferAlbedo);
             graph.WriteRenderTarget(geometryPass, resources.gbufferNormal);
             graph.WriteRenderTarget(geometryPass, resources.gbufferMaterial);
             graph.WriteDepth(geometryPass, resources.sceneDepth);
+            if (gpuFrustumCullPass != std::numeric_limits<UINT>::max())
+            {
+                graph.AddDependency(gpuFrustumCullPass, geometryPass);
+            }
 
             if (hasSelectedMeshGeometry && sceneSelectionStencilPso_ != nullptr)
             {
@@ -1491,7 +1676,7 @@
                     commandList_->SetGraphicsRootDescriptorTable(2, localGraph.Srv(resources.gbufferNormal));
                     commandList_->SetGraphicsRootDescriptorTable(3, localGraph.Srv(resources.gbufferMaterial));
                     commandList_->SetGraphicsRootDescriptorTable(4, localGraph.Srv(resources.sceneDepth));
-                    commandList_->SetGraphicsRootDescriptorTable(5, scenePostProcessVolumeSrvGpu_);
+                    commandList_->SetGraphicsRootDescriptorTable(5, postProcessVolumeSrvGpu);
                     commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                     GpuTimingScope lightingScope(*this, "Lighting");
                     commandList_->DrawInstanced(3, 1, 0, 0);
@@ -1652,7 +1837,7 @@
                         commandList_->SetGraphicsRoot32BitConstants(1, static_cast<UINT>(tonemapConstants.size()), tonemapConstants.data(), 0);
                         commandList_->SetGraphicsRootDescriptorTable(2, localGraph.Srv(aaSource));
                         commandList_->SetGraphicsRootDescriptorTable(3, localGraph.Srv(resources.sceneDepth));
-                        commandList_->SetGraphicsRootDescriptorTable(4, scenePostProcessVolumeSrvGpu_);
+                        commandList_->SetGraphicsRootDescriptorTable(4, postProcessVolumeSrvGpu);
                         GpuTimingScope tonemapScope(*this, "Tonemap");
                         commandList_->DrawInstanced(3, 1, 0, 0);
                     }
@@ -1750,6 +1935,25 @@
             graph.SetFinalState(resources.scenePresentation, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             graph.Execute();
             scenePresentationTextureId_ = static_cast<ImTextureID>(scenePresentationSrvGpu_.ptr);
+
+            if (previewRender)
+            {
+                // Preview passes share the scene targets with the main viewport;
+                // never use a preview depth image as temporal occlusion history.
+                sceneOcclusionDepthValid_ = false;
+                sceneOcclusionHistoryValid_ = false;
+            }
+            else
+            {
+                sceneOcclusionDepthValid_ = true;
+                sceneOcclusionHistoryValid_ = true;
+                sceneOcclusionPreviousCameraPosition_ = { cameraPosition.x, cameraPosition.y, cameraPosition.z };
+                sceneOcclusionPreviousCameraYaw_ = cameraYawDegrees;
+                sceneOcclusionPreviousCameraPitch_ = cameraPitchDegrees;
+                sceneOcclusionPreviousWidth_ = sceneWidth_;
+                sceneOcclusionPreviousHeight_ = sceneHeight_;
+                sceneOcclusionPreviousGeometryInstanceDataVersion_ = geometryInstanceDataVersion_;
+            }
 
             constexpr std::uint64_t kTextureBudgetEnforcementIntervalMs = 250u;
             if (textureStreamingTickMs_ >= nextTextureBudgetEnforcementTickMs_)

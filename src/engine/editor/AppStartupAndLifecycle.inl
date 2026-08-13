@@ -152,6 +152,10 @@
                             {
                                 physics_.Step(frameContext->deltaSeconds);
                             }
+                            else
+                            {
+                                physics_.MarkFrameInactive();
+                            }
                         });
 
                     frameContext->frameDataReadyTask = frameTaskGraph_.AddTask("FrameDataReady", [frameContext]()

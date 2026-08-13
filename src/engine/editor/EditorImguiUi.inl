@@ -4606,7 +4606,6 @@
             const ImGuiViewport* viewport = ImGui::GetMainViewport();
 
             const float instantFrameMs = deltaSeconds * 1000.0f;
-            const float instantFrameFps = deltaSeconds > 0.000001f ? 1.0f / deltaSeconds : 0.0f;
             const float statsSmoothing = std::clamp(deltaSeconds * 12.0f, 0.0f, 1.0f);
             if (smoothedFrameMs_ <= 0.0f)
             {
@@ -4615,15 +4614,6 @@
             else
             {
                 smoothedFrameMs_ += (instantFrameMs - smoothedFrameMs_) * statsSmoothing;
-            }
-
-            if (smoothedFrameFps_ <= 0.0f)
-            {
-                smoothedFrameFps_ = instantFrameFps;
-            }
-            else
-            {
-                smoothedFrameFps_ += (instantFrameFps - smoothedFrameFps_) * statsSmoothing;
             }
 
             constexpr ImGuiWindowFlags fullscreenFlags =
@@ -4939,6 +4929,7 @@
                 ImGui::SameLine(0.0f, toolbarInnerSpacing);
                 const auto& gpuTimings = renderer_.GpuTimings();
                 const auto& instancingStats = renderer_.CurrentInstancingStats();
+                const auto& physicsStats = physics_.GetFrameStats();
                 const ImVec4 statsMetricColor(0.24f, 0.82f, 0.36f, 1.0f);
                 auto sumGpuTimings = [&](std::initializer_list<std::string_view> passNames) -> std::pair<bool, double>
                     {
@@ -5032,9 +5023,9 @@
                         : ImVec4(0.88f, 0.22f, 0.22f, 1.0f);
                     ImGui::TextColored(instancingColor, "%s", instancingActive ? "GREEN - Working" : "RED - Not Working");
                     ImGui::Bullet();
-                    ImGui::Text("Draws: ");
+                    ImGui::Text("Source instances: ");
                     ImGui::SameLine();
-                    drawGreenUint(instancingStats.drawItems);
+                    drawGreenUint(instancingStats.sourceInstances);
                     ImGui::SameLine();
                     ImGui::Text(" | Batches: ");
                     ImGui::SameLine();
@@ -5051,15 +5042,61 @@
                     ImGui::Text(" | Max batch: ");
                     ImGui::SameLine();
                     drawGreenUint(instancingStats.maxInstancesPerBatch);
+                    if (instancingStats.gpuCullingActive)
+                    {
+                        ImGui::BulletText("GPU culling: active%s",
+                            instancingStats.occlusionCullingActive ? " (frustum + temporal occlusion)" : " (frustum only)");
+                    }
+                    else
+                    {
+                        ImGui::BulletText("GPU culling: inactive");
+                    }
+                    if (instancingStats.visibleInstancesValid)
+                    {
+                        ImGui::Bullet();
+                        ImGui::Text("Visible instances (last completed): ");
+                        ImGui::SameLine();
+                        drawGreenUint(instancingStats.visibleInstances);
+                        ImGui::SameLine();
+                        ImGui::Text(" | Culled: ");
+                        ImGui::SameLine();
+                        drawGreenUint(instancingStats.culledInstances);
+                    }
+                    else if (instancingStats.gpuCullingActive)
+                    {
+                        ImGui::BulletText("Visible instances: n/a (GPU result pending)");
+                    }
                     if (!instancingActive)
                     {
                         ImGui::TextDisabled("This frame had no batch with more than one instance.");
                     }
                     ImGui::Spacing();
-                    ImGui::TextDisabled("GPU Frame");
+                    ImGui::TextDisabled("Physics");
+                    if (physicsStats.active)
+                    {
+                        ImGui::BulletText("Step: ");
+                        ImGui::SameLine();
+                        ImGui::PushStyleColor(ImGuiCol_Text, statsMetricColor);
+                        ImGui::Text("%.3f ms", physicsStats.stepMilliseconds);
+                        ImGui::PopStyleColor();
+                        ImGui::SameLine();
+                        ImGui::Text(" | Bodies: ");
+                        ImGui::SameLine();
+                        drawGreenUint(physicsStats.bodyCount);
+                        ImGui::SameLine();
+                        ImGui::Text(" | Substeps: ");
+                        ImGui::SameLine();
+                        drawGreenUint(physicsStats.substeps);
+                    }
+                    else
+                    {
+                        ImGui::BulletText("Inactive or paused | Bodies: %u", physicsStats.bodyCount);
+                    }
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("GPU Timeline");
                     if (gpuTimings.valid)
                     {
-                        ImGui::BulletText("Frame: ");
+                        ImGui::BulletText("GPU render span: ");
                         ImGui::SameLine();
                         ImGui::PushStyleColor(ImGuiCol_Text, statsMetricColor);
                         ImGui::Text("%.2f ms", gpuTimings.frameMilliseconds);
@@ -5067,6 +5104,7 @@
                         ImGui::TextDisabled("%s", gpuTimings.overflowed ? "Query buffer overflowed; some passes were skipped." : "Query buffer OK");
                         ImGui::Spacing();
                         const double geometryMilliseconds = sumGpuTimings({ "Geometry" }).second;
+                        const double cullingMilliseconds = sumGpuTimings({ "GPU Frustum Culling" }).second;
                         const double lightingMilliseconds = sumGpuTimings({ "Lighting" }).second;
                         const double antiAliasingMilliseconds = sumGpuTimings({ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend" }).second;
                         const double postProcessingMilliseconds = sumGpuTimings({ "Tonemap", "Presentation Copy" }).second;
@@ -5076,6 +5114,10 @@
                         const double editorUiMilliseconds = sumGpuTimings({ "Editor UI" }).second;
                         const double presentTransitionMilliseconds = sumGpuTimings({ "Present Transition" }).second;
 
+                        const char* cullingTimingLabel = instancingStats.occlusionCullingActive
+                            ? "Frustum + Occlusion Culling"
+                            : "Frustum Culling";
+                        drawGpuTimingLine(cullingTimingLabel, { "GPU Frustum Culling" });
                         drawGpuTimingLine("Geometry", { "Geometry" });
                         drawGpuTimingLine("Lighting", { "Lighting" });
                         drawGpuTimingLine("Anti-Aliasing", { "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend" });
@@ -5087,6 +5129,7 @@
                         drawGpuTimingLine("Present Transition", { "Present Transition" });
 
                         const double categorizedMilliseconds =
+                            cullingMilliseconds +
                             geometryMilliseconds +
                             lightingMilliseconds +
                             antiAliasingMilliseconds +
@@ -5101,6 +5144,7 @@
 
                         if (ImGui::TreeNode("Details"))
                         {
+                            drawGpuTimingLine(cullingTimingLabel, { "GPU Frustum Culling" });
                             drawGpuTimingLine("Geometry pass", { "Geometry" });
                             drawGpuTimingLine("Selection stencil", { "Selection Stencil" });
                             drawGpuTimingLine("Selection outline", { "Selection Outline" });
@@ -5253,12 +5297,18 @@
                 ImU32 color;
             };
             std::vector<StatsBadgeSegment> statsSegments;
+            // Derive FPS from the same smoothed frame interval displayed in ms.
+            // Independently smoothing 1/deltaSeconds makes the two values appear
+            // inconsistent even though they describe the same frame stream.
+            const float displayFrameFps = smoothedFrameMs_ > 0.000001f
+                ? 1000.0f / smoothedFrameMs_
+                : 0.0f;
             switch (statsDisplayMode_)
             {
             case StatsDisplayMode::Fps:
             {
                 char valueBuffer[32];
-                std::snprintf(valueBuffer, sizeof(valueBuffer), "%.0f", smoothedFrameFps_);
+                std::snprintf(valueBuffer, sizeof(valueBuffer), "%.0f", displayFrameFps);
                 statsSegments.push_back({ "FPS ", statsLabel });
                 statsSegments.push_back({ valueBuffer, statsAccent });
                 break;
@@ -5274,7 +5324,7 @@
             case StatsDisplayMode::FpsAndMs:
             {
                 char fpsBuffer[32];
-                std::snprintf(fpsBuffer, sizeof(fpsBuffer), "%.0f", smoothedFrameFps_);
+                std::snprintf(fpsBuffer, sizeof(fpsBuffer), "%.0f", displayFrameFps);
                 char msBuffer[32];
                 std::snprintf(msBuffer, sizeof(msBuffer), "%.2f", smoothedFrameMs_);
                 statsSegments.push_back({ "FPS ", statsLabel });

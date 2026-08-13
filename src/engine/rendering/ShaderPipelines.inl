@@ -492,9 +492,18 @@
             createLinePso(true, sceneLinePso_);
             createLinePso(false, sceneOverlayLinePso_);
             CreateSmaaPipelines();
+            CreateGpuFrustumCullingPipeline();
 
-            ResizeSceneVertexBuffer(sceneLineVertexBuffer_, sceneLineMapped_, sceneLineVertexCapacity_, kSceneVertexCapacity * static_cast<UINT>(kFrameCount));
-            ResizeSceneVertexBuffer(sceneOverlayLineVertexBuffer_, sceneOverlayLineMapped_, sceneOverlayLineVertexCapacity_, kSceneVertexCapacity * static_cast<UINT>(kFrameCount));
+            ResizeSceneVertexBuffer(
+                sceneLineVertexBuffer_,
+                sceneLineMapped_,
+                sceneLineVertexCapacity_,
+                kSceneVertexCapacity * static_cast<UINT>(kSceneRenderSlotCount));
+            ResizeSceneVertexBuffer(
+                sceneOverlayLineVertexBuffer_,
+                sceneOverlayLineMapped_,
+                sceneOverlayLineVertexCapacity_,
+                kSceneVertexCapacity * static_cast<UINT>(kSceneRenderSlotCount));
             sceneLineScratch_.reserve(4096);
             sceneOverlayLineScratch_.reserve(1536);
             NEO_LOG_INFO("Shaders", "Built-in renderer pipelines created successfully.");

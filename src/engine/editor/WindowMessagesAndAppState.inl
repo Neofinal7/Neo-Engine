@@ -2112,8 +2112,6 @@
 
         float smoothedFrameMs_ = 0.0f;
 
-        float smoothedFrameFps_ = 0.0f;
-
         bool dockLayoutInitialized_ = false;
 
         ImGuiID viewportDockId_ = 0;

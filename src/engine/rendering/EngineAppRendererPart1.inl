@@ -9,3 +9,4 @@
 #include "AssetHotReload.inl"
 #include "GpuDeviceSetup.inl"
 #include "ShaderPipelines.inl"
+#include "GpuFrustumCulling.inl"

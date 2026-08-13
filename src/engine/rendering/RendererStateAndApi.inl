@@ -401,6 +401,42 @@
             float normalMatrix[12]{};
         };
 
+        // GPU frustum-culling metadata is kept separate from the instance
+        // stream so the compute pass can read stable local-space bounds while
+        // the instance model/normal data continues to be updated independently.
+        // The 32-byte layout is shared with FrustumCull.hlsl.
+        struct GeometryCullingInstanceData
+        {
+            float boundsCenterRadius[4]{};
+            UINT batchIndex = 0;
+            UINT outputFirstInstance = 0;
+            UINT reserved[2]{};
+        };
+        static_assert(sizeof(GeometryCullingInstanceData) == 32);
+
+        struct FrustumCullConstants
+        {
+            float planes[6][4]{};
+            UINT instanceCount = 0;
+            UINT batchCount = 0;
+            UINT enabled = 0;
+            UINT occlusionEnabled = 0;
+            float viewProj[16]{};
+            float cameraForward[4]{};
+            float cameraRight[4]{};
+            float cameraUp[4]{};
+            float viewportSize[4]{};
+        };
+        static_assert(sizeof(FrustumCullConstants) == 240);
+
+        struct GpuIndirectGeometryCommand
+        {
+            D3D12_GPU_VIRTUAL_ADDRESS objectConstantsAddress = 0;
+            D3D12_DRAW_INDEXED_ARGUMENTS draw{};
+            UINT reserved = 0;
+        };
+        static_assert(sizeof(GpuIndirectGeometryCommand) == 32);
+
         struct ObjectConstants
         {
             std::array<std::uint32_t, 8> textureDescriptorIndices{};
@@ -490,11 +526,17 @@
         struct InstancingStats
         {
             UINT drawItems = 0;
+            UINT sourceInstances = 0;
+            UINT visibleInstances = 0;
+            UINT culledInstances = 0;
             UINT batches = 0;
             UINT instancedBatches = 0;
             UINT totalInstances = 0;
             UINT instancedInstances = 0;
             UINT maxInstancesPerBatch = 0;
+            bool gpuCullingActive = false;
+            bool occlusionCullingActive = false;
+            bool visibleInstancesValid = false;
         };
 
         struct GpuTimingSection
@@ -879,6 +921,7 @@
             {
                 WaitForGpu();
             }
+            ShutdownGpuFrustumCulling();
 
             if (imguiDx12Initialized_)
             {
@@ -1039,7 +1082,12 @@
             releaseSceneDescriptor(defaultWhiteTextureSrvCpu_, defaultWhiteTextureSrv_);
             releaseSceneDescriptor(defaultBlackTextureSrvCpu_, defaultBlackTextureSrv_);
             releaseSceneDescriptor(defaultNormalTextureSrvCpu_, defaultNormalTextureSrv_);
-            releaseSceneDescriptor(scenePostProcessVolumeSrvCpu_, scenePostProcessVolumeSrvGpu_);
+            if (scenePostProcessVolumeSrvCpu_.ptr != 0)
+            {
+                sceneDescriptorAllocator_.FreeRange(scenePostProcessVolumeSrvCpu_, kSceneRenderSlotCount);
+                scenePostProcessVolumeSrvCpu_ = {};
+                scenePostProcessVolumeSrvGpu_ = {};
+            }
             scenePresentationTextureId_ = 0;
             sceneColorDisplaySrvAllocated_ = false;
             scenePresentationDisplaySrvAllocated_ = false;
@@ -1064,6 +1112,7 @@
             traversalBuildResults_.clear();
             geometryDrawOrder_.clear();
             geometryInstances_.clear();
+            geometryCullingInstances_.clear();
             geometryBatches_.clear();
             selectedGeometryDrawOrder_.clear();
             selectedGeometryInstances_.clear();
@@ -1071,6 +1120,8 @@
             cachedGeometrySelection_.clear();
             geometrySubmissionCacheValid_ = false;
             selectedGeometrySubmissionCacheValid_ = false;
+            geometryCullingDataVersion_ = 1;
+            std::fill(uploadedGeometryCullingDataVersions_.begin(), uploadedGeometryCullingDataVersions_.end(), 0u);
             postProcessVolumeData_.clear();
             cachedPostProcessVolumeData_.clear();
             sceneRenderGraph_.reset();
@@ -1137,6 +1188,8 @@
         void BeginFrame()
         {
             WaitForCurrentFrame();
+            sceneRenderCallIndex_ = 0;
+            ReadGpuFrustumCullingResults();
             ReadGpuTimingResults();
             frameUploadGarbage_[frameIndex_].clear();
             textureArrayUploadRings_[frameIndex_].offset = 0;
