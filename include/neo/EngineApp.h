@@ -16,6 +16,7 @@ namespace Neo
         std::filesystem::path startupProjectPath{};
         bool startInPlayMode = false;
         bool physicsTestBalls = false;
+        int testStatsFrames = 0;
     };
 
     class EngineApp

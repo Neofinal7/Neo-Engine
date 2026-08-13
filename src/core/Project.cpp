@@ -414,7 +414,11 @@ namespace Neo::Core
             stream << "- `StartSimulation()`: Launches live physics and gameplay simulation in Play mode.\n";
             stream << "- `PauseSimulation()` / `ResumeSimulation()`: Pauses and resumes simulation time.\n";
             stream << "- `StepSimulation(deltaSeconds)`: Advances physics by a deterministic time step.\n";
-            stream << "- `StopSimulation()`: Restores all objects to their initial editor poses.\n";
+            stream << "- `StopSimulation()`: Restores all objects to their initial editor poses.\n\n";
+            stream << "## 5. Realtime Performance & Stats Queries\n\n";
+            stream << "- `DumpEngineStatsMarkdown()`: Markdown table of live FPS, frame times, GPU culling metrics, physics steps, and GPU pass timings.\n";
+            stream << "- `DumpEngineStatsJson()`: Machine-readable JSON object of all live metrics.\n";
+            stream << "- `GetEngineStat(\"fps\")` / `GetEngineStat(\"physics.stepms\")` / `GetEngineStat(\"culling.visible\")`: Instant scalar queries.\n";
             return stream.str();
         }
 

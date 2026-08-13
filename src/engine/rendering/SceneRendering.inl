@@ -1327,7 +1327,8 @@
             const Vec3f cameraUp = Normalize(Cross(cameraForward, cameraRight));
             const bool occlusionCullThisFrame =
                 !previewRender
-                && gpuFrustumCullOcclusionEnabled_
+                && sceneOcclusionDepthValid_
+                && sceneOcclusionHistoryValid_
                 && sceneHiZValid_
                 && scenePreviousViewProjValid_
                 && sceneHiZTexture_ != nullptr;

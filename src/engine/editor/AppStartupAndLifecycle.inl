@@ -191,6 +191,18 @@
 
                     framePipeline_.EndFrame();
                     WaitForFramePacing();
+
+                    if (launchOptions_.testStatsFrames > 0 && !projectLoadActive_ && currentProject_.IsValid())
+                    {
+                        if (++testStatsFrameCounter_ >= launchOptions_.testStatsFrames)
+                        {
+                            std::fprintf(stderr, "\n=== ENGINE REALTIME STATS DUMP ===\n%s\n=== JSON STATS DUMP ===\n%s\n",
+                                DumpEngineStatsMarkdown().c_str(),
+                                DumpEngineStatsJson().c_str());
+                            std::fflush(stderr);
+                            quitRequested_ = true;
+                        }
+                    }
                 }
 
                 Shutdown();

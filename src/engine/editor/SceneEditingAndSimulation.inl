@@ -736,6 +736,133 @@
             return ss.str();
         }
 
+        std::string DumpEngineStatsMarkdown() const
+        {
+            const auto& gpuTimings = renderer_.GpuTimings();
+            const auto& instancingStats = renderer_.CurrentInstancingStats();
+            const auto& physicsStats = physics_.GetFrameStats();
+            const float fps = smoothedFrameMs_ > 0.0001f ? (1000.0f / smoothedFrameMs_) : 0.0f;
+
+            std::ostringstream ss;
+            ss << std::fixed << std::setprecision(2);
+            ss << "### Realtime Engine Statistics\n\n";
+            ss << "| Metric | Value |\n";
+            ss << "|---|---|\n";
+            ss << "| **Frame Rate** | `" << fps << " FPS` (`" << smoothedFrameMs_ << " ms`) |\n";
+            ss << "| **Simulation State** | `" << SimulationStatusLabel() << "` |\n";
+            ss << "| **Physics Step** | `" << physicsStats.stepMilliseconds << " ms` (" << physicsStats.substeps << " substeps, " << physicsStats.bodyCount << " bodies) |\n";
+            ss << "| **Total Scene Entities** | `" << SceneNodeCount(sceneRegistry_) << "` |\n";
+            ss << "| **GPU Render Span** | `" << (gpuTimings.valid ? gpuTimings.frameMilliseconds : 0.0f) << " ms` |\n";
+            ss << "| **GPU Culling Mode** | `" << (instancingStats.gpuCullingActive ? (instancingStats.occlusionCullingActive ? "Frustum + Temporal Occlusion" : "Frustum Only") : "Disabled") << "` |\n";
+            ss << "| **Visible / Culled Instances** | `" << instancingStats.visibleInstances << " visible / " << instancingStats.culledInstances << " culled` |\n";
+            ss << "| **Instanced Batches** | `" << instancingStats.instancedBatches << " batches (" << instancingStats.instancedInstances << " instances)` |\n";
+
+            if (gpuTimings.valid && !gpuTimings.passes.empty())
+            {
+                ss << "\n#### GPU Pass Timings\n\n";
+                ss << "| Pass Name | Duration (ms) |\n";
+                ss << "|---|---|\n";
+                for (const auto& pass : gpuTimings.passes)
+                {
+                    ss << "| `" << pass.name << "` | `" << pass.milliseconds << " ms` |\n";
+                }
+            }
+            return ss.str();
+        }
+
+        std::string DumpEngineStatsJson() const
+        {
+            const auto& gpuTimings = renderer_.GpuTimings();
+            const auto& instancingStats = renderer_.CurrentInstancingStats();
+            const auto& physicsStats = physics_.GetFrameStats();
+            const float fps = smoothedFrameMs_ > 0.0001f ? (1000.0f / smoothedFrameMs_) : 0.0f;
+
+            std::ostringstream ss;
+            ss << std::fixed << std::setprecision(3);
+            ss << "{\n";
+            ss << "  \"fps\": " << fps << ",\n";
+            ss << "  \"frameMs\": " << smoothedFrameMs_ << ",\n";
+            ss << "  \"simulation\": {\n";
+            ss << "    \"status\": \"" << SimulationStatusLabel() << "\",\n";
+            ss << "    \"active\": " << (physicsStats.active ? "true" : "false") << ",\n";
+            ss << "    \"stepMs\": " << physicsStats.stepMilliseconds << ",\n";
+            ss << "    \"bodyCount\": " << physicsStats.bodyCount << ",\n";
+            ss << "    \"substeps\": " << physicsStats.substeps << "\n";
+            ss << "  },\n";
+            ss << "  \"culling\": {\n";
+            ss << "    \"active\": " << (instancingStats.gpuCullingActive ? "true" : "false") << ",\n";
+            ss << "    \"occlusionActive\": " << (instancingStats.occlusionCullingActive ? "true" : "false") << ",\n";
+            ss << "    \"sourceInstances\": " << instancingStats.sourceInstances << ",\n";
+            ss << "    \"visibleInstances\": " << instancingStats.visibleInstances << ",\n";
+            ss << "    \"culledInstances\": " << instancingStats.culledInstances << ",\n";
+            ss << "    \"batches\": " << instancingStats.batches << ",\n";
+            ss << "    \"instancedBatches\": " << instancingStats.instancedBatches << ",\n";
+            ss << "    \"instancedInstances\": " << instancingStats.instancedInstances << ",\n";
+            ss << "    \"maxInstancesPerBatch\": " << instancingStats.maxInstancesPerBatch << "\n";
+            ss << "  },\n";
+            ss << "  \"gpu\": {\n";
+            ss << "    \"valid\": " << (gpuTimings.valid ? "true" : "false") << ",\n";
+            ss << "    \"frameMs\": " << gpuTimings.frameMilliseconds << ",\n";
+            ss << "    \"passes\": [\n";
+            for (std::size_t i = 0; i < gpuTimings.passes.size(); ++i)
+            {
+                ss << "      { \"name\": \"" << EscapeJsonString(gpuTimings.passes[i].name) << "\", \"ms\": " << gpuTimings.passes[i].milliseconds << " }"
+                   << (i + 1 < gpuTimings.passes.size() ? ",\n" : "\n");
+            }
+            ss << "    ]\n";
+            ss << "  }\n";
+            ss << "}";
+            return ss.str();
+        }
+
+        std::string GetEngineStat(std::string_view propertyPath) const
+        {
+            const std::string pathLower = ToLowerAsciiCopy(std::string(propertyPath));
+            const auto& gpuTimings = renderer_.GpuTimings();
+            const auto& instancingStats = renderer_.CurrentInstancingStats();
+            const auto& physicsStats = physics_.GetFrameStats();
+            char buffer[64];
+
+            if (pathLower == "fps")
+            {
+                const float fps = smoothedFrameMs_ > 0.0001f ? (1000.0f / smoothedFrameMs_) : 0.0f;
+                std::snprintf(buffer, sizeof(buffer), "%.1f", fps);
+                return buffer;
+            }
+            if (pathLower == "framems" || pathLower == "ms")
+            {
+                std::snprintf(buffer, sizeof(buffer), "%.2f", smoothedFrameMs_);
+                return buffer;
+            }
+            if (pathLower == "physics.stepms" || pathLower == "physicsms")
+            {
+                std::snprintf(buffer, sizeof(buffer), "%.3f", physicsStats.stepMilliseconds);
+                return buffer;
+            }
+            if (pathLower == "physics.bodies" || pathLower == "bodycount")
+            {
+                return std::to_string(physicsStats.bodyCount);
+            }
+            if (pathLower == "culling.visible" || pathLower == "visibleinstances")
+            {
+                return std::to_string(instancingStats.visibleInstances);
+            }
+            if (pathLower == "culling.culled" || pathLower == "culledinstances")
+            {
+                return std::to_string(instancingStats.culledInstances);
+            }
+            if (pathLower == "culling.sourceinstances" || pathLower == "sourceinstances")
+            {
+                return std::to_string(instancingStats.sourceInstances);
+            }
+            if (pathLower == "gpu.framems" || pathLower == "gpums")
+            {
+                std::snprintf(buffer, sizeof(buffer), "%.2f", gpuTimings.frameMilliseconds);
+                return buffer;
+            }
+            return "";
+        }
+
         std::string GetSceneNodeProperty(int index, std::string_view propertyPath) const
         {
             if (!IsValidSceneNodeIndex(index))

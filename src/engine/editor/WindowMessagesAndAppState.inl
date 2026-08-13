@@ -2053,6 +2053,7 @@
         bool shutDown_ = false;
 
         Neo::EngineAppLaunchOptions launchOptions_{};
+        int testStatsFrameCounter_ = 0;
 
         AppMode mode_ = AppMode::Launcher;
 

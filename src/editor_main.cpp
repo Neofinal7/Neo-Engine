@@ -67,6 +67,28 @@ namespace
 
         return false;
     }
+
+    int ParseTestStats(int argumentCount, char** argumentValues)
+    {
+        for (int index = 1; index < argumentCount; ++index)
+        {
+            const std::string_view argument(argumentValues[index] != nullptr ? argumentValues[index] : "");
+            if (argument == "--test-stats")
+            {
+                if (index + 1 < argumentCount && argumentValues[index + 1] != nullptr && argumentValues[index + 1][0] != '-')
+                {
+                    const int frames = std::atoi(argumentValues[index + 1]);
+                    if (frames > 0)
+                    {
+                        return frames;
+                    }
+                }
+                return 60;
+            }
+        }
+
+        return 0;
+    }
 }
 
 int main(int argc, char** argv)
@@ -77,5 +99,6 @@ int main(int argc, char** argv)
     options.startupProjectPath = ParseStartupProjectPath(argc, argv);
     options.startInPlayMode = ParseStartInPlayMode(argc, argv);
     options.physicsTestBalls = ParsePhysicsTestBalls(argc, argv);
+    options.testStatsFrames = ParseTestStats(argc, argv);
     return app.Run(options);
 }
