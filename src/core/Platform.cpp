@@ -16,7 +16,60 @@ namespace Neo::Core
         GetNativeSystemInfo(&info);
 
         SystemInfo systemInfo{};
-        systemInfo.hardwareThreads = info.dwNumberOfProcessors > 0 ? info.dwNumberOfProcessors : 1;
+        const DWORD activeProcessorCount = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+        systemInfo.hardwareThreads = activeProcessorCount > 0
+            ? activeProcessorCount
+            : (info.dwNumberOfProcessors > 0 ? info.dwNumberOfProcessors : 1);
+
+        DWORD logicalProcessorInfoBytes = 0;
+        const BOOL initialQuery = GetLogicalProcessorInformationEx(
+            RelationProcessorCore,
+            nullptr,
+            &logicalProcessorInfoBytes);
+        const DWORD initialQueryError = GetLastError();
+        if ((initialQuery || initialQueryError == ERROR_INSUFFICIENT_BUFFER)
+            && logicalProcessorInfoBytes > 0)
+        {
+            std::vector<std::uint8_t> logicalProcessorInfo(logicalProcessorInfoBytes);
+            DWORD bufferBytes = logicalProcessorInfoBytes;
+            if (GetLogicalProcessorInformationEx(
+                    RelationProcessorCore,
+                    reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(logicalProcessorInfo.data()),
+                    &bufferBytes))
+            {
+                auto* record = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(logicalProcessorInfo.data());
+                DWORD offset = 0;
+                std::uint32_t physicalCoreCount = 0;
+                constexpr DWORD recordHeaderSize = sizeof(DWORD) * 2;
+                while (offset + recordHeaderSize <= bufferBytes)
+                {
+                    if (record->Size < recordHeaderSize
+                        || record->Size > bufferBytes - offset)
+                    {
+                        break;
+                    }
+
+                    if (record->Relationship == RelationProcessorCore)
+                    {
+                        ++physicalCoreCount;
+                    }
+
+                    offset += record->Size;
+                    if (offset >= bufferBytes)
+                    {
+                        break;
+                    }
+
+                    record = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(logicalProcessorInfo.data() + offset);
+                }
+
+                if (physicalCoreCount > 0)
+                {
+                    systemInfo.physicalCores = physicalCoreCount;
+                }
+            }
+        }
+
         systemInfo.is64Bit = sizeof(void*) == 8;
         systemInfo.isWindows = true;
         return systemInfo;

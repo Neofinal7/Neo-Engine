@@ -86,8 +86,87 @@
         }
     };
 
-    class EngineJoltJobSystem final : public JobSystemWithBarrier
+    class EngineJoltJobSystem final : public JPH::JobSystem
     {
+        using JoltJob = JPH::JobSystem::Job;
+        using JoltJobHandle = JPH::JobSystem::JobHandle;
+        using JoltBarrier = JPH::JobSystem::Barrier;
+
+        // Jolt's stock JobSystemWithBarrier executes ready jobs directly on
+        // the thread waiting on a barrier. That bypasses the engine physics
+        // lane accounting. This barrier only waits; every Jolt job remains
+        // owned and executed by the engine JobSystem physics lane.
+        class EngineJoltBarrier final : public JoltBarrier
+        {
+        public:
+            ~EngineJoltBarrier() override = default;
+
+            void AddJob(const JoltJobHandle& inJob) override
+            {
+                JoltJob* job = inJob.GetPtr();
+                if (job == nullptr || !job->SetBarrier(this))
+                {
+                    return;
+                }
+
+                job->AddRef();
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    jobs_.push_back(job);
+                }
+                cv_.notify_all();
+            }
+
+            void AddJobs(const JoltJobHandle* inHandles, uint inNumHandles) override
+            {
+                if (inHandles == nullptr)
+                {
+                    return;
+                }
+
+                for (uint index = 0; index < inNumHandles; ++index)
+                {
+                    AddJob(inHandles[index]);
+                }
+            }
+
+            void Wait()
+            {
+                std::unique_lock<std::mutex> lock(mutex_);
+                cv_.wait(lock, [this]()
+                    {
+                        return std::all_of(jobs_.begin(), jobs_.end(), [](JoltJob* job)
+                            {
+                                return job == nullptr || job->IsDone();
+                            });
+                    });
+
+                for (JoltJob* job : jobs_)
+                {
+                    if (job != nullptr)
+                    {
+                        job->Release();
+                    }
+                }
+                jobs_.clear();
+            }
+
+        protected:
+            void OnJobFinished(JoltJob* /*inJob*/) override
+            {
+                // Hold the barrier lock until the callback returns. This
+                // prevents Wait/DestroyBarrier from deleting the barrier
+                // while a worker is still inside this callback.
+                std::lock_guard<std::mutex> lock(mutex_);
+                cv_.notify_all();
+            }
+
+        private:
+            std::mutex mutex_{};
+            std::condition_variable cv_{};
+            std::vector<JoltJob*> jobs_{};
+        };
+
     public:
         ~EngineJoltJobSystem() override
         {
@@ -100,14 +179,53 @@
         void Initialize(Neo::Core::JobSystem& engineJobSystem, uint maxBarriers)
         {
             engineJobSystem_ = &engineJobSystem;
-            maxConcurrency_ = std::max(1, static_cast<int>(engineJobSystem.WorkerCount()) + 1);
-            Init(maxBarriers);
-            NEO_LOG_DEBUGF("Physics", "Jolt job bridge initialized. MaxConcurrency=%d MaxBarriers=%u.", maxConcurrency_, maxBarriers);
+            maxConcurrency_ = std::max(1, static_cast<int>(engineJobSystem.PhysicsConcurrencyLimit()));
+            maxBarriers_ = std::max(1u, maxBarriers);
+            NEO_LOG_INFOF(
+                "Physics",
+                "Jolt job bridge initialized. MaxConcurrency=%d MaxBarriers=%u Lane=Physics BarrierExecution=EngineJobSystem.",
+                maxConcurrency_,
+                maxBarriers);
         }
 
         int GetMaxConcurrency() const override
         {
-            return maxConcurrency_;
+            return engineJobSystem_ != nullptr
+                ? std::max(1, static_cast<int>(engineJobSystem_->PhysicsConcurrencyLimit()))
+                : maxConcurrency_;
+        }
+
+        JPH::JobSystem::Barrier* CreateBarrier() override
+        {
+            const std::uint32_t activeBarriers = activeBarriers_.fetch_add(1, std::memory_order_acq_rel);
+            if (activeBarriers >= maxBarriers_)
+            {
+                activeBarriers_.fetch_sub(1, std::memory_order_acq_rel);
+                return nullptr;
+            }
+
+            return new EngineJoltBarrier();
+        }
+
+        void DestroyBarrier(JPH::JobSystem::Barrier* inBarrier) override
+        {
+            if (inBarrier == nullptr)
+            {
+                return;
+            }
+
+            auto* barrier = static_cast<EngineJoltBarrier*>(inBarrier);
+            barrier->Wait();
+            delete barrier;
+            activeBarriers_.fetch_sub(1, std::memory_order_acq_rel);
+        }
+
+        void WaitForJobs(JPH::JobSystem::Barrier* inBarrier) override
+        {
+            if (inBarrier != nullptr)
+            {
+                static_cast<EngineJoltBarrier*>(inBarrier)->Wait();
+            }
         }
 
         JobHandle CreateJob(const char* inName, ColorArg inColor, const JobFunction& inJobFunction, uint32 inNumDependencies) override
@@ -143,7 +261,7 @@
                 }
 
                 job->AddRef();
-                const bool queued = engineJobSystem_->Enqueue([job]()
+                const bool queued = engineJobSystem_->EnqueuePhysics([job]()
                 {
                     try
                     {
@@ -206,6 +324,8 @@
 
         Neo::Core::JobSystem* engineJobSystem_ = nullptr;
         int maxConcurrency_ = 1;
+        std::uint32_t maxBarriers_ = 1;
+        std::atomic<std::uint32_t> activeBarriers_ = 0;
         std::mutex jobPoolMutex_{};
         std::vector<EngineJoltJob*> pooledJobs_{};
     };

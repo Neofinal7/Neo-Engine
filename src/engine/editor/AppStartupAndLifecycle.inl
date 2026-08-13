@@ -93,6 +93,8 @@
                         bool needsEditorPrep = false;
                         bool simulatePhysics = false;
                         bool frameDataReady = false;
+                        bool editorPrepFailed = false;
+                        std::array<char, 512> editorPrepError{};
                         Neo::Core::TaskGraph::TaskId editorPrepTask = 0;
                         Neo::Core::TaskGraph::TaskId physicsTask = 0;
                         Neo::Core::TaskGraph::TaskId frameDataReadyTask = 0;
@@ -108,21 +110,39 @@
                     {
                         throw std::runtime_error("Failed to allocate frame task context from the frame arena.");
                     }
-                    FrameTaskContext* frameContext = new (frameContextStorage) FrameTaskContext{
-                        static_cast<float>(frameInfo.deltaSeconds),
-                        NeedsEditorFramePreparation(),
-                        viewportMode_ == ViewportMode::Play && !simulationPaused_,
-                        false,
-                        0,
-                        0,
-                        0
-                    };
+                    FrameTaskContext* frameContext = new (frameContextStorage) FrameTaskContext{};
+                    frameContext->deltaSeconds = static_cast<float>(frameInfo.deltaSeconds);
+                    frameContext->needsEditorPrep = NeedsEditorFramePreparation();
+                    frameContext->simulatePhysics = viewportMode_ == ViewportMode::Play && !simulationPaused_;
 
                     frameContext->editorPrepTask = frameTaskGraph_.AddTask("EditorPrep", [this, frameContext]()
                         {
                             if (frameContext->needsEditorPrep)
                             {
-                                PrepareEditorFrameData();
+                                try
+                                {
+                                    PrepareEditorFrameData();
+                                }
+                                catch (const std::exception& exception)
+                                {
+                                    frameContext->editorPrepFailed = true;
+                                    std::snprintf(
+                                        frameContext->editorPrepError.data(),
+                                        frameContext->editorPrepError.size(),
+                                        "%s",
+                                        exception.what());
+                                    NEO_LOG_WARNINGF("Editor", "Editor frame preparation failed: %s.", exception.what());
+                                }
+                                catch (...)
+                                {
+                                    frameContext->editorPrepFailed = true;
+                                    std::snprintf(
+                                        frameContext->editorPrepError.data(),
+                                        frameContext->editorPrepError.size(),
+                                        "%s",
+                                        "Editor preparation failed.");
+                                    NEO_LOG_WARNING("Editor", "Editor frame preparation failed with an unknown exception.");
+                                }
                             }
                         });
 
@@ -155,6 +175,10 @@
                     framePipeline_.RunStage("Editor", [this, frameContext]()
                         {
                             PumpMaterialEditorPreviewReload();
+                            if (frameContext->editorPrepFailed)
+                            {
+                                materialEditorStatus_ = frameContext->editorPrepError.data();
+                            }
                             renderer_.BeginFrame();
                             BuildUi(frameContext->deltaSeconds);
                             renderer_.EndFrame(projectSettings_.vsyncEnabled);

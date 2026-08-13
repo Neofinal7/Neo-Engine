@@ -24,6 +24,8 @@ namespace Neo::Core
     class JobSystem
     {
     public:
+        static constexpr std::uint32_t kMaxPhysicsConcurrency = 32;
+
         struct WorkerStatistics
         {
             std::uint64_t executedJobs = 0;
@@ -38,6 +40,11 @@ namespace Neo::Core
             std::uint64_t totalCompletedJobs = 0;
             std::uint64_t totalStolenJobs = 0;
             std::uint64_t externalJobs = 0;
+            std::uint64_t pendingPhysicsJobs = 0;
+            std::uint64_t activePhysicsJobs = 0;
+            std::uint64_t totalPhysicsJobs = 0;
+            std::uint64_t totalCompletedPhysicsJobs = 0;
+            std::uint32_t physicsConcurrencyLimit = 1;
             std::vector<WorkerStatistics> workers;
         };
 
@@ -50,7 +57,13 @@ namespace Neo::Core
         template <typename Fn>
         bool Enqueue(Fn&& fn)
         {
-            return EnqueueJob(std::function<void()>(std::forward<Fn>(fn)));
+            return EnqueueJob(std::function<void()>(std::forward<Fn>(fn)), JobLane::Normal);
+        }
+
+        template <typename Fn>
+        bool EnqueuePhysics(Fn&& fn)
+        {
+            return EnqueueJob(std::function<void()>(std::forward<Fn>(fn)), JobLane::Physics);
         }
 
         template <typename Fn>
@@ -62,12 +75,25 @@ namespace Neo::Core
         void WaitIdle();
 
         std::uint32_t WorkerCount() const noexcept;
+        std::uint32_t PhysicsConcurrencyLimit() const noexcept;
+        void SetPhysicsConcurrencyLimit(std::uint32_t maxConcurrentJobs) noexcept;
         std::uint64_t PendingJobs() const noexcept;
         Statistics Stats() const noexcept;
         bool TryExecuteOneJob();
 
     private:
-        bool EnqueueJob(std::function<void()> job);
+        enum class JobLane : std::uint8_t
+        {
+            Normal,
+            Physics
+        };
+
+        static std::uint32_t CalculateDefaultPhysicsConcurrency(
+            std::uint32_t workerCount,
+            std::uint32_t physicalCoreCount) noexcept;
+        bool EnqueueJob(std::function<void()> job, JobLane lane);
+        bool TryTakePhysicsJob(std::function<void()>& job);
+        bool HasRunnableJob() const noexcept;
         void WorkerLoop(std::uint32_t workerIndex);
 
         struct WorkerQueue;
@@ -76,14 +102,22 @@ namespace Neo::Core
         std::unique_ptr<std::atomic<std::uint64_t>[]> workerExecutedJobs_;
         std::unique_ptr<std::atomic<std::uint64_t>[]> workerStolenJobs_;
         std::deque<std::function<void()>> globalJobs_;
+        std::deque<std::function<void()>> physicsJobs_;
         mutable std::mutex globalMutex_;
+        mutable std::mutex physicsMutex_;
         mutable std::mutex wakeMutex_;
         std::condition_variable cv_;
         std::atomic<bool> stopping_ = false;
         std::uint32_t workerCount_ = 0;
         std::atomic<std::uint64_t> pendingJobs_ = 0;
+        std::atomic<std::uint64_t> pendingNormalJobs_ = 0;
+        std::atomic<std::uint64_t> pendingPhysicsJobs_ = 0;
+        std::atomic<std::uint64_t> activePhysicsJobs_ = 0;
+        std::atomic<std::uint32_t> physicsConcurrencyLimit_ = 1;
         std::atomic<std::uint64_t> totalEnqueuedJobs_ = 0;
         std::atomic<std::uint64_t> totalCompletedJobs_ = 0;
+        std::atomic<std::uint64_t> totalPhysicsJobs_ = 0;
+        std::atomic<std::uint64_t> totalCompletedPhysicsJobs_ = 0;
         std::atomic<std::uint64_t> totalStolenJobs_ = 0;
         std::atomic<std::uint64_t> externalJobs_ = 0;
         std::atomic<std::uint32_t> externalJobRoundRobin_ = 0;
@@ -117,7 +151,7 @@ namespace Neo::Core
             {
                 promise->set_exception(std::current_exception());
             }
-        });
+        }, JobLane::Normal);
 
         if (!queued)
         {
@@ -187,7 +221,7 @@ namespace Neo::Core
                 }
 
                 completion->latch.count_down();
-            });
+            }, JobLane::Normal);
 
             if (!queued)
             {
