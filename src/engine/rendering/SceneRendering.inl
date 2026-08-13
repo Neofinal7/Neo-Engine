@@ -1350,6 +1350,130 @@
                 gpuFrustumCullThisFrame
                 && gpuFrustumCullOcclusionEnabled_;
 
+            struct DepthPrepassRange
+            {
+                std::size_t batchIndex = 0;
+                UINT firstInstance = 0;
+                UINT instanceCount = 0;
+            };
+            std::vector<DepthPrepassRange> depthPrepassRanges;
+            if (currentFrameOcclusionPass)
+            {
+                // Geometry that is wholly outside the camera frustum cannot
+                // contribute a depth sample to the viewport. Exclude those
+                // instance runs from the occluder prepass, while using a
+                // generous world-space margin and fail-open handling so this
+                // optimization can only retain extra occluders, never remove
+                // one that could affect the Hi-Z result.
+                const FrustumCullConstants depthPrepassFrustum = BuildFrustumCullConstants(
+                    viewProj,
+                    cameraPosition,
+                    sceneHiZWidth_,
+                    sceneHiZHeight_,
+                    sceneHiZMipLevels_ > 0 ? sceneHiZMipLevels_ - 1 : 0,
+                    true,
+                    false,
+                    CheckedSizeToUInt(geometryInstances.size(), "Depth-prepass instance count overflow."),
+                    CheckedSizeToUInt(geometryBatches.size(), "Depth-prepass batch count overflow."));
+                constexpr float kDepthPrepassFrustumSafetyMargin = 0.25f;
+                const auto canContributeDepth = [&](UINT instanceIndex)
+                    {
+                        if (depthPrepassFrustum.enabled == 0
+                            || instanceIndex >= geometryInstances.size()
+                            || instanceIndex >= geometryCullingInstances_.size())
+                        {
+                            return true;
+                        }
+
+                        const GeometryInstanceData& instance = geometryInstances[instanceIndex];
+                        const GeometryCullingInstanceData& cullingData = geometryCullingInstances_[instanceIndex];
+                        const float* model0 = instance.model + 0;
+                        const float* model1 = instance.model + 4;
+                        const float* model2 = instance.model + 8;
+                        const float* model3 = instance.model + 12;
+                        const float worldCenter[3]
+                        {
+                            model0[0] * cullingData.localCenter[0]
+                                + model1[0] * cullingData.localCenter[1]
+                                + model2[0] * cullingData.localCenter[2]
+                                + model3[0],
+                            model0[1] * cullingData.localCenter[0]
+                                + model1[1] * cullingData.localCenter[1]
+                                + model2[1] * cullingData.localCenter[2]
+                                + model3[1],
+                            model0[2] * cullingData.localCenter[0]
+                                + model1[2] * cullingData.localCenter[1]
+                                + model2[2] * cullingData.localCenter[2]
+                                + model3[2]
+                        };
+                        const float worldExtent[3]
+                        {
+                            std::fabs(model0[0]) * cullingData.localHalfExtent[0]
+                                + std::fabs(model1[0]) * cullingData.localHalfExtent[1]
+                                + std::fabs(model2[0]) * cullingData.localHalfExtent[2]
+                                + 0.001f,
+                            std::fabs(model0[1]) * cullingData.localHalfExtent[0]
+                                + std::fabs(model1[1]) * cullingData.localHalfExtent[1]
+                                + std::fabs(model2[1]) * cullingData.localHalfExtent[2]
+                                + 0.001f,
+                            std::fabs(model0[2]) * cullingData.localHalfExtent[0]
+                                + std::fabs(model1[2]) * cullingData.localHalfExtent[1]
+                                + std::fabs(model2[2]) * cullingData.localHalfExtent[2]
+                                + 0.001f
+                        };
+                        for (UINT planeIndex = 0; planeIndex < 6; ++planeIndex)
+                        {
+                            const float* plane = depthPrepassFrustum.planes[planeIndex];
+                            const float radius = worldExtent[0] * std::fabs(plane[0])
+                                + worldExtent[1] * std::fabs(plane[1])
+                                + worldExtent[2] * std::fabs(plane[2]);
+                            const float signedDistance = worldCenter[0] * plane[0]
+                                + worldCenter[1] * plane[1]
+                                + worldCenter[2] * plane[2]
+                                + plane[3];
+                            if (!std::isfinite(radius)
+                                || !std::isfinite(signedDistance))
+                            {
+                                return true;
+                            }
+                            if (signedDistance < -radius - kDepthPrepassFrustumSafetyMargin)
+                            {
+                                return false;
+                            }
+                        }
+                        return true;
+                    };
+
+                depthPrepassRanges.reserve(geometryBatches.size());
+                for (std::size_t batchIndex = 0; batchIndex < geometryBatches.size(); ++batchIndex)
+                {
+                    const InstancedGeometryBatch& batch = geometryBatches[batchIndex];
+                    const UINT batchEnd = batch.firstInstance + batch.instanceCount;
+                    UINT runFirstInstance = 0;
+                    UINT runCount = 0;
+                    for (UINT instanceIndex = batch.firstInstance; instanceIndex < batchEnd; ++instanceIndex)
+                    {
+                        if (canContributeDepth(instanceIndex))
+                        {
+                            if (runCount == 0)
+                            {
+                                runFirstInstance = instanceIndex;
+                            }
+                            ++runCount;
+                        }
+                        else if (runCount > 0)
+                        {
+                            depthPrepassRanges.push_back({ batchIndex, runFirstInstance, runCount });
+                            runCount = 0;
+                        }
+                    }
+                    if (runCount > 0)
+                    {
+                        depthPrepassRanges.push_back({ batchIndex, runFirstInstance, runCount });
+                    }
+                }
+            }
+
             if (!previewRender)
             {
                 instancingStats_.gpuCullingActive = gpuFrustumCullThisFrame;
@@ -1514,8 +1638,9 @@
                             static_cast<UINT>(sizeof(GeometryInstanceData)),
                             "Geometry source instance view size overflow.");
 
-                        for (const InstancedGeometryBatch& batch : geometryBatches)
+                        for (const DepthPrepassRange& range : depthPrepassRanges)
                         {
+                            const InstancedGeometryBatch& batch = geometryBatches[range.batchIndex];
                             if (batch.pipelineState == nullptr || batch.submesh == nullptr || batch.instanceCount == 0)
                             {
                                 continue;
@@ -1535,10 +1660,10 @@
 
                             commandList_->DrawIndexedInstanced(
                                 batch.submesh->indexCount,
-                                batch.instanceCount,
+                                range.instanceCount,
                                 0,
                                 0,
-                                batch.firstInstance);
+                                range.firstInstance);
                         }
                     });
                 graph.WriteDepth(depthPrepass, resources.sceneDepth);

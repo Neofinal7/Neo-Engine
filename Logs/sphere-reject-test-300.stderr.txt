@@ -1,0 +1,75 @@
+
+=== ENGINE REALTIME STATS DUMP ===
+### Realtime Engine Statistics
+
+| Metric | Value |
+|---|---|
+| **Frame Rate** | `106.22 FPS` (`9.41 ms`) |
+| **Simulation State** | `Playing` |
+| **Physics Step** | `4.40 ms` (1 substeps, 17921 bodies) |
+| **Total Scene Entities** | `17925` |
+| **GPU Render Span** | `0.98 ms` |
+| **GPU Culling Mode** | `Frustum + Current-Frame Hi-Z Occlusion` |
+| **Visible / Culled Instances** | `114 visible / 17807 culled` |
+| **Instanced Batches** | `3 batches (17920 instances)` |
+
+#### GPU Pass Timings
+
+| Pass Name | Duration (ms) |
+|---|---|
+| `Frame Setup / Clear` | `0.00 ms` |
+| `Occluder Depth Prepass` | `0.03 ms` |
+| `Hi-Z Depth Pyramid` | `0.06 ms` |
+| `GPU Frustum Culling` | `0.40 ms` |
+| `Geometry` | `0.06 ms` |
+| `Lighting` | `0.10 ms` |
+| `Render Graph Barriers` | `0.00 ms` |
+| `SMAA Edge Detection` | `0.02 ms` |
+| `SMAA Blend Weights` | `0.06 ms` |
+| `SMAA Neighborhood Blend` | `0.04 ms` |
+| `Tonemap` | `0.06 ms` |
+| `Scene Lines` | `0.01 ms` |
+| `Editor UI` | `0.12 ms` |
+
+=== JSON STATS DUMP ===
+{
+  "fps": 106.216,
+  "frameMs": 9.415,
+  "simulation": {
+    "status": "Playing",
+    "active": true,
+    "stepMs": 4.395,
+    "bodyCount": 17921,
+    "substeps": 1
+  },
+  "culling": {
+    "active": true,
+    "occlusionActive": true,
+    "sourceInstances": 17921,
+    "visibleInstances": 114,
+    "culledInstances": 17807,
+    "batches": 4,
+    "instancedBatches": 3,
+    "instancedInstances": 17920,
+    "maxInstancesPerBatch": 6020
+  },
+  "gpu": {
+    "valid": true,
+    "frameMs": 0.981,
+    "passes": [
+      { "name": "Frame Setup / Clear", "ms": 0.002 },
+      { "name": "Occluder Depth Prepass", "ms": 0.031 },
+      { "name": "Hi-Z Depth Pyramid", "ms": 0.063 },
+      { "name": "GPU Frustum Culling", "ms": 0.398 },
+      { "name": "Geometry", "ms": 0.060 },
+      { "name": "Lighting", "ms": 0.104 },
+      { "name": "Render Graph Barriers", "ms": 0.000 },
+      { "name": "SMAA Edge Detection", "ms": 0.024 },
+      { "name": "SMAA Blend Weights", "ms": 0.055 },
+      { "name": "SMAA Neighborhood Blend", "ms": 0.039 },
+      { "name": "Tonemap", "ms": 0.055 },
+      { "name": "Scene Lines", "ms": 0.006 },
+      { "name": "Editor UI", "ms": 0.123 }
+    ]
+  }
+}

@@ -1,0 +1,1119 @@
+;
+; Note: shader requires additional functionality:
+;       Wave level operations
+;
+;
+; Input signature:
+;
+; Name                 Index   Mask Register SysValue  Format   Used
+; -------------------- ----- ------ -------- -------- ------- ------
+; no parameters
+;
+; Output signature:
+;
+; Name                 Index   Mask Register SysValue  Format   Used
+; -------------------- ----- ------ -------- -------- ------- ------
+; no parameters
+; shader hash: 141450c484e5e91f4856e98d3f92125e
+;
+; Pipeline Runtime Information: 
+;
+;PSVRuntimeInfo:
+; Compute Shader
+; NumThreads=(64,1,1)
+; MinimumExpectedWaveLaneCount: 0
+; MaximumExpectedWaveLaneCount: 4294967295
+; UsesViewID: false
+; SigInputElements: 0
+; SigOutputElements: 0
+; SigPatchConstOrPrimElements: 0
+; SigInputVectors: 0
+; SigOutputVectors[0]: 0
+; SigOutputVectors[1]: 0
+; SigOutputVectors[2]: 0
+; SigOutputVectors[3]: 0
+; EntryFunctionName: main
+;
+;
+; Buffer Definitions:
+;
+; cbuffer FrustumCullConstants
+; {
+;
+;   struct hostlayout.FrustumCullConstants
+;   {
+;
+;       float4 frustumPlanes[6];                      ; Offset:    0
+;       uint instanceCount;                           ; Offset:   96
+;       uint batchCount;                              ; Offset:  100
+;       uint cullingEnabled;                          ; Offset:  104
+;       uint occlusionEnabled;                        ; Offset:  108
+;       column_major float4x4 viewProj;               ; Offset:  112
+;       float4 cameraPosition;                        ; Offset:  176
+;       float4 hiZSize;                               ; Offset:  192
+;       uint hiZMaxMip;                               ; Offset:  208
+;       uint resetOcclusionHistory;                   ; Offset:  212
+;       uint2 pad;                                    ; Offset:  216
+;   
+;   } FrustumCullConstants;                           ; Offset:    0 Size:   224
+;
+; }
+;
+; Resource bind info for cullingInstances
+; {
+;
+;   struct struct.GeometryCullingInstanceData
+;   {
+;
+;       float3 localCenter;                           ; Offset:    0
+;       uint batchIndex;                              ; Offset:   12
+;       float3 localHalfExtent;                       ; Offset:   16
+;       uint outputFirstInstance;                     ; Offset:   28
+;   
+;   } $Element;                                       ; Offset:    0 Size:    32
+;
+; }
+;
+; Resource bind info for visibleInstances
+; {
+;
+;   struct struct.GeometryInstanceData
+;   {
+;
+;       float4 model0;                                ; Offset:    0
+;       float4 model1;                                ; Offset:   16
+;       float4 model2;                                ; Offset:   32
+;       float4 model3;                                ; Offset:   48
+;       float4 normal0;                               ; Offset:   64
+;       float4 normal1;                               ; Offset:   80
+;       float4 normal2;                               ; Offset:   96
+;   
+;   } $Element;                                       ; Offset:    0 Size:   112
+;
+; }
+;
+;
+; Resource Bindings:
+;
+; Name                                 Type  Format         Dim      ID      HLSL Bind  Count
+; ------------------------------ ---------- ------- ----------- ------- -------------- ------
+; FrustumCullConstants              cbuffer      NA          NA     CB0            cb0     1
+; sourceInstances                   texture    byte         r/o      T0             t0     1
+; cullingInstances                  texture  struct         r/o      T1             t1     1
+; hiZDepthTexture                   texture     f32          2d      T2             t2     1
+; visibleInstances                      UAV  struct         r/w      U0             u0     1
+; indirectCommands                      UAV    byte         r/w      U1             u1     1
+; occlusionHistory                      UAV    byte         r/w      U2             u2     1
+;
+target datalayout = "e-m:e-p:32:32-i1:32-i8:32-i16:32-i32:32-i64:64-f16:32-f32:32-f64:64-n8:16:32:64"
+target triple = "dxil-ms-dx"
+
+%dx.types.Handle = type { i8* }
+%dx.types.ResBind = type { i32, i32, i32, i8 }
+%dx.types.ResourceProperties = type { i32, i32 }
+%dx.types.CBufRet.i32 = type { i32, i32, i32, i32 }
+%dx.types.ResRet.f32 = type { float, float, float, float, i32 }
+%dx.types.ResRet.i32 = type { i32, i32, i32, i32, i32 }
+%dx.types.CBufRet.f32 = type { float, float, float, float }
+%struct.ByteAddressBuffer = type { i32 }
+%"class.StructuredBuffer<GeometryCullingInstanceData>" = type { %struct.GeometryCullingInstanceData }
+%struct.GeometryCullingInstanceData = type { <3 x float>, i32, <3 x float>, i32 }
+%"class.Texture2D<float>" = type { float, %"class.Texture2D<float>::mips_type" }
+%"class.Texture2D<float>::mips_type" = type { i32 }
+%"class.RWStructuredBuffer<GeometryInstanceData>" = type { %struct.GeometryInstanceData }
+%struct.GeometryInstanceData = type { <4 x float>, <4 x float>, <4 x float>, <4 x float>, <4 x float>, <4 x float>, <4 x float> }
+%struct.RWByteAddressBuffer = type { i32 }
+%hostlayout.FrustumCullConstants = type { [6 x <4 x float>], i32, i32, i32, i32, [4 x <4 x float>], <4 x float>, <4 x float>, i32, i32, <2 x i32> }
+
+define void @main() {
+  %1 = call %dx.types.Handle @dx.op.createHandleFromBinding(i32 217, %dx.types.ResBind { i32 2, i32 2, i32 0, i8 1 }, i32 2, i1 false)  ; CreateHandleFromBinding(bind,index,nonUniformIndex)
+  %2 = call %dx.types.Handle @dx.op.createHandleFromBinding(i32 217, %dx.types.ResBind { i32 1, i32 1, i32 0, i8 1 }, i32 1, i1 false)  ; CreateHandleFromBinding(bind,index,nonUniformIndex)
+  %3 = call %dx.types.Handle @dx.op.createHandleFromBinding(i32 217, %dx.types.ResBind { i32 0, i32 0, i32 0, i8 1 }, i32 0, i1 false)  ; CreateHandleFromBinding(bind,index,nonUniformIndex)
+  %4 = call %dx.types.Handle @dx.op.createHandleFromBinding(i32 217, %dx.types.ResBind { i32 2, i32 2, i32 0, i8 0 }, i32 2, i1 false)  ; CreateHandleFromBinding(bind,index,nonUniformIndex)
+  %5 = call %dx.types.Handle @dx.op.createHandleFromBinding(i32 217, %dx.types.ResBind { i32 1, i32 1, i32 0, i8 0 }, i32 1, i1 false)  ; CreateHandleFromBinding(bind,index,nonUniformIndex)
+  %6 = call %dx.types.Handle @dx.op.createHandleFromBinding(i32 217, %dx.types.ResBind zeroinitializer, i32 0, i1 false)  ; CreateHandleFromBinding(bind,index,nonUniformIndex)
+  %7 = call %dx.types.Handle @dx.op.createHandleFromBinding(i32 217, %dx.types.ResBind { i32 0, i32 0, i32 0, i8 2 }, i32 0, i1 false)  ; CreateHandleFromBinding(bind,index,nonUniformIndex)
+  %8 = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %7, %dx.types.ResourceProperties { i32 13, i32 224 })  ; AnnotateHandle(res,props)  resource: CBuffer
+  %9 = call i32 @dx.op.threadId.i32(i32 93, i32 0)  ; ThreadId(component)
+  %10 = call %dx.types.CBufRet.i32 @dx.op.cbufferLoadLegacy.i32(i32 59, %dx.types.Handle %8, i32 6)  ; CBufferLoadLegacy(handle,regIndex)
+  %11 = extractvalue %dx.types.CBufRet.i32 %10, 0
+  %12 = icmp ult i32 %9, %11
+  br i1 %12, label %13, label %657
+
+; <label>:13                                      ; preds = %0
+  %14 = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %5, %dx.types.ResourceProperties { i32 524, i32 32 })  ; AnnotateHandle(res,props)  resource: StructuredBuffer<stride=32>
+  %15 = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139, %dx.types.Handle %14, i32 %9, i32 0, i8 7, i32 4)  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %16 = extractvalue %dx.types.ResRet.f32 %15, 0
+  %17 = extractvalue %dx.types.ResRet.f32 %15, 1
+  %18 = extractvalue %dx.types.ResRet.f32 %15, 2
+  %19 = call %dx.types.ResRet.i32 @dx.op.rawBufferLoad.i32(i32 139, %dx.types.Handle %14, i32 %9, i32 12, i8 1, i32 4)  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %20 = extractvalue %dx.types.ResRet.i32 %19, 0
+  %21 = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139, %dx.types.Handle %14, i32 %9, i32 16, i8 7, i32 4)  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %22 = extractvalue %dx.types.ResRet.f32 %21, 0
+  %23 = extractvalue %dx.types.ResRet.f32 %21, 1
+  %24 = extractvalue %dx.types.ResRet.f32 %21, 2
+  %25 = call %dx.types.ResRet.i32 @dx.op.rawBufferLoad.i32(i32 139, %dx.types.Handle %14, i32 %9, i32 28, i8 1, i32 4)  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %26 = extractvalue %dx.types.ResRet.i32 %25, 0
+  %27 = call %dx.types.CBufRet.i32 @dx.op.cbufferLoadLegacy.i32(i32 59, %dx.types.Handle %8, i32 6)  ; CBufferLoadLegacy(handle,regIndex)
+  %28 = extractvalue %dx.types.CBufRet.i32 %27, 1
+  %29 = icmp ult i32 %20, %28
+  br i1 %29, label %30, label %657
+
+; <label>:30                                      ; preds = %13
+  %31 = mul i32 %9, 112
+  %32 = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %6, %dx.types.ResourceProperties { i32 11, i32 0 })  ; AnnotateHandle(res,props)  resource: ByteAddressBuffer
+  %33 = call %dx.types.ResRet.i32 @dx.op.rawBufferLoad.i32(i32 139, %dx.types.Handle %32, i32 %31, i32 undef, i8 15, i32 4)  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %34 = extractvalue %dx.types.ResRet.i32 %33, 0
+  %35 = extractvalue %dx.types.ResRet.i32 %33, 1
+  %36 = extractvalue %dx.types.ResRet.i32 %33, 2
+  %37 = extractvalue %dx.types.ResRet.i32 %33, 3
+  %38 = bitcast i32 %34 to float
+  %39 = bitcast i32 %35 to float
+  %40 = bitcast i32 %36 to float
+  %41 = bitcast i32 %37 to float
+  %42 = add i32 %31, 16
+  %43 = call %dx.types.ResRet.i32 @dx.op.rawBufferLoad.i32(i32 139, %dx.types.Handle %32, i32 %42, i32 undef, i8 15, i32 4)  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %44 = extractvalue %dx.types.ResRet.i32 %43, 0
+  %45 = extractvalue %dx.types.ResRet.i32 %43, 1
+  %46 = extractvalue %dx.types.ResRet.i32 %43, 2
+  %47 = extractvalue %dx.types.ResRet.i32 %43, 3
+  %48 = bitcast i32 %44 to float
+  %49 = bitcast i32 %45 to float
+  %50 = bitcast i32 %46 to float
+  %51 = bitcast i32 %47 to float
+  %52 = add i32 %31, 32
+  %53 = call %dx.types.ResRet.i32 @dx.op.rawBufferLoad.i32(i32 139, %dx.types.Handle %32, i32 %52, i32 undef, i8 15, i32 4)  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %54 = extractvalue %dx.types.ResRet.i32 %53, 0
+  %55 = extractvalue %dx.types.ResRet.i32 %53, 1
+  %56 = extractvalue %dx.types.ResRet.i32 %53, 2
+  %57 = extractvalue %dx.types.ResRet.i32 %53, 3
+  %58 = bitcast i32 %54 to float
+  %59 = bitcast i32 %55 to float
+  %60 = bitcast i32 %56 to float
+  %61 = bitcast i32 %57 to float
+  %62 = add i32 %31, 48
+  %63 = call %dx.types.ResRet.i32 @dx.op.rawBufferLoad.i32(i32 139, %dx.types.Handle %32, i32 %62, i32 undef, i8 15, i32 4)  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %64 = extractvalue %dx.types.ResRet.i32 %63, 0
+  %65 = extractvalue %dx.types.ResRet.i32 %63, 1
+  %66 = extractvalue %dx.types.ResRet.i32 %63, 2
+  %67 = extractvalue %dx.types.ResRet.i32 %63, 3
+  %68 = bitcast i32 %64 to float
+  %69 = bitcast i32 %65 to float
+  %70 = bitcast i32 %66 to float
+  %71 = bitcast i32 %67 to float
+  %72 = fmul fast float %38, %16
+  %73 = fmul fast float %39, %16
+  %74 = fmul fast float %40, %16
+  %75 = fmul fast float %48, %17
+  %76 = fmul fast float %49, %17
+  %77 = fmul fast float %50, %17
+  %78 = fadd fast float %75, %72
+  %79 = fadd fast float %76, %73
+  %80 = fadd fast float %77, %74
+  %81 = fmul fast float %58, %18
+  %82 = fmul fast float %59, %18
+  %83 = fmul fast float %60, %18
+  %84 = fadd fast float %78, %81
+  %85 = fadd fast float %79, %82
+  %86 = fadd fast float %80, %83
+  %87 = fadd fast float %84, %68
+  %88 = fadd fast float %85, %69
+  %89 = fadd fast float %86, %70
+  %90 = call float @dx.op.unary.f32(i32 6, float %38)  ; FAbs(value)
+  %91 = call float @dx.op.unary.f32(i32 6, float %39)  ; FAbs(value)
+  %92 = call float @dx.op.unary.f32(i32 6, float %40)  ; FAbs(value)
+  %93 = fmul fast float %90, %22
+  %94 = fmul fast float %91, %22
+  %95 = fmul fast float %92, %22
+  %96 = call float @dx.op.unary.f32(i32 6, float %48)  ; FAbs(value)
+  %97 = call float @dx.op.unary.f32(i32 6, float %49)  ; FAbs(value)
+  %98 = call float @dx.op.unary.f32(i32 6, float %50)  ; FAbs(value)
+  %99 = fmul fast float %96, %23
+  %100 = fmul fast float %97, %23
+  %101 = fmul fast float %98, %23
+  %102 = call float @dx.op.unary.f32(i32 6, float %58)  ; FAbs(value)
+  %103 = call float @dx.op.unary.f32(i32 6, float %59)  ; FAbs(value)
+  %104 = call float @dx.op.unary.f32(i32 6, float %60)  ; FAbs(value)
+  %105 = fmul fast float %102, %24
+  %106 = fmul fast float %103, %24
+  %107 = fmul fast float %104, %24
+  %108 = fadd fast float %93, 0x3F50624DE0000000
+  %109 = fadd fast float %108, %99
+  %110 = fadd fast float %109, %105
+  %111 = fadd fast float %94, 0x3F50624DE0000000
+  %112 = fadd fast float %111, %100
+  %113 = fadd fast float %112, %106
+  %114 = fadd fast float %95, 0x3F50624DE0000000
+  %115 = fadd fast float %114, %101
+  %116 = fadd fast float %115, %107
+  %117 = extractvalue %dx.types.CBufRet.i32 %27, 2
+  %118 = icmp eq i32 %117, 0
+  br i1 %118, label %119, label %122
+
+; <label>:119                                     ; preds = %30
+  %120 = shl i32 %9, 2
+  %121 = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %1, %dx.types.ResourceProperties { i32 4107, i32 0 })  ; AnnotateHandle(res,props)  resource: RWByteAddressBuffer
+  call void @dx.op.rawBufferStore.i32(i32 140, %dx.types.Handle %121, i32 %120, i32 undef, i32 0, i32 undef, i32 undef, i32 undef, i8 1, i32 4)  ; RawBufferStore(uav,index,elementOffset,value0,value1,value2,value3,mask,alignment)
+  br label %657
+
+; <label>:122                                     ; preds = %30
+  %123 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %8, i32 0)  ; CBufferLoadLegacy(handle,regIndex)
+  %124 = extractvalue %dx.types.CBufRet.f32 %123, 0
+  %125 = extractvalue %dx.types.CBufRet.f32 %123, 1
+  %126 = extractvalue %dx.types.CBufRet.f32 %123, 2
+  %127 = call float @dx.op.unary.f32(i32 6, float %124)  ; FAbs(value)
+  %128 = call float @dx.op.unary.f32(i32 6, float %125)  ; FAbs(value)
+  %129 = call float @dx.op.unary.f32(i32 6, float %126)  ; FAbs(value)
+  %130 = call float @dx.op.dot3.f32(i32 55, float %110, float %113, float %116, float %127, float %128, float %129)  ; Dot3(ax,ay,az,bx,by,bz)
+  %131 = call float @dx.op.dot3.f32(i32 55, float %124, float %125, float %126, float %87, float %88, float %89)  ; Dot3(ax,ay,az,bx,by,bz)
+  %132 = extractvalue %dx.types.CBufRet.f32 %123, 3
+  %133 = fadd fast float %131, %132
+  %134 = fsub fast float -0.000000e+00, %130
+  %135 = fcmp fast olt float %133, %134
+  br i1 %135, label %206, label %136
+
+; <label>:136                                     ; preds = %122
+  %137 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %8, i32 1)  ; CBufferLoadLegacy(handle,regIndex)
+  %138 = extractvalue %dx.types.CBufRet.f32 %137, 0
+  %139 = extractvalue %dx.types.CBufRet.f32 %137, 1
+  %140 = extractvalue %dx.types.CBufRet.f32 %137, 2
+  %141 = call float @dx.op.unary.f32(i32 6, float %138)  ; FAbs(value)
+  %142 = call float @dx.op.unary.f32(i32 6, float %139)  ; FAbs(value)
+  %143 = call float @dx.op.unary.f32(i32 6, float %140)  ; FAbs(value)
+  %144 = call float @dx.op.dot3.f32(i32 55, float %110, float %113, float %116, float %141, float %142, float %143)  ; Dot3(ax,ay,az,bx,by,bz)
+  %145 = call float @dx.op.dot3.f32(i32 55, float %138, float %139, float %140, float %87, float %88, float %89)  ; Dot3(ax,ay,az,bx,by,bz)
+  %146 = extractvalue %dx.types.CBufRet.f32 %137, 3
+  %147 = fadd fast float %145, %146
+  %148 = fsub fast float -0.000000e+00, %144
+  %149 = fcmp fast olt float %147, %148
+  br i1 %149, label %206, label %150
+
+; <label>:150                                     ; preds = %136
+  %151 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %8, i32 2)  ; CBufferLoadLegacy(handle,regIndex)
+  %152 = extractvalue %dx.types.CBufRet.f32 %151, 0
+  %153 = extractvalue %dx.types.CBufRet.f32 %151, 1
+  %154 = extractvalue %dx.types.CBufRet.f32 %151, 2
+  %155 = call float @dx.op.unary.f32(i32 6, float %152)  ; FAbs(value)
+  %156 = call float @dx.op.unary.f32(i32 6, float %153)  ; FAbs(value)
+  %157 = call float @dx.op.unary.f32(i32 6, float %154)  ; FAbs(value)
+  %158 = call float @dx.op.dot3.f32(i32 55, float %110, float %113, float %116, float %155, float %156, float %157)  ; Dot3(ax,ay,az,bx,by,bz)
+  %159 = call float @dx.op.dot3.f32(i32 55, float %152, float %153, float %154, float %87, float %88, float %89)  ; Dot3(ax,ay,az,bx,by,bz)
+  %160 = extractvalue %dx.types.CBufRet.f32 %151, 3
+  %161 = fadd fast float %159, %160
+  %162 = fsub fast float -0.000000e+00, %158
+  %163 = fcmp fast olt float %161, %162
+  br i1 %163, label %206, label %164
+
+; <label>:164                                     ; preds = %150
+  %165 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %8, i32 3)  ; CBufferLoadLegacy(handle,regIndex)
+  %166 = extractvalue %dx.types.CBufRet.f32 %165, 0
+  %167 = extractvalue %dx.types.CBufRet.f32 %165, 1
+  %168 = extractvalue %dx.types.CBufRet.f32 %165, 2
+  %169 = call float @dx.op.unary.f32(i32 6, float %166)  ; FAbs(value)
+  %170 = call float @dx.op.unary.f32(i32 6, float %167)  ; FAbs(value)
+  %171 = call float @dx.op.unary.f32(i32 6, float %168)  ; FAbs(value)
+  %172 = call float @dx.op.dot3.f32(i32 55, float %110, float %113, float %116, float %169, float %170, float %171)  ; Dot3(ax,ay,az,bx,by,bz)
+  %173 = call float @dx.op.dot3.f32(i32 55, float %166, float %167, float %168, float %87, float %88, float %89)  ; Dot3(ax,ay,az,bx,by,bz)
+  %174 = extractvalue %dx.types.CBufRet.f32 %165, 3
+  %175 = fadd fast float %173, %174
+  %176 = fsub fast float -0.000000e+00, %172
+  %177 = fcmp fast olt float %175, %176
+  br i1 %177, label %206, label %178
+
+; <label>:178                                     ; preds = %164
+  %179 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %8, i32 4)  ; CBufferLoadLegacy(handle,regIndex)
+  %180 = extractvalue %dx.types.CBufRet.f32 %179, 0
+  %181 = extractvalue %dx.types.CBufRet.f32 %179, 1
+  %182 = extractvalue %dx.types.CBufRet.f32 %179, 2
+  %183 = call float @dx.op.unary.f32(i32 6, float %180)  ; FAbs(value)
+  %184 = call float @dx.op.unary.f32(i32 6, float %181)  ; FAbs(value)
+  %185 = call float @dx.op.unary.f32(i32 6, float %182)  ; FAbs(value)
+  %186 = call float @dx.op.dot3.f32(i32 55, float %110, float %113, float %116, float %183, float %184, float %185)  ; Dot3(ax,ay,az,bx,by,bz)
+  %187 = call float @dx.op.dot3.f32(i32 55, float %180, float %181, float %182, float %87, float %88, float %89)  ; Dot3(ax,ay,az,bx,by,bz)
+  %188 = extractvalue %dx.types.CBufRet.f32 %179, 3
+  %189 = fadd fast float %187, %188
+  %190 = fsub fast float -0.000000e+00, %186
+  %191 = fcmp fast olt float %189, %190
+  br i1 %191, label %206, label %192
+
+; <label>:192                                     ; preds = %178
+  %193 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %8, i32 5)  ; CBufferLoadLegacy(handle,regIndex)
+  %194 = extractvalue %dx.types.CBufRet.f32 %193, 0
+  %195 = extractvalue %dx.types.CBufRet.f32 %193, 1
+  %196 = extractvalue %dx.types.CBufRet.f32 %193, 2
+  %197 = call float @dx.op.unary.f32(i32 6, float %194)  ; FAbs(value)
+  %198 = call float @dx.op.unary.f32(i32 6, float %195)  ; FAbs(value)
+  %199 = call float @dx.op.unary.f32(i32 6, float %196)  ; FAbs(value)
+  %200 = call float @dx.op.dot3.f32(i32 55, float %110, float %113, float %116, float %197, float %198, float %199)  ; Dot3(ax,ay,az,bx,by,bz)
+  %201 = call float @dx.op.dot3.f32(i32 55, float %194, float %195, float %196, float %87, float %88, float %89)  ; Dot3(ax,ay,az,bx,by,bz)
+  %202 = extractvalue %dx.types.CBufRet.f32 %193, 3
+  %203 = fadd fast float %201, %202
+  %204 = fsub fast float -0.000000e+00, %200
+  %205 = fcmp fast olt float %203, %204
+  br i1 %205, label %206, label %209
+
+; <label>:206                                     ; preds = %192, %178, %164, %150, %136, %122
+  %207 = shl i32 %9, 2
+  %208 = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %1, %dx.types.ResourceProperties { i32 4107, i32 0 })  ; AnnotateHandle(res,props)  resource: RWByteAddressBuffer
+  call void @dx.op.rawBufferStore.i32(i32 140, %dx.types.Handle %208, i32 %207, i32 undef, i32 0, i32 undef, i32 undef, i32 undef, i8 1, i32 4)  ; RawBufferStore(uav,index,elementOffset,value0,value1,value2,value3,mask,alignment)
+  br label %657
+
+; <label>:209                                     ; preds = %192
+  %210 = extractvalue %dx.types.CBufRet.i32 %27, 3
+  %211 = icmp eq i32 %210, 0
+  br i1 %211, label %212, label %215
+
+; <label>:212                                     ; preds = %209
+  %213 = shl i32 %9, 2
+  %214 = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %1, %dx.types.ResourceProperties { i32 4107, i32 0 })  ; AnnotateHandle(res,props)  resource: RWByteAddressBuffer
+  call void @dx.op.rawBufferStore.i32(i32 140, %dx.types.Handle %214, i32 %213, i32 undef, i32 0, i32 undef, i32 undef, i32 undef, i8 1, i32 4)  ; RawBufferStore(uav,index,elementOffset,value0,value1,value2,value3,mask,alignment)
+  br label %657
+
+; <label>:215                                     ; preds = %209
+  %216 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %8, i32 12)  ; CBufferLoadLegacy(handle,regIndex)
+  %217 = extractvalue %dx.types.CBufRet.f32 %216, 0
+  %218 = fcmp fast ugt float %217, 1.000000e+00
+  br i1 %218, label %219, label %639
+
+; <label>:219                                     ; preds = %215
+  %220 = extractvalue %dx.types.CBufRet.f32 %216, 1
+  %221 = fcmp fast ugt float %220, 1.000000e+00
+  br i1 %221, label %222, label %639
+
+; <label>:222                                     ; preds = %219
+  %223 = fsub fast float %87, %110
+  %224 = fsub fast float %88, %113
+  %225 = fsub fast float %89, %116
+  %226 = fadd fast float %110, %87
+  %227 = fadd fast float %113, %88
+  %228 = fadd fast float %116, %89
+  %229 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %8, i32 7)  ; CBufferLoadLegacy(handle,regIndex)
+  %230 = extractvalue %dx.types.CBufRet.f32 %229, 3
+  %231 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %8, i32 8)  ; CBufferLoadLegacy(handle,regIndex)
+  %232 = extractvalue %dx.types.CBufRet.f32 %231, 3
+  %233 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %8, i32 9)  ; CBufferLoadLegacy(handle,regIndex)
+  %234 = extractvalue %dx.types.CBufRet.f32 %233, 3
+  %235 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %8, i32 10)  ; CBufferLoadLegacy(handle,regIndex)
+  %236 = extractvalue %dx.types.CBufRet.f32 %235, 3
+  %237 = fmul fast float %230, %223
+  %238 = call float @dx.op.tertiary.f32(i32 46, float %232, float %224, float %237)  ; FMad(a,b,c)
+  %239 = call float @dx.op.tertiary.f32(i32 46, float %234, float %225, float %238)  ; FMad(a,b,c)
+  %240 = fadd fast float %239, %236
+  %241 = fcmp fast ugt float %240, 0x3F50624DE0000000
+  br i1 %241, label %242, label %639
+
+; <label>:242                                     ; preds = %222
+  %243 = extractvalue %dx.types.CBufRet.f32 %235, 2
+  %244 = extractvalue %dx.types.CBufRet.f32 %233, 2
+  %245 = extractvalue %dx.types.CBufRet.f32 %231, 2
+  %246 = extractvalue %dx.types.CBufRet.f32 %229, 2
+  %247 = fmul fast float %246, %223
+  %248 = call float @dx.op.tertiary.f32(i32 46, float %245, float %224, float %247)  ; FMad(a,b,c)
+  %249 = call float @dx.op.tertiary.f32(i32 46, float %244, float %225, float %248)  ; FMad(a,b,c)
+  %250 = fadd fast float %249, %243
+  %251 = extractvalue %dx.types.CBufRet.f32 %235, 1
+  %252 = extractvalue %dx.types.CBufRet.f32 %233, 1
+  %253 = extractvalue %dx.types.CBufRet.f32 %231, 1
+  %254 = extractvalue %dx.types.CBufRet.f32 %229, 1
+  %255 = fmul fast float %254, %223
+  %256 = call float @dx.op.tertiary.f32(i32 46, float %253, float %224, float %255)  ; FMad(a,b,c)
+  %257 = call float @dx.op.tertiary.f32(i32 46, float %252, float %225, float %256)  ; FMad(a,b,c)
+  %258 = fadd fast float %257, %251
+  %259 = extractvalue %dx.types.CBufRet.f32 %235, 0
+  %260 = extractvalue %dx.types.CBufRet.f32 %233, 0
+  %261 = extractvalue %dx.types.CBufRet.f32 %231, 0
+  %262 = extractvalue %dx.types.CBufRet.f32 %229, 0
+  %263 = fmul fast float %262, %223
+  %264 = call float @dx.op.tertiary.f32(i32 46, float %261, float %224, float %263)  ; FMad(a,b,c)
+  %265 = call float @dx.op.tertiary.f32(i32 46, float %260, float %225, float %264)  ; FMad(a,b,c)
+  %266 = fadd fast float %265, %259
+  %267 = fdiv fast float %266, %240
+  %268 = fdiv fast float %258, %240
+  %269 = fdiv fast float %250, %240
+  %270 = fcmp fast olt float %269, 0.000000e+00
+  %271 = fcmp fast ogt float %269, 1.000000e+00
+  %272 = or i1 %270, %271
+  br i1 %272, label %639, label %273
+
+; <label>:273                                     ; preds = %242
+  %274 = call float @dx.op.unary.f32(i32 6, float %267)  ; FAbs(value)
+  %275 = call float @dx.op.unary.f32(i32 6, float %268)  ; FAbs(value)
+  %276 = fcmp fast ogt float %274, 1.500000e+00
+  %277 = fcmp fast ogt float %275, 1.500000e+00
+  %278 = or i1 %276, %277
+  br i1 %278, label %639, label %279
+
+; <label>:279                                     ; preds = %273
+  %280 = fmul fast float %267, 5.000000e-01
+  %281 = fadd fast float %280, 5.000000e-01
+  %282 = fmul fast float %268, 5.000000e-01
+  %283 = fsub fast float 5.000000e-01, %282
+  %284 = call float @dx.op.binary.f32(i32 36, float 1.000000e+00, float %281)  ; FMin(a,b)
+  %285 = call float @dx.op.binary.f32(i32 36, float 1.000000e+00, float %283)  ; FMin(a,b)
+  %286 = call float @dx.op.binary.f32(i32 35, float 0.000000e+00, float %281)  ; FMax(a,b)
+  %287 = call float @dx.op.binary.f32(i32 35, float 0.000000e+00, float %283)  ; FMax(a,b)
+  %288 = call float @dx.op.binary.f32(i32 35, float -1.000000e+00, float %269)  ; FMax(a,b)
+  %289 = call float @dx.op.binary.f32(i32 36, float 2.000000e+00, float %269)  ; FMin(a,b)
+  %290 = fmul fast float %230, %226
+  %291 = call float @dx.op.tertiary.f32(i32 46, float %232, float %224, float %290)  ; FMad(a,b,c)
+  %292 = call float @dx.op.tertiary.f32(i32 46, float %234, float %225, float %291)  ; FMad(a,b,c)
+  %293 = fadd fast float %292, %236
+  %294 = fcmp fast ugt float %293, 0x3F50624DE0000000
+  br i1 %294, label %295, label %639
+
+; <label>:295                                     ; preds = %279
+  %296 = fmul fast float %246, %226
+  %297 = call float @dx.op.tertiary.f32(i32 46, float %245, float %224, float %296)  ; FMad(a,b,c)
+  %298 = call float @dx.op.tertiary.f32(i32 46, float %244, float %225, float %297)  ; FMad(a,b,c)
+  %299 = fadd fast float %298, %243
+  %300 = fmul fast float %254, %226
+  %301 = call float @dx.op.tertiary.f32(i32 46, float %253, float %224, float %300)  ; FMad(a,b,c)
+  %302 = call float @dx.op.tertiary.f32(i32 46, float %252, float %225, float %301)  ; FMad(a,b,c)
+  %303 = fadd fast float %302, %251
+  %304 = fmul fast float %262, %226
+  %305 = call float @dx.op.tertiary.f32(i32 46, float %261, float %224, float %304)  ; FMad(a,b,c)
+  %306 = call float @dx.op.tertiary.f32(i32 46, float %260, float %225, float %305)  ; FMad(a,b,c)
+  %307 = fadd fast float %306, %259
+  %308 = fdiv fast float %307, %293
+  %309 = fdiv fast float %303, %293
+  %310 = fdiv fast float %299, %293
+  %311 = fcmp fast olt float %310, 0.000000e+00
+  %312 = fcmp fast ogt float %310, 1.000000e+00
+  %313 = or i1 %311, %312
+  br i1 %313, label %639, label %314
+
+; <label>:314                                     ; preds = %295
+  %315 = call float @dx.op.unary.f32(i32 6, float %308)  ; FAbs(value)
+  %316 = call float @dx.op.unary.f32(i32 6, float %309)  ; FAbs(value)
+  %317 = fcmp fast ogt float %315, 1.500000e+00
+  %318 = fcmp fast ogt float %316, 1.500000e+00
+  %319 = or i1 %317, %318
+  br i1 %319, label %639, label %320
+
+; <label>:320                                     ; preds = %314
+  %321 = fmul fast float %308, 5.000000e-01
+  %322 = fadd fast float %321, 5.000000e-01
+  %323 = fmul fast float %309, 5.000000e-01
+  %324 = fsub fast float 5.000000e-01, %323
+  %325 = call float @dx.op.binary.f32(i32 36, float %284, float %322)  ; FMin(a,b)
+  %326 = call float @dx.op.binary.f32(i32 36, float %285, float %324)  ; FMin(a,b)
+  %327 = call float @dx.op.binary.f32(i32 35, float %286, float %322)  ; FMax(a,b)
+  %328 = call float @dx.op.binary.f32(i32 35, float %287, float %324)  ; FMax(a,b)
+  %329 = call float @dx.op.binary.f32(i32 35, float %288, float %310)  ; FMax(a,b)
+  %330 = call float @dx.op.binary.f32(i32 36, float %289, float %310)  ; FMin(a,b)
+  %331 = call float @dx.op.tertiary.f32(i32 46, float %232, float %227, float %237)  ; FMad(a,b,c)
+  %332 = call float @dx.op.tertiary.f32(i32 46, float %234, float %225, float %331)  ; FMad(a,b,c)
+  %333 = fadd fast float %332, %236
+  %334 = fcmp fast ugt float %333, 0x3F50624DE0000000
+  br i1 %334, label %335, label %639
+
+; <label>:335                                     ; preds = %320
+  %336 = call float @dx.op.tertiary.f32(i32 46, float %245, float %227, float %247)  ; FMad(a,b,c)
+  %337 = call float @dx.op.tertiary.f32(i32 46, float %244, float %225, float %336)  ; FMad(a,b,c)
+  %338 = fadd fast float %337, %243
+  %339 = call float @dx.op.tertiary.f32(i32 46, float %253, float %227, float %255)  ; FMad(a,b,c)
+  %340 = call float @dx.op.tertiary.f32(i32 46, float %252, float %225, float %339)  ; FMad(a,b,c)
+  %341 = fadd fast float %340, %251
+  %342 = call float @dx.op.tertiary.f32(i32 46, float %261, float %227, float %263)  ; FMad(a,b,c)
+  %343 = call float @dx.op.tertiary.f32(i32 46, float %260, float %225, float %342)  ; FMad(a,b,c)
+  %344 = fadd fast float %343, %259
+  %345 = fdiv fast float %344, %333
+  %346 = fdiv fast float %341, %333
+  %347 = fdiv fast float %338, %333
+  %348 = fcmp fast olt float %347, 0.000000e+00
+  %349 = fcmp fast ogt float %347, 1.000000e+00
+  %350 = or i1 %348, %349
+  br i1 %350, label %639, label %351
+
+; <label>:351                                     ; preds = %335
+  %352 = call float @dx.op.unary.f32(i32 6, float %345)  ; FAbs(value)
+  %353 = call float @dx.op.unary.f32(i32 6, float %346)  ; FAbs(value)
+  %354 = fcmp fast ogt float %352, 1.500000e+00
+  %355 = fcmp fast ogt float %353, 1.500000e+00
+  %356 = or i1 %354, %355
+  br i1 %356, label %639, label %357
+
+; <label>:357                                     ; preds = %351
+  %358 = fmul fast float %345, 5.000000e-01
+  %359 = fadd fast float %358, 5.000000e-01
+  %360 = fmul fast float %346, 5.000000e-01
+  %361 = fsub fast float 5.000000e-01, %360
+  %362 = call float @dx.op.binary.f32(i32 36, float %325, float %359)  ; FMin(a,b)
+  %363 = call float @dx.op.binary.f32(i32 36, float %326, float %361)  ; FMin(a,b)
+  %364 = call float @dx.op.binary.f32(i32 35, float %327, float %359)  ; FMax(a,b)
+  %365 = call float @dx.op.binary.f32(i32 35, float %328, float %361)  ; FMax(a,b)
+  %366 = call float @dx.op.binary.f32(i32 35, float %329, float %347)  ; FMax(a,b)
+  %367 = call float @dx.op.binary.f32(i32 36, float %330, float %347)  ; FMin(a,b)
+  %368 = call float @dx.op.tertiary.f32(i32 46, float %232, float %227, float %290)  ; FMad(a,b,c)
+  %369 = call float @dx.op.tertiary.f32(i32 46, float %234, float %225, float %368)  ; FMad(a,b,c)
+  %370 = fadd fast float %369, %236
+  %371 = fcmp fast ugt float %370, 0x3F50624DE0000000
+  br i1 %371, label %372, label %639
+
+; <label>:372                                     ; preds = %357
+  %373 = call float @dx.op.tertiary.f32(i32 46, float %245, float %227, float %296)  ; FMad(a,b,c)
+  %374 = call float @dx.op.tertiary.f32(i32 46, float %244, float %225, float %373)  ; FMad(a,b,c)
+  %375 = fadd fast float %374, %243
+  %376 = call float @dx.op.tertiary.f32(i32 46, float %253, float %227, float %300)  ; FMad(a,b,c)
+  %377 = call float @dx.op.tertiary.f32(i32 46, float %252, float %225, float %376)  ; FMad(a,b,c)
+  %378 = fadd fast float %377, %251
+  %379 = call float @dx.op.tertiary.f32(i32 46, float %261, float %227, float %304)  ; FMad(a,b,c)
+  %380 = call float @dx.op.tertiary.f32(i32 46, float %260, float %225, float %379)  ; FMad(a,b,c)
+  %381 = fadd fast float %380, %259
+  %382 = fdiv fast float %381, %370
+  %383 = fdiv fast float %378, %370
+  %384 = fdiv fast float %375, %370
+  %385 = fcmp fast olt float %384, 0.000000e+00
+  %386 = fcmp fast ogt float %384, 1.000000e+00
+  %387 = or i1 %385, %386
+  br i1 %387, label %639, label %388
+
+; <label>:388                                     ; preds = %372
+  %389 = call float @dx.op.unary.f32(i32 6, float %382)  ; FAbs(value)
+  %390 = call float @dx.op.unary.f32(i32 6, float %383)  ; FAbs(value)
+  %391 = fcmp fast ogt float %389, 1.500000e+00
+  %392 = fcmp fast ogt float %390, 1.500000e+00
+  %393 = or i1 %391, %392
+  br i1 %393, label %639, label %394
+
+; <label>:394                                     ; preds = %388
+  %395 = fmul fast float %382, 5.000000e-01
+  %396 = fadd fast float %395, 5.000000e-01
+  %397 = fmul fast float %383, 5.000000e-01
+  %398 = fsub fast float 5.000000e-01, %397
+  %399 = call float @dx.op.binary.f32(i32 36, float %362, float %396)  ; FMin(a,b)
+  %400 = call float @dx.op.binary.f32(i32 36, float %363, float %398)  ; FMin(a,b)
+  %401 = call float @dx.op.binary.f32(i32 35, float %364, float %396)  ; FMax(a,b)
+  %402 = call float @dx.op.binary.f32(i32 35, float %365, float %398)  ; FMax(a,b)
+  %403 = call float @dx.op.binary.f32(i32 35, float %366, float %384)  ; FMax(a,b)
+  %404 = call float @dx.op.binary.f32(i32 36, float %367, float %384)  ; FMin(a,b)
+  %405 = call float @dx.op.tertiary.f32(i32 46, float %234, float %228, float %238)  ; FMad(a,b,c)
+  %406 = fadd fast float %405, %236
+  %407 = fcmp fast ugt float %406, 0x3F50624DE0000000
+  br i1 %407, label %408, label %639
+
+; <label>:408                                     ; preds = %394
+  %409 = call float @dx.op.tertiary.f32(i32 46, float %244, float %228, float %248)  ; FMad(a,b,c)
+  %410 = fadd fast float %409, %243
+  %411 = call float @dx.op.tertiary.f32(i32 46, float %252, float %228, float %256)  ; FMad(a,b,c)
+  %412 = fadd fast float %411, %251
+  %413 = call float @dx.op.tertiary.f32(i32 46, float %260, float %228, float %264)  ; FMad(a,b,c)
+  %414 = fadd fast float %413, %259
+  %415 = fdiv fast float %414, %406
+  %416 = fdiv fast float %412, %406
+  %417 = fdiv fast float %410, %406
+  %418 = fcmp fast olt float %417, 0.000000e+00
+  %419 = fcmp fast ogt float %417, 1.000000e+00
+  %420 = or i1 %418, %419
+  br i1 %420, label %639, label %421
+
+; <label>:421                                     ; preds = %408
+  %422 = call float @dx.op.unary.f32(i32 6, float %415)  ; FAbs(value)
+  %423 = call float @dx.op.unary.f32(i32 6, float %416)  ; FAbs(value)
+  %424 = fcmp fast ogt float %422, 1.500000e+00
+  %425 = fcmp fast ogt float %423, 1.500000e+00
+  %426 = or i1 %424, %425
+  br i1 %426, label %639, label %427
+
+; <label>:427                                     ; preds = %421
+  %428 = fmul fast float %415, 5.000000e-01
+  %429 = fadd fast float %428, 5.000000e-01
+  %430 = fmul fast float %416, 5.000000e-01
+  %431 = fsub fast float 5.000000e-01, %430
+  %432 = call float @dx.op.binary.f32(i32 36, float %399, float %429)  ; FMin(a,b)
+  %433 = call float @dx.op.binary.f32(i32 36, float %400, float %431)  ; FMin(a,b)
+  %434 = call float @dx.op.binary.f32(i32 35, float %401, float %429)  ; FMax(a,b)
+  %435 = call float @dx.op.binary.f32(i32 35, float %402, float %431)  ; FMax(a,b)
+  %436 = call float @dx.op.binary.f32(i32 35, float %403, float %417)  ; FMax(a,b)
+  %437 = call float @dx.op.binary.f32(i32 36, float %404, float %417)  ; FMin(a,b)
+  %438 = call float @dx.op.tertiary.f32(i32 46, float %234, float %228, float %291)  ; FMad(a,b,c)
+  %439 = fadd fast float %438, %236
+  %440 = fcmp fast ugt float %439, 0x3F50624DE0000000
+  br i1 %440, label %441, label %639
+
+; <label>:441                                     ; preds = %427
+  %442 = call float @dx.op.tertiary.f32(i32 46, float %244, float %228, float %297)  ; FMad(a,b,c)
+  %443 = fadd fast float %442, %243
+  %444 = call float @dx.op.tertiary.f32(i32 46, float %252, float %228, float %301)  ; FMad(a,b,c)
+  %445 = fadd fast float %444, %251
+  %446 = call float @dx.op.tertiary.f32(i32 46, float %260, float %228, float %305)  ; FMad(a,b,c)
+  %447 = fadd fast float %446, %259
+  %448 = fdiv fast float %447, %439
+  %449 = fdiv fast float %445, %439
+  %450 = fdiv fast float %443, %439
+  %451 = fcmp fast olt float %450, 0.000000e+00
+  %452 = fcmp fast ogt float %450, 1.000000e+00
+  %453 = or i1 %451, %452
+  br i1 %453, label %639, label %454
+
+; <label>:454                                     ; preds = %441
+  %455 = call float @dx.op.unary.f32(i32 6, float %448)  ; FAbs(value)
+  %456 = call float @dx.op.unary.f32(i32 6, float %449)  ; FAbs(value)
+  %457 = fcmp fast ogt float %455, 1.500000e+00
+  %458 = fcmp fast ogt float %456, 1.500000e+00
+  %459 = or i1 %457, %458
+  br i1 %459, label %639, label %460
+
+; <label>:460                                     ; preds = %454
+  %461 = fmul fast float %448, 5.000000e-01
+  %462 = fadd fast float %461, 5.000000e-01
+  %463 = fmul fast float %449, 5.000000e-01
+  %464 = fsub fast float 5.000000e-01, %463
+  %465 = call float @dx.op.binary.f32(i32 36, float %432, float %462)  ; FMin(a,b)
+  %466 = call float @dx.op.binary.f32(i32 36, float %433, float %464)  ; FMin(a,b)
+  %467 = call float @dx.op.binary.f32(i32 35, float %434, float %462)  ; FMax(a,b)
+  %468 = call float @dx.op.binary.f32(i32 35, float %435, float %464)  ; FMax(a,b)
+  %469 = call float @dx.op.binary.f32(i32 35, float %436, float %450)  ; FMax(a,b)
+  %470 = call float @dx.op.binary.f32(i32 36, float %437, float %450)  ; FMin(a,b)
+  %471 = call float @dx.op.tertiary.f32(i32 46, float %234, float %228, float %331)  ; FMad(a,b,c)
+  %472 = fadd fast float %471, %236
+  %473 = fcmp fast ugt float %472, 0x3F50624DE0000000
+  br i1 %473, label %474, label %639
+
+; <label>:474                                     ; preds = %460
+  %475 = call float @dx.op.tertiary.f32(i32 46, float %244, float %228, float %336)  ; FMad(a,b,c)
+  %476 = fadd fast float %475, %243
+  %477 = call float @dx.op.tertiary.f32(i32 46, float %252, float %228, float %339)  ; FMad(a,b,c)
+  %478 = fadd fast float %477, %251
+  %479 = call float @dx.op.tertiary.f32(i32 46, float %260, float %228, float %342)  ; FMad(a,b,c)
+  %480 = fadd fast float %479, %259
+  %481 = fdiv fast float %480, %472
+  %482 = fdiv fast float %478, %472
+  %483 = fdiv fast float %476, %472
+  %484 = fcmp fast olt float %483, 0.000000e+00
+  %485 = fcmp fast ogt float %483, 1.000000e+00
+  %486 = or i1 %484, %485
+  br i1 %486, label %639, label %487
+
+; <label>:487                                     ; preds = %474
+  %488 = call float @dx.op.unary.f32(i32 6, float %481)  ; FAbs(value)
+  %489 = call float @dx.op.unary.f32(i32 6, float %482)  ; FAbs(value)
+  %490 = fcmp fast ogt float %488, 1.500000e+00
+  %491 = fcmp fast ogt float %489, 1.500000e+00
+  %492 = or i1 %490, %491
+  br i1 %492, label %639, label %493
+
+; <label>:493                                     ; preds = %487
+  %494 = fmul fast float %481, 5.000000e-01
+  %495 = fadd fast float %494, 5.000000e-01
+  %496 = fmul fast float %482, 5.000000e-01
+  %497 = fsub fast float 5.000000e-01, %496
+  %498 = call float @dx.op.binary.f32(i32 36, float %465, float %495)  ; FMin(a,b)
+  %499 = call float @dx.op.binary.f32(i32 36, float %466, float %497)  ; FMin(a,b)
+  %500 = call float @dx.op.binary.f32(i32 35, float %467, float %495)  ; FMax(a,b)
+  %501 = call float @dx.op.binary.f32(i32 35, float %468, float %497)  ; FMax(a,b)
+  %502 = call float @dx.op.binary.f32(i32 35, float %469, float %483)  ; FMax(a,b)
+  %503 = call float @dx.op.binary.f32(i32 36, float %470, float %483)  ; FMin(a,b)
+  %504 = call float @dx.op.tertiary.f32(i32 46, float %234, float %228, float %368)  ; FMad(a,b,c)
+  %505 = fadd fast float %504, %236
+  %506 = fcmp fast ugt float %505, 0x3F50624DE0000000
+  br i1 %506, label %507, label %639
+
+; <label>:507                                     ; preds = %493
+  %508 = call float @dx.op.tertiary.f32(i32 46, float %244, float %228, float %373)  ; FMad(a,b,c)
+  %509 = fadd fast float %508, %243
+  %510 = call float @dx.op.tertiary.f32(i32 46, float %252, float %228, float %376)  ; FMad(a,b,c)
+  %511 = fadd fast float %510, %251
+  %512 = call float @dx.op.tertiary.f32(i32 46, float %260, float %228, float %379)  ; FMad(a,b,c)
+  %513 = fadd fast float %512, %259
+  %514 = fdiv fast float %513, %505
+  %515 = fdiv fast float %511, %505
+  %516 = fdiv fast float %509, %505
+  %517 = fcmp fast olt float %516, 0.000000e+00
+  %518 = fcmp fast ogt float %516, 1.000000e+00
+  %519 = or i1 %517, %518
+  br i1 %519, label %639, label %520
+
+; <label>:520                                     ; preds = %507
+  %521 = call float @dx.op.unary.f32(i32 6, float %514)  ; FAbs(value)
+  %522 = call float @dx.op.unary.f32(i32 6, float %515)  ; FAbs(value)
+  %523 = fcmp fast ogt float %521, 1.500000e+00
+  %524 = fcmp fast ogt float %522, 1.500000e+00
+  %525 = or i1 %523, %524
+  br i1 %525, label %639, label %526
+
+; <label>:526                                     ; preds = %520
+  %527 = fmul fast float %514, 5.000000e-01
+  %528 = fadd fast float %527, 5.000000e-01
+  %529 = fmul fast float %515, 5.000000e-01
+  %530 = fsub fast float 5.000000e-01, %529
+  %531 = call float @dx.op.binary.f32(i32 36, float %498, float %528)  ; FMin(a,b)
+  %532 = call float @dx.op.binary.f32(i32 36, float %499, float %530)  ; FMin(a,b)
+  %533 = call float @dx.op.binary.f32(i32 35, float %500, float %528)  ; FMax(a,b)
+  %534 = call float @dx.op.binary.f32(i32 35, float %501, float %530)  ; FMax(a,b)
+  %535 = call float @dx.op.binary.f32(i32 35, float %502, float %516)  ; FMax(a,b)
+  %536 = call float @dx.op.binary.f32(i32 36, float %503, float %516)  ; FMin(a,b)
+  %537 = fcmp fast ole float %531, 0x3F847AE140000000
+  %538 = fcmp fast ole float %532, 0x3F847AE140000000
+  %539 = or i1 %537, %538
+  %540 = fcmp fast oge float %533, 0x3FEFAE1480000000
+  %541 = or i1 %539, %540
+  %542 = fcmp fast oge float %534, 0x3FEFAE1480000000
+  %543 = or i1 %541, %542
+  br i1 %543, label %639, label %544
+
+; <label>:544                                     ; preds = %526
+  %545 = fsub fast float %533, %531
+  %546 = fsub fast float %534, %532
+  %547 = fmul fast float %545, %217
+  %548 = fmul fast float %546, %220
+  %549 = call float @dx.op.binary.f32(i32 35, float %547, float %548)  ; FMax(a,b)
+  %550 = fcmp fast ugt float %549, 1.000000e+00
+  br i1 %550, label %551, label %639
+
+; <label>:551                                     ; preds = %544
+  %552 = call i1 @dx.op.isSpecialFloat.f32(i32 10, float %549)  ; IsFinite(value)
+  br i1 %552, label %553, label %639
+
+; <label>:553                                     ; preds = %551
+  %554 = call float @dx.op.unary.f32(i32 23, float %549)  ; Log(value)
+  %555 = call float @dx.op.unary.f32(i32 28, float %554)  ; Round_pi(value)
+  %556 = fptoui float %555 to i32
+  %557 = call %dx.types.CBufRet.i32 @dx.op.cbufferLoadLegacy.i32(i32 59, %dx.types.Handle %8, i32 13)  ; CBufferLoadLegacy(handle,regIndex)
+  %558 = extractvalue %dx.types.CBufRet.i32 %557, 0
+  %559 = call i32 @dx.op.binary.i32(i32 40, i32 %558, i32 %556)  ; UMin(a,b)
+  %560 = fptoui float %217 to i32
+  %561 = fptoui float %220 to i32
+  %562 = and i32 %559, 31
+  %563 = lshr i32 %560, %562
+  %564 = lshr i32 %561, %562
+  %565 = call i32 @dx.op.binary.i32(i32 39, i32 1, i32 %563)  ; UMax(a,b)
+  %566 = call i32 @dx.op.binary.i32(i32 39, i32 1, i32 %564)  ; UMax(a,b)
+  %567 = add i32 %565, -1
+  %568 = add i32 %566, -1
+  %569 = uitofp i32 %565 to float
+  %570 = fmul fast float %569, %531
+  %571 = call float @dx.op.unary.f32(i32 27, float %570)  ; Round_ni(value)
+  %572 = fptoui float %571 to i32
+  %573 = call i32 @dx.op.binary.i32(i32 40, i32 %572, i32 %567)  ; UMin(a,b)
+  %574 = uitofp i32 %566 to float
+  %575 = fmul fast float %574, %532
+  %576 = call float @dx.op.unary.f32(i32 27, float %575)  ; Round_ni(value)
+  %577 = fptoui float %576 to i32
+  %578 = call i32 @dx.op.binary.i32(i32 40, i32 %577, i32 %568)  ; UMin(a,b)
+  %579 = fmul fast float %569, %533
+  %580 = call float @dx.op.unary.f32(i32 27, float %579)  ; Round_ni(value)
+  %581 = fptoui float %580 to i32
+  %582 = call i32 @dx.op.binary.i32(i32 40, i32 %581, i32 %567)  ; UMin(a,b)
+  %583 = fmul fast float %574, %534
+  %584 = call float @dx.op.unary.f32(i32 27, float %583)  ; Round_ni(value)
+  %585 = fptoui float %584 to i32
+  %586 = call i32 @dx.op.binary.i32(i32 40, i32 %585, i32 %568)  ; UMin(a,b)
+  %587 = icmp ugt i32 %573, %582
+  %588 = icmp ugt i32 %578, %586
+  %589 = or i1 %587, %588
+  br i1 %589, label %639, label %590
+
+; <label>:590                                     ; preds = %553
+  %591 = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %4, %dx.types.ResourceProperties { i32 2, i32 265 })  ; AnnotateHandle(res,props)  resource: Texture2D<F32>
+  %592 = call %dx.types.ResRet.f32 @dx.op.textureLoad.f32(i32 66, %dx.types.Handle %591, i32 %559, i32 %573, i32 %578, i32 undef, i32 undef, i32 undef, i32 undef)  ; TextureLoad(srv,mipLevelOrSampleCount,coord0,coord1,coord2,offset0,offset1,offset2)
+  %593 = extractvalue %dx.types.ResRet.f32 %592, 0
+  %594 = call i1 @dx.op.isSpecialFloat.f32(i32 10, float %593)  ; IsFinite(value)
+  %595 = xor i1 %594, true
+  %596 = fcmp fast ole float %593, 0x3F1A36E2E0000000
+  %597 = or i1 %596, %595
+  br i1 %597, label %639, label %598
+
+; <label>:598                                     ; preds = %590
+  %599 = call float @dx.op.binary.f32(i32 36, float 1.000000e+00, float %593)  ; FMin(a,b)
+  %600 = icmp eq i32 %582, %573
+  br i1 %600, label %610, label %601
+
+; <label>:601                                     ; preds = %598
+  %602 = call %dx.types.ResRet.f32 @dx.op.textureLoad.f32(i32 66, %dx.types.Handle %591, i32 %559, i32 %582, i32 %578, i32 undef, i32 undef, i32 undef, i32 undef)  ; TextureLoad(srv,mipLevelOrSampleCount,coord0,coord1,coord2,offset0,offset1,offset2)
+  %603 = extractvalue %dx.types.ResRet.f32 %602, 0
+  %604 = call i1 @dx.op.isSpecialFloat.f32(i32 10, float %603)  ; IsFinite(value)
+  %605 = xor i1 %604, true
+  %606 = fcmp fast ole float %603, 0x3F1A36E2E0000000
+  %607 = or i1 %606, %605
+  br i1 %607, label %639, label %608
+
+; <label>:608                                     ; preds = %601
+  %609 = call float @dx.op.binary.f32(i32 36, float %599, float %603)  ; FMin(a,b)
+  br label %610
+
+; <label>:610                                     ; preds = %608, %598
+  %611 = phi float [ %609, %608 ], [ %599, %598 ]
+  %612 = icmp eq i32 %586, %578
+  br i1 %612, label %631, label %613
+
+; <label>:613                                     ; preds = %610
+  %614 = call %dx.types.ResRet.f32 @dx.op.textureLoad.f32(i32 66, %dx.types.Handle %591, i32 %559, i32 %573, i32 %586, i32 undef, i32 undef, i32 undef, i32 undef)  ; TextureLoad(srv,mipLevelOrSampleCount,coord0,coord1,coord2,offset0,offset1,offset2)
+  %615 = extractvalue %dx.types.ResRet.f32 %614, 0
+  %616 = call i1 @dx.op.isSpecialFloat.f32(i32 10, float %615)  ; IsFinite(value)
+  %617 = xor i1 %616, true
+  %618 = fcmp fast ole float %615, 0x3F1A36E2E0000000
+  %619 = or i1 %618, %617
+  br i1 %619, label %639, label %620
+
+; <label>:620                                     ; preds = %613
+  %621 = call float @dx.op.binary.f32(i32 36, float %611, float %615)  ; FMin(a,b)
+  br i1 %600, label %631, label %622
+
+; <label>:622                                     ; preds = %620
+  %623 = call %dx.types.ResRet.f32 @dx.op.textureLoad.f32(i32 66, %dx.types.Handle %591, i32 %559, i32 %582, i32 %586, i32 undef, i32 undef, i32 undef, i32 undef)  ; TextureLoad(srv,mipLevelOrSampleCount,coord0,coord1,coord2,offset0,offset1,offset2)
+  %624 = extractvalue %dx.types.ResRet.f32 %623, 0
+  %625 = call i1 @dx.op.isSpecialFloat.f32(i32 10, float %624)  ; IsFinite(value)
+  %626 = xor i1 %625, true
+  %627 = fcmp fast ole float %624, 0x3F1A36E2E0000000
+  %628 = or i1 %627, %626
+  br i1 %628, label %639, label %629
+
+; <label>:629                                     ; preds = %622
+  %630 = call float @dx.op.binary.f32(i32 36, float %621, float %624)  ; FMin(a,b)
+  br label %631
+
+; <label>:631                                     ; preds = %629, %620, %610
+  %632 = phi float [ %611, %610 ], [ %621, %620 ], [ %630, %629 ]
+  %633 = fsub fast float %535, %536
+  %634 = call float @dx.op.binary.f32(i32 35, float 0x3F60624DE0000000, float %633)  ; FMax(a,b)
+  %635 = fmul fast float %634, 5.000000e-01
+  %636 = call float @dx.op.binary.f32(i32 35, float 0x3F847AE140000000, float %635)  ; FMax(a,b)
+  %637 = fadd fast float %636, %535
+  %638 = fcmp fast ogt float %632, %637
+  br label %639
+
+; <label>:639                                     ; preds = %631, %622, %613, %601, %590, %553, %551, %544, %526, %520, %507, %493, %487, %474, %460, %454, %441, %427, %421, %408, %394, %388, %372, %357, %351, %335, %320, %314, %295, %279, %273, %242, %222, %219, %215
+  %640 = phi i1 [ false, %219 ], [ false, %215 ], [ false, %526 ], [ false, %544 ], [ false, %551 ], [ false, %553 ], [ %638, %631 ], [ false, %590 ], [ false, %601 ], [ false, %613 ], [ false, %622 ], [ false, %520 ], [ false, %507 ], [ false, %493 ], [ false, %487 ], [ false, %474 ], [ false, %460 ], [ false, %454 ], [ false, %441 ], [ false, %427 ], [ false, %421 ], [ false, %408 ], [ false, %394 ], [ false, %388 ], [ false, %372 ], [ false, %357 ], [ false, %351 ], [ false, %335 ], [ false, %320 ], [ false, %314 ], [ false, %295 ], [ false, %279 ], [ false, %273 ], [ false, %242 ], [ false, %222 ]
+  %641 = call %dx.types.CBufRet.i32 @dx.op.cbufferLoadLegacy.i32(i32 59, %dx.types.Handle %8, i32 13)  ; CBufferLoadLegacy(handle,regIndex)
+  %642 = extractvalue %dx.types.CBufRet.i32 %641, 1
+  %643 = icmp eq i32 %642, 0
+  %644 = shl i32 %9, 2
+  br i1 %643, label %645, label %650
+
+; <label>:645                                     ; preds = %639
+  %646 = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %1, %dx.types.ResourceProperties { i32 4107, i32 0 })  ; AnnotateHandle(res,props)  resource: RWByteAddressBuffer
+  %647 = call %dx.types.ResRet.i32 @dx.op.rawBufferLoad.i32(i32 139, %dx.types.Handle %646, i32 %644, i32 undef, i8 1, i32 4)  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %648 = extractvalue %dx.types.ResRet.i32 %647, 0
+  %649 = icmp eq i32 %648, 0
+  br label %650
+
+; <label>:650                                     ; preds = %645, %639
+  %651 = phi i1 [ %649, %645 ], [ true, %639 ]
+  %652 = zext i1 %640 to i32
+  %653 = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %1, %dx.types.ResourceProperties { i32 4107, i32 0 })  ; AnnotateHandle(res,props)  resource: RWByteAddressBuffer
+  call void @dx.op.rawBufferStore.i32(i32 140, %dx.types.Handle %653, i32 %644, i32 undef, i32 %652, i32 undef, i32 undef, i32 undef, i8 1, i32 4)  ; RawBufferStore(uav,index,elementOffset,value0,value1,value2,value3,mask,alignment)
+  %654 = xor i1 %640, true
+  %655 = or i1 %651, %654
+  %656 = zext i1 %655 to i32
+  br label %657
+
+; <label>:657                                     ; preds = %650, %212, %206, %119, %13, %0
+  %658 = phi float [ 0.000000e+00, %13 ], [ 0.000000e+00, %0 ], [ %38, %206 ], [ %38, %650 ], [ %38, %212 ], [ %38, %119 ]
+  %659 = phi float [ 0.000000e+00, %13 ], [ 0.000000e+00, %0 ], [ %39, %206 ], [ %39, %650 ], [ %39, %212 ], [ %39, %119 ]
+  %660 = phi float [ 0.000000e+00, %13 ], [ 0.000000e+00, %0 ], [ %40, %206 ], [ %40, %650 ], [ %40, %212 ], [ %40, %119 ]
+  %661 = phi float [ 0.000000e+00, %13 ], [ 0.000000e+00, %0 ], [ %41, %206 ], [ %41, %650 ], [ %41, %212 ], [ %41, %119 ]
+  %662 = phi float [ 0.000000e+00, %13 ], [ 0.000000e+00, %0 ], [ %48, %206 ], [ %48, %650 ], [ %48, %212 ], [ %48, %119 ]
+  %663 = phi float [ 0.000000e+00, %13 ], [ 0.000000e+00, %0 ], [ %49, %206 ], [ %49, %650 ], [ %49, %212 ], [ %49, %119 ]
+  %664 = phi float [ 0.000000e+00, %13 ], [ 0.000000e+00, %0 ], [ %50, %206 ], [ %50, %650 ], [ %50, %212 ], [ %50, %119 ]
+  %665 = phi float [ 0.000000e+00, %13 ], [ 0.000000e+00, %0 ], [ %51, %206 ], [ %51, %650 ], [ %51, %212 ], [ %51, %119 ]
+  %666 = phi float [ 0.000000e+00, %13 ], [ 0.000000e+00, %0 ], [ %58, %206 ], [ %58, %650 ], [ %58, %212 ], [ %58, %119 ]
+  %667 = phi float [ 0.000000e+00, %13 ], [ 0.000000e+00, %0 ], [ %59, %206 ], [ %59, %650 ], [ %59, %212 ], [ %59, %119 ]
+  %668 = phi float [ 0.000000e+00, %13 ], [ 0.000000e+00, %0 ], [ %60, %206 ], [ %60, %650 ], [ %60, %212 ], [ %60, %119 ]
+  %669 = phi float [ 0.000000e+00, %13 ], [ 0.000000e+00, %0 ], [ %61, %206 ], [ %61, %650 ], [ %61, %212 ], [ %61, %119 ]
+  %670 = phi float [ 0.000000e+00, %13 ], [ 0.000000e+00, %0 ], [ %68, %206 ], [ %68, %650 ], [ %68, %212 ], [ %68, %119 ]
+  %671 = phi float [ 0.000000e+00, %13 ], [ 0.000000e+00, %0 ], [ %69, %206 ], [ %69, %650 ], [ %69, %212 ], [ %69, %119 ]
+  %672 = phi float [ 0.000000e+00, %13 ], [ 0.000000e+00, %0 ], [ %70, %206 ], [ %70, %650 ], [ %70, %212 ], [ %70, %119 ]
+  %673 = phi float [ 0.000000e+00, %13 ], [ 0.000000e+00, %0 ], [ %71, %206 ], [ %71, %650 ], [ %71, %212 ], [ %71, %119 ]
+  %674 = phi i32 [ 0, %13 ], [ 0, %0 ], [ %31, %206 ], [ %31, %650 ], [ %31, %212 ], [ %31, %119 ]
+  %675 = phi i32 [ 0, %13 ], [ 0, %0 ], [ 0, %206 ], [ %656, %650 ], [ 1, %212 ], [ 1, %119 ]
+  %676 = phi i32 [ %26, %13 ], [ 0, %0 ], [ %26, %206 ], [ %26, %650 ], [ %26, %212 ], [ %26, %119 ]
+  %677 = phi i32 [ %20, %13 ], [ 0, %0 ], [ %20, %206 ], [ %20, %650 ], [ %20, %212 ], [ %20, %119 ]
+  %678 = icmp ne i32 %675, 0
+  %679 = call i1 @dx.op.waveAnyTrue(i32 113, i1 %678)  ; WaveAnyTrue(cond)
+  br i1 %679, label %680, label %744
+
+; <label>:680                                     ; preds = %657
+  br label %681
+
+; <label>:681                                     ; preds = %739, %680
+  %682 = phi i32 [ %740, %739 ], [ %675, %680 ]
+  %683 = icmp eq i32 %682, 0
+  br i1 %683, label %686, label %684
+
+; <label>:684                                     ; preds = %681
+  %685 = call i32 @dx.op.waveGetLaneIndex(i32 111)  ; WaveGetLaneIndex()
+  br label %686
+
+; <label>:686                                     ; preds = %684, %681
+  %687 = phi i32 [ %685, %684 ], [ -1, %681 ]
+  %688 = call i32 @dx.op.waveActiveOp.i32(i32 119, i32 %687, i8 2, i8 1)  ; WaveActiveOp(value,op,sop)
+  %689 = call i32 @dx.op.waveReadLaneAt.i32(i32 117, i32 %677, i32 %688)  ; WaveReadLaneAt(value,lane)
+  %690 = icmp ne i32 %682, 0
+  %691 = icmp eq i32 %677, %689
+  %692 = and i1 %690, %691
+  %693 = call i32 @dx.op.waveAllOp(i32 135, i1 %692)  ; WaveAllBitCount(value)
+  %694 = call i32 @dx.op.wavePrefixOp(i32 136, i1 %692)  ; WavePrefixBitCount(value)
+  br i1 %692, label %695, label %739
+
+; <label>:695                                     ; preds = %686
+  %696 = icmp eq i32 %694, 0
+  br i1 %696, label %697, label %702
+
+; <label>:697                                     ; preds = %695
+  %698 = shl i32 %677, 5
+  %699 = or i32 %698, 12
+  %700 = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %2, %dx.types.ResourceProperties { i32 4107, i32 0 })  ; AnnotateHandle(res,props)  resource: RWByteAddressBuffer
+  %701 = call i32 @dx.op.atomicBinOp.i32(i32 78, %dx.types.Handle %700, i32 0, i32 %699, i32 undef, i32 undef, i32 %693)  ; AtomicBinOp(handle,atomicOp,offset0,offset1,offset2,newValue)
+  br label %702
+
+; <label>:702                                     ; preds = %697, %695
+  %703 = phi i32 [ %701, %697 ], [ 0, %695 ]
+  %704 = call i32 @dx.op.waveReadLaneAt.i32(i32 117, i32 %703, i32 %688)  ; WaveReadLaneAt(value,lane)
+  %705 = add i32 %674, 64
+  %706 = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %6, %dx.types.ResourceProperties { i32 11, i32 0 })  ; AnnotateHandle(res,props)  resource: ByteAddressBuffer
+  %707 = call %dx.types.ResRet.i32 @dx.op.rawBufferLoad.i32(i32 139, %dx.types.Handle %706, i32 %705, i32 undef, i8 15, i32 4)  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %708 = extractvalue %dx.types.ResRet.i32 %707, 0
+  %709 = extractvalue %dx.types.ResRet.i32 %707, 1
+  %710 = extractvalue %dx.types.ResRet.i32 %707, 2
+  %711 = extractvalue %dx.types.ResRet.i32 %707, 3
+  %712 = bitcast i32 %708 to float
+  %713 = bitcast i32 %709 to float
+  %714 = bitcast i32 %710 to float
+  %715 = bitcast i32 %711 to float
+  %716 = add i32 %674, 80
+  %717 = call %dx.types.ResRet.i32 @dx.op.rawBufferLoad.i32(i32 139, %dx.types.Handle %706, i32 %716, i32 undef, i8 15, i32 4)  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %718 = extractvalue %dx.types.ResRet.i32 %717, 0
+  %719 = extractvalue %dx.types.ResRet.i32 %717, 1
+  %720 = extractvalue %dx.types.ResRet.i32 %717, 2
+  %721 = extractvalue %dx.types.ResRet.i32 %717, 3
+  %722 = bitcast i32 %718 to float
+  %723 = bitcast i32 %719 to float
+  %724 = bitcast i32 %720 to float
+  %725 = bitcast i32 %721 to float
+  %726 = add i32 %674, 96
+  %727 = call %dx.types.ResRet.i32 @dx.op.rawBufferLoad.i32(i32 139, %dx.types.Handle %706, i32 %726, i32 undef, i8 15, i32 4)  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %728 = extractvalue %dx.types.ResRet.i32 %727, 0
+  %729 = extractvalue %dx.types.ResRet.i32 %727, 1
+  %730 = extractvalue %dx.types.ResRet.i32 %727, 2
+  %731 = extractvalue %dx.types.ResRet.i32 %727, 3
+  %732 = bitcast i32 %728 to float
+  %733 = bitcast i32 %729 to float
+  %734 = bitcast i32 %730 to float
+  %735 = bitcast i32 %731 to float
+  %736 = add i32 %694, %676
+  %737 = add i32 %736, %704
+  %738 = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %3, %dx.types.ResourceProperties { i32 4620, i32 112 })  ; AnnotateHandle(res,props)  resource: RWStructuredBuffer<stride=112>
+  call void @dx.op.rawBufferStore.f32(i32 140, %dx.types.Handle %738, i32 %737, i32 0, float %658, float %659, float %660, float %661, i8 15, i32 4)  ; RawBufferStore(uav,index,elementOffset,value0,value1,value2,value3,mask,alignment)
+  call void @dx.op.rawBufferStore.f32(i32 140, %dx.types.Handle %738, i32 %737, i32 16, float %662, float %663, float %664, float %665, i8 15, i32 4)  ; RawBufferStore(uav,index,elementOffset,value0,value1,value2,value3,mask,alignment)
+  call void @dx.op.rawBufferStore.f32(i32 140, %dx.types.Handle %738, i32 %737, i32 32, float %666, float %667, float %668, float %669, i8 15, i32 4)  ; RawBufferStore(uav,index,elementOffset,value0,value1,value2,value3,mask,alignment)
+  call void @dx.op.rawBufferStore.f32(i32 140, %dx.types.Handle %738, i32 %737, i32 48, float %670, float %671, float %672, float %673, i8 15, i32 4)  ; RawBufferStore(uav,index,elementOffset,value0,value1,value2,value3,mask,alignment)
+  call void @dx.op.rawBufferStore.f32(i32 140, %dx.types.Handle %738, i32 %737, i32 64, float %712, float %713, float %714, float %715, i8 15, i32 4)  ; RawBufferStore(uav,index,elementOffset,value0,value1,value2,value3,mask,alignment)
+  call void @dx.op.rawBufferStore.f32(i32 140, %dx.types.Handle %738, i32 %737, i32 80, float %722, float %723, float %724, float %725, i8 15, i32 4)  ; RawBufferStore(uav,index,elementOffset,value0,value1,value2,value3,mask,alignment)
+  call void @dx.op.rawBufferStore.f32(i32 140, %dx.types.Handle %738, i32 %737, i32 96, float %732, float %733, float %734, float %735, i8 15, i32 4)  ; RawBufferStore(uav,index,elementOffset,value0,value1,value2,value3,mask,alignment)
+  br label %739
+
+; <label>:739                                     ; preds = %702, %686
+  %740 = phi i32 [ 0, %702 ], [ %682, %686 ]
+  %741 = icmp ne i32 %740, 0
+  %742 = call i1 @dx.op.waveAnyTrue(i32 113, i1 %741)  ; WaveAnyTrue(cond)
+  br i1 %742, label %681, label %743
+
+; <label>:743                                     ; preds = %739
+  br label %744
+
+; <label>:744                                     ; preds = %743, %657
+  ret void
+}
+
+; Function Attrs: nounwind readnone
+declare i32 @dx.op.threadId.i32(i32, i32) #0
+
+; Function Attrs: nounwind readonly
+declare %dx.types.ResRet.i32 @dx.op.rawBufferLoad.i32(i32, %dx.types.Handle, i32, i32, i8, i32) #1
+
+; Function Attrs: nounwind readonly
+declare %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32, %dx.types.Handle, i32, i32, i8, i32) #1
+
+; Function Attrs: nounwind readnone
+declare float @dx.op.unary.f32(i32, float) #0
+
+; Function Attrs: nounwind
+declare void @dx.op.rawBufferStore.i32(i32, %dx.types.Handle, i32, i32, i32, i32, i32, i32, i8, i32) #2
+
+; Function Attrs: nounwind
+declare i1 @dx.op.waveAnyTrue(i32, i1) #2
+
+; Function Attrs: nounwind
+declare i32 @dx.op.waveActiveOp.i32(i32, i32, i8, i8) #2
+
+; Function Attrs: nounwind readonly
+declare i32 @dx.op.waveGetLaneIndex(i32) #1
+
+; Function Attrs: nounwind
+declare i32 @dx.op.waveReadLaneAt.i32(i32, i32, i32) #2
+
+; Function Attrs: nounwind
+declare i32 @dx.op.wavePrefixOp(i32, i1) #2
+
+; Function Attrs: nounwind
+declare i32 @dx.op.waveAllOp(i32, i1) #2
+
+; Function Attrs: nounwind
+declare i32 @dx.op.atomicBinOp.i32(i32, %dx.types.Handle, i32, i32, i32, i32, i32) #2
+
+; Function Attrs: nounwind
+declare void @dx.op.rawBufferStore.f32(i32, %dx.types.Handle, i32, i32, float, float, float, float, i8, i32) #2
+
+; Function Attrs: nounwind readnone
+declare float @dx.op.dot3.f32(i32, float, float, float, float, float, float) #0
+
+; Function Attrs: nounwind readnone
+declare float @dx.op.binary.f32(i32, float, float) #0
+
+; Function Attrs: nounwind readnone
+declare i1 @dx.op.isSpecialFloat.f32(i32, float) #0
+
+; Function Attrs: nounwind readnone
+declare i32 @dx.op.binary.i32(i32, i32, i32) #0
+
+; Function Attrs: nounwind readonly
+declare %dx.types.ResRet.f32 @dx.op.textureLoad.f32(i32, %dx.types.Handle, i32, i32, i32, i32, i32, i32, i32) #1
+
+; Function Attrs: nounwind readonly
+declare %dx.types.CBufRet.i32 @dx.op.cbufferLoadLegacy.i32(i32, %dx.types.Handle, i32) #1
+
+; Function Attrs: nounwind readonly
+declare %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32, %dx.types.Handle, i32) #1
+
+; Function Attrs: nounwind readnone
+declare float @dx.op.tertiary.f32(i32, float, float, float) #0
+
+; Function Attrs: nounwind readnone
+declare %dx.types.Handle @dx.op.annotateHandle(i32, %dx.types.Handle, %dx.types.ResourceProperties) #0
+
+; Function Attrs: nounwind readnone
+declare %dx.types.Handle @dx.op.createHandleFromBinding(i32, %dx.types.ResBind, i32, i1) #0
+
+attributes #0 = { nounwind readnone }
+attributes #1 = { nounwind readonly }
+attributes #2 = { nounwind }
+
+!llvm.ident = !{!0}
+!dx.version = !{!1}
+!dx.valver = !{!2}
+!dx.shaderModel = !{!3}
+!dx.resources = !{!4}
+!dx.entryPoints = !{!18}
+
+!0 = !{!"dxcoob 1.9.2602.17 (21d28f727)"}
+!1 = !{i32 1, i32 6}
+!2 = !{i32 1, i32 9}
+!3 = !{!"cs", i32 6, i32 6}
+!4 = !{!5, !11, !16, null}
+!5 = !{!6, !7, !9}
+!6 = !{i32 0, %struct.ByteAddressBuffer* undef, !"", i32 0, i32 0, i32 1, i32 11, i32 0, null}
+!7 = !{i32 1, %"class.StructuredBuffer<GeometryCullingInstanceData>"* undef, !"", i32 0, i32 1, i32 1, i32 12, i32 0, !8}
+!8 = !{i32 1, i32 32}
+!9 = !{i32 2, %"class.Texture2D<float>"* undef, !"", i32 0, i32 2, i32 1, i32 2, i32 0, !10}
+!10 = !{i32 0, i32 9}
+!11 = !{!12, !14, !15}
+!12 = !{i32 0, %"class.RWStructuredBuffer<GeometryInstanceData>"* undef, !"", i32 0, i32 0, i32 1, i32 12, i1 false, i1 false, i1 false, !13}
+!13 = !{i32 1, i32 112}
+!14 = !{i32 1, %struct.RWByteAddressBuffer* undef, !"", i32 0, i32 1, i32 1, i32 11, i1 false, i1 false, i1 false, null}
+!15 = !{i32 2, %struct.RWByteAddressBuffer* undef, !"", i32 0, i32 2, i32 1, i32 11, i1 false, i1 false, i1 false, null}
+!16 = !{!17}
+!17 = !{i32 0, %hostlayout.FrustumCullConstants* undef, !"", i32 0, i32 0, i32 1, i32 224, null}
+!18 = !{void ()* @main, !"main", null, !4, !19}
+!19 = !{i32 0, i64 524304, i32 4, !20}
+!20 = !{i32 64, i32 1, i32 1}

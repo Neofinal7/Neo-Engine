@@ -36,7 +36,10 @@ struct GeometryCullingInstanceData
     uint outputFirstInstance;
 };
 
-StructuredBuffer<GeometryInstanceData> sourceInstances : register(t0);
+// The source instance stream is a raw view so the culling pass can fetch only
+// the model columns for every candidate. The normal columns are fetched only
+// for instances that survive culling and are written to the compacted stream.
+ByteAddressBuffer sourceInstances : register(t0);
 StructuredBuffer<GeometryCullingInstanceData> cullingInstances : register(t1);
 Texture2D<float> hiZDepthTexture : register(t2);
 SamplerState pointClampSampler : register(s0);
@@ -47,15 +50,29 @@ RWByteAddressBuffer occlusionHistory : register(u2);
 
 static const uint kIndirectCommandStrideBytes = 32;
 static const uint kIndirectInstanceCountOffsetBytes = 12;
+static const uint kGeometryInstanceStrideBytes = 112;
+static const uint kGeometryInstanceNormal0OffsetBytes = 64;
+static const uint kGeometryInstanceNormal1OffsetBytes = 80;
+static const uint kGeometryInstanceNormal2OffsetBytes = 96;
 
 bool IsAABBInsideFrustum(float3 worldCenter, float3 worldExtent)
 {
+    // The L1 radius is a conservative bound for every normalized frustum
+    // plane. It lets parked/off-screen instances reject before paying for the
+    // per-plane abs/dot support-radius calculation, while the exact AABB test
+    // below still decides every non-rejected instance.
+    const float conservativeRadius = worldExtent.x + worldExtent.y + worldExtent.z;
     [unroll]
     for (uint planeIndex = 0; planeIndex < 6; ++planeIndex)
     {
         const float3 normal = frustumPlanes[planeIndex].xyz;
-        const float r = dot(worldExtent, abs(normal));
         const float signedDistance = dot(normal, worldCenter) + frustumPlanes[planeIndex].w;
+        if (signedDistance < -conservativeRadius)
+        {
+            return false;
+        }
+
+        const float r = dot(worldExtent, abs(normal));
         if (signedDistance < -r)
         {
             return false;
@@ -158,21 +175,52 @@ bool IsBoxOccluded(float3 worldCenter, float3 worldExtent)
         return false;
     }
 
+    // With mipLevel = ceil(log2(maxDim)), the projected footprint spans at
+    // most two texels per axis. The max-mip clamp reduces it to one texel at
+    // the final level. Keep the exact row-major sample order of the previous
+    // footprint walk, but express it as four predicated loads so the compiler
+    // does not carry dynamic nested-loop state for every instance.
     float occluderDepth = 1.0f;
-    [loop]
-    for (uint y = minTexelY; y <= maxTexelY; ++y)
+    const int mip = (int)mipLevel;
+    const int minX = (int)minTexelX;
+    const int maxX = (int)maxTexelX;
+    const int minY = (int)minTexelY;
+    const int maxY = (int)maxTexelY;
+
+    const float sample00 = hiZDepthTexture.Load(int3(minX, minY, mip));
+    if (!isfinite(sample00) || sample00 <= 0.0001f)
     {
-        [loop]
-        for (uint x = minTexelX; x <= maxTexelX; ++x)
+        return false;
+    }
+    occluderDepth = min(occluderDepth, sample00);
+
+    if (maxX != minX)
+    {
+        const float sample10 = hiZDepthTexture.Load(int3(maxX, minY, mip));
+        if (!isfinite(sample10) || sample10 <= 0.0001f)
         {
-            const float sampleDepth = hiZDepthTexture.Load(int3(int2(x, y), (int)mipLevel));
-            // Reverse-Z sky/clear depth is zero. One zero sample means the
-            // rectangle is not fully covered by an occluder, so fail open.
-            if (!isfinite(sampleDepth) || sampleDepth <= 0.0001f)
+            return false;
+        }
+        occluderDepth = min(occluderDepth, sample10);
+    }
+
+    if (maxY != minY)
+    {
+        const float sample01 = hiZDepthTexture.Load(int3(minX, maxY, mip));
+        if (!isfinite(sample01) || sample01 <= 0.0001f)
+        {
+            return false;
+        }
+        occluderDepth = min(occluderDepth, sample01);
+
+        if (maxX != minX)
+        {
+            const float sample11 = hiZDepthTexture.Load(int3(maxX, maxY, mip));
+            if (!isfinite(sample11) || sample11 <= 0.0001f)
             {
                 return false;
             }
-            occluderDepth = min(occluderDepth, sampleDepth);
+            occluderDepth = min(occluderDepth, sample11);
         }
     }
 
@@ -191,7 +239,11 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     const bool inBounds = (sourceIndex < instanceCount);
 
     GeometryCullingInstanceData cullingData = (GeometryCullingInstanceData)0;
-    GeometryInstanceData sourceInstance = (GeometryInstanceData)0;
+    float4 model0 = 0.0f;
+    float4 model1 = 0.0f;
+    float4 model2 = 0.0f;
+    float4 model3 = 0.0f;
+    uint sourceAddress = 0;
     bool visible = false;
 
     if (inBounds)
@@ -199,19 +251,23 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         cullingData = cullingInstances[sourceIndex];
         if (cullingData.batchIndex < batchCount)
         {
-            sourceInstance = sourceInstances[sourceIndex];
+            sourceAddress = sourceIndex * kGeometryInstanceStrideBytes;
+            model0 = asfloat(sourceInstances.Load4(sourceAddress));
+            model1 = asfloat(sourceInstances.Load4(sourceAddress + 16));
+            model2 = asfloat(sourceInstances.Load4(sourceAddress + 32));
+            model3 = asfloat(sourceInstances.Load4(sourceAddress + 48));
 
             // Transform local AABB to world space
             const float3 worldCenter =
-                sourceInstance.model0.xyz * cullingData.localCenter.x
-                + sourceInstance.model1.xyz * cullingData.localCenter.y
-                + sourceInstance.model2.xyz * cullingData.localCenter.z
-                + sourceInstance.model3.xyz;
+                model0.xyz * cullingData.localCenter.x
+                + model1.xyz * cullingData.localCenter.y
+                + model2.xyz * cullingData.localCenter.z
+                + model3.xyz;
 
             const float3 worldExtent =
-                abs(sourceInstance.model0.xyz) * cullingData.localHalfExtent.x
-                + abs(sourceInstance.model1.xyz) * cullingData.localHalfExtent.y
-                + abs(sourceInstance.model2.xyz) * cullingData.localHalfExtent.z
+                abs(model0.xyz) * cullingData.localHalfExtent.x
+                + abs(model1.xyz) * cullingData.localHalfExtent.y
+                + abs(model2.xyz) * cullingData.localHalfExtent.z
                 + 0.001f;
 
             if (cullingEnabled == 0)
@@ -271,6 +327,14 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         if (match)
         {
             baseVisibleIndex = WaveReadLaneAt(baseVisibleIndex, firstVisibleLane);
+            GeometryInstanceData sourceInstance = (GeometryInstanceData)0;
+            sourceInstance.model0 = model0;
+            sourceInstance.model1 = model1;
+            sourceInstance.model2 = model2;
+            sourceInstance.model3 = model3;
+            sourceInstance.normal0 = asfloat(sourceInstances.Load4(sourceAddress + kGeometryInstanceNormal0OffsetBytes));
+            sourceInstance.normal1 = asfloat(sourceInstances.Load4(sourceAddress + kGeometryInstanceNormal1OffsetBytes));
+            sourceInstance.normal2 = asfloat(sourceInstances.Load4(sourceAddress + kGeometryInstanceNormal2OffsetBytes));
             visibleInstances[cullingData.outputFirstInstance + baseVisibleIndex + prefixCount] = sourceInstance;
             visible = false;
         }

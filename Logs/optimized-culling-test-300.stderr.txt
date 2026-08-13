@@ -1,0 +1,73 @@
+
+=== ENGINE REALTIME STATS DUMP ===
+### Realtime Engine Statistics
+
+| Metric | Value |
+|---|---|
+| **Frame Rate** | `96.67 FPS` (`10.34 ms`) |
+| **Simulation State** | `Playing` |
+| **Physics Step** | `0.00 ms` (0 substeps, 17921 bodies) |
+| **Total Scene Entities** | `17925` |
+| **GPU Render Span** | `6.53 ms` |
+| **GPU Culling Mode** | `Frustum + Current-Frame Hi-Z Occlusion` |
+| **Visible / Culled Instances** | `134 visible / 17787 culled` |
+| **Instanced Batches** | `3 batches (17920 instances)` |
+
+#### GPU Pass Timings
+
+| Pass Name | Duration (ms) |
+|---|---|
+| `Frame Setup / Clear` | `0.00 ms` |
+| `Occluder Depth Prepass` | `5.20 ms` |
+| `Hi-Z Depth Pyramid` | `0.05 ms` |
+| `GPU Frustum Culling` | `0.87 ms` |
+| `Geometry` | `0.05 ms` |
+| `Lighting` | `0.08 ms` |
+| `SMAA Edge Detection` | `0.02 ms` |
+| `SMAA Blend Weights` | `0.05 ms` |
+| `SMAA Neighborhood Blend` | `0.03 ms` |
+| `Tonemap` | `0.04 ms` |
+| `Scene Lines` | `0.00 ms` |
+| `Editor UI` | `0.10 ms` |
+
+=== JSON STATS DUMP ===
+{
+  "fps": 96.672,
+  "frameMs": 10.344,
+  "simulation": {
+    "status": "Playing",
+    "active": true,
+    "stepMs": 0.000,
+    "bodyCount": 17921,
+    "substeps": 0
+  },
+  "culling": {
+    "active": true,
+    "occlusionActive": true,
+    "sourceInstances": 17921,
+    "visibleInstances": 134,
+    "culledInstances": 17787,
+    "batches": 4,
+    "instancedBatches": 3,
+    "instancedInstances": 17920,
+    "maxInstancesPerBatch": 6020
+  },
+  "gpu": {
+    "valid": true,
+    "frameMs": 6.527,
+    "passes": [
+      { "name": "Frame Setup / Clear", "ms": 0.002 },
+      { "name": "Occluder Depth Prepass", "ms": 5.203 },
+      { "name": "Hi-Z Depth Pyramid", "ms": 0.051 },
+      { "name": "GPU Frustum Culling", "ms": 0.871 },
+      { "name": "Geometry", "ms": 0.053 },
+      { "name": "Lighting", "ms": 0.081 },
+      { "name": "SMAA Edge Detection", "ms": 0.020 },
+      { "name": "SMAA Blend Weights", "ms": 0.047 },
+      { "name": "SMAA Neighborhood Blend", "ms": 0.035 },
+      { "name": "Tonemap", "ms": 0.044 },
+      { "name": "Scene Lines", "ms": 0.005 },
+      { "name": "Editor UI", "ms": 0.096 }
+    ]
+  }
+}

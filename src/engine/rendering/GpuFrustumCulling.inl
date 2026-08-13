@@ -399,51 +399,31 @@
             commandList_->SetComputeRootSignature(sceneHiZRootSignature_.Get());
             commandList_->SetPipelineState(sceneHiZPso_.Get());
 
-            // Mip 0: Transition Subresource 0 of sceneHiZTexture_ from NON_PIXEL_SHADER_RESOURCE to UNORDERED_ACCESS
+            // Culling fails open for projected boxes that are <= 1 pixel, so
+            // it never samples Hi-Z mip 0. Build mip 1 directly from the scene
+            // depth buffer and keep the remaining mip numbering unchanged.
+            // This removes the full-resolution depth copy while preserving
+            // every depth reduction used by the culling shader.
+            UINT currentSrcWidth = sceneWidth_;
+            UINT currentSrcHeight = sceneHeight_;
+            for (UINT mip = 1; mip < sceneHiZMipLevels_; ++mip)
             {
-                const D3D12_RESOURCE_BARRIER mip0Barrier = TransitionBarrierSubresource(
+                D3D12_RESOURCE_BARRIER barriers[2]{};
+                UINT barrierCount = 0;
+                if (mip > 1)
+                {
+                    barriers[barrierCount++] = TransitionBarrierSubresource(
+                        sceneHiZTexture_.Get(),
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                        mip - 1);
+                }
+                barriers[barrierCount++] = TransitionBarrierSubresource(
                     sceneHiZTexture_.Get(),
                     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                    0);
-                commandList_->ResourceBarrier(1, &mip0Barrier);
-
-                HiZConstants constants{};
-                constants.srcSize[0] = sceneWidth_;
-                constants.srcSize[1] = sceneHeight_;
-                constants.dstSize[0] = sceneHiZWidth_;
-                constants.dstSize[1] = sceneHiZHeight_;
-                constants.srcTexelSize[0] = sceneWidth_ > 0 ? 1.0f / static_cast<float>(sceneWidth_) : 0.0f;
-                constants.srcTexelSize[1] = sceneHeight_ > 0 ? 1.0f / static_cast<float>(sceneHeight_) : 0.0f;
-
-                commandList_->SetComputeRoot32BitConstants(0, sizeof(HiZConstants) / sizeof(UINT32), &constants, 0);
-                commandList_->SetComputeRootDescriptorTable(1, sceneDepthSrvGpu_);
-                commandList_->SetComputeRootDescriptorTable(2, OffsetSceneDescriptor(sceneHiZUavRangeGpu_, sceneSrvDescriptorSize_, 0));
-
-                const UINT groupsX = (sceneHiZWidth_ + 7u) / 8u;
-                const UINT groupsY = (sceneHiZHeight_ + 7u) / 8u;
-                commandList_->Dispatch(groupsX, groupsY, 1);
-            }
-
-            // Mips 1 .. mipLevels-1: Downsample from Mip m-1 to Mip m
-            UINT currentSrcWidth = sceneHiZWidth_;
-            UINT currentSrcHeight = sceneHiZHeight_;
-            for (UINT mip = 1; mip < sceneHiZMipLevels_; ++mip)
-            {
-                const D3D12_RESOURCE_BARRIER barriers[2] =
-                {
-                    TransitionBarrierSubresource(
-                        sceneHiZTexture_.Get(),
-                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                        mip - 1),
-                    TransitionBarrierSubresource(
-                        sceneHiZTexture_.Get(),
-                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                        mip)
-                };
-                commandList_->ResourceBarrier(2, barriers);
+                    mip);
+                commandList_->ResourceBarrier(barrierCount, barriers);
 
                 const UINT currentDstWidth = std::max(1u, currentSrcWidth / 2u);
                 const UINT currentDstHeight = std::max(1u, currentSrcHeight / 2u);
@@ -457,7 +437,11 @@
                 constants.srcTexelSize[1] = currentSrcHeight > 0 ? 1.0f / static_cast<float>(currentSrcHeight) : 0.0f;
 
                 commandList_->SetComputeRoot32BitConstants(0, sizeof(HiZConstants) / sizeof(UINT32), &constants, 0);
-                commandList_->SetComputeRootDescriptorTable(1, OffsetSceneDescriptor(sceneHiZSrvRangeGpu_, sceneSrvDescriptorSize_, mip));
+                commandList_->SetComputeRootDescriptorTable(
+                    1,
+                    mip == 1
+                        ? sceneDepthSrvGpu_
+                        : OffsetSceneDescriptor(sceneHiZSrvRangeGpu_, sceneSrvDescriptorSize_, mip));
                 commandList_->SetComputeRootDescriptorTable(2, OffsetSceneDescriptor(sceneHiZUavRangeGpu_, sceneSrvDescriptorSize_, mip));
 
                 const UINT groupsX = (currentDstWidth + 7u) / 8u;
@@ -468,7 +452,9 @@
                 currentSrcHeight = currentDstHeight;
             }
 
-            // Final transition of last mip from UNORDERED_ACCESS to NON_PIXEL_SHADER_RESOURCE
+            // Final transition of the last generated mip from UNORDERED_ACCESS
+            // to NON_PIXEL_SHADER_RESOURCE. Mip 0 was intentionally untouched.
+            if (sceneHiZMipLevels_ > 1)
             {
                 const D3D12_RESOURCE_BARRIER lastMipBarrier = TransitionBarrierSubresource(
                     sceneHiZTexture_.Get(),
@@ -987,15 +973,17 @@
             }
 
             D3D12_SHADER_RESOURCE_VIEW_DESC instanceSrvDesc{};
-            instanceSrvDesc.Format = DXGI_FORMAT_UNKNOWN;
+            instanceSrvDesc.Format = DXGI_FORMAT_R32_TYPELESS;
             instanceSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
             instanceSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             instanceSrvDesc.Buffer.FirstElement =
-                (static_cast<UINT64>(frameUploadSlot) * static_cast<UINT64>(geometryInstanceFrameStride))
-                / static_cast<UINT64>(instanceStride);
-            instanceSrvDesc.Buffer.NumElements = instanceCount;
-            instanceSrvDesc.Buffer.StructureByteStride = instanceStride;
-            instanceSrvDesc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_NONE;
+                static_cast<UINT>(
+                    (static_cast<UINT64>(frameUploadSlot) * static_cast<UINT64>(geometryInstanceFrameStride))
+                    / sizeof(UINT));
+            instanceSrvDesc.Buffer.NumElements =
+                static_cast<UINT>(static_cast<UINT64>(geometryInstanceFrameStride) / sizeof(UINT));
+            instanceSrvDesc.Buffer.StructureByteStride = 0;
+            instanceSrvDesc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
             device_->CreateShaderResourceView(
                 sceneGeometryInstanceBuffer_.Get(),
                 &instanceSrvDesc,
