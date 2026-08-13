@@ -132,6 +132,8 @@
             sceneGBufferMaterialTexture_.Reset();
             sceneOcclusionDepthValid_ = false;
             sceneOcclusionHistoryValid_ = false;
+            sceneHiZValid_ = false;
+            scenePreviousViewProjValid_ = false;
 
             if (sceneDsvHeap_ == nullptr)
             {
@@ -316,6 +318,8 @@
             depthSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             depthSrvDesc.Texture2D.MipLevels = 1;
             device_->CreateShaderResourceView(sceneDepthTexture_.Get(), &depthSrvDesc, sceneDepthSrvCpu_);
+
+            EnsureSceneHiZ(sceneWidth_, sceneHeight_);
 
             // Pre-allocate post-process volume buffer descriptor
             if (!scenePostProcessVolumeDisplaySrvAllocated_)

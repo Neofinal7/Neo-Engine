@@ -1323,30 +1323,15 @@
             const Vec3f worldUp{ 0.0f, 1.0f, 0.0f };
             const Vec3f cameraRight = Normalize(Cross(worldUp, cameraForward));
             const Vec3f cameraUp = Normalize(Cross(cameraForward, cameraRight));
-            const bool cameraPositionStable =
-                sceneOcclusionHistoryValid_
-                && std::fabs(cameraPosition.x - sceneOcclusionPreviousCameraPosition_[0]) <= 0.0001f
-                && std::fabs(cameraPosition.y - sceneOcclusionPreviousCameraPosition_[1]) <= 0.0001f
-                && std::fabs(cameraPosition.z - sceneOcclusionPreviousCameraPosition_[2]) <= 0.0001f;
-            const bool cameraRotationStable =
-                sceneOcclusionHistoryValid_
-                && std::fabs(NormalizeDegrees(cameraYawDegrees - sceneOcclusionPreviousCameraYaw_)) <= 0.01f
-                && std::fabs(cameraPitchDegrees - sceneOcclusionPreviousCameraPitch_) <= 0.01f;
             const bool occlusionCullThisFrame =
                 !previewRender
-                && sceneOcclusionDepthValid_
-                && cameraPositionStable
-                && cameraRotationStable
-                && sceneOcclusionPreviousWidth_ == sceneWidth_
-                && sceneOcclusionPreviousHeight_ == sceneHeight_
-                && sceneOcclusionPreviousGeometryInstanceDataVersion_ == geometryInstanceDataVersion_;
+                && gpuFrustumCullOcclusionEnabled_
+                && sceneHiZValid_
+                && scenePreviousViewProjValid_
+                && sceneHiZTexture_ != nullptr;
             const bool gpuFrustumCullThisFrame = PrepareGpuFrustumCulling(
                 viewProj,
-                cameraForward,
-                cameraRight,
-                cameraUp,
-                sceneWidth_,
-                sceneHeight_,
+                cameraPosition,
                 frameUploadSlot,
                 geometryInstanceFrameStride,
                 objectBufferBaseAddress,
@@ -1662,6 +1647,17 @@
                 graph.WriteDepth(selectionStencilPass, resources.sceneDepth);
             }
 
+            UINT hiZPass = std::numeric_limits<UINT>::max();
+            if (!previewRender && gpuFrustumCullingEnabled_ && sceneHiZPso_ != nullptr)
+            {
+                hiZPass = graph.AddPass("Hi-Z Depth Pyramid", RenderGraphPassType::Compute, [&](FrameRenderGraph&)
+                    {
+                        RecordHiZBuild();
+                    });
+                graph.ReadDepth(hiZPass, resources.sceneDepth);
+                graph.AddDependency(geometryPass, hiZPass);
+            }
+
             UINT lightingPass = graph.AddPass("Lighting", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                 {
                     SetTrackedViewport(fullScreenViewport);
@@ -1942,9 +1938,12 @@
                 // never use a preview depth image as temporal occlusion history.
                 sceneOcclusionDepthValid_ = false;
                 sceneOcclusionHistoryValid_ = false;
+                scenePreviousViewProjValid_ = false;
             }
             else
             {
+                scenePreviousViewProj_ = viewProj;
+                scenePreviousViewProjValid_ = true;
                 sceneOcclusionDepthValid_ = true;
                 sceneOcclusionHistoryValid_ = true;
                 sceneOcclusionPreviousCameraPosition_ = { cameraPosition.x, cameraPosition.y, cameraPosition.z };

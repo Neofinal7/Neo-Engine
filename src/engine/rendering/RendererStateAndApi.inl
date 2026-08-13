@@ -407,10 +407,10 @@
         // The 32-byte layout is shared with FrustumCull.hlsl.
         struct GeometryCullingInstanceData
         {
-            float boundsCenterRadius[4]{};
+            float localCenter[3]{};
             UINT batchIndex = 0;
+            float localHalfExtent[3]{};
             UINT outputFirstInstance = 0;
-            UINT reserved[2]{};
         };
         static_assert(sizeof(GeometryCullingInstanceData) == 32);
 
@@ -422,12 +422,22 @@
             UINT enabled = 0;
             UINT occlusionEnabled = 0;
             float viewProj[16]{};
-            float cameraForward[4]{};
-            float cameraRight[4]{};
-            float cameraUp[4]{};
-            float viewportSize[4]{};
+            float previousViewProj[16]{};
+            float cameraPosition[4]{};
+            float hiZSize[4]{};
+            UINT hiZMaxMip = 0;
+            UINT pad[3]{};
         };
-        static_assert(sizeof(FrustumCullConstants) == 240);
+        static_assert(sizeof(FrustumCullConstants) == 288);
+
+        struct HiZConstants
+        {
+            UINT srcSize[2]{};
+            UINT dstSize[2]{};
+            float srcTexelSize[2]{};
+            UINT padding[2]{};
+        };
+        static_assert(sizeof(HiZConstants) == 32);
 
         struct GpuIndirectGeometryCommand
         {

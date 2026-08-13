@@ -1,5 +1,5 @@
-// GPU-driven frustum culling resources, compute pipeline, conservative bounds,
-// and indirect geometry command recording.
+// GPU-driven frustum culling resources, Hi-Z depth pyramid compute pipeline,
+// conservative transformed AABB bounds, hardware wave compaction, and indirect geometry command recording.
 // This file is included by EngineAppRendererPart1.inl. Do not compile it separately.
 
         static constexpr UINT kGpuFrustumCullSrvDescriptorsPerFrame = 3;
@@ -25,7 +25,7 @@
 
         void CreateGpuFrustumCullingPipeline()
         {
-            if (sceneFrustumCullPso_ != nullptr && sceneGeometryIndirectCommandSignature_ != nullptr)
+            if (sceneFrustumCullPso_ != nullptr && sceneGeometryIndirectCommandSignature_ != nullptr && sceneHiZPso_ != nullptr)
             {
                 gpuFrustumCullingEnabled_ = true;
                 return;
@@ -79,9 +79,26 @@
             frustumCullRootParameters[2].DescriptorTable.pDescriptorRanges = frustumCullUavRanges;
             frustumCullRootParameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
+            D3D12_STATIC_SAMPLER_DESC pointClampSampler{};
+            pointClampSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+            pointClampSampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            pointClampSampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            pointClampSampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            pointClampSampler.MipLODBias = 0.0f;
+            pointClampSampler.MaxAnisotropy = 1;
+            pointClampSampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+            pointClampSampler.BorderColor = D3D12_STATIC_BORDER_COLOR_OPAQUE_BLACK;
+            pointClampSampler.MinLOD = 0.0f;
+            pointClampSampler.MaxLOD = D3D12_FLOAT32_MAX;
+            pointClampSampler.ShaderRegister = 0;
+            pointClampSampler.RegisterSpace = 0;
+            pointClampSampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
             D3D12_ROOT_SIGNATURE_DESC frustumCullRootSignatureDesc{};
             frustumCullRootSignatureDesc.NumParameters = static_cast<UINT>(std::size(frustumCullRootParameters));
             frustumCullRootSignatureDesc.pParameters = frustumCullRootParameters;
+            frustumCullRootSignatureDesc.NumStaticSamplers = 1;
+            frustumCullRootSignatureDesc.pStaticSamplers = &pointClampSampler;
             frustumCullRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
 
             ValidateShaderRootSignature(
@@ -151,8 +168,325 @@
             }
 
             sceneFrustumCullShader_ = frustumCullShader.bytecode;
+
+            // Create Hi-Z compute pipeline
+            if (sceneHiZPso_ == nullptr)
+            {
+                const std::string hiZShaderSource = loadRendererShaderSource("HiZBuild.hlsl");
+                std::string hiZErrorMessage;
+                const CompiledShader hiZShader = CompileShaderDxil(
+                    hiZShaderSource,
+                    "EmbeddedHiZBuildCS",
+                    "main",
+                    "cs_6_6",
+                    &hiZErrorMessage);
+                if (hiZShader.bytecode == nullptr)
+                {
+                    throw std::runtime_error(hiZErrorMessage.empty() ? "Failed to compile Hi-Z downsampling shader." : hiZErrorMessage);
+                }
+
+                D3D12_DESCRIPTOR_RANGE hiZSrvRange{};
+                hiZSrvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+                hiZSrvRange.NumDescriptors = 1;
+                hiZSrvRange.BaseShaderRegister = 0;
+                hiZSrvRange.OffsetInDescriptorsFromTableStart = 0;
+
+                D3D12_DESCRIPTOR_RANGE hiZUavRange{};
+                hiZUavRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+                hiZUavRange.NumDescriptors = 1;
+                hiZUavRange.BaseShaderRegister = 0;
+                hiZUavRange.OffsetInDescriptorsFromTableStart = 0;
+
+                D3D12_ROOT_PARAMETER hiZRootParameters[3]{};
+                hiZRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+                hiZRootParameters[0].Constants.ShaderRegister = 0;
+                hiZRootParameters[0].Constants.RegisterSpace = 0;
+                hiZRootParameters[0].Constants.Num32BitValues = static_cast<UINT>(sizeof(HiZConstants) / sizeof(UINT32));
+                hiZRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+                hiZRootParameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+                hiZRootParameters[1].DescriptorTable.NumDescriptorRanges = 1;
+                hiZRootParameters[1].DescriptorTable.pDescriptorRanges = &hiZSrvRange;
+                hiZRootParameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+                hiZRootParameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+                hiZRootParameters[2].DescriptorTable.NumDescriptorRanges = 1;
+                hiZRootParameters[2].DescriptorTable.pDescriptorRanges = &hiZUavRange;
+                hiZRootParameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+                D3D12_ROOT_SIGNATURE_DESC hiZRootSignatureDesc{};
+                hiZRootSignatureDesc.NumParameters = static_cast<UINT>(std::size(hiZRootParameters));
+                hiZRootSignatureDesc.pParameters = hiZRootParameters;
+                hiZRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
+
+                ComPtr<ID3DBlob> hiZBlob;
+                ComPtr<ID3DBlob> hiZError;
+                ThrowIfFailed(
+                    D3D12SerializeRootSignature(
+                        &hiZRootSignatureDesc,
+                        D3D_ROOT_SIGNATURE_VERSION_1,
+                        &hiZBlob,
+                        &hiZError),
+                    "Failed to serialize Hi-Z root signature.");
+                ThrowIfFailed(
+                    device_->CreateRootSignature(
+                        0,
+                        hiZBlob->GetBufferPointer(),
+                        hiZBlob->GetBufferSize(),
+                        IID_PPV_ARGS(&sceneHiZRootSignature_)),
+                    "Failed to create Hi-Z root signature.");
+
+                D3D12_COMPUTE_PIPELINE_STATE_DESC hiZPsoDesc{};
+                hiZPsoDesc.pRootSignature = sceneHiZRootSignature_.Get();
+                hiZPsoDesc.CS =
+                {
+                    hiZShader.bytecode->GetBufferPointer(),
+                    hiZShader.bytecode->GetBufferSize()
+                };
+                ThrowIfFailed(
+                    device_->CreateComputePipelineState(
+                        &hiZPsoDesc,
+                        IID_PPV_ARGS(&sceneHiZPso_)),
+                    "Failed to create Hi-Z pipeline state.");
+
+                sceneHiZShader_ = hiZShader.bytecode;
+            }
+
             gpuFrustumCullingEnabled_ = true;
-            NEO_LOG_INFO("Shaders", "GPU frustum-culling compute and indirect geometry pipelines created.");
+            NEO_LOG_INFO("Shaders", "GPU frustum-culling compute, Hi-Z pyramid, and indirect geometry pipelines created.");
+        }
+
+        void EnsureSceneHiZ(UINT width, UINT height)
+        {
+            width = std::max(1u, width);
+            height = std::max(1u, height);
+
+            const UINT maxDim = std::max(width, height);
+            UINT mipLevels = 1;
+            while ((1u << mipLevels) <= maxDim && mipLevels < kMaxHiZMipLevels)
+            {
+                ++mipLevels;
+            }
+            mipLevels = std::min(mipLevels, kMaxHiZMipLevels);
+
+            if (sceneHiZTexture_ != nullptr
+                && sceneHiZWidth_ == width
+                && sceneHiZHeight_ == height
+                && sceneHiZMipLevels_ == mipLevels)
+            {
+                return;
+            }
+
+            if (sceneHiZDescriptorsAllocated_)
+            {
+                sceneDescriptorAllocator_.FreeRange(
+                    sceneHiZSrvRangeCpu_,
+                    1 + kMaxHiZMipLevels);
+                sceneDescriptorAllocator_.FreeRange(
+                    sceneHiZUavRangeCpu_,
+                    kMaxHiZMipLevels);
+                sceneHiZDescriptorsAllocated_ = false;
+            }
+
+            if (sceneHiZTexture_ != nullptr)
+            {
+                frameUploadGarbage_[frameIndex_].push_back(sceneHiZTexture_);
+                sceneHiZTexture_.Reset();
+            }
+            sceneHiZWidth_ = width;
+            sceneHiZHeight_ = height;
+            sceneHiZMipLevels_ = mipLevels;
+            sceneHiZValid_ = false;
+
+            D3D12_HEAP_PROPERTIES heapProps{};
+            heapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
+
+            D3D12_RESOURCE_DESC hiZDesc{};
+            hiZDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            hiZDesc.Width = sceneHiZWidth_;
+            hiZDesc.Height = sceneHiZHeight_;
+            hiZDesc.DepthOrArraySize = 1;
+            hiZDesc.MipLevels = static_cast<UINT16>(sceneHiZMipLevels_);
+            hiZDesc.Format = DXGI_FORMAT_R32_FLOAT;
+            hiZDesc.SampleDesc.Count = 1;
+            hiZDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+            hiZDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+
+            ThrowIfFailed(
+                device_->CreateCommittedResource(
+                    &heapProps,
+                    D3D12_HEAP_FLAG_NONE,
+                    &hiZDesc,
+                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                    nullptr,
+                    IID_PPV_ARGS(&sceneHiZTexture_)),
+                "Failed to create scene Hi-Z texture.");
+
+            sceneHiZState_ = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+
+            sceneDescriptorAllocator_.AllocateRange(
+                1 + kMaxHiZMipLevels,
+                &sceneHiZSrvRangeCpu_,
+                &sceneHiZSrvRangeGpu_);
+            sceneDescriptorAllocator_.AllocateRange(
+                kMaxHiZMipLevels,
+                &sceneHiZUavRangeCpu_,
+                &sceneHiZUavRangeGpu_);
+            sceneHiZDescriptorsAllocated_ = true;
+
+            // Full texture SRV (all mips) at index 0
+            D3D12_SHADER_RESOURCE_VIEW_DESC fullSrvDesc{};
+            fullSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+            fullSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            fullSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            fullSrvDesc.Texture2D.MostDetailedMip = 0;
+            fullSrvDesc.Texture2D.MipLevels = sceneHiZMipLevels_;
+            fullSrvDesc.Texture2D.PlaneSlice = 0;
+            fullSrvDesc.Texture2D.ResourceMinLODClamp = 0.0f;
+            device_->CreateShaderResourceView(
+                sceneHiZTexture_.Get(),
+                &fullSrvDesc,
+                sceneHiZSrvRangeCpu_);
+
+            // Per-mip SRVs at indices 1 .. mipLevels
+            for (UINT mip = 0; mip < sceneHiZMipLevels_; ++mip)
+            {
+                D3D12_SHADER_RESOURCE_VIEW_DESC mipSrvDesc{};
+                mipSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+                mipSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+                mipSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                mipSrvDesc.Texture2D.MostDetailedMip = mip;
+                mipSrvDesc.Texture2D.MipLevels = 1;
+                mipSrvDesc.Texture2D.PlaneSlice = 0;
+                mipSrvDesc.Texture2D.ResourceMinLODClamp = 0.0f;
+                device_->CreateShaderResourceView(
+                    sceneHiZTexture_.Get(),
+                    &mipSrvDesc,
+                    OffsetSceneDescriptor(sceneHiZSrvRangeCpu_, sceneSrvDescriptorSize_, 1 + mip));
+            }
+
+            // Per-mip UAVs at indices 0 .. mipLevels-1
+            for (UINT mip = 0; mip < sceneHiZMipLevels_; ++mip)
+            {
+                D3D12_UNORDERED_ACCESS_VIEW_DESC mipUavDesc{};
+                mipUavDesc.Format = DXGI_FORMAT_R32_FLOAT;
+                mipUavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+                mipUavDesc.Texture2D.MipSlice = mip;
+                mipUavDesc.Texture2D.PlaneSlice = 0;
+                device_->CreateUnorderedAccessView(
+                    sceneHiZTexture_.Get(),
+                    nullptr,
+                    &mipUavDesc,
+                    OffsetSceneDescriptor(sceneHiZUavRangeCpu_, sceneSrvDescriptorSize_, mip));
+            }
+        }
+
+        void RecordHiZBuild()
+        {
+            if (sceneHiZTexture_ == nullptr || sceneDepthTexture_ == nullptr || sceneHiZPso_ == nullptr || sceneHiZMipLevels_ == 0)
+            {
+                return;
+            }
+
+            GpuTimingScope hiZScope(*this, "Hi-Z Depth Pyramid");
+
+            // Transition sceneDepthTexture_ to NON_PIXEL_SHADER_RESOURCE if needed
+            if (sceneDepthState_ != D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
+                && sceneDepthState_ != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+            {
+                const D3D12_RESOURCE_BARRIER depthBarrier = TransitionBarrier(
+                    sceneDepthTexture_.Get(),
+                    sceneDepthState_,
+                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                commandList_->ResourceBarrier(1, &depthBarrier);
+                sceneDepthState_ = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            }
+
+            SetTrackedDescriptorHeap(sceneSrvHeap_.Get());
+            commandList_->SetComputeRootSignature(sceneHiZRootSignature_.Get());
+            commandList_->SetPipelineState(sceneHiZPso_.Get());
+
+            // Mip 0: Transition Subresource 0 of sceneHiZTexture_ from NON_PIXEL_SHADER_RESOURCE to UNORDERED_ACCESS
+            {
+                const D3D12_RESOURCE_BARRIER mip0Barrier = TransitionBarrierSubresource(
+                    sceneHiZTexture_.Get(),
+                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                    0);
+                commandList_->ResourceBarrier(1, &mip0Barrier);
+
+                HiZConstants constants{};
+                constants.srcSize[0] = sceneWidth_;
+                constants.srcSize[1] = sceneHeight_;
+                constants.dstSize[0] = sceneHiZWidth_;
+                constants.dstSize[1] = sceneHiZHeight_;
+                constants.srcTexelSize[0] = sceneWidth_ > 0 ? 1.0f / static_cast<float>(sceneWidth_) : 0.0f;
+                constants.srcTexelSize[1] = sceneHeight_ > 0 ? 1.0f / static_cast<float>(sceneHeight_) : 0.0f;
+
+                commandList_->SetComputeRoot32BitConstants(0, sizeof(HiZConstants) / sizeof(UINT32), &constants, 0);
+                commandList_->SetComputeRootDescriptorTable(1, sceneDepthSrvGpu_);
+                commandList_->SetComputeRootDescriptorTable(2, OffsetSceneDescriptor(sceneHiZUavRangeGpu_, sceneSrvDescriptorSize_, 0));
+
+                const UINT groupsX = (sceneHiZWidth_ + 7u) / 8u;
+                const UINT groupsY = (sceneHiZHeight_ + 7u) / 8u;
+                commandList_->Dispatch(groupsX, groupsY, 1);
+            }
+
+            // Mips 1 .. mipLevels-1: Downsample from Mip m-1 to Mip m
+            UINT currentSrcWidth = sceneHiZWidth_;
+            UINT currentSrcHeight = sceneHiZHeight_;
+            for (UINT mip = 1; mip < sceneHiZMipLevels_; ++mip)
+            {
+                const D3D12_RESOURCE_BARRIER barriers[2] =
+                {
+                    TransitionBarrierSubresource(
+                        sceneHiZTexture_.Get(),
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                        mip - 1),
+                    TransitionBarrierSubresource(
+                        sceneHiZTexture_.Get(),
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        mip)
+                };
+                commandList_->ResourceBarrier(2, barriers);
+
+                const UINT currentDstWidth = std::max(1u, currentSrcWidth / 2u);
+                const UINT currentDstHeight = std::max(1u, currentSrcHeight / 2u);
+
+                HiZConstants constants{};
+                constants.srcSize[0] = currentSrcWidth;
+                constants.srcSize[1] = currentSrcHeight;
+                constants.dstSize[0] = currentDstWidth;
+                constants.dstSize[1] = currentDstHeight;
+                constants.srcTexelSize[0] = currentSrcWidth > 0 ? 1.0f / static_cast<float>(currentSrcWidth) : 0.0f;
+                constants.srcTexelSize[1] = currentSrcHeight > 0 ? 1.0f / static_cast<float>(currentSrcHeight) : 0.0f;
+
+                commandList_->SetComputeRoot32BitConstants(0, sizeof(HiZConstants) / sizeof(UINT32), &constants, 0);
+                commandList_->SetComputeRootDescriptorTable(1, OffsetSceneDescriptor(sceneHiZSrvRangeGpu_, sceneSrvDescriptorSize_, mip));
+                commandList_->SetComputeRootDescriptorTable(2, OffsetSceneDescriptor(sceneHiZUavRangeGpu_, sceneSrvDescriptorSize_, mip));
+
+                const UINT groupsX = (currentDstWidth + 7u) / 8u;
+                const UINT groupsY = (currentDstHeight + 7u) / 8u;
+                commandList_->Dispatch(groupsX, groupsY, 1);
+
+                currentSrcWidth = currentDstWidth;
+                currentSrcHeight = currentDstHeight;
+            }
+
+            // Final transition of last mip from UNORDERED_ACCESS to NON_PIXEL_SHADER_RESOURCE
+            {
+                const D3D12_RESOURCE_BARRIER lastMipBarrier = TransitionBarrierSubresource(
+                    sceneHiZTexture_.Get(),
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                    sceneHiZMipLevels_ - 1);
+                commandList_->ResourceBarrier(1, &lastMipBarrier);
+            }
+
+            sceneHiZState_ = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            sceneHiZValid_ = true;
         }
 
         bool EnsureGpuFrustumCullDefaultBufferCapacity(
@@ -185,11 +519,6 @@
                 throw std::overflow_error("GPU frustum-culling buffer capacity overflow.");
             }
 
-            // Retire the old allocation with this frame slot. The current command
-            // list may already contain draws from an earlier RenderScene call, so
-            // waiting on the queue here would not protect commands that are still
-            // being recorded. The frame fence keeps the old resource alive until
-            // every command recorded for this slot has completed.
             if (resource != nullptr)
             {
                 frameUploadGarbage_[frameIndex_].push_back(resource);
@@ -250,9 +579,6 @@
 
             if (sceneGeometryIndirectCommandReadbackBuffer_ != nullptr)
             {
-                // Keep the old mapped readback resource alive until this frame
-                // slot's fence retires it. It may contain a copy recorded earlier
-                // in the same command list when a later preview grows the buffer.
                 frameUploadGarbage_[frameIndex_].push_back(sceneGeometryIndirectCommandReadbackBuffer_);
                 sceneGeometryIndirectCommandReadbackMapped_ = nullptr;
                 sceneGeometryIndirectCommandReadbackBuffer_.Reset();
@@ -310,9 +636,12 @@
                 && std::isfinite(bounds->max.z);
             if (!validBounds)
             {
-                // Invalid imported bounds must never cause geometry to vanish.
-                // A very large sphere is a conservative "always visible" bound.
-                result.boundsCenterRadius[3] = 1.0e20f;
+                result.localCenter[0] = 0.0f;
+                result.localCenter[1] = 0.0f;
+                result.localCenter[2] = 0.0f;
+                result.localHalfExtent[0] = 1.0e10f;
+                result.localHalfExtent[1] = 1.0e10f;
+                result.localHalfExtent[2] = 1.0e10f;
                 return result;
             }
 
@@ -324,37 +653,42 @@
             };
             const Vec3f halfExtent
             {
-                std::fabs(bounds->max.x - bounds->min.x) * 0.5f,
-                std::fabs(bounds->max.y - bounds->min.y) * 0.5f,
-                std::fabs(bounds->max.z - bounds->min.z) * 0.5f
+                std::max(std::fabs(bounds->max.x - bounds->min.x) * 0.5f, 0.001f),
+                std::max(std::fabs(bounds->max.y - bounds->min.y) * 0.5f, 0.001f),
+                std::max(std::fabs(bounds->max.z - bounds->min.z) * 0.5f, 0.001f)
             };
-            const float radius = std::sqrt(
-                halfExtent.x * halfExtent.x
-                + halfExtent.y * halfExtent.y
-                + halfExtent.z * halfExtent.z);
             if (!std::isfinite(center.x)
                 || !std::isfinite(center.y)
                 || !std::isfinite(center.z)
-                || !std::isfinite(radius))
+                || !std::isfinite(halfExtent.x)
+                || !std::isfinite(halfExtent.y)
+                || !std::isfinite(halfExtent.z))
             {
-                result.boundsCenterRadius[3] = 1.0e20f;
+                result.localCenter[0] = 0.0f;
+                result.localCenter[1] = 0.0f;
+                result.localCenter[2] = 0.0f;
+                result.localHalfExtent[0] = 1.0e10f;
+                result.localHalfExtent[1] = 1.0e10f;
+                result.localHalfExtent[2] = 1.0e10f;
                 return result;
             }
 
-            result.boundsCenterRadius[0] = center.x;
-            result.boundsCenterRadius[1] = center.y;
-            result.boundsCenterRadius[2] = center.z;
-            result.boundsCenterRadius[3] = std::max(radius, 0.001f);
+            result.localCenter[0] = center.x;
+            result.localCenter[1] = center.y;
+            result.localCenter[2] = center.z;
+            result.localHalfExtent[0] = halfExtent.x;
+            result.localHalfExtent[1] = halfExtent.y;
+            result.localHalfExtent[2] = halfExtent.z;
             return result;
         }
 
         FrustumCullConstants BuildFrustumCullConstants(
             const Mat4f& viewProj,
-            const Vec3f& cameraForward,
-            const Vec3f& cameraRight,
-            const Vec3f& cameraUp,
-            UINT viewportWidth,
-            UINT viewportHeight,
+            const Mat4f& previousViewProj,
+            const Vec3f& cameraPosition,
+            UINT hiZWidth,
+            UINT hiZHeight,
+            UINT hiZMaxMip,
             bool occlusionEnabled,
             UINT instanceCount,
             UINT batchCount) const
@@ -365,22 +699,16 @@
             constants.enabled = 1;
             constants.occlusionEnabled = occlusionEnabled ? 1u : 0u;
             ToColumnMajorMatrix(viewProj, constants.viewProj);
-            constants.cameraForward[0] = cameraForward.x;
-            constants.cameraForward[1] = cameraForward.y;
-            constants.cameraForward[2] = cameraForward.z;
-            constants.cameraForward[3] = 0.0f;
-            constants.cameraRight[0] = cameraRight.x;
-            constants.cameraRight[1] = cameraRight.y;
-            constants.cameraRight[2] = cameraRight.z;
-            constants.cameraRight[3] = 0.0f;
-            constants.cameraUp[0] = cameraUp.x;
-            constants.cameraUp[1] = cameraUp.y;
-            constants.cameraUp[2] = cameraUp.z;
-            constants.cameraUp[3] = 0.0f;
-            constants.viewportSize[0] = static_cast<float>(viewportWidth);
-            constants.viewportSize[1] = static_cast<float>(viewportHeight);
-            constants.viewportSize[2] = viewportWidth > 0 ? 1.0f / static_cast<float>(viewportWidth) : 0.0f;
-            constants.viewportSize[3] = viewportHeight > 0 ? 1.0f / static_cast<float>(viewportHeight) : 0.0f;
+            ToColumnMajorMatrix(previousViewProj, constants.previousViewProj);
+            constants.cameraPosition[0] = cameraPosition.x;
+            constants.cameraPosition[1] = cameraPosition.y;
+            constants.cameraPosition[2] = cameraPosition.z;
+            constants.cameraPosition[3] = 1.0f;
+            constants.hiZSize[0] = static_cast<float>(hiZWidth);
+            constants.hiZSize[1] = static_cast<float>(hiZHeight);
+            constants.hiZSize[2] = hiZWidth > 0 ? 1.0f / static_cast<float>(hiZWidth) : 0.0f;
+            constants.hiZSize[3] = hiZHeight > 0 ? 1.0f / static_cast<float>(hiZHeight) : 0.0f;
+            constants.hiZMaxMip = hiZMaxMip;
 
             auto buildPlane = [&](UINT planeIndex, int firstRow, float firstScale, int secondRow, float secondScale)
                 {
@@ -407,10 +735,6 @@
                     }
                 };
 
-            // D3D clip inequalities are x+w >= 0, w-x >= 0, y+w >= 0,
-            // w-y >= 0, z >= 0, and w-z >= 0. The reverse-Z projection used by
-            // Neo swaps the semantic names of the last two planes, but both
-            // inequalities remain valid and are therefore tested unchanged.
             buildPlane(0, 3, 1.0f, 0, 1.0f);  // left
             buildPlane(1, 3, 1.0f, 0, -1.0f); // right
             buildPlane(2, 3, 1.0f, 1, 1.0f);  // bottom
@@ -422,11 +746,7 @@
 
         bool PrepareGpuFrustumCulling(
             const Mat4f& viewProj,
-            const Vec3f& cameraForward,
-            const Vec3f& cameraRight,
-            const Vec3f& cameraUp,
-            UINT viewportWidth,
-            UINT viewportHeight,
+            const Vec3f& cameraPosition,
             UINT frameUploadSlot,
             UINT geometryInstanceFrameStride,
             D3D12_GPU_VIRTUAL_ADDRESS objectBufferBaseAddress,
@@ -454,8 +774,7 @@
             if (!gpuFrustumCullingEnabled_
                 || sceneFrustumCullPso_ == nullptr
                 || sceneGeometryIndirectCommandSignature_ == nullptr
-                || sceneFrustumCullDescriptorsAllocated_
-                    == false
+                || sceneFrustumCullDescriptorsAllocated_ == false
                 || frameUploadSlot >= kSceneRenderSlotCount
                 || geometryInstances.empty()
                 || geometryBatches.empty()
@@ -522,7 +841,7 @@
                 D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                 D3D12_RESOURCE_STATE_COPY_DEST,
                 "Failed to create GPU indirect-command buffer.");
-            const bool commandUploadBufferGrew = EnsureUploadBufferCapacity(
+            EnsureUploadBufferCapacity(
                 sceneGeometryIndirectCommandUploadBuffer_,
                 sceneGeometryIndirectCommandUploadMapped_,
                 sceneGeometryIndirectCommandUploadCapacity_,
@@ -531,7 +850,7 @@
             const bool commandReadbackBufferGrew = EnsureGpuFrustumCullReadbackBufferCapacity(
                 indirectCommandReadbackBytes,
                 indirectCommandFrameBytes);
-            const bool cullingConstantBufferGrew = EnsureConstantBufferCapacity(
+            EnsureConstantBufferCapacity(
                 sceneFrustumCullConstantBuffer_,
                 sceneFrustumCullConstantBufferMapped_,
                 sceneFrustumCullConstantBufferCapacity_,
@@ -552,12 +871,6 @@
             if (commandBufferGrew)
             {
                 sceneGeometryIndirectCommandState_ = D3D12_RESOURCE_STATE_COPY_DEST;
-            }
-            if (commandUploadBufferGrew || cullingConstantBufferGrew)
-            {
-                // These resources are written every frame, so no upload version
-                // invalidation is required. Keep the branches explicit to make
-                // the frame-slice lifetime contract obvious.
             }
             if (commandReadbackBufferGrew)
             {
@@ -611,14 +924,16 @@
                 uploadedGeometryCullingDataVersions_[frameUploadSlot] = geometryCullingDataVersion_;
             }
 
+            const Mat4f& previousViewProj = scenePreviousViewProjValid_ ? scenePreviousViewProj_ : viewProj;
+            const bool activeOcclusion = occlusionEnabled && sceneHiZValid_ && scenePreviousViewProjValid_ && sceneHiZTexture_ != nullptr;
             const FrustumCullConstants cullingConstants = BuildFrustumCullConstants(
                 viewProj,
-                cameraForward,
-                cameraRight,
-                cameraUp,
-                viewportWidth,
-                viewportHeight,
-                occlusionEnabled,
+                previousViewProj,
+                cameraPosition,
+                sceneHiZWidth_,
+                sceneHiZHeight_,
+                sceneHiZMipLevels_ > 0 ? sceneHiZMipLevels_ - 1 : 0,
+                activeOcclusion,
                 instanceCount,
                 batchCount);
             std::memcpy(
@@ -677,11 +992,22 @@
                     frameUploadSlot * kGpuFrustumCullSrvDescriptorsPerFrame + 1));
 
             const UINT frameSrvDescriptorOffset = frameUploadSlot * kGpuFrustumCullSrvDescriptorsPerFrame;
-            device_->CopyDescriptorsSimple(
-                1,
-                OffsetSceneDescriptor(sceneFrustumCullSrvRangeCpu_, sceneSrvDescriptorSize_, frameSrvDescriptorOffset + 2),
-                sceneDepthSrvCpu_,
-                D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            if (sceneHiZDescriptorsAllocated_ && sceneHiZTexture_ != nullptr)
+            {
+                device_->CopyDescriptorsSimple(
+                    1,
+                    OffsetSceneDescriptor(sceneFrustumCullSrvRangeCpu_, sceneSrvDescriptorSize_, frameSrvDescriptorOffset + 2),
+                    sceneHiZSrvRangeCpu_,
+                    D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            }
+            else
+            {
+                device_->CopyDescriptorsSimple(
+                    1,
+                    OffsetSceneDescriptor(sceneFrustumCullSrvRangeCpu_, sceneSrvDescriptorSize_, frameSrvDescriptorOffset + 2),
+                    sceneDepthSrvCpu_,
+                    D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            }
 
             D3D12_UNORDERED_ACCESS_VIEW_DESC visibleInstanceUavDesc{};
             visibleInstanceUavDesc.Format = DXGI_FORMAT_UNKNOWN;
@@ -718,7 +1044,7 @@
                     frameUploadSlot * kGpuFrustumCullUavDescriptorsPerFrame + 1));
 
             gpuFrustumCullFrameReady_ = true;
-            gpuFrustumCullOcclusionEnabled_ = occlusionEnabled;
+            gpuFrustumCullOcclusionEnabled_ = activeOcclusion;
             gpuFrustumCullInstanceCount_ = instanceCount;
             gpuFrustumCullBatchCount_ = batchCount;
             gpuFrustumCullVisibleInstanceFrameOffset_ = visibleInstanceFrameOffset;
@@ -907,8 +1233,33 @@
             sceneFrustumCullUavRangeGpu_ = {};
             sceneFrustumCullDescriptorsAllocated_ = false;
 
+            if (sceneHiZDescriptorsAllocated_)
+            {
+                sceneDescriptorAllocator_.FreeRange(
+                    sceneHiZSrvRangeCpu_,
+                    1 + kMaxHiZMipLevels);
+                sceneDescriptorAllocator_.FreeRange(
+                    sceneHiZUavRangeCpu_,
+                    kMaxHiZMipLevels);
+                sceneHiZDescriptorsAllocated_ = false;
+            }
+            sceneHiZSrvRangeCpu_ = {};
+            sceneHiZSrvRangeGpu_ = {};
+            sceneHiZUavRangeCpu_ = {};
+            sceneHiZUavRangeGpu_ = {};
+
             sceneFrustumCullPso_.Reset();
             sceneFrustumCullRootSignature_.Reset();
+            sceneHiZPso_.Reset();
+            sceneHiZRootSignature_.Reset();
+            sceneHiZShader_.Reset();
+            sceneHiZTexture_.Reset();
+            sceneHiZWidth_ = 0;
+            sceneHiZHeight_ = 0;
+            sceneHiZMipLevels_ = 0;
+            sceneHiZValid_ = false;
+            scenePreviousViewProjValid_ = false;
+
             sceneGeometryIndirectCommandSignature_.Reset();
             sceneFrustumCullShader_.Reset();
             sceneGeometryCullingDataBuffer_.Reset();
