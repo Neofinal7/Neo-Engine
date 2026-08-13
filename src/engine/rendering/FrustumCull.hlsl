@@ -1,8 +1,6 @@
-// 10/10 GPU Frustum and Hierarchical-Z (Hi-Z) Occlusion Culling
-// Features:
-// 1. Exact transformed oriented bounding box (AABB/OBB) frustum plane testing.
-// 2. Hierarchical-Z (Hi-Z) mip pyramid occlusion testing with temporal reprojection.
-// 3. Hardware Wave Intrinsics (cs_6_6) atomic aggregation for zero memory contention.
+// GPU frustum and current-frame hierarchical-Z (Hi-Z) occlusion culling.
+// The Hi-Z image is generated from the current camera's depth prepass, so the
+// occlusion test remains valid while the camera is moving.
 
 cbuffer FrustumCullConstants : register(b0)
 {
@@ -12,11 +10,11 @@ cbuffer FrustumCullConstants : register(b0)
     uint cullingEnabled;
     uint occlusionEnabled;
     float4x4 viewProj;
-    float4x4 previousViewProj;
     float4 cameraPosition;
     float4 hiZSize; // x: width, y: height, z: 1/width, w: 1/height
     uint hiZMaxMip;
-    uint3 pad;
+    uint resetOcclusionHistory;
+    uint2 pad;
 };
 
 struct GeometryInstanceData
@@ -45,6 +43,7 @@ SamplerState pointClampSampler : register(s0);
 
 RWStructuredBuffer<GeometryInstanceData> visibleInstances : register(u0);
 RWByteAddressBuffer indirectCommands : register(u1);
+RWByteAddressBuffer occlusionHistory : register(u2);
 
 static const uint kIndirectCommandStrideBytes = 32;
 static const uint kIndirectInstanceCountOffsetBytes = 12;
@@ -93,15 +92,22 @@ bool IsBoxOccluded(float3 worldCenter, float3 worldExtent)
     [unroll]
     for (uint i = 0; i < 8; ++i)
     {
-        const float4 clip = mul(previousViewProj, float4(corners[i], 1.0f));
-        // If near or behind camera plane in temporal history, leave visible
+        const float4 clip = mul(viewProj, float4(corners[i], 1.0f));
+        // If near or behind the camera plane, leave visible. The projected
+        // rectangle is not reliable when the box crosses the perspective
+        // divide, and a false occlusion result would make the mesh pop.
         if (clip.w <= 0.001f)
         {
             return false;
         }
 
         const float3 ndc = clip.xyz / clip.w;
-        // If heavily off-screen, leave visible
+        if (ndc.z < 0.0f || ndc.z > 1.0f)
+        {
+            return false;
+        }
+
+        // If heavily off-screen, leave visible.
         if (any(abs(ndc.xy) > 1.5f))
         {
             return false;
@@ -127,25 +133,47 @@ bool IsBoxOccluded(float3 worldCenter, float3 worldExtent)
         return false;
     }
 
-    // Select a mip whose texel is at least as large as the projected box.
-    // The four corner taps then cover the complete rectangle (at most 2x2
-    // texels, including cell-boundary cases) instead of sampling only corner
-    // texels from a finer mip and potentially missing an interior gap.
-    const float mip = clamp(ceil(log2(maxDim)), 0.0f, (float)hiZMaxMip);
-
-    // 4 conservative taps at footprint corners
-    const float d0 = hiZDepthTexture.SampleLevel(pointClampSampler, float2(minUv.x, minUv.y), mip);
-    const float d1 = hiZDepthTexture.SampleLevel(pointClampSampler, float2(maxUv.x, minUv.y), mip);
-    const float d2 = hiZDepthTexture.SampleLevel(pointClampSampler, float2(minUv.x, maxUv.y), mip);
-    const float d3 = hiZDepthTexture.SampleLevel(pointClampSampler, float2(maxUv.x, maxUv.y), mip);
-
-    // Furthest occluder depth in the region
-    const float occluderDepth = min(min(d0, d1), min(d2, d3));
-
-    // If the region contains background / sky (depth == 0.0 in Reverse-Z), it is visible
-    if (occluderDepth <= 0.0001f)
+    if (!isfinite(maxDim))
     {
         return false;
+    }
+
+    // Select a mip whose texel is at least as large as the projected box.
+    // At this level the projected rectangle normally covers at most 2x2
+    // texels, but the explicit footprint walk below also handles odd-sized
+    // Hi-Z levels and exact cell-boundary cases without missing an interior
+    // gap between the four corners.
+    const uint mipLevel = min(hiZMaxMip, (uint)ceil(log2(maxDim)));
+    const uint2 hiZDimensions = uint2(hiZSize.x, hiZSize.y);
+    const uint2 mipSize = max(uint2(1, 1), hiZDimensions >> mipLevel);
+    const uint maxMipX = mipSize.x - 1;
+    const uint maxMipY = mipSize.y - 1;
+    const uint minTexelX = min((uint)floor(minUv.x * (float)mipSize.x), maxMipX);
+    const uint minTexelY = min((uint)floor(minUv.y * (float)mipSize.y), maxMipY);
+    const uint maxTexelX = min((uint)floor(maxUv.x * (float)mipSize.x), maxMipX);
+    const uint maxTexelY = min((uint)floor(maxUv.y * (float)mipSize.y), maxMipY);
+
+    if (minTexelX > maxTexelX || minTexelY > maxTexelY)
+    {
+        return false;
+    }
+
+    float occluderDepth = 1.0f;
+    [loop]
+    for (uint y = minTexelY; y <= maxTexelY; ++y)
+    {
+        [loop]
+        for (uint x = minTexelX; x <= maxTexelX; ++x)
+        {
+            const float sampleDepth = hiZDepthTexture.Load(int3(int2(x, y), (int)mipLevel));
+            // Reverse-Z sky/clear depth is zero. One zero sample means the
+            // rectangle is not fully covered by an occluder, so fail open.
+            if (!isfinite(sampleDepth) || sampleDepth <= 0.0001f)
+            {
+                return false;
+            }
+            occluderDepth = min(occluderDepth, sampleDepth);
+        }
     }
 
     // In Reverse-Z with GREATER_EQUAL, an occluder is in front if occluderDepth > nearestDepth + safetyMargin.
@@ -186,9 +214,39 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
                 + abs(sourceInstance.model2.xyz) * cullingData.localHalfExtent.z
                 + 0.001f;
 
-            visible = (cullingEnabled == 0)
-                || (IsAABBInsideFrustum(worldCenter, worldExtent)
-                    && !IsBoxOccluded(worldCenter, worldExtent));
+            if (cullingEnabled == 0)
+            {
+                occlusionHistory.Store(sourceIndex * 4, 0u);
+                visible = true;
+            }
+            else
+            {
+                const bool insideFrustum = IsAABBInsideFrustum(worldCenter, worldExtent);
+                if (!insideFrustum)
+                {
+                    // A frustum miss is not an occlusion result. Reset the
+                    // hysteresis bit so a later re-entry starts visible.
+                    occlusionHistory.Store(sourceIndex * 4, 0u);
+                    visible = false;
+                }
+                else if (occlusionEnabled == 0)
+                {
+                    occlusionHistory.Store(sourceIndex * 4, 0u);
+                    visible = true;
+                }
+                else
+                {
+                    const bool occludedThisFrame = IsBoxOccluded(worldCenter, worldExtent);
+                    const bool occludedLastFrame = resetOcclusionHistory == 0
+                        && occlusionHistory.Load(sourceIndex * 4) != 0;
+                    occlusionHistory.Store(sourceIndex * 4, occludedThisFrame ? 1u : 0u);
+
+                    // One-frame hysteresis: the first occluded result stays
+                    // visible, while visibility is restored immediately when
+                    // the current result is visible.
+                    visible = !occludedThisFrame || !occludedLastFrame;
+                }
+            }
         }
     }
 

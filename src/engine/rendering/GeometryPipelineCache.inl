@@ -86,6 +86,50 @@
             return pipelineState;
         }
 
+        ComPtr<ID3D12PipelineState> CreateGeometryDepthPipelineState()
+        {
+            static constexpr D3D12_INPUT_ELEMENT_DESC kGeometryInputLayout[] =
+            {
+                { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, sizeof(float) * 3, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                { "TANGENT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, sizeof(float) * 6, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, sizeof(float) * 10, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+                { "INSTANCE_MODEL", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 0, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+                { "INSTANCE_MODEL", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 4, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+                { "INSTANCE_MODEL", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 8, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+                { "INSTANCE_MODEL", 3, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 12, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+                { "INSTANCE_NORMAL", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 16, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+                { "INSTANCE_NORMAL", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 20, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+                { "INSTANCE_NORMAL", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, sizeof(float) * 24, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+            };
+
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc{};
+            psoDesc.pRootSignature = sceneGeometryRootSignature_.Get();
+            psoDesc.VS = { sceneGeometryVertexShader_->GetBufferPointer(), sceneGeometryVertexShader_->GetBufferSize() };
+            psoDesc.BlendState = {};
+            psoDesc.SampleMask = UINT_MAX;
+            psoDesc.RasterizerState = {};
+            psoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+            psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+            psoDesc.RasterizerState.DepthClipEnable = TRUE;
+            psoDesc.DepthStencilState = {};
+            psoDesc.DepthStencilState.DepthEnable = TRUE;
+            psoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+            psoDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+            psoDesc.InputLayout = { kGeometryInputLayout, static_cast<UINT>(std::size(kGeometryInputLayout)) };
+            psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+            psoDesc.NumRenderTargets = 0;
+            psoDesc.DSVFormat = kSceneDepthStencilFormat;
+            psoDesc.SampleDesc.Count = 1;
+
+            ComPtr<ID3D12PipelineState> pipelineState;
+            ThrowIfFailed(
+                device_->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&pipelineState)),
+                "Failed to create geometry depth-prepass pipeline state.");
+            NEO_LOG_DEBUG("Shaders", "Geometry depth-prepass pipeline state created.");
+            return pipelineState;
+        }
+
         ID3D12PipelineState* ResolveGeometryPipeline(const std::filesystem::path& contentRoot, const std::string& shaderPath)
         {
             const std::filesystem::path resolvedShaderPath = ResolveProjectAssetPath(contentRoot, shaderPath);

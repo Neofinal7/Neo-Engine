@@ -5073,7 +5073,7 @@
                     if (instancingStats.gpuCullingActive)
                     {
                         ImGui::BulletText("GPU culling: active%s",
-                            instancingStats.occlusionCullingActive ? " (frustum + temporal occlusion)" : " (frustum only)");
+                            instancingStats.occlusionCullingActive ? " (frustum + current-frame Hi-Z occlusion)" : " (frustum only)");
                     }
                     else
                     {
@@ -5143,7 +5143,7 @@
                         const double presentTransitionMilliseconds = sumGpuTimings({ "Present Transition" }).second;
 
                         const char* cullingTimingLabel = instancingStats.occlusionCullingActive
-                            ? "Frustum + Occlusion Culling"
+                            ? "Frustum + Current-Frame Hi-Z Occlusion"
                             : "Frustum Culling";
                         drawGpuTimingLine(cullingTimingLabel, { "GPU Frustum Culling" });
                         drawGpuTimingLine("Geometry", { "Geometry" });

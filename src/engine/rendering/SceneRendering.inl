@@ -1326,32 +1326,16 @@
             const Vec3f cameraRight = Normalize(Cross(worldUp, cameraForward));
             const Vec3f cameraUp = Normalize(Cross(cameraForward, cameraRight));
 
-            // The Hi-Z texture contains the completed depth image from the
-            // previous scene render. It is only a valid occlusion source when
-            // the view and every rendered instance are unchanged. In
-            // particular, physics updates must not test current geometry
-            // against a depth image containing its old positions.
-            const bool cameraPositionStable =
-                sceneOcclusionHistoryValid_
-                && std::fabs(cameraPosition.x - sceneOcclusionPreviousCameraPosition_[0]) <= 0.0001f
-                && std::fabs(cameraPosition.y - sceneOcclusionPreviousCameraPosition_[1]) <= 0.0001f
-                && std::fabs(cameraPosition.z - sceneOcclusionPreviousCameraPosition_[2]) <= 0.0001f;
-            const bool cameraRotationStable =
-                sceneOcclusionHistoryValid_
-                && std::fabs(NormalizeDegrees(cameraYawDegrees - sceneOcclusionPreviousCameraYaw_)) <= 0.01f
-                && std::fabs(cameraPitchDegrees - sceneOcclusionPreviousCameraPitch_) <= 0.01f;
+            // Occlusion uses a current-frame depth prepass and Hi-Z pyramid.
+            // It therefore remains valid while the camera and object transforms
+            // move; no stale previous-view depth is ever used for the decision.
             const bool occlusionCullThisFrame =
                 !previewRender
-                && sceneOcclusionDepthValid_
-                && sceneOcclusionHistoryValid_
-                && cameraPositionStable
-                && cameraRotationStable
-                && sceneOcclusionPreviousWidth_ == sceneWidth_
-                && sceneOcclusionPreviousHeight_ == sceneHeight_
-                && sceneOcclusionPreviousGeometryInstanceDataVersion_ == geometryInstanceDataVersion_
-                && sceneHiZValid_
-                && scenePreviousViewProjValid_
-                && sceneHiZTexture_ != nullptr;
+                && gpuFrustumCullingEnabled_
+                && sceneOccluderDepthPso_ != nullptr
+                && sceneHiZPso_ != nullptr
+                && sceneHiZTexture_ != nullptr
+                && sceneHiZMipLevels_ > 0;
             const bool gpuFrustumCullThisFrame = PrepareGpuFrustumCulling(
                 viewProj,
                 cameraPosition,
@@ -1362,6 +1346,9 @@
                 occlusionCullThisFrame,
                 geometryInstances,
                 geometryBatches);
+            const bool currentFrameOcclusionPass =
+                gpuFrustumCullThisFrame
+                && gpuFrustumCullOcclusionEnabled_;
 
             if (!previewRender)
             {
@@ -1493,16 +1480,88 @@
             graph.Reset();
             const SceneGraphResources resources = ImportSceneGraphResources(graph);
 
+            UINT depthPrepass = std::numeric_limits<UINT>::max();
+            UINT hiZPass = std::numeric_limits<UINT>::max();
             UINT gpuFrustumCullPass = std::numeric_limits<UINT>::max();
+
+            if (currentFrameOcclusionPass)
+            {
+                depthPrepass = graph.AddPass("Occluder Depth Prepass", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
+                    {
+                        const D3D12_CPU_DESCRIPTOR_HANDLE sceneDepthDsv = localGraph.Dsv(resources.sceneDepth);
+                        SetTrackedViewport(viewport);
+                        SetTrackedScissor(scissor);
+                        commandList_->OMSetRenderTargets(0, nullptr, FALSE, &sceneDepthDsv);
+                        commandList_->ClearDepthStencilView(
+                            sceneDepthDsv,
+                            D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
+                            0.0f,
+                            0,
+                            0,
+                            nullptr);
+                        commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
+                        commandList_->SetPipelineState(sceneOccluderDepthPso_.Get());
+                        commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                        commandList_->SetGraphicsRootConstantBufferView(0, sceneFrameConstantBufferAddress);
+
+                        GpuTimingScope depthPrepassScope(*this, "Occluder Depth Prepass");
+                        const GpuSubmesh* currentSubmesh = nullptr;
+                        D3D12_VERTEX_BUFFER_VIEW sourceInstanceVbv{};
+                        sourceInstanceVbv.BufferLocation = geometryInstanceBufferBaseAddress;
+                        sourceInstanceVbv.StrideInBytes = sizeof(GeometryInstanceData);
+                        sourceInstanceVbv.SizeInBytes = CheckedUIntProduct(
+                            CheckedSizeToUInt(geometryInstances.size(), "Geometry source instance view count overflow."),
+                            static_cast<UINT>(sizeof(GeometryInstanceData)),
+                            "Geometry source instance view size overflow.");
+
+                        for (const InstancedGeometryBatch& batch : geometryBatches)
+                        {
+                            if (batch.pipelineState == nullptr || batch.submesh == nullptr || batch.instanceCount == 0)
+                            {
+                                continue;
+                            }
+
+                            if (batch.submesh != currentSubmesh)
+                            {
+                                const D3D12_VERTEX_BUFFER_VIEW vertexBuffers[] =
+                                {
+                                    batch.submesh->vertexBufferView,
+                                    sourceInstanceVbv
+                                };
+                                commandList_->IASetVertexBuffers(0, static_cast<UINT>(std::size(vertexBuffers)), vertexBuffers);
+                                commandList_->IASetIndexBuffer(&batch.submesh->indexBufferView);
+                                currentSubmesh = batch.submesh;
+                            }
+
+                            commandList_->DrawIndexedInstanced(
+                                batch.submesh->indexCount,
+                                batch.instanceCount,
+                                0,
+                                0,
+                                batch.firstInstance);
+                        }
+                    });
+                graph.WriteDepth(depthPrepass, resources.sceneDepth);
+
+                hiZPass = graph.AddPass("Hi-Z Depth Pyramid", RenderGraphPassType::Compute, [&](FrameRenderGraph&)
+                    {
+                        RecordHiZBuild();
+                    });
+                graph.ReadDepth(hiZPass, resources.sceneDepth);
+                graph.AddDependency(depthPrepass, hiZPass);
+            }
+
             if (gpuFrustumCullThisFrame)
             {
                 gpuFrustumCullPass = graph.AddPass("GPU Frustum Culling", RenderGraphPassType::Compute, [&](FrameRenderGraph&)
                     {
                         RecordGpuFrustumCulling();
                     });
-                if (gpuFrustumCullOcclusionEnabled_)
+                if (currentFrameOcclusionPass)
                 {
-                    graph.ReadDepth(gpuFrustumCullPass, resources.sceneDepth);
+                    // Hi-Z is an internal resource outside the render graph;
+                    // explicitly order culling after its current-frame build.
+                    graph.AddDependency(hiZPass, gpuFrustumCullPass);
                 }
             }
 
@@ -1522,7 +1581,16 @@
                     commandList_->ClearRenderTargetView(localGraph.Rtv(resources.gbufferAlbedo), clearColor_.data(), 0, nullptr);
                     commandList_->ClearRenderTargetView(localGraph.Rtv(resources.gbufferNormal), kClearNormal_.data(), 0, nullptr);
                     commandList_->ClearRenderTargetView(localGraph.Rtv(resources.gbufferMaterial), kClearMaterial_.data(), 0, nullptr);
-                    commandList_->ClearDepthStencilView(sceneDepthDsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 0.0f, 0, 0, nullptr);
+                    if (!currentFrameOcclusionPass)
+                    {
+                        commandList_->ClearDepthStencilView(
+                            sceneDepthDsv,
+                            D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
+                            0.0f,
+                            0,
+                            0,
+                            nullptr);
+                    }
                     SetTrackedDescriptorHeap(sceneSrvHeap_.Get());
                     commandList_->SetGraphicsRootSignature(sceneGeometryRootSignature_.Get());
                     commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1668,17 +1736,6 @@
                         }
                     });
                 graph.WriteDepth(selectionStencilPass, resources.sceneDepth);
-            }
-
-            UINT hiZPass = std::numeric_limits<UINT>::max();
-            if (!previewRender && gpuFrustumCullingEnabled_ && sceneHiZPso_ != nullptr)
-            {
-                hiZPass = graph.AddPass("Hi-Z Depth Pyramid", RenderGraphPassType::Compute, [&](FrameRenderGraph&)
-                    {
-                        RecordHiZBuild();
-                    });
-                graph.ReadDepth(hiZPass, resources.sceneDepth);
-                graph.AddDependency(geometryPass, hiZPass);
             }
 
             UINT lightingPass = graph.AddPass("Lighting", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
@@ -1954,28 +2011,6 @@
             graph.SetFinalState(resources.scenePresentation, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             graph.Execute();
             scenePresentationTextureId_ = static_cast<ImTextureID>(scenePresentationSrvGpu_.ptr);
-
-            if (previewRender)
-            {
-                // Preview passes share the scene targets with the main viewport;
-                // never use a preview depth image as temporal occlusion history.
-                sceneOcclusionDepthValid_ = false;
-                sceneOcclusionHistoryValid_ = false;
-                scenePreviousViewProjValid_ = false;
-            }
-            else
-            {
-                scenePreviousViewProj_ = viewProj;
-                scenePreviousViewProjValid_ = true;
-                sceneOcclusionDepthValid_ = true;
-                sceneOcclusionHistoryValid_ = true;
-                sceneOcclusionPreviousCameraPosition_ = { cameraPosition.x, cameraPosition.y, cameraPosition.z };
-                sceneOcclusionPreviousCameraYaw_ = cameraYawDegrees;
-                sceneOcclusionPreviousCameraPitch_ = cameraPitchDegrees;
-                sceneOcclusionPreviousWidth_ = sceneWidth_;
-                sceneOcclusionPreviousHeight_ = sceneHeight_;
-                sceneOcclusionPreviousGeometryInstanceDataVersion_ = geometryInstanceDataVersion_;
-            }
 
             constexpr std::uint64_t kTextureBudgetEnforcementIntervalMs = 250u;
             if (textureStreamingTickMs_ >= nextTextureBudgetEnforcementTickMs_)

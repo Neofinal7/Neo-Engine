@@ -291,6 +291,7 @@
 
             sceneGeometryVertexShader_ = geometryVertexShader.bytecode;
             defaultGeometryPso_ = CreateGeometryPipelineState(defaultGeometryPixelShader);
+            sceneOccluderDepthPso_ = CreateGeometryDepthPipelineState();
 
             {
                 static constexpr D3D12_INPUT_ELEMENT_DESC kGeometryInputLayout[] =

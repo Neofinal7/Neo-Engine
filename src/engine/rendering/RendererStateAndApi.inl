@@ -422,13 +422,13 @@
             UINT enabled = 0;
             UINT occlusionEnabled = 0;
             float viewProj[16]{};
-            float previousViewProj[16]{};
             float cameraPosition[4]{};
             float hiZSize[4]{};
             UINT hiZMaxMip = 0;
-            UINT pad[3]{};
+            UINT resetOcclusionHistory = 0;
+            UINT pad[2]{};
         };
-        static_assert(sizeof(FrustumCullConstants) == 288);
+        static_assert(sizeof(FrustumCullConstants) == 224);
 
         struct HiZConstants
         {

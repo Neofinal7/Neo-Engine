@@ -753,7 +753,7 @@
             ss << "| **Physics Step** | `" << physicsStats.stepMilliseconds << " ms` (" << physicsStats.substeps << " substeps, " << physicsStats.bodyCount << " bodies) |\n";
             ss << "| **Total Scene Entities** | `" << SceneNodeCount(sceneRegistry_) << "` |\n";
             ss << "| **GPU Render Span** | `" << (gpuTimings.valid ? gpuTimings.frameMilliseconds : 0.0f) << " ms` |\n";
-            ss << "| **GPU Culling Mode** | `" << (instancingStats.gpuCullingActive ? (instancingStats.occlusionCullingActive ? "Frustum + Temporal Occlusion" : "Frustum Only") : "Disabled") << "` |\n";
+            ss << "| **GPU Culling Mode** | `" << (instancingStats.gpuCullingActive ? (instancingStats.occlusionCullingActive ? "Frustum + Current-Frame Hi-Z Occlusion" : "Frustum Only") : "Disabled") << "` |\n";
             ss << "| **Visible / Culled Instances** | `" << instancingStats.visibleInstances << " visible / " << instancingStats.culledInstances << " culled` |\n";
             ss << "| **Instanced Batches** | `" << instancingStats.instancedBatches << " batches (" << instancingStats.instancedInstances << " instances)` |\n";
 

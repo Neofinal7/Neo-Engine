@@ -3,7 +3,7 @@
 // This file is included by EngineAppRendererPart1.inl. Do not compile it separately.
 
         static constexpr UINT kGpuFrustumCullSrvDescriptorsPerFrame = 3;
-        static constexpr UINT kGpuFrustumCullUavDescriptorsPerFrame = 2;
+        static constexpr UINT kGpuFrustumCullUavDescriptorsPerFrame = 3;
 
         static D3D12_CPU_DESCRIPTOR_HANDLE OffsetSceneDescriptor(
             D3D12_CPU_DESCRIPTOR_HANDLE handle,
@@ -296,7 +296,6 @@
             sceneHiZWidth_ = width;
             sceneHiZHeight_ = height;
             sceneHiZMipLevels_ = mipLevels;
-            sceneHiZValid_ = false;
 
             D3D12_HEAP_PROPERTIES heapProps{};
             heapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -480,7 +479,6 @@
             }
 
             sceneHiZState_ = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-            sceneHiZValid_ = true;
         }
 
         bool EnsureGpuFrustumCullDefaultBufferCapacity(
@@ -678,12 +676,12 @@
 
         FrustumCullConstants BuildFrustumCullConstants(
             const Mat4f& viewProj,
-            const Mat4f& previousViewProj,
             const Vec3f& cameraPosition,
             UINT hiZWidth,
             UINT hiZHeight,
             UINT hiZMaxMip,
             bool occlusionEnabled,
+            bool resetOcclusionHistory,
             UINT instanceCount,
             UINT batchCount) const
         {
@@ -692,8 +690,8 @@
             constants.batchCount = batchCount;
             constants.enabled = 1;
             constants.occlusionEnabled = occlusionEnabled ? 1u : 0u;
+            constants.resetOcclusionHistory = resetOcclusionHistory ? 1u : 0u;
             ToColumnMajorMatrix(viewProj, constants.viewProj);
-            ToColumnMajorMatrix(previousViewProj, constants.previousViewProj);
             constants.cameraPosition[0] = cameraPosition.x;
             constants.cameraPosition[1] = cameraPosition.y;
             constants.cameraPosition[2] = cameraPosition.z;
@@ -812,6 +810,14 @@
                 static_cast<UINT>(kSceneRenderSlotCount),
                 "GPU indirect command buffer size overflow.");
             const UINT indirectCommandReadbackBytes = indirectCommandBytes;
+            const UINT occlusionHistoryFrameBytes = CheckedUIntProduct(
+                std::max(1u, instanceCount),
+                static_cast<UINT>(sizeof(UINT)),
+                "GPU occlusion-history frame size overflow.");
+            const UINT occlusionHistoryBytes = CheckedUIntProduct(
+                occlusionHistoryFrameBytes,
+                static_cast<UINT>(kSceneRenderCallsPerFrame),
+                "GPU occlusion-history buffer size overflow.");
 
             const bool cullingDataBufferGrew = EnsureUploadBufferCapacity(
                 sceneGeometryCullingDataBuffer_,
@@ -835,6 +841,14 @@
                 D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                 D3D12_RESOURCE_STATE_COPY_DEST,
                 "Failed to create GPU indirect-command buffer.");
+            const bool occlusionHistoryBufferGrew = EnsureGpuFrustumCullDefaultBufferCapacity(
+                sceneOcclusionHistoryBuffer_,
+                sceneOcclusionHistoryBufferCapacity_,
+                occlusionHistoryBytes,
+                occlusionHistoryBytes,
+                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                D3D12_RESOURCE_STATE_COMMON,
+                "Failed to create GPU occlusion-history buffer.");
             EnsureUploadBufferCapacity(
                 sceneGeometryIndirectCommandUploadBuffer_,
                 sceneGeometryIndirectCommandUploadMapped_,
@@ -866,6 +880,11 @@
             {
                 sceneGeometryIndirectCommandState_ = D3D12_RESOURCE_STATE_COPY_DEST;
             }
+            if (occlusionHistoryBufferGrew)
+            {
+                sceneOcclusionHistoryState_ = D3D12_RESOURCE_STATE_COMMON;
+                sceneOcclusionHistoryVersions_.fill(0u);
+            }
             if (commandReadbackBufferGrew)
             {
                 gpuFrustumCullReadbackBatchCounts_.fill(0u);
@@ -889,6 +908,9 @@
             const UINT indirectCommandReadbackFrameStride =
                 (sceneGeometryIndirectCommandReadbackCapacity_ / static_cast<UINT>(kSceneRenderSlotCount) / indirectCommandStride)
                 * indirectCommandStride;
+            const UINT occlusionHistoryFrameStride =
+                (sceneOcclusionHistoryBufferCapacity_ / static_cast<UINT>(kSceneRenderCallsPerFrame) / static_cast<UINT>(sizeof(UINT)))
+                * static_cast<UINT>(sizeof(UINT));
             const UINT cullingConstantStride =
                 (sceneFrustumCullConstantBufferCapacity_ / static_cast<UINT>(kSceneRenderSlotCount) / cullingConstantFrameStride)
                 * cullingConstantFrameStride;
@@ -897,6 +919,7 @@
                 || indirectCommandFrameStride < indirectCommandFrameBytes
                 || indirectCommandUploadFrameStride < indirectCommandFrameBytes
                 || indirectCommandReadbackFrameStride < indirectCommandFrameBytes
+                || occlusionHistoryFrameStride < occlusionHistoryFrameBytes
                 || cullingConstantStride < cullingConstantFrameStride)
             {
                 throw std::runtime_error("GPU frustum-culling frame slice is smaller than its requested payload.");
@@ -907,6 +930,8 @@
             const UINT64 indirectCommandFrameOffset = static_cast<UINT64>(frameUploadSlot) * indirectCommandFrameStride;
             const UINT64 indirectCommandUploadFrameOffset = static_cast<UINT64>(frameUploadSlot) * indirectCommandUploadFrameStride;
             const UINT64 indirectCommandReadbackFrameOffset = static_cast<UINT64>(frameUploadSlot) * indirectCommandReadbackFrameStride;
+            const UINT historySlice = frameUploadSlot % kSceneRenderCallsPerFrame;
+            const UINT64 occlusionHistoryFrameOffset = static_cast<UINT64>(historySlice) * occlusionHistoryFrameStride;
             const UINT64 cullingConstantFrameOffset = static_cast<UINT64>(frameUploadSlot) * cullingConstantStride;
 
             if (uploadedGeometryCullingDataVersions_[frameUploadSlot] != geometryCullingDataVersion_)
@@ -918,16 +943,26 @@
                 uploadedGeometryCullingDataVersions_[frameUploadSlot] = geometryCullingDataVersion_;
             }
 
-            const Mat4f& previousViewProj = scenePreviousViewProjValid_ ? scenePreviousViewProj_ : viewProj;
-            const bool activeOcclusion = occlusionEnabled && sceneHiZValid_ && scenePreviousViewProjValid_ && sceneHiZTexture_ != nullptr;
+            // Occlusion is evaluated against the current frame's Hi-Z pyramid,
+            // which is built by the depth-prepass/Hi-Z passes immediately before
+            // this compute pass.
+            const bool activeOcclusion = occlusionEnabled
+                && sceneHiZTexture_ != nullptr
+                && sceneHiZMipLevels_ > 0;
+            const bool resetOcclusionHistory =
+                sceneOcclusionHistoryVersions_[historySlice] != geometryCullingDataVersion_;
+            if (resetOcclusionHistory)
+            {
+                sceneOcclusionHistoryVersions_[historySlice] = geometryCullingDataVersion_;
+            }
             const FrustumCullConstants cullingConstants = BuildFrustumCullConstants(
                 viewProj,
-                previousViewProj,
                 cameraPosition,
                 sceneHiZWidth_,
                 sceneHiZHeight_,
                 sceneHiZMipLevels_ > 0 ? sceneHiZMipLevels_ - 1 : 0,
                 activeOcclusion,
+                resetOcclusionHistory,
                 instanceCount,
                 batchCount);
             std::memcpy(
@@ -1036,6 +1071,24 @@
                     sceneFrustumCullUavRangeCpu_,
                     sceneSrvDescriptorSize_,
                     frameUploadSlot * kGpuFrustumCullUavDescriptorsPerFrame + 1));
+
+            D3D12_UNORDERED_ACCESS_VIEW_DESC occlusionHistoryUavDesc{};
+            occlusionHistoryUavDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+            occlusionHistoryUavDesc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+            occlusionHistoryUavDesc.Buffer.FirstElement = occlusionHistoryFrameOffset / sizeof(UINT);
+            occlusionHistoryUavDesc.Buffer.NumElements = occlusionHistoryFrameStride / sizeof(UINT);
+            occlusionHistoryUavDesc.Buffer.StructureByteStride = 0;
+            occlusionHistoryUavDesc.Buffer.CounterOffsetInBytes = 0;
+            occlusionHistoryUavDesc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+            const D3D12_CPU_DESCRIPTOR_HANDLE occlusionHistoryUavCpu = OffsetSceneDescriptor(
+                sceneFrustumCullUavRangeCpu_,
+                sceneSrvDescriptorSize_,
+                frameUploadSlot * kGpuFrustumCullUavDescriptorsPerFrame + 2);
+            device_->CreateUnorderedAccessView(
+                sceneOcclusionHistoryBuffer_.Get(),
+                nullptr,
+                &occlusionHistoryUavDesc,
+                occlusionHistoryUavCpu);
 
             gpuFrustumCullFrameReady_ = true;
             gpuFrustumCullOcclusionEnabled_ = activeOcclusion;
@@ -1146,7 +1199,7 @@
                 gpuFrustumCullIndirectCommandUploadFrameOffset_,
                 commandBytes);
 
-            std::array<D3D12_RESOURCE_BARRIER, 2> computeBarriers{};
+            std::array<D3D12_RESOURCE_BARRIER, 3> computeBarriers{};
             UINT computeBarrierCount = 0;
             if (sceneGeometryVisibleInstanceState_ != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
             {
@@ -1163,6 +1216,21 @@
                     sceneGeometryIndirectCommandState_,
                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
                 sceneGeometryIndirectCommandState_ = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            }
+            if (sceneOcclusionHistoryState_ != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+            {
+                computeBarriers[computeBarrierCount++] = TransitionBarrier(
+                    sceneOcclusionHistoryBuffer_.Get(),
+                    sceneOcclusionHistoryState_,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                sceneOcclusionHistoryState_ = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            }
+            else
+            {
+                // The history buffer is shared by scene views and frames. A
+                // UAV barrier makes the previous dispatch visible before this
+                // dispatch reads the hysteresis bit.
+                computeBarriers[computeBarrierCount++] = UavBarrier(sceneOcclusionHistoryBuffer_.Get());
             }
             if (computeBarrierCount > 0)
             {
@@ -1251,14 +1319,13 @@
             sceneHiZWidth_ = 0;
             sceneHiZHeight_ = 0;
             sceneHiZMipLevels_ = 0;
-            sceneHiZValid_ = false;
-            scenePreviousViewProjValid_ = false;
 
             sceneGeometryIndirectCommandSignature_.Reset();
             sceneFrustumCullShader_.Reset();
             sceneGeometryCullingDataBuffer_.Reset();
             sceneGeometryVisibleInstanceBuffer_.Reset();
             sceneGeometryIndirectCommandBuffer_.Reset();
+            sceneOcclusionHistoryBuffer_.Reset();
             sceneGeometryIndirectCommandUploadBuffer_.Reset();
             if (sceneGeometryIndirectCommandReadbackBuffer_ != nullptr
                 && sceneGeometryIndirectCommandReadbackMapped_ != nullptr)
@@ -1274,11 +1341,14 @@
             sceneGeometryCullingDataBufferCapacity_ = 0;
             sceneGeometryVisibleInstanceBufferCapacity_ = 0;
             sceneGeometryIndirectCommandBufferCapacity_ = 0;
+            sceneOcclusionHistoryBufferCapacity_ = 0;
             sceneGeometryIndirectCommandUploadCapacity_ = 0;
             sceneGeometryIndirectCommandReadbackCapacity_ = 0;
             sceneFrustumCullConstantBufferCapacity_ = 0;
             sceneGeometryVisibleInstanceState_ = D3D12_RESOURCE_STATE_COMMON;
             sceneGeometryIndirectCommandState_ = D3D12_RESOURCE_STATE_COPY_DEST;
+            sceneOcclusionHistoryState_ = D3D12_RESOURCE_STATE_COMMON;
+            sceneOcclusionHistoryVersions_.fill(0u);
             gpuFrustumCullingEnabled_ = false;
             gpuFrustumCullFrameReady_ = false;
             gpuFrustumCullOcclusionEnabled_ = false;

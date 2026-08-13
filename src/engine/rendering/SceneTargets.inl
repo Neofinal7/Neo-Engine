@@ -130,10 +130,6 @@
             sceneGBufferAlbedoTexture_.Reset();
             sceneGBufferNormalTexture_.Reset();
             sceneGBufferMaterialTexture_.Reset();
-            sceneOcclusionDepthValid_ = false;
-            sceneOcclusionHistoryValid_ = false;
-            sceneHiZValid_ = false;
-            scenePreviousViewProjValid_ = false;
 
             if (sceneDsvHeap_ == nullptr)
             {

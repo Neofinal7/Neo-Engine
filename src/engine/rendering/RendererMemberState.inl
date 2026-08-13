@@ -103,6 +103,7 @@
         ComPtr<ID3D12RootSignature> sceneSmaaRootSignature_;
         ComPtr<ID3D12RootSignature> sceneTonemapRootSignature_;
         ComPtr<ID3D12PipelineState> defaultGeometryPso_;
+        ComPtr<ID3D12PipelineState> sceneOccluderDepthPso_;
         ComPtr<ID3D12PipelineState> sceneFrustumCullPso_;
         ComPtr<ID3D12PipelineState> sceneHiZPso_;
         ComPtr<ID3D12CommandSignature> sceneGeometryIndirectCommandSignature_;
@@ -138,6 +139,7 @@
         ComPtr<ID3D12Resource> sceneGeometryCullingDataBuffer_;
         ComPtr<ID3D12Resource> sceneGeometryVisibleInstanceBuffer_;
         ComPtr<ID3D12Resource> sceneGeometryIndirectCommandBuffer_;
+        ComPtr<ID3D12Resource> sceneOcclusionHistoryBuffer_;
         ComPtr<ID3D12Resource> sceneGeometryIndirectCommandUploadBuffer_;
         ComPtr<ID3D12Resource> sceneGeometryIndirectCommandReadbackBuffer_;
         ComPtr<ID3D12Resource> sceneFrustumCullConstantBuffer_;
@@ -168,6 +170,7 @@
         UINT sceneGeometryCullingDataBufferCapacity_ = 0;
         UINT sceneGeometryVisibleInstanceBufferCapacity_ = 0;
         UINT sceneGeometryIndirectCommandBufferCapacity_ = 0;
+        UINT sceneOcclusionHistoryBufferCapacity_ = 0;
         UINT sceneGeometryIndirectCommandUploadCapacity_ = 0;
         UINT sceneGeometryIndirectCommandReadbackCapacity_ = 0;
         UINT sceneFrustumCullConstantBufferCapacity_ = 0;
@@ -219,9 +222,6 @@
         D3D12_CPU_DESCRIPTOR_HANDLE sceneHiZUavRangeCpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneHiZUavRangeGpu_{};
         bool sceneHiZDescriptorsAllocated_ = false;
-        bool sceneHiZValid_ = false;
-        Mat4f scenePreviousViewProj_{};
-        bool scenePreviousViewProjValid_ = false;
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaAreaSrvGpu_{};
         D3D12_GPU_DESCRIPTOR_HANDLE sceneSmaaSearchSrvGpu_{};
         D3D12_CPU_DESCRIPTOR_HANDLE scenePostProcessVolumeSrvCpu_{};
@@ -282,6 +282,7 @@
         D3D12_RESOURCE_STATES sceneGBufferMaterialState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         D3D12_RESOURCE_STATES sceneGeometryVisibleInstanceState_ = D3D12_RESOURCE_STATE_COMMON;
         D3D12_RESOURCE_STATES sceneGeometryIndirectCommandState_ = D3D12_RESOURCE_STATE_COPY_DEST;
+        D3D12_RESOURCE_STATES sceneOcclusionHistoryState_ = D3D12_RESOURCE_STATE_COMMON;
         UINT pendingSceneResizeWidth_ = 0;
         UINT pendingSceneResizeHeight_ = 0;
         std::uint64_t pendingSceneResizeTickMs_ = 0;
@@ -409,15 +410,7 @@
         UINT gpuFrustumCullVisibleInstancesLastFrame_ = 0;
         UINT gpuFrustumCullSourceInstancesLastFrame_ = 0;
         bool gpuFrustumCullLastReadbackValid_ = false;
-
-        bool sceneOcclusionDepthValid_ = false;
-        bool sceneOcclusionHistoryValid_ = false;
-        std::array<float, 3> sceneOcclusionPreviousCameraPosition_{};
-        float sceneOcclusionPreviousCameraYaw_ = 0.0f;
-        float sceneOcclusionPreviousCameraPitch_ = 0.0f;
-        UINT sceneOcclusionPreviousWidth_ = 0;
-        UINT sceneOcclusionPreviousHeight_ = 0;
-        std::uint64_t sceneOcclusionPreviousGeometryInstanceDataVersion_ = 0;
+        std::array<std::uint64_t, kSceneRenderCallsPerFrame> sceneOcclusionHistoryVersions_{};
 
         std::unique_ptr<FrameRenderGraph> sceneRenderGraph_{};
         ID3D12DescriptorHeap* trackedCommandDescriptorHeap_ = nullptr;
