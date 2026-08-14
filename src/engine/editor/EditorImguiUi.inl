@@ -4633,6 +4633,108 @@
         }
 
 
+        void UpdateStatsSnapshot(float deltaSeconds)
+        {
+            const auto& gpuTimings = renderer_.GpuTimings();
+            const auto& instancingStats = renderer_.CurrentInstancingStats();
+            const auto& physicsStats = physics_.GetFrameStats();
+
+            auto sumGpuTimings = [&](std::initializer_list<std::string_view> passNames) -> double
+            {
+                double total = 0.0;
+                for (const std::string_view passName : passNames)
+                {
+                    for (const Dx12Renderer::GpuPassTiming& timing : gpuTimings.passes)
+                    {
+                        if (timing.name == passName)
+                        {
+                            total += timing.milliseconds;
+                        }
+                    }
+                }
+                return total;
+            };
+
+            const float statsSmoothing = std::clamp(deltaSeconds * 6.0f, 0.0f, 1.0f);
+            auto smoothVal = [statsSmoothing](float& smoothed, float instant)
+            {
+                if (smoothed <= 0.0f)
+                {
+                    smoothed = instant;
+                }
+                else
+                {
+                    smoothed += (instant - smoothed) * statsSmoothing;
+                }
+            };
+
+            if (gpuTimings.valid)
+            {
+                const float instantGpuTotal = static_cast<float>(gpuTimings.frameMilliseconds);
+                const float instantCulling = static_cast<float>(sumGpuTimings({ "GPU Frustum Culling", "Hi-Z Depth Pyramid" }));
+                const float instantGeometry = static_cast<float>(sumGpuTimings({ "Occluder Depth Prepass", "Geometry" }));
+                const float instantLighting = static_cast<float>(sumGpuTimings({ "Lighting" }));
+                const float instantSmaa = static_cast<float>(sumGpuTimings({ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend" }));
+                const float instantPost = static_cast<float>(sumGpuTimings({ "Tonemap", "Presentation Copy" }));
+                const float instantUi = static_cast<float>(sumGpuTimings({ "Editor UI" }));
+                const float instantSetup = static_cast<float>(sumGpuTimings({ "Frame Setup / Clear", "Render Graph Barriers", "Present Transition" }));
+                const float accounted = instantCulling + instantGeometry + instantLighting + instantSmaa + instantPost + instantUi + instantSetup;
+                const float instantUnattributed = std::max(0.0f, instantGpuTotal - accounted);
+
+                smoothVal(smoothedGpuTotalMs_, instantGpuTotal);
+                smoothVal(smoothedGpuCullingMs_, instantCulling);
+                smoothVal(smoothedGpuGeometryMs_, instantGeometry);
+                smoothVal(smoothedGpuLightingMs_, instantLighting);
+                smoothVal(smoothedGpuSmaaMs_, instantSmaa);
+                smoothVal(smoothedGpuPostMs_, instantPost);
+                smoothVal(smoothedGpuUiMs_, instantUi);
+                smoothVal(smoothedGpuSetupMs_, instantSetup);
+                smoothVal(smoothedGpuUnattributedMs_, instantUnattributed);
+            }
+
+            statsSnapshotTimer_ += deltaSeconds;
+            if (statsSnapshotTimer_ >= 0.16f || statsSnapshot_.frameMs <= 0.0f)
+            {
+                statsSnapshotTimer_ = 0.0f;
+
+                statsSnapshot_.frameMs = smoothedFrameMs_;
+                statsSnapshot_.fps = smoothedFrameMs_ > 0.0001f ? (1000.0f / smoothedFrameMs_) : 0.0f;
+
+                statsSnapshot_.cpuPhysicsMs = smoothedCpuPhysicsMs_;
+                statsSnapshot_.cpuTasksMs = smoothedCpuTasksMs_;
+                statsSnapshot_.cpuUiMs = smoothedCpuUiMs_;
+                statsSnapshot_.cpuRenderSubmitMs = smoothedCpuRenderSubmitMs_;
+                statsSnapshot_.cpuWaitMs = smoothedCpuWaitMs_;
+                statsSnapshot_.cpuTotalMs = smoothedCpuPhysicsMs_ + smoothedCpuTasksMs_ + smoothedCpuUiMs_ + smoothedCpuRenderSubmitMs_ + smoothedCpuWaitMs_;
+
+                statsSnapshot_.gpuValid = gpuTimings.valid;
+                statsSnapshot_.gpuTotalMs = smoothedGpuTotalMs_;
+                statsSnapshot_.gpuCullingMs = smoothedGpuCullingMs_;
+                statsSnapshot_.gpuGeometryMs = smoothedGpuGeometryMs_;
+                statsSnapshot_.gpuLightingMs = smoothedGpuLightingMs_;
+                statsSnapshot_.gpuSmaaMs = smoothedGpuSmaaMs_;
+                statsSnapshot_.gpuPostMs = smoothedGpuPostMs_;
+                statsSnapshot_.gpuUiMs = smoothedGpuUiMs_;
+                statsSnapshot_.gpuSetupMs = smoothedGpuSetupMs_;
+                statsSnapshot_.gpuUnattributedMs = smoothedGpuUnattributedMs_;
+
+                statsSnapshot_.instances = instancingStats.sourceInstances;
+                statsSnapshot_.batches = instancingStats.batches;
+                statsSnapshot_.visible = instancingStats.visibleInstances;
+                statsSnapshot_.culled = instancingStats.culledInstances;
+                statsSnapshot_.visibleValid = instancingStats.visibleInstancesValid;
+                statsSnapshot_.instancingActive = instancingStats.instancedBatches > 0;
+                statsSnapshot_.cullingActive = instancingStats.gpuCullingActive;
+                statsSnapshot_.occlusionActive = instancingStats.occlusionCullingActive;
+
+                statsSnapshot_.physicsStepMs = static_cast<float>(physicsStats.stepMilliseconds);
+                statsSnapshot_.physicsBodies = physicsStats.bodyCount;
+                statsSnapshot_.physicsSubsteps = physicsStats.substeps;
+                statsSnapshot_.physicsActive = physicsStats.active;
+            }
+        }
+
+
         void DrawStatsWindow(float deltaSeconds)
         {
             if (!statsWindowOpen_)
@@ -4640,7 +4742,7 @@
                 return;
             }
 
-            ImGui::SetNextWindowSize(ImVec2(280.0f, 420.0f), ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowSize(ImVec2(280.0f, 440.0f), ImGuiCond_FirstUseEver);
             ImGui::SetNextWindowBgAlpha(0.85f);
 
             bool open = statsWindowOpen_;
@@ -4656,34 +4758,11 @@
                 return;
             }
 
-            const auto& gpuTimings = renderer_.GpuTimings();
-            const auto& instancingStats = renderer_.CurrentInstancingStats();
-            const auto& physicsStats = physics_.GetFrameStats();
-
             const ImVec4 valGreen(0.24f, 0.88f, 0.38f, 1.0f);
             const ImVec4 valYellow(0.95f, 0.78f, 0.22f, 1.0f);
             const ImVec4 valRed(0.92f, 0.28f, 0.28f, 1.0f);
             const ImVec4 textDim(0.68f, 0.68f, 0.70f, 1.0f);
             const ImVec4 headerColor(0.92f, 0.92f, 0.92f, 1.0f);
-
-            auto sumGpuTimings = [&](std::initializer_list<std::string_view> passNames) -> std::pair<bool, double>
-            {
-                double totalMilliseconds = 0.0;
-                bool foundAny = false;
-                for (const std::string_view passName : passNames)
-                {
-                    for (const Dx12Renderer::GpuPassTiming& timing : gpuTimings.passes)
-                    {
-                        if (timing.name != passName)
-                        {
-                            continue;
-                        }
-                        totalMilliseconds += timing.milliseconds;
-                        foundAny = true;
-                    }
-                }
-                return { foundAny, totalMilliseconds };
-            };
 
             auto drawTableRowMs = [&](const char* label, float ms, int indent = 0)
             {
@@ -4762,13 +4841,12 @@
                 ImGui::TextColored(color, "%s", val);
             };
 
-            // 1. Frame Header & Timing Overview
-            const float displayFps = smoothedFrameMs_ > 0.0001f ? (1000.0f / smoothedFrameMs_) : 0.0f;
+            // 1. Frame Header & Timing Overview (Fixed layout)
             ImGui::TextColored(headerColor, "Frame");
             ImGui::SameLine();
-            ImGui::TextColored(valGreen, "%.2f ms", smoothedFrameMs_);
+            ImGui::TextColored(valGreen, "%.2f ms", statsSnapshot_.frameMs);
             ImGui::SameLine();
-            ImGui::TextDisabled("(%.0f FPS)", displayFps);
+            ImGui::TextDisabled("(%.0f FPS)", statsSnapshot_.fps);
             ImGui::Separator();
 
             if (ImGui::BeginTable("##FrameBreakdownTable", 2, ImGuiTableFlags_None))
@@ -4776,83 +4854,44 @@
                 ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthStretch);
                 ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, 70.0f);
 
-                const float cpuTotalMs = smoothedCpuPhysicsMs_ + smoothedCpuTasksMs_ + smoothedCpuUiMs_ + smoothedCpuRenderSubmitMs_ + smoothedCpuWaitMs_;
-                drawTableRowMs("CPU Total", cpuTotalMs);
-                drawTableRowMs("Physics", smoothedCpuPhysicsMs_, 1);
-                drawTableRowMs("Scene & Tasks", smoothedCpuTasksMs_, 1);
-                drawTableRowMs("UI & Draw Prep", smoothedCpuUiMs_, 1);
-                drawTableRowMs("Render Submit", smoothedCpuRenderSubmitMs_, 1);
-                if (smoothedCpuWaitMs_ > 0.05f)
-                {
-                    drawTableRowMs("Present / Wait", smoothedCpuWaitMs_, 1);
-                }
-
-                drawTableRowMs("GPU Total", gpuTimings.valid ? static_cast<float>(gpuTimings.frameMilliseconds) : 0.0f);
+                drawTableRowMs("CPU Total", statsSnapshot_.cpuTotalMs);
+                drawTableRowMs("Physics", statsSnapshot_.cpuPhysicsMs, 1);
+                drawTableRowMs("Scene & Tasks", statsSnapshot_.cpuTasksMs, 1);
+                drawTableRowMs("UI & Draw Prep", statsSnapshot_.cpuUiMs, 1);
+                drawTableRowMs("Render Submit", statsSnapshot_.cpuRenderSubmitMs, 1);
+                drawTableRowMs("Present / Wait", statsSnapshot_.cpuWaitMs, 1);
+                drawTableRowMs("GPU Render", statsSnapshot_.gpuTotalMs);
 
                 ImGui::EndTable();
             }
 
-            // 2. GPU Passes (Merged SMAA, removed selection stats)
+            // 2. GPU Passes (Fixed rows)
             ImGui::Spacing();
             ImGui::TextColored(headerColor, "GPU Passes");
             ImGui::Separator();
 
-            if (gpuTimings.valid)
+            if (ImGui::BeginTable("##GpuPassesTable", 2, ImGuiTableFlags_None))
             {
-                if (ImGui::BeginTable("##GpuPassesTable", 2, ImGuiTableFlags_None))
-                {
-                    ImGui::TableSetupColumn("Pass", ImGuiTableColumnFlags_WidthStretch);
-                    ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+                ImGui::TableSetupColumn("Pass", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 70.0f);
 
-                    const double cullingMs = sumGpuTimings({ "GPU Frustum Culling", "Hi-Z Depth Pyramid" }).second;
-                    if (cullingMs > 0.001)
-                    {
-                        drawTableRowMs("Culling / Hi-Z", static_cast<float>(cullingMs));
-                    }
+                drawTableRowMs("Culling / Hi-Z", statsSnapshot_.gpuCullingMs);
+                drawTableRowMs("Geometry", statsSnapshot_.gpuGeometryMs);
+                drawTableRowMs("Lighting", statsSnapshot_.gpuLightingMs);
+                drawTableRowMs("SMAA", statsSnapshot_.gpuSmaaMs);
+                drawTableRowMs("Post Processing", statsSnapshot_.gpuPostMs);
+                drawTableRowMs("Editor UI", statsSnapshot_.gpuUiMs);
+                drawTableRowMs("Setup / Barriers", statsSnapshot_.gpuSetupMs);
+                drawTableRowMs("Unattributed", statsSnapshot_.gpuUnattributedMs);
 
-                    const double geometryMs = sumGpuTimings({ "Occluder Depth Prepass", "Geometry" }).second;
-                    drawTableRowMs("Geometry", static_cast<float>(geometryMs));
-
-                    const double lightingMs = sumGpuTimings({ "Lighting" }).second;
-                    drawTableRowMs("Lighting", static_cast<float>(lightingMs));
-
-                    // Consolidate SMAA Edge Detection, SMAA Blend Weights, SMAA Neighborhood Blend
-                    const double smaaMs = sumGpuTimings({ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend" }).second;
-                    drawTableRowMs("SMAA", static_cast<float>(smaaMs));
-
-                    const double postMs = sumGpuTimings({ "Tonemap", "Presentation Copy" }).second;
-                    drawTableRowMs("Post Processing", static_cast<float>(postMs));
-
-                    const double uiMs = sumGpuTimings({ "Editor UI" }).second;
-                    drawTableRowMs("Editor UI", static_cast<float>(uiMs));
-
-                    const double setupMs = sumGpuTimings({ "Frame Setup / Clear", "Render Graph Barriers", "Present Transition" }).second;
-                    if (setupMs > 0.001)
-                    {
-                        drawTableRowMs("Setup / Barriers", static_cast<float>(setupMs));
-                    }
-
-                    const double accountedGpuMs = cullingMs + geometryMs + lightingMs + smaaMs + postMs + uiMs + setupMs;
-                    const double unattributedMs = std::max(0.0, gpuTimings.frameMilliseconds - accountedGpuMs);
-                    if (unattributedMs > 0.01)
-                    {
-                        drawTableRowMs("Unattributed", static_cast<float>(unattributedMs));
-                    }
-
-                    ImGui::EndTable();
-                }
-            }
-            else
-            {
-                ImGui::TextDisabled("GPU timings pending...");
+                ImGui::EndTable();
             }
 
-            // 3. Instancing (Vertical)
+            // 3. Instancing (Fixed rows)
             ImGui::Spacing();
-            const bool instancingActive = instancingStats.instancedBatches > 0;
             ImGui::TextColored(headerColor, "Instancing");
             ImGui::SameLine();
-            ImGui::TextColored(instancingActive ? valGreen : valRed, "[%s]", instancingActive ? "Active" : "Inactive");
+            ImGui::TextColored(statsSnapshot_.instancingActive ? valGreen : valRed, "[%s]", statsSnapshot_.instancingActive ? "Active" : "Inactive");
             ImGui::Separator();
 
             if (ImGui::BeginTable("##InstancingTable", 2, ImGuiTableFlags_None))
@@ -4860,26 +4899,31 @@
                 ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthStretch);
                 ImGui::TableSetupColumn("Count", ImGuiTableColumnFlags_WidthFixed, 70.0f);
 
-                drawTableRowUint("Instances", instancingStats.sourceInstances);
-                drawTableRowUint("Batches", instancingStats.batches);
-                if (instancingStats.visibleInstancesValid)
+                drawTableRowUint("Instances", statsSnapshot_.instances);
+                drawTableRowUint("Batches", statsSnapshot_.batches);
+                if (statsSnapshot_.visibleValid)
                 {
-                    drawTableRowUint("Visible", instancingStats.visibleInstances);
-                    drawTableRowUint("Culled", instancingStats.culledInstances);
+                    drawTableRowUint("Visible", statsSnapshot_.visible);
+                    drawTableRowUint("Culled", statsSnapshot_.culled);
                 }
-                const char* cullingModeStr = instancingStats.gpuCullingActive
-                    ? (instancingStats.occlusionCullingActive ? "Frustum+HiZ" : "Frustum")
+                else
+                {
+                    drawTableRowText("Visible", "Pending", textDim);
+                    drawTableRowText("Culled", "Pending", textDim);
+                }
+                const char* cullingModeStr = statsSnapshot_.cullingActive
+                    ? (statsSnapshot_.occlusionActive ? "Frustum+HiZ" : "Frustum")
                     : "Off";
-                drawTableRowText("Culling Mode", cullingModeStr, instancingStats.gpuCullingActive ? valGreen : textDim);
+                drawTableRowText("Culling Mode", cullingModeStr, statsSnapshot_.cullingActive ? valGreen : textDim);
 
                 ImGui::EndTable();
             }
 
-            // 4. Physics (Vertical)
+            // 4. Physics (Fixed rows)
             ImGui::Spacing();
             ImGui::TextColored(headerColor, "Physics");
             ImGui::SameLine();
-            ImGui::TextColored(physicsStats.active ? valGreen : textDim, "[%s]", physicsStats.active ? "Active" : "Paused");
+            ImGui::TextColored(statsSnapshot_.physicsActive ? valGreen : textDim, "[%s]", statsSnapshot_.physicsActive ? "Active" : "Paused");
             ImGui::Separator();
 
             if (ImGui::BeginTable("##PhysicsTable", 2, ImGuiTableFlags_None))
@@ -4887,14 +4931,14 @@
                 ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthStretch);
                 ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, 70.0f);
 
-                drawTableRowMs("Step Time", static_cast<float>(physicsStats.stepMilliseconds));
-                drawTableRowUint("Bodies", physicsStats.bodyCount);
-                drawTableRowUint("Substeps", physicsStats.substeps);
+                drawTableRowMs("Step Time", statsSnapshot_.physicsStepMs);
+                drawTableRowUint("Bodies", statsSnapshot_.physicsBodies);
+                drawTableRowUint("Substeps", statsSnapshot_.physicsSubsteps);
 
                 ImGui::EndTable();
             }
 
-            // 5. Compact Details Section (Doesn't fill the screen)
+            // 5. Compact Details Section (Fixed rows)
             ImGui::Spacing();
             if (ImGui::CollapsingHeader("Details", ImGuiTreeNodeFlags_None))
             {
@@ -4903,29 +4947,15 @@
                     ImGui::TableSetupColumn("Pass", ImGuiTableColumnFlags_WidthStretch);
                     ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 70.0f);
 
-                    if (gpuTimings.valid)
-                    {
-                        for (const auto& pass : gpuTimings.passes)
-                        {
-                            // Exclude selection / overlay passes
-                            if (pass.name == "Selection Stencil" || pass.name == "Selection Outline" ||
-                                pass.name == "Scene Lines" || pass.name == "Overlay Lines")
-                            {
-                                continue;
-                            }
-                            // SMAA subpasses are merged
-                            if (pass.name == "SMAA Edge Detection" || pass.name == "SMAA Blend Weights" || pass.name == "SMAA Neighborhood Blend")
-                            {
-                                continue;
-                            }
-                            drawTableRowMs(pass.name.c_str(), static_cast<float>(pass.milliseconds));
-                        }
-                        const double smaaTotal = sumGpuTimings({ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend" }).second;
-                        if (smaaTotal > 0.0)
-                        {
-                            drawTableRowMs("SMAA (Total)", static_cast<float>(smaaTotal));
-                        }
-                    }
+                    drawTableRowMs("Depth Prepass + Hi-Z", statsSnapshot_.gpuCullingMs);
+                    drawTableRowMs("Geometry Pass", statsSnapshot_.gpuGeometryMs);
+                    drawTableRowMs("Lighting Pass", statsSnapshot_.gpuLightingMs);
+                    drawTableRowMs("SMAA (All Passes)", statsSnapshot_.gpuSmaaMs);
+                    drawTableRowMs("Tonemap & Present Copy", statsSnapshot_.gpuPostMs);
+                    drawTableRowMs("Editor UI Pass", statsSnapshot_.gpuUiMs);
+                    drawTableRowMs("Barriers & Clear", statsSnapshot_.gpuSetupMs);
+                    drawTableRowMs("Unattributed GPU", statsSnapshot_.gpuUnattributedMs);
+
                     ImGui::EndTable();
                 }
             }
@@ -5397,18 +5427,20 @@
                 drawList->AddText(ImVec2(canvasPos.x + 16.0f, canvasMax.y - 24.0f), subtle, footerText.c_str());
             }
 
+            UpdateStatsSnapshot(deltaSeconds);
+
             struct StatsBadgeSegment
             {
                 std::string text;
                 ImU32 color;
             };
             std::vector<StatsBadgeSegment> statsSegments;
-            // Derive FPS from the same smoothed frame interval displayed in ms.
-            // Independently smoothing 1/deltaSeconds makes the two values appear
-            // inconsistent even though they describe the same frame stream.
-            const float displayFrameFps = smoothedFrameMs_ > 0.000001f
-                ? 1000.0f / smoothedFrameMs_
-                : 0.0f;
+            const float displayFrameFps = statsSnapshot_.fps > 0.000001f
+                ? statsSnapshot_.fps
+                : (smoothedFrameMs_ > 0.000001f ? 1000.0f / smoothedFrameMs_ : 0.0f);
+            const float displayFrameMs = statsSnapshot_.frameMs > 0.000001f
+                ? statsSnapshot_.frameMs
+                : smoothedFrameMs_;
             switch (statsDisplayMode_)
             {
             case StatsDisplayMode::Fps:
@@ -5422,7 +5454,7 @@
             case StatsDisplayMode::Ms:
             {
                 char valueBuffer[32];
-                std::snprintf(valueBuffer, sizeof(valueBuffer), "%.2f", smoothedFrameMs_);
+                std::snprintf(valueBuffer, sizeof(valueBuffer), "%.2f", displayFrameMs);
                 statsSegments.push_back({ valueBuffer, statsAccent });
                 statsSegments.push_back({ " ms", statsLabel });
                 break;
@@ -5432,7 +5464,7 @@
                 char fpsBuffer[32];
                 std::snprintf(fpsBuffer, sizeof(fpsBuffer), "%.0f", displayFrameFps);
                 char msBuffer[32];
-                std::snprintf(msBuffer, sizeof(msBuffer), "%.2f", smoothedFrameMs_);
+                std::snprintf(msBuffer, sizeof(msBuffer), "%.2f", displayFrameMs);
                 statsSegments.push_back({ "FPS ", statsLabel });
                 statsSegments.push_back({ fpsBuffer, statsAccent });
                 statsSegments.push_back({ " | ", statsLabel });

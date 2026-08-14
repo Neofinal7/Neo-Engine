@@ -2118,6 +2118,53 @@
         float smoothedCpuRenderSubmitMs_ = 0.0f;
         float smoothedCpuWaitMs_ = 0.0f;
 
+        float smoothedGpuTotalMs_ = 0.0f;
+        float smoothedGpuCullingMs_ = 0.0f;
+        float smoothedGpuGeometryMs_ = 0.0f;
+        float smoothedGpuLightingMs_ = 0.0f;
+        float smoothedGpuSmaaMs_ = 0.0f;
+        float smoothedGpuPostMs_ = 0.0f;
+        float smoothedGpuUiMs_ = 0.0f;
+        float smoothedGpuSetupMs_ = 0.0f;
+        float smoothedGpuUnattributedMs_ = 0.0f;
+
+        struct StatsDisplaySnapshot
+        {
+            float frameMs = 0.0f;
+            float fps = 0.0f;
+            float cpuTotalMs = 0.0f;
+            float cpuPhysicsMs = 0.0f;
+            float cpuTasksMs = 0.0f;
+            float cpuUiMs = 0.0f;
+            float cpuRenderSubmitMs = 0.0f;
+            float cpuWaitMs = 0.0f;
+            float gpuTotalMs = 0.0f;
+            float gpuCullingMs = 0.0f;
+            float gpuGeometryMs = 0.0f;
+            float gpuLightingMs = 0.0f;
+            float gpuSmaaMs = 0.0f;
+            float gpuPostMs = 0.0f;
+            float gpuUiMs = 0.0f;
+            float gpuSetupMs = 0.0f;
+            float gpuUnattributedMs = 0.0f;
+            uint32_t instances = 0;
+            uint32_t batches = 0;
+            uint32_t visible = 0;
+            uint32_t culled = 0;
+            bool visibleValid = false;
+            bool instancingActive = false;
+            bool cullingActive = false;
+            bool occlusionActive = false;
+            float physicsStepMs = 0.0f;
+            uint32_t physicsBodies = 0;
+            uint32_t physicsSubsteps = 0;
+            bool physicsActive = false;
+            bool gpuValid = false;
+        };
+
+        StatsDisplaySnapshot statsSnapshot_{};
+        float statsSnapshotTimer_ = 0.0f;
+
         bool dockLayoutInitialized_ = false;
 
         ImGuiID viewportDockId_ = 0;
