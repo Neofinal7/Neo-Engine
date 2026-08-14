@@ -197,35 +197,43 @@ float3 SrgbToLinear(float3 c)
 
 float3 TonemapAgX(float3 color, uint look)
 {
-    const float minEv = -12.47393;
-    const float maxEv = 4.026069;
+    // Standard 16.5 stops dynamic range (-10.0 EV to +6.5 EV)
+    const float minEv = -10.0;
+    const float maxEv = 6.5;
     const float range = maxEv - minEv;
 
-    float3 val = mul(kAgxInsetMatrix, color);
-    val = clamp(val, 1e-10, 65504.0);
+    // 1. Inset matrix
+    float3 val = mul(kAgxInsetMatrix, max(color, 1e-6));
+
+    // 2. Log2 curve encoding
     val = clamp((log2(val) - minEv) / range, 0.0, 1.0);
 
-    if (look == 1) // Punchy
-    {
-        val = clamp((val - 0.5) * 1.15 + 0.5, 0.0, 1.0);
-    }
-    else if (look == 2) // Golden
-    {
-        val = clamp((val - 0.5) * 1.10 + 0.5, 0.0, 1.0);
-        val *= float3(1.04, 1.01, 0.95);
-    }
-
+    // 3. Sigmoid transfer curve
     float3 curve = clamp(AgxDefaultTransfer(val), 0.0, 1.0);
-    float3 result = mul(kAgxOutsetMatrix, curve);
 
-    if (look == 1)
+    // 4. Outset matrix
+    float3 srgb = mul(kAgxOutsetMatrix, curve);
+
+    // 5. Look transform (Blender 4+ standard: restores rich chroma and filmic contrast)
+    float lum = dot(srgb, kRec709Luminance);
+
+    if (look == 0) // Default Look: 1.35x chroma, 1.15x contrast
     {
-        float l = dot(result, kRec709Luminance);
-        result = max(l.xxx + (result - l.xxx) * 1.1, 0.0);
+        srgb = lerp(lum.xxx, srgb, 1.35);
+        srgb = clamp((srgb - 0.18) * 1.15 + 0.18, 0.0, 1.0);
+    }
+    else if (look == 1) // Punchy Look: 1.55x chroma, 1.30x contrast
+    {
+        srgb = lerp(lum.xxx, srgb, 1.55);
+        srgb = clamp((srgb - 0.18) * 1.30 + 0.18, 0.0, 1.0);
+    }
+    else if (look == 2) // Golden Look
+    {
+        srgb = lerp(lum.xxx, srgb, 1.30) * float3(1.05, 1.01, 0.94);
+        srgb = clamp((srgb - 0.18) * 1.20 + 0.18, 0.0, 1.0);
     }
 
-    float3 srgb = saturate(result);
-    return SrgbToLinear(srgb);
+    return SrgbToLinear(saturate(srgb));
 }
 
 // =============================================================================
@@ -278,6 +286,8 @@ float3 TonemapAces(float3 color, bool enableRgc)
 float3 TonemapTonyMcMapface(float3 stimulus)
 {
     stimulus = max(stimulus, 0.0);
+    // Scale stimulus so scene midgray (0.18) aligns with standard display brightness
+    stimulus *= 2.2;
     float3 x = stimulus / (stimulus + 1.0);
     float3 x2 = x * x;
     float3 x3 = x2 * x;
@@ -341,11 +351,12 @@ float3 TonemapUchimura(float3 color)
     float c = 1.33;
     float b = 0.0;
 
-    float lum = dot(color, kRec709Luminance);
-    float mappedLum = UchimuraToneCurve(lum, P, a, m, l, c, b);
-    float3 mappedColor = color * (mappedLum / max(lum, 1e-5));
-    float desat = smoothstep(0.8, 2.5, lum);
-    return saturate(lerp(mappedColor, mappedLum.xxx, desat * 0.4));
+    color = max(color, 0.0);
+    float3 res;
+    res.r = UchimuraToneCurve(color.r, P, a, m, l, c, b);
+    res.g = UchimuraToneCurve(color.g, P, a, m, l, c, b);
+    res.b = UchimuraToneCurve(color.b, P, a, m, l, c, b);
+    return saturate(res);
 }
 
 // =============================================================================
