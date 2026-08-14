@@ -165,18 +165,24 @@
                     frameTaskGraph_.AddDependency(frameContext->frameDataReadyTask, frameContext->editorPrepTask);
                     frameTaskGraph_.AddDependency(frameContext->frameDataReadyTask, frameContext->physicsTask);
 
+                    float stageUiMs = 0.0f;
+                    float stageSubmitMs = 0.0f;
+
+                    const auto frameTasksStart = std::chrono::steady_clock::now();
                     framePipeline_.RunStage("FrameTasks", [this]()
                         {
                             frameTaskGraph_.Dispatch(engineJobSystem_);
                             frameTaskGraph_.Wait();
                         });
+                    const auto frameTasksEnd = std::chrono::steady_clock::now();
+                    const float frameTasksDurationMs = std::chrono::duration<float, std::milli>(frameTasksEnd - frameTasksStart).count();
 
                     if (!frameContext->frameDataReady)
                     {
                         throw std::runtime_error("Frame task graph completed without publishing frame data.");
                     }
 
-                    framePipeline_.RunStage("Editor", [this, frameContext]()
+                    framePipeline_.RunStage("Editor", [this, frameContext, &stageUiMs, &stageSubmitMs]()
                         {
                             PumpMaterialEditorPreviewReload();
                             if (frameContext->editorPrepFailed)
@@ -184,13 +190,47 @@
                                 materialEditorStatus_ = frameContext->editorPrepError.data();
                             }
                             UpdatePhysicsBallTest(frameContext->deltaSeconds);
+
+                            const auto uiStart = std::chrono::steady_clock::now();
                             renderer_.BeginFrame();
                             BuildUi(frameContext->deltaSeconds);
+                            const auto uiEnd = std::chrono::steady_clock::now();
+                            stageUiMs = std::chrono::duration<float, std::milli>(uiEnd - uiStart).count();
+
+                            const auto submitStart = std::chrono::steady_clock::now();
                             renderer_.EndFrame(projectSettings_.vsyncEnabled);
+                            const auto submitEnd = std::chrono::steady_clock::now();
+                            stageSubmitMs = std::chrono::duration<float, std::milli>(submitEnd - submitStart).count();
                         });
 
                     framePipeline_.EndFrame();
+
+                    const auto pacingStart = std::chrono::steady_clock::now();
                     WaitForFramePacing();
+                    const auto pacingEnd = std::chrono::steady_clock::now();
+                    const float pacingDurationMs = std::chrono::duration<float, std::milli>(pacingEnd - pacingStart).count();
+
+                    const float statsSmoothing = std::clamp(frameContext->deltaSeconds * 12.0f, 0.0f, 1.0f);
+                    const float physicsStepMs = static_cast<float>(physics_.GetFrameStats().stepMilliseconds);
+                    const float nonPhysicsTasksMs = std::max(0.0f, frameTasksDurationMs - physicsStepMs);
+
+                    auto smoothTiming = [statsSmoothing](float& smoothed, float instant)
+                    {
+                        if (smoothed <= 0.0f)
+                        {
+                            smoothed = instant;
+                        }
+                        else
+                        {
+                            smoothed += (instant - smoothed) * statsSmoothing;
+                        }
+                    };
+
+                    smoothTiming(smoothedCpuPhysicsMs_, physicsStepMs);
+                    smoothTiming(smoothedCpuTasksMs_, nonPhysicsTasksMs);
+                    smoothTiming(smoothedCpuUiMs_, stageUiMs);
+                    smoothTiming(smoothedCpuRenderSubmitMs_, stageSubmitMs);
+                    smoothTiming(smoothedCpuWaitMs_, pacingDurationMs);
 
                     if (launchOptions_.testStatsFrames > 0 && !projectLoadActive_ && currentProject_.IsValid())
                     {

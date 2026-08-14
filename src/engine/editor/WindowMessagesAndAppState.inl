@@ -2109,9 +2109,14 @@
 
         float inspectorHeight_ = 280.0f;
 
-        StatsDisplayMode statsDisplayMode_ = StatsDisplayMode::Fps;
+        StatsDisplayMode statsDisplayMode_ = StatsDisplayMode::FpsAndMs;
 
         float smoothedFrameMs_ = 0.0f;
+        float smoothedCpuPhysicsMs_ = 0.0f;
+        float smoothedCpuTasksMs_ = 0.0f;
+        float smoothedCpuUiMs_ = 0.0f;
+        float smoothedCpuRenderSubmitMs_ = 0.0f;
+        float smoothedCpuWaitMs_ = 0.0f;
 
         bool dockLayoutInitialized_ = false;
 
@@ -2172,6 +2177,7 @@
 
         bool staticMeshEditorOpen_ = false;
         bool projectSettingsWindowOpen_ = false;
+        bool statsWindowOpen_ = false;
         bool materialEditorOpen_ = false;
         bool materialGraphEditorAttached_ = false;
         bool materialGraphEditorLaunchRequested_ = false;

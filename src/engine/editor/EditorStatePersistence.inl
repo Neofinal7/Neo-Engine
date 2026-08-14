@@ -863,6 +863,7 @@
             file << "cameraPitch=" << camera_.pitchDegrees << '\n';
             file << "contentCategory=" << static_cast<int>(contentCategory_) << '\n';
             file << "statsDisplayMode=" << static_cast<int>(statsDisplayMode_) << '\n';
+            file << "statsWindowOpen=" << (statsWindowOpen_ ? 1 : 0) << '\n';
             // Play mode is a temporary runtime state and cannot be restored safely
             // without its physics bodies, so reopen the editor in Edit mode.
             const ViewportMode savedViewportMode = viewportMode_ == ViewportMode::Play
@@ -995,6 +996,10 @@
                     else if (key == "statsDisplayMode")
                     {
                         statsDisplayMode_ = static_cast<StatsDisplayMode>(std::clamp(std::stoi(value), 0, 2));
+                    }
+                    else if (key == "statsWindowOpen")
+                    {
+                        statsWindowOpen_ = std::stoi(value) != 0;
                     }
                     else if (key == "viewportMode")
                     {
