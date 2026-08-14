@@ -4676,10 +4676,44 @@
                 const float instantLighting = static_cast<float>(sumGpuTimings({ "Lighting" }));
                 const float instantSmaa = static_cast<float>(sumGpuTimings({ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend" }));
                 const float instantPost = static_cast<float>(sumGpuTimings({ "Tonemap", "Presentation Copy" }));
+                const float instantSelection = static_cast<float>(sumGpuTimings({ "Selection Stencil", "Selection Outline" }));
+                const float instantLines = static_cast<float>(sumGpuTimings({ "Scene Lines", "Overlay Lines" }));
                 const float instantUi = static_cast<float>(sumGpuTimings({ "Editor UI" }));
                 const float instantSetup = static_cast<float>(sumGpuTimings({ "Frame Setup / Clear", "Render Graph Barriers", "Present Transition" }));
-                const float accounted = instantCulling + instantGeometry + instantLighting + instantSmaa + instantPost + instantUi + instantSetup;
-                const float instantUnattributed = std::max(0.0f, instantGpuTotal - accounted);
+
+                double sumAllPasses = 0.0;
+                for (const Dx12Renderer::GpuPassTiming& pass : gpuTimings.passes)
+                {
+                    sumAllPasses += pass.milliseconds;
+                    float& passSmoothed = smoothedGpuPasses_[pass.name];
+                    smoothVal(passSmoothed, static_cast<float>(pass.milliseconds));
+                }
+
+                // Decay passes that were active previously but did not run this frame
+                for (auto& [name, smoothed] : smoothedGpuPasses_)
+                {
+                    bool found = false;
+                    for (const Dx12Renderer::GpuPassTiming& pass : gpuTimings.passes)
+                    {
+                        if (pass.name == name)
+                        {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found)
+                    {
+                        smoothed += (0.0f - smoothed) * statsSmoothing;
+                        if (smoothed < 0.001f)
+                        {
+                            smoothed = 0.0f;
+                        }
+                    }
+                }
+
+                const float categorized = instantCulling + instantGeometry + instantLighting + instantSmaa + instantPost + instantSelection + instantLines + instantUi + instantSetup;
+                const float instantOther = std::max(0.0f, static_cast<float>(sumAllPasses) - categorized);
+                const float instantOverhead = std::max(0.0f, instantGpuTotal - static_cast<float>(sumAllPasses));
 
                 smoothVal(smoothedGpuTotalMs_, instantGpuTotal);
                 smoothVal(smoothedGpuCullingMs_, instantCulling);
@@ -4687,9 +4721,12 @@
                 smoothVal(smoothedGpuLightingMs_, instantLighting);
                 smoothVal(smoothedGpuSmaaMs_, instantSmaa);
                 smoothVal(smoothedGpuPostMs_, instantPost);
+                smoothVal(smoothedGpuSelectionMs_, instantSelection);
+                smoothVal(smoothedGpuLinesMs_, instantLines);
                 smoothVal(smoothedGpuUiMs_, instantUi);
                 smoothVal(smoothedGpuSetupMs_, instantSetup);
-                smoothVal(smoothedGpuUnattributedMs_, instantUnattributed);
+                smoothVal(smoothedGpuOtherMs_, instantOther);
+                smoothVal(smoothedGpuOverheadMs_, instantOverhead);
             }
 
             statsSnapshotTimer_ += deltaSeconds;
@@ -4714,9 +4751,63 @@
                 statsSnapshot_.gpuLightingMs = smoothedGpuLightingMs_;
                 statsSnapshot_.gpuSmaaMs = smoothedGpuSmaaMs_;
                 statsSnapshot_.gpuPostMs = smoothedGpuPostMs_;
+                statsSnapshot_.gpuSelectionMs = smoothedGpuSelectionMs_;
+                statsSnapshot_.gpuLinesMs = smoothedGpuLinesMs_;
                 statsSnapshot_.gpuUiMs = smoothedGpuUiMs_;
                 statsSnapshot_.gpuSetupMs = smoothedGpuSetupMs_;
-                statsSnapshot_.gpuUnattributedMs = smoothedGpuUnattributedMs_;
+                statsSnapshot_.gpuOtherMs = smoothedGpuOtherMs_;
+                statsSnapshot_.gpuOverheadMs = smoothedGpuOverheadMs_;
+
+                statsSnapshot_.gpuPasses.clear();
+                static constexpr std::string_view kCanonicalPassOrder[] =
+                {
+                    "Frame Setup / Clear",
+                    "Occluder Depth Prepass",
+                    "Hi-Z Depth Pyramid",
+                    "GPU Frustum Culling",
+                    "Geometry",
+                    "Selection Stencil",
+                    "Lighting",
+                    "SMAA Edge Detection",
+                    "SMAA Blend Weights",
+                    "SMAA Neighborhood Blend",
+                    "Tonemap",
+                    "Presentation Copy",
+                    "Selection Outline",
+                    "Scene Lines",
+                    "Overlay Lines",
+                    "Editor UI",
+                    "Render Graph Barriers",
+                    "Present Transition"
+                };
+
+                for (const std::string_view canonicalName : kCanonicalPassOrder)
+                {
+                    auto it = smoothedGpuPasses_.find(std::string(canonicalName));
+                    if (it != smoothedGpuPasses_.end() && it->second >= 0.005f)
+                    {
+                        statsSnapshot_.gpuPasses.push_back({ it->first, it->second });
+                    }
+                }
+                for (const auto& [name, ms] : smoothedGpuPasses_)
+                {
+                    if (ms >= 0.005f)
+                    {
+                        bool inCanonical = false;
+                        for (const std::string_view canonicalName : kCanonicalPassOrder)
+                        {
+                            if (name == canonicalName)
+                            {
+                                inCanonical = true;
+                                break;
+                            }
+                        }
+                        if (!inCanonical)
+                        {
+                            statsSnapshot_.gpuPasses.push_back({ name, ms });
+                        }
+                    }
+                }
 
                 statsSnapshot_.instances = instancingStats.sourceInstances;
                 statsSnapshot_.batches = instancingStats.batches;
@@ -4744,7 +4835,7 @@
                 return;
             }
 
-            ImGui::SetNextWindowSize(ImVec2(290.0f, 440.0f), ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowSize(ImVec2(300.0f, 480.0f), ImGuiCond_FirstUseEver);
             ImGui::SetNextWindowBgAlpha(0.85f);
 
             bool open = statsWindowOpen_;
@@ -4766,7 +4857,7 @@
             const ImVec4 textDim(0.68f, 0.68f, 0.70f, 1.0f);
             const ImVec4 headerColor(0.92f, 0.92f, 0.92f, 1.0f);
 
-            auto drawTableRowMs = [&](const char* label, float ms, int indent = 0)
+            auto drawTableRowMs = [&](const char* label, float ms, const char* tooltip = nullptr, int indent = 0)
             {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
@@ -4775,6 +4866,10 @@
                     ImGui::Indent(indent * 8.0f);
                 }
                 ImGui::TextColored(textDim, "%s", label);
+                if (tooltip != nullptr && ImGui::IsItemHovered())
+                {
+                    ImGui::SetTooltip("%s", tooltip);
+                }
                 if (indent > 0)
                 {
                     ImGui::Unindent(indent * 8.0f);
@@ -4791,9 +4886,13 @@
                 }
                 const ImVec4 color = ms > 20.0f ? valRed : (ms > 14.0f ? valYellow : valGreen);
                 ImGui::TextColored(color, "%s", buf);
+                if (tooltip != nullptr && ImGui::IsItemHovered())
+                {
+                    ImGui::SetTooltip("%s", tooltip);
+                }
             };
 
-            auto drawTableRowUint = [&](const char* label, uint32_t val, int indent = 0)
+            auto drawTableRowUint = [&](const char* label, uint32_t val, const char* tooltip = nullptr, int indent = 0)
             {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
@@ -4802,6 +4901,10 @@
                     ImGui::Indent(indent * 8.0f);
                 }
                 ImGui::TextColored(textDim, "%s", label);
+                if (tooltip != nullptr && ImGui::IsItemHovered())
+                {
+                    ImGui::SetTooltip("%s", tooltip);
+                }
                 if (indent > 0)
                 {
                     ImGui::Unindent(indent * 8.0f);
@@ -4817,9 +4920,13 @@
                     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (colWidth - textWidth));
                 }
                 ImGui::TextColored(valGreen, "%s", buf);
+                if (tooltip != nullptr && ImGui::IsItemHovered())
+                {
+                    ImGui::SetTooltip("%s", tooltip);
+                }
             };
 
-            auto drawTableRowText = [&](const char* label, const char* val, const ImVec4& color, int indent = 0)
+            auto drawTableRowText = [&](const char* label, const char* val, const ImVec4& color, const char* tooltip = nullptr, int indent = 0)
             {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
@@ -4828,6 +4935,10 @@
                     ImGui::Indent(indent * 8.0f);
                 }
                 ImGui::TextColored(textDim, "%s", label);
+                if (tooltip != nullptr && ImGui::IsItemHovered())
+                {
+                    ImGui::SetTooltip("%s", tooltip);
+                }
                 if (indent > 0)
                 {
                     ImGui::Unindent(indent * 8.0f);
@@ -4841,6 +4952,10 @@
                     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (colWidth - textWidth));
                 }
                 ImGui::TextColored(color, "%s", val);
+                if (tooltip != nullptr && ImGui::IsItemHovered())
+                {
+                    ImGui::SetTooltip("%s", tooltip);
+                }
             };
 
             // 1. Frame Header & Timing Overview (Fixed layout)
@@ -4856,18 +4971,18 @@
                 ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthStretch);
                 ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, 80.0f);
 
-                drawTableRowMs("CPU Total", statsSnapshot_.cpuTotalMs);
-                drawTableRowMs("Physics", statsSnapshot_.cpuPhysicsMs, 1);
-                drawTableRowMs("Scene & Tasks", statsSnapshot_.cpuTasksMs, 1);
-                drawTableRowMs("UI & Draw Prep", statsSnapshot_.cpuUiMs, 1);
-                drawTableRowMs("Render Submit", statsSnapshot_.cpuRenderSubmitMs, 1);
-                drawTableRowMs("Present / Wait", statsSnapshot_.cpuWaitMs, 1);
-                drawTableRowMs("GPU Render", statsSnapshot_.gpuTotalMs);
+                drawTableRowMs("CPU Total", statsSnapshot_.cpuTotalMs, "Total CPU time across physics, update tasks, UI, and render command recording");
+                drawTableRowMs("Physics", statsSnapshot_.cpuPhysicsMs, "Jolt physics simulation and collision resolution step", 1);
+                drawTableRowMs("Scene & Tasks", statsSnapshot_.cpuTasksMs, "Entity component updates, scene transforms, and background worker tasks", 1);
+                drawTableRowMs("UI & Draw Prep", statsSnapshot_.cpuUiMs, "Dear ImGui layout building, viewport draw list generation, and mesh batch setup", 1);
+                drawTableRowMs("Render Submit", statsSnapshot_.cpuRenderSubmitMs, "DX12 command list recording, descriptor tables, and command queue submission", 1);
+                drawTableRowMs("Present / Wait", statsSnapshot_.cpuWaitMs, "VSync wait, swapchain presentation, and frame pacing sleep", 1);
+                drawTableRowMs("GPU Render", statsSnapshot_.gpuTotalMs, "Total elapsed GPU execution time from frame setup to final presentation");
 
                 ImGui::EndTable();
             }
 
-            // 2. GPU Passes (Fixed rows)
+            // 2. GPU Passes (Fixed layout in chronological pipeline order)
             ImGui::Spacing();
             ImGui::TextColored(headerColor, "GPU Passes");
             ImGui::Separator();
@@ -4877,19 +4992,21 @@
                 ImGui::TableSetupColumn("Pass", ImGuiTableColumnFlags_WidthStretch);
                 ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 80.0f);
 
-                drawTableRowMs("Culling / Hi-Z", statsSnapshot_.gpuCullingMs);
-                drawTableRowMs("Geometry", statsSnapshot_.gpuGeometryMs);
-                drawTableRowMs("Lighting", statsSnapshot_.gpuLightingMs);
-                drawTableRowMs("SMAA", statsSnapshot_.gpuSmaaMs);
-                drawTableRowMs("Post Processing", statsSnapshot_.gpuPostMs);
-                drawTableRowMs("Editor UI", statsSnapshot_.gpuUiMs);
-                drawTableRowMs("Setup / Barriers", statsSnapshot_.gpuSetupMs);
-                drawTableRowMs("Unattributed", statsSnapshot_.gpuUnattributedMs);
+                drawTableRowMs("Culling / Hi-Z", statsSnapshot_.gpuCullingMs, "GPU compute frustum culling and hierarchical-Z depth pyramid generation");
+                drawTableRowMs("Geometry", statsSnapshot_.gpuGeometryMs, "Occluder depth prepass and main G-Buffer geometry rendering");
+                drawTableRowMs("Lighting", statsSnapshot_.gpuLightingMs, "Deferred PBR lighting evaluation, shadow mapping, and post-process volumes");
+                drawTableRowMs("SMAA", statsSnapshot_.gpuSmaaMs, "Subpixel Morphological Anti-Aliasing (edge detection, blend weights, neighborhood blend)");
+                drawTableRowMs("Post Processing", statsSnapshot_.gpuPostMs, "Tonemapping, color grading, exposure, and presentation copy");
+                drawTableRowMs("Selection & Outlines", statsSnapshot_.gpuSelectionMs, "Selected entity stencil masking and silhouette outline rendering");
+                drawTableRowMs("Gizmos & Lines", statsSnapshot_.gpuLinesMs, "Grid lines, camera frustums, wireframe colliders, and transform manipulators");
+                drawTableRowMs("Editor UI", statsSnapshot_.gpuUiMs, "Dear ImGui editor overlay rendering into swapchain backbuffer");
+                drawTableRowMs("Setup & Barriers", statsSnapshot_.gpuSetupMs, "Resource state transitions, render graph barriers, and backbuffer clears");
+                drawTableRowMs("Pipeline Overhead", statsSnapshot_.gpuOverheadMs, "Inter-pass GPU pipeline stalls, hardware synchronization, and driver command scheduling overhead");
 
                 ImGui::EndTable();
             }
 
-            // 3. Instancing (Fixed rows)
+            // 3. Instancing (Fixed layout)
             ImGui::Spacing();
             ImGui::TextColored(headerColor, "Instancing");
             ImGui::SameLine();
@@ -4901,27 +5018,27 @@
                 ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthStretch);
                 ImGui::TableSetupColumn("Count", ImGuiTableColumnFlags_WidthFixed, 85.0f);
 
-                drawTableRowUint("Instances", statsSnapshot_.instances);
-                drawTableRowUint("Batches", statsSnapshot_.batches);
+                drawTableRowUint("Instances", statsSnapshot_.instances, "Total source mesh instances in the scene");
+                drawTableRowUint("Batches", statsSnapshot_.batches, "Unique geometry draw batches");
                 if (statsSnapshot_.visibleValid)
                 {
-                    drawTableRowUint("Visible", statsSnapshot_.visible);
-                    drawTableRowUint("Culled", statsSnapshot_.culled);
+                    drawTableRowUint("Visible", statsSnapshot_.visible, "Mesh instances passing culling");
+                    drawTableRowUint("Culled", statsSnapshot_.culled, "Mesh instances culled out");
                 }
                 else
                 {
-                    drawTableRowText("Visible", "Pending", textDim);
-                    drawTableRowText("Culled", "Pending", textDim);
+                    drawTableRowText("Visible", "Pending", textDim, "Awaiting GPU culling readback");
+                    drawTableRowText("Culled", "Pending", textDim, "Awaiting GPU culling readback");
                 }
                 const char* cullingModeStr = statsSnapshot_.cullingActive
                     ? (statsSnapshot_.occlusionActive ? "Frustum+HiZ" : "Frustum")
                     : "Off";
-                drawTableRowText("Culling Mode", cullingModeStr, statsSnapshot_.cullingActive ? valGreen : textDim);
+                drawTableRowText("Culling Mode", cullingModeStr, statsSnapshot_.cullingActive ? valGreen : textDim, "Active GPU culling strategy");
 
                 ImGui::EndTable();
             }
 
-            // 4. Physics (Fixed rows)
+            // 4. Physics (Fixed layout)
             ImGui::Spacing();
             ImGui::TextColored(headerColor, "Physics");
             ImGui::SameLine();
@@ -4933,32 +5050,41 @@
                 ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthStretch);
                 ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, 80.0f);
 
-                drawTableRowMs("Step Time", statsSnapshot_.physicsStepMs);
-                drawTableRowUint("Bodies", statsSnapshot_.physicsBodies);
-                drawTableRowUint("Substeps", statsSnapshot_.physicsSubsteps);
+                drawTableRowMs("Step Time", statsSnapshot_.physicsStepMs, "Jolt physics simulation step execution time");
+                drawTableRowUint("Bodies", statsSnapshot_.physicsBodies, "Active rigid bodies in simulation");
+                drawTableRowUint("Substeps", statsSnapshot_.physicsSubsteps, "Substep count executed this frame");
 
                 ImGui::EndTable();
             }
 
-            // 5. Compact Details Section (Fixed rows)
+            // 5. Granular Details Section (Stable pipeline order)
             ImGui::Spacing();
             if (ImGui::CollapsingHeader("Details", ImGuiTreeNodeFlags_None))
             {
-                if (ImGui::BeginTable("##DetailsTable", 2, ImGuiTableFlags_None))
+                if (!statsSnapshot_.gpuPasses.empty())
                 {
-                    ImGui::TableSetupColumn("Pass", ImGuiTableColumnFlags_WidthStretch);
-                    ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 80.0f);
+                    ImGui::TextColored(textDim, "Individual GPU Passes:");
+                    if (ImGui::BeginTable("##DetailedPassesTable", 2, ImGuiTableFlags_None))
+                    {
+                        ImGui::TableSetupColumn("Pass", ImGuiTableColumnFlags_WidthStretch);
+                        ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 80.0f);
 
-                    drawTableRowMs("Depth Prepass + Hi-Z", statsSnapshot_.gpuCullingMs);
-                    drawTableRowMs("Geometry Pass", statsSnapshot_.gpuGeometryMs);
-                    drawTableRowMs("Lighting Pass", statsSnapshot_.gpuLightingMs);
-                    drawTableRowMs("SMAA (All Passes)", statsSnapshot_.gpuSmaaMs);
-                    drawTableRowMs("Tonemap & Present Copy", statsSnapshot_.gpuPostMs);
-                    drawTableRowMs("Editor UI Pass", statsSnapshot_.gpuUiMs);
-                    drawTableRowMs("Barriers & Clear", statsSnapshot_.gpuSetupMs);
-                    drawTableRowMs("Unattributed GPU", statsSnapshot_.gpuUnattributedMs);
+                        for (const GpuPassTimingSnapshot& pass : statsSnapshot_.gpuPasses)
+                        {
+                            drawTableRowMs(pass.name.c_str(), pass.ms);
+                        }
 
-                    ImGui::EndTable();
+                        if (statsSnapshot_.gpuOverheadMs > 0.005f)
+                        {
+                            drawTableRowMs("Pipeline Overhead", statsSnapshot_.gpuOverheadMs, "Inter-pass GPU pipeline stalls, hardware synchronization, and driver command scheduling overhead");
+                        }
+
+                        ImGui::EndTable();
+                    }
+                }
+                else
+                {
+                    ImGui::TextDisabled("No GPU pass timings available.");
                 }
             }
 

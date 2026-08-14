@@ -2124,9 +2124,19 @@
         float smoothedGpuLightingMs_ = 0.0f;
         float smoothedGpuSmaaMs_ = 0.0f;
         float smoothedGpuPostMs_ = 0.0f;
+        float smoothedGpuSelectionMs_ = 0.0f;
+        float smoothedGpuLinesMs_ = 0.0f;
         float smoothedGpuUiMs_ = 0.0f;
         float smoothedGpuSetupMs_ = 0.0f;
-        float smoothedGpuUnattributedMs_ = 0.0f;
+        float smoothedGpuOtherMs_ = 0.0f;
+        float smoothedGpuOverheadMs_ = 0.0f;
+        std::unordered_map<std::string, float> smoothedGpuPasses_{};
+
+        struct GpuPassTimingSnapshot
+        {
+            std::string name;
+            float ms = 0.0f;
+        };
 
         struct StatsDisplaySnapshot
         {
@@ -2144,9 +2154,13 @@
             float gpuLightingMs = 0.0f;
             float gpuSmaaMs = 0.0f;
             float gpuPostMs = 0.0f;
+            float gpuSelectionMs = 0.0f;
+            float gpuLinesMs = 0.0f;
             float gpuUiMs = 0.0f;
             float gpuSetupMs = 0.0f;
-            float gpuUnattributedMs = 0.0f;
+            float gpuOtherMs = 0.0f;
+            float gpuOverheadMs = 0.0f;
+            std::vector<GpuPassTimingSnapshot> gpuPasses{};
             uint32_t instances = 0;
             uint32_t batches = 0;
             uint32_t visible = 0;
