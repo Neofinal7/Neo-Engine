@@ -744,14 +744,22 @@
 
         std::size_t SelectedSceneNodeCount() const
         {
+            const auto selectedView = sceneRegistry_.view<const SelectedSceneNodeTag>();
+            if (selectedView.empty())
+            {
+                return 0;
+            }
+
             std::size_t count = 0;
-            sceneRegistry_.view<const SceneNodeState, const SelectedSceneNodeTag>().each(
-                [&](const entt::entity entity, const SceneNodeState& node)
+            selectedView.each([&](const entt::entity entity)
                 {
-                    if (node.kind != SceneNodeKind::EditorCamera
-                        && !sceneRegistry_.all_of<RuntimeOnlySceneNodeTag>(entity))
+                    if (const SceneNodeState* node = sceneRegistry_.try_get<const SceneNodeState>(entity))
                     {
-                        ++count;
+                        if (node->kind != SceneNodeKind::EditorCamera
+                            && !sceneRegistry_.all_of<RuntimeOnlySceneNodeTag>(entity))
+                        {
+                            ++count;
+                        }
                     }
                 });
             return count;
@@ -2417,6 +2425,10 @@
         std::vector<SceneNodeViewSnapshotEntry> outlinerSceneNodeSnapshot_{};
 
         std::vector<SceneNodeViewSnapshotEntry> outlinerVisibleSceneNodeSnapshot_{};
+
+        std::uint64_t outlinerCacheEpoch_ = std::numeric_limits<std::uint64_t>::max();
+        std::string outlinerCacheQuery_{};
+        std::size_t outlinerCacheRegistrySize_ = 0;
 
         GameObjectId nextGameObjectId_ = 2;
 

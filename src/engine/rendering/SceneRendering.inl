@@ -45,16 +45,22 @@
 
             sceneNodeSnapshot_.clear();
             sceneEntities_.clear();
-            selectedSceneNodes_.clear();
             const auto sceneNodeView = sceneRegistry.view<const SceneNodeState>();
+            const auto selectedView = sceneRegistry.view<const SelectedSceneNodeTag>();
+            const bool hasSelections = !selectedView.empty();
+            selectedSceneNodes_.assign(sceneNodeView.size(), 0u);
             sceneNodeSnapshot_.reserve(sceneNodeView.size());
             sceneEntities_.reserve(sceneNodeView.size());
-            selectedSceneNodes_.reserve(sceneNodeView.size());
+            std::size_t nodeIndex = 0;
             sceneNodeView.each([&](const entt::entity entity, const SceneNodeState& node)
                 {
                     sceneNodeSnapshot_.push_back(SceneNodeViewSnapshotEntry{ entity, &node });
                     sceneEntities_.push_back(entity);
-                    selectedSceneNodes_.push_back(sceneRegistry.all_of<SelectedSceneNodeTag>(entity) ? 1u : 0u);
+                    if (hasSelections)
+                    {
+                        selectedSceneNodes_[nodeIndex] = sceneRegistry.all_of<SelectedSceneNodeTag>(entity) ? 1u : 0u;
+                    }
+                    ++nodeIndex;
                 });
             const std::vector<entt::entity>& sceneEntities = sceneEntities_;
             const std::vector<std::uint8_t>& selectedSceneNodes = selectedSceneNodes_;
@@ -166,69 +172,35 @@
             // Reuse member buffers to avoid per-frame heap allocations
             physicsTransformsCache_.resize(sceneEntities.size());
             physicsTransformsValid_.resize(sceneEntities.size());
-            std::fill(physicsTransformsValid_.begin(), physicsTransformsValid_.end(), 0u);
+            std::memset(physicsTransformsValid_.data(), 0, physicsTransformsValid_.size());
             if (viewportMode == ViewportMode::Play)
             {
-                physicsEntities_.resize(sceneEntities.size());
-                std::fill(physicsEntities_.begin(), physicsEntities_.end(), static_cast<entt::entity>(entt::null));
-                RunRendererParallelFor(sceneEntities.size(), 128, [&](std::size_t index)
-                {
-                    const SceneNodeState& node = nodeAt(index);
-                    if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate)
-                    {
-                        physicsEntities_[index] = sceneEntities[index];
-                    }
-                });
-                physics.GatherSceneBodyTransforms(physicsEntities_, physicsTransformsCache_, physicsTransformsValid_);
+                physics.GatherSceneBodyTransforms(sceneEntities, physicsTransformsCache_, physicsTransformsValid_);
             }
 
             currentNodeDisplayTransforms_.resize(sceneEntities.size());
-            currentNodeDisplayTransformsValid_.resize(sceneEntities.size());
-            std::fill(currentNodeDisplayTransformsValid_.begin(), currentNodeDisplayTransformsValid_.end(), 0u);
-            auto computeNodeDisplayTransform = [&](std::size_t index, const SceneNodeState& node) -> TransformState
+            RunRendererParallelFor(sceneEntities.size(), 128, [&](std::size_t index)
+            {
+                const SceneNodeState& node = nodeAt(index);
+                if (index < physicsTransformsValid_.size() && physicsTransformsValid_[index] != 0u)
                 {
-                    TransformState transform = node.transform;
-                    if (IsPhysicsConfigurableNodeKind(node.kind) && node.physics.simulate && viewportMode == ViewportMode::Play)
-                    {
-                        // Use cached physics transform instead of querying physics world.
-                        if (index < physicsTransformsValid_.size() && physicsTransformsValid_[index] != 0u)
-                        {
-                            transform.position = physicsTransformsCache_[index].position;
-                            transform.rotation = physicsTransformsCache_[index].rotation;
-                        }
-                    }
-
-                    return transform;
-                };
-            auto nodeDisplayTransform = [&](std::size_t index, const SceneNodeState& node) -> TransformState
+                    TransformState& t = currentNodeDisplayTransforms_[index];
+                    t.position = physicsTransformsCache_[index].position;
+                    t.rotation = physicsTransformsCache_[index].rotation;
+                    t.scale = node.transform.scale;
+                }
+                else
                 {
-                    if (index < currentNodeDisplayTransformsValid_.size() && currentNodeDisplayTransformsValid_[index] != 0u)
-                    {
-                        return currentNodeDisplayTransforms_[index];
-                    }
+                    currentNodeDisplayTransforms_[index] = node.transform;
+                }
+            });
 
-                    const TransformState transform = computeNodeDisplayTransform(index, node);
-                    if (index < currentNodeDisplayTransforms_.size())
-                    {
-                        currentNodeDisplayTransforms_[index] = transform;
-                        currentNodeDisplayTransformsValid_[index] = 1u;
-                    }
-                    return transform;
+            auto nodeDisplayTransform = [&](std::size_t index, const SceneNodeState& node) -> const TransformState&
+                {
+                    return index < currentNodeDisplayTransforms_.size() ? currentNodeDisplayTransforms_[index] : node.transform;
                 };
             auto resolveNodeDisplayTransforms = [&]() -> const std::vector<TransformState>&
                 {
-                    // Transform resolution is CPU-only and can safely use the engine job system.
-                    RunRendererParallelFor(sceneEntities.size(), 128, [&](std::size_t index)
-                    {
-                        if (currentNodeDisplayTransformsValid_[index] != 0u)
-                        {
-                            return;
-                        }
-
-                        const SceneNodeState& node = nodeAt(index);
-                        currentNodeDisplayTransforms_[index] = computeNodeDisplayTransform(index, node);
-                        currentNodeDisplayTransformsValid_[index] = 1u;
-                    });
                     return currentNodeDisplayTransforms_;
                 };
 
@@ -287,57 +259,63 @@
 
             if (drawItemsValid)
             {
-                for (std::size_t ci = 0; ci < sceneEntities.size(); ++ci)
+                if (viewportMode == ViewportMode::Play)
                 {
-                    // EditorCamera never produces geometry draw items; its transform
-                    // changes every frame during camera movement (SyncCameraNodeFromCameraState),
-                    // so including it would invalidate the cache on every camera frame.
-                    if (nodeAt(ci).kind == SceneNodeKind::EditorCamera)
+                    objectConstantsDirty = true;
+                    geometryInstanceDataDirty = true;
+                }
+                else
+                {
+                    const std::vector<TransformState>& resolvedTransforms = resolveNodeDisplayTransforms();
+                    for (std::size_t ci = 0; ci < sceneEntities.size(); ++ci)
                     {
-                        continue;
-                    }
+                        if (nodeAt(ci).kind == SceneNodeKind::EditorCamera)
+                        {
+                            continue;
+                        }
 
-                    const CachedGeometryNodeState& c = cachedGeometryNodeStates_[ci];
-                    const SceneNodeState& n = nodeAt(ci);
-                    if (c.kind != n.kind)
-                    {
-                        drawItemsValid = false;
-                        objectConstantsDirty = true;
-                        break;
-                    }
+                        const CachedGeometryNodeState& c = cachedGeometryNodeStates_[ci];
+                        const SceneNodeState& n = nodeAt(ci);
+                        if (c.kind != n.kind)
+                        {
+                            drawItemsValid = false;
+                            objectConstantsDirty = true;
+                            break;
+                        }
 
-                    if (!IsMaterialMeshNodeKind(n.kind))
-                    {
-                        continue;
-                    }
+                        if (!IsMaterialMeshNodeKind(n.kind))
+                        {
+                            continue;
+                        }
 
-                    if (c.shaderPath != n.material.shaderPath
-                        || c.assetPath != n.assetPath
-                        || c.baseColorTexture != n.material.baseColorTexture
-                        || c.normalTexture != n.material.normalTexture
-                        || c.metallicTexture != n.material.metallicTexture
-                        || c.roughnessTexture != n.material.roughnessTexture
-                        || c.specularTexture != n.material.specularTexture
-                        || c.baseColorTint != n.material.baseColorTint
-                        || c.roughnessFactor != n.material.roughnessFactor
-                        || c.metallicFactor != n.material.metallicFactor
-                        || c.specularFactor != n.material.specularFactor
-                        || c.brightness != n.material.brightness
-                        || c.saturation != n.material.saturation
-                        || c.normalStrength != n.material.normalStrength)
-                    {
-                        drawItemsValid = false;
-                        objectConstantsDirty = true;
-                        break;
-                    }
+                        if (c.shaderPath != n.material.shaderPath
+                            || c.assetPath != n.assetPath
+                            || c.baseColorTexture != n.material.baseColorTexture
+                            || c.normalTexture != n.material.normalTexture
+                            || c.metallicTexture != n.material.metallicTexture
+                            || c.roughnessTexture != n.material.roughnessTexture
+                            || c.specularTexture != n.material.specularTexture
+                            || c.baseColorTint != n.material.baseColorTint
+                            || c.roughnessFactor != n.material.roughnessFactor
+                            || c.metallicFactor != n.material.metallicFactor
+                            || c.specularFactor != n.material.specularFactor
+                            || c.brightness != n.material.brightness
+                            || c.saturation != n.material.saturation
+                            || c.normalStrength != n.material.normalStrength)
+                        {
+                            drawItemsValid = false;
+                            objectConstantsDirty = true;
+                            break;
+                        }
 
-                    const TransformState currentTransform = nodeDisplayTransform(ci, n);
-                    if (c.transform.position != currentTransform.position
-                        || c.transform.rotation != currentTransform.rotation
-                        || c.transform.scale != currentTransform.scale)
-                    {
-                        objectConstantsDirty = true;
-                        geometryInstanceDataDirty = true;
+                        const TransformState& currentTransform = resolvedTransforms[ci];
+                        if (c.transform.position != currentTransform.position
+                            || c.transform.rotation != currentTransform.rotation
+                            || c.transform.scale != currentTransform.scale)
+                        {
+                            objectConstantsDirty = true;
+                            geometryInstanceDataDirty = true;
+                        }
                     }
                 }
             }
@@ -484,19 +462,94 @@
                     constants.materialTextureFlags[3] = hasBaseColorTexture ? 1.0f : 0.0f;
                     return constants;
                 };
-            auto makeInstanceData = [&](const TransformState& transform)
+            auto updateInstanceTransformData = [](GeometryInstanceData& instanceData, const TransformState& transform) noexcept
                 {
-                    const Mat4f model = ComposeTransform(transform);
-                    GeometryInstanceData instanceData{};
-                    ToColumnMajorMatrix(model, instanceData.model);
-                    float fullNormalMatrix[16]{};
-                    ToColumnMajorMatrix(ComposeNormalTransform(transform), fullNormalMatrix);
-                    std::memcpy(instanceData.normalMatrix, fullNormalMatrix, sizeof(instanceData.normalMatrix));
-                    return instanceData;
+                    const float sx = transform.scale[0];
+                    const float sy = transform.scale[1];
+                    const float sz = transform.scale[2];
+                    const float invSx = std::fabs(sx) > 0.00001f ? 1.0f / sx : 0.0f;
+                    const float invSy = std::fabs(sy) > 0.00001f ? 1.0f / sy : 0.0f;
+                    const float invSz = std::fabs(sz) > 0.00001f ? 1.0f / sz : 0.0f;
+
+                    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+                    const float rx = transform.rotation[0] * kDegToRad;
+                    const float ry = transform.rotation[1] * kDegToRad;
+                    const float rz = transform.rotation[2] * kDegToRad;
+
+                    float r00, r01, r02;
+                    float r10, r11, r12;
+                    float r20, r21, r22;
+
+                    if (std::fabs(rx) < 0.00001f && std::fabs(ry) < 0.00001f && std::fabs(rz) < 0.00001f)
+                    {
+                        r00 = 1.0f; r01 = 0.0f; r02 = 0.0f;
+                        r10 = 0.0f; r11 = 1.0f; r12 = 0.0f;
+                        r20 = 0.0f; r21 = 0.0f; r22 = 1.0f;
+                    }
+                    else
+                    {
+                        const float cx = std::cos(rx), sx_sin = std::sin(rx);
+                        const float cy = std::cos(ry), sy_sin = std::sin(ry);
+                        const float cz = std::cos(rz), sz_sin = std::sin(rz);
+
+                        r00 = cz * cy;
+                        r01 = cz * sy_sin * sx_sin - sz_sin * cx;
+                        r02 = cz * sy_sin * cx + sz_sin * sx_sin;
+
+                        r10 = sz_sin * cy;
+                        r11 = sz_sin * sy_sin * sx_sin + cz * cx;
+                        r12 = sz_sin * sy_sin * cx - cz * sx_sin;
+
+                        r20 = -sy_sin;
+                        r21 = cy * sx_sin;
+                        r22 = cy * cx;
+                    }
+
+                    // Column 0
+                    instanceData.model[0] = r00 * sx;
+                    instanceData.model[1] = r10 * sx;
+                    instanceData.model[2] = r20 * sx;
+                    instanceData.model[3] = 0.0f;
+
+                    // Column 1
+                    instanceData.model[4] = r01 * sy;
+                    instanceData.model[5] = r11 * sy;
+                    instanceData.model[6] = r21 * sy;
+                    instanceData.model[7] = 0.0f;
+
+                    // Column 2
+                    instanceData.model[8] = r02 * sz;
+                    instanceData.model[9] = r12 * sz;
+                    instanceData.model[10] = r22 * sz;
+                    instanceData.model[11] = 0.0f;
+
+                    // Column 3
+                    instanceData.model[12] = transform.position[0];
+                    instanceData.model[13] = transform.position[1];
+                    instanceData.model[14] = transform.position[2];
+                    instanceData.model[15] = 1.0f;
+
+                    // Normal Matrix (12 floats)
+                    instanceData.normalMatrix[0] = r00 * invSx;
+                    instanceData.normalMatrix[1] = r10 * invSx;
+                    instanceData.normalMatrix[2] = r20 * invSx;
+                    instanceData.normalMatrix[3] = 0.0f;
+
+                    instanceData.normalMatrix[4] = r01 * invSy;
+                    instanceData.normalMatrix[5] = r11 * invSy;
+                    instanceData.normalMatrix[6] = r21 * invSy;
+                    instanceData.normalMatrix[7] = 0.0f;
+
+                    instanceData.normalMatrix[8] = r02 * invSz;
+                    instanceData.normalMatrix[9] = r12 * invSz;
+                    instanceData.normalMatrix[10] = r22 * invSz;
+                    instanceData.normalMatrix[11] = 0.0f;
                 };
-            auto updateInstanceTransformData = [&](GeometryInstanceData& instanceData, const TransformState& transform)
+            auto makeInstanceData = [&](const TransformState& transform) noexcept -> GeometryInstanceData
                 {
-                    instanceData = makeInstanceData(transform);
+                    GeometryInstanceData instanceData{};
+                    updateInstanceTransformData(instanceData, transform);
+                    return instanceData;
                 };
             auto isAuthoredTexture = [&](D3D12_GPU_DESCRIPTOR_HANDLE handle, TextureSemantic semantic)
                 {
@@ -504,44 +557,44 @@
                 };
             const std::vector<TransformState>& resolvedNodeDisplayTransforms = resolveNodeDisplayTransforms();
 
-            if (traversalBuildResults_.size() < sceneEntities.size())
+                        if (!drawItemsValid)
             {
-                traversalBuildResults_.resize(sceneEntities.size());
-            }
-            for (std::size_t index = 0; index < sceneEntities.size(); ++index)
-            {
-                SceneTraversalBuildResult& buildResult = traversalBuildResults_[index];
-                buildResult.drawItems.clear();
-                buildResult.hasDirectionalLight = false;
-                buildResult.directionalLight = {};
-                buildResult.hasPointLight = false;
-                buildResult.pointLight = {};
-                buildResult.hasPostProcessVolume = false;
-                buildResult.postProcessVolume = {};
-                buildResult.hasSkyAtmosphere = false;
-                buildResult.skyZenith = {};
-                buildResult.skyHorizon = {};
-                buildResult.skyGround = {};
-                buildResult.atmosphereParams = {};
-                buildResult.atmosphereBlendParams = {};
-                buildResult.hasSkyLight = false;
-                buildResult.skyLight = {};
-                buildResult.skyLightGround = {};
-            }
-
-            std::vector<SceneTraversalBuildResult>& traversalBuildResults = traversalBuildResults_;
-            RunRendererParallelFor(sceneEntities.size(), 64, [&](std::size_t index)
-            {
-                const SceneNodeState& node = nodeAt(index);
-                const TransformState& transform = resolvedNodeDisplayTransforms[index];
-                SceneTraversalBuildResult& buildResult = traversalBuildResults[index];
-
-                switch (node.kind)
+                if (traversalBuildResults_.size() < sceneEntities.size())
                 {
-                case SceneNodeKind::PhysicsFloor:
-                case SceneNodeKind::StaticBox:
+                    traversalBuildResults_.resize(sceneEntities.size());
+                }
+                for (std::size_t index = 0; index < sceneEntities.size(); ++index)
                 {
-                    if (!drawItemsValid)
+                    SceneTraversalBuildResult& buildResult = traversalBuildResults_[index];
+                    buildResult.drawItems.clear();
+                    buildResult.hasDirectionalLight = false;
+                    buildResult.directionalLight = {};
+                    buildResult.hasPointLight = false;
+                    buildResult.pointLight = {};
+                    buildResult.hasPostProcessVolume = false;
+                    buildResult.postProcessVolume = {};
+                    buildResult.hasSkyAtmosphere = false;
+                    buildResult.skyZenith = {};
+                    buildResult.skyHorizon = {};
+                    buildResult.skyGround = {};
+                    buildResult.atmosphereParams = {};
+                    buildResult.atmosphereBlendParams = {};
+                    buildResult.hasSkyLight = false;
+                    buildResult.skyLight = {};
+                    buildResult.skyLightGround = {};
+                }
+
+                std::vector<SceneTraversalBuildResult>& traversalBuildResults = traversalBuildResults_;
+                RunRendererParallelFor(sceneEntities.size(), 64, [&](std::size_t index)
+                {
+                    const SceneNodeState& node = nodeAt(index);
+                    const TransformState& transform = resolvedNodeDisplayTransforms[index];
+                    SceneTraversalBuildResult& buildResult = traversalBuildResults[index];
+
+                    switch (node.kind)
+                    {
+                    case SceneNodeKind::PhysicsFloor:
+                    case SceneNodeKind::StaticBox:
                     {
                         GeometryDrawItem drawItem{};
                         drawItem.pipelineState = TryResolveGeometryPipelineCached(contentRoot, node.material.shaderPath);
@@ -568,13 +621,10 @@
                         drawItem.instanceData = makeInstanceData(transform);
                         drawItem.constants = makeObjectConstants(index, nullptr, drawItem.baseColorSrv, drawItem.normalSrv, drawItem.metallicSrv, drawItem.roughnessSrv, drawItem.specularSrv, hasBaseColorTexture, hasMetallicTexture, hasRoughnessTexture, hasSpecularTexture);
                         buildResult.drawItems.push_back(drawItem);
+                        break;
                     }
-                    break;
-                }
 
-                case SceneNodeKind::StaticMesh:
-                {
-                    if (!drawItemsValid)
+                    case SceneNodeKind::StaticMesh:
                     {
                         const std::filesystem::path meshPath = ResolveRuntimeMeshPath(contentRoot, node.assetPath);
                         const MeshCacheEntry* meshEntry = FindMeshCacheEntry(meshPath);
@@ -618,47 +668,44 @@
                                 buildResult.drawItems.push_back(drawItem);
                             }
                         }
+                        break;
                     }
-                    break;
-                }
 
-                case SceneNodeKind::DirectionalLight:
-                    buildDirectionalLight(node, transform, buildResult.directionalLight);
-                    buildResult.hasDirectionalLight = true;
-                    break;
+                    case SceneNodeKind::DirectionalLight:
+                        buildDirectionalLight(node, transform, buildResult.directionalLight);
+                        buildResult.hasDirectionalLight = true;
+                        break;
 
-                case SceneNodeKind::PointLight:
-                    buildPointLight(node, transform, buildResult.pointLight);
-                    buildResult.hasPointLight = true;
-                    break;
+                    case SceneNodeKind::PointLight:
+                        buildPointLight(node, transform, buildResult.pointLight);
+                        buildResult.hasPointLight = true;
+                        break;
 
-                case SceneNodeKind::SkyAtmosphere:
-                    buildResult.hasSkyAtmosphere = true;
-                    buildResult.skyZenith = { node.light.color[0], node.light.color[1], node.light.color[2], std::max(node.light.intensity, 0.0f) };
-                    buildResult.skyHorizon = { node.sky.horizonColor[0], node.sky.horizonColor[1], node.sky.horizonColor[2], 1.0f };
-                    buildResult.skyGround = { node.sky.groundColor[0], node.sky.groundColor[1], node.sky.groundColor[2], 1.0f };
-                    buildResult.atmosphereParams = { std::max(node.sky.density, 0.01f), std::max(node.sky.haze, 0.0f), std::max(node.sky.sunsetStrength, 0.0f), std::max(node.sky.nightStrength, 0.0f) };
-                    buildResult.atmosphereBlendParams = { std::max(node.sky.twilightRange, 0.01f), std::max(node.sky.nightRange, 0.01f), std::max(node.sky.sunTintStrength, 0.0f), 0.0f };
-                    break;
+                    case SceneNodeKind::SkyAtmosphere:
+                        buildResult.hasSkyAtmosphere = true;
+                        buildResult.skyZenith = { node.light.color[0], node.light.color[1], node.light.color[2], std::max(node.light.intensity, 0.0f) };
+                        buildResult.skyHorizon = { node.sky.horizonColor[0], node.sky.horizonColor[1], node.sky.horizonColor[2], 1.0f };
+                        buildResult.skyGround = { node.sky.groundColor[0], node.sky.groundColor[1], node.sky.groundColor[2], 1.0f };
+                        buildResult.atmosphereParams = { std::max(node.sky.density, 0.01f), std::max(node.sky.haze, 0.0f), std::max(node.sky.sunsetStrength, 0.0f), std::max(node.sky.nightStrength, 0.0f) };
+                        buildResult.atmosphereBlendParams = { std::max(node.sky.twilightRange, 0.01f), std::max(node.sky.nightRange, 0.01f), std::max(node.sky.sunTintStrength, 0.0f), 0.0f };
+                        break;
 
-                case SceneNodeKind::SkyLight:
-                    buildResult.hasSkyLight = true;
-                    buildResult.skyLight = { node.skyLight.color[0], node.skyLight.color[1], node.skyLight.color[2], std::max(node.skyLight.intensity, 0.0f) };
-                    buildResult.skyLightGround = { node.skyLight.groundColor[0], node.skyLight.groundColor[1], node.skyLight.groundColor[2], 1.0f };
-                    break;
+                    case SceneNodeKind::SkyLight:
+                        buildResult.hasSkyLight = true;
+                        buildResult.skyLight = { node.skyLight.color[0], node.skyLight.color[1], node.skyLight.color[2], std::max(node.skyLight.intensity, 0.0f) };
+                        buildResult.skyLightGround = { node.skyLight.groundColor[0], node.skyLight.groundColor[1], node.skyLight.groundColor[2], 1.0f };
+                        break;
 
-                case SceneNodeKind::PostProcessVolume:
-                    buildPostProcessVolume(node, transform, buildResult.postProcessVolume);
-                    buildResult.hasPostProcessVolume = true;
-                    break;
+                    case SceneNodeKind::PostProcessVolume:
+                        buildPostProcessVolume(node, transform, buildResult.postProcessVolume);
+                        buildResult.hasPostProcessVolume = true;
+                        break;
 
-                default:
-                    break;
-                }
-            });
+                    default:
+                        break;
+                    }
+                });
 
-            if (!drawItemsValid)
-            {
                 for (std::size_t index = 0; index < sceneEntities.size(); ++index)
                 {
                     SceneTraversalBuildResult& buildResult = traversalBuildResults[index];
@@ -667,39 +714,104 @@
                         std::make_move_iterator(buildResult.drawItems.begin()),
                         std::make_move_iterator(buildResult.drawItems.end()));
                 }
+
+                for (std::size_t index = 0; index < sceneEntities.size(); ++index)
+                {
+                    const SceneTraversalBuildResult& buildResult = traversalBuildResults[index];
+                    if (buildResult.hasDirectionalLight && directionalLightCount < kMaxDirectionalLights)
+                    {
+                        lightingConstants.directionalLights[directionalLightCount++] = buildResult.directionalLight;
+                    }
+                    if (buildResult.hasPointLight && pointLightCount < kMaxPointLights)
+                    {
+                        lightingConstants.pointLights[pointLightCount++] = buildResult.pointLight;
+                    }
+                    if (buildResult.hasSkyAtmosphere)
+                    {
+                        std::memcpy(lightingConstants.skyZenith, buildResult.skyZenith.data(), sizeof(lightingConstants.skyZenith));
+                        std::memcpy(lightingConstants.skyHorizon, buildResult.skyHorizon.data(), sizeof(lightingConstants.skyHorizon));
+                        std::memcpy(lightingConstants.skyGround, buildResult.skyGround.data(), sizeof(lightingConstants.skyGround));
+                        std::memcpy(lightingConstants.atmosphereParams, buildResult.atmosphereParams.data(), sizeof(lightingConstants.atmosphereParams));
+                        std::memcpy(lightingConstants.atmosphereBlendParams, buildResult.atmosphereBlendParams.data(), sizeof(lightingConstants.atmosphereBlendParams));
+                        hasSkyAtmosphere = buildResult.skyZenith[3] > 0.0f;
+                    }
+                    if (buildResult.hasSkyLight)
+                    {
+                        std::memcpy(lightingConstants.skyLight, buildResult.skyLight.data(), sizeof(lightingConstants.skyLight));
+                        std::memcpy(lightingConstants.skyLightGround, buildResult.skyLightGround.data(), sizeof(lightingConstants.skyLightGround));
+                        hasSkyLight = hasSkyLight || buildResult.skyLight[3] > 0.0f;
+                    }
+                    if (buildResult.hasPostProcessVolume)
+                    {
+                        postProcessVolumeData.push_back(buildResult.postProcessVolume);
+                    }
+                }
             }
-
-            NEO_LOG_TRACEF("Renderer", "Scene draw list built. DrawItems=%zu DirectionalLights=%u PointLights=%u.", cachedGeometryDrawItems_.size(), directionalLightCount, pointLightCount);
-
-            for (std::size_t index = 0; index < sceneEntities.size(); ++index)
+            else
             {
-                const SceneTraversalBuildResult& buildResult = traversalBuildResults[index];
-                if (buildResult.hasDirectionalLight && directionalLightCount < kMaxDirectionalLights)
+                // When draw items are valid, simply scan for light, sky, and post-process nodes without allocating or parallel overhead.
+                for (std::size_t index = 0; index < sceneEntities.size(); ++index)
                 {
-                    lightingConstants.directionalLights[directionalLightCount++] = buildResult.directionalLight;
-                }
-                if (buildResult.hasPointLight && pointLightCount < kMaxPointLights)
-                {
-                    lightingConstants.pointLights[pointLightCount++] = buildResult.pointLight;
-                }
-                if (buildResult.hasSkyAtmosphere)
-                {
-                    std::memcpy(lightingConstants.skyZenith, buildResult.skyZenith.data(), sizeof(lightingConstants.skyZenith));
-                    std::memcpy(lightingConstants.skyHorizon, buildResult.skyHorizon.data(), sizeof(lightingConstants.skyHorizon));
-                    std::memcpy(lightingConstants.skyGround, buildResult.skyGround.data(), sizeof(lightingConstants.skyGround));
-                    std::memcpy(lightingConstants.atmosphereParams, buildResult.atmosphereParams.data(), sizeof(lightingConstants.atmosphereParams));
-                    std::memcpy(lightingConstants.atmosphereBlendParams, buildResult.atmosphereBlendParams.data(), sizeof(lightingConstants.atmosphereBlendParams));
-                    hasSkyAtmosphere = buildResult.skyZenith[3] > 0.0f;
-                }
-                if (buildResult.hasSkyLight)
-                {
-                    std::memcpy(lightingConstants.skyLight, buildResult.skyLight.data(), sizeof(lightingConstants.skyLight));
-                    std::memcpy(lightingConstants.skyLightGround, buildResult.skyLightGround.data(), sizeof(lightingConstants.skyLightGround));
-                    hasSkyLight = hasSkyLight || buildResult.skyLight[3] > 0.0f;
-                }
-                if (buildResult.hasPostProcessVolume)
-                {
-                    postProcessVolumeData.push_back(buildResult.postProcessVolume);
+                    const SceneNodeState& node = nodeAt(index);
+                    const TransformState& transform = resolvedNodeDisplayTransforms[index];
+                    switch (node.kind)
+                    {
+                    case SceneNodeKind::DirectionalLight:
+                        if (directionalLightCount < kMaxDirectionalLights)
+                        {
+                            buildDirectionalLight(node, transform, lightingConstants.directionalLights[directionalLightCount++]);
+                        }
+                        break;
+                    case SceneNodeKind::PointLight:
+                        if (pointLightCount < kMaxPointLights)
+                        {
+                            buildPointLight(node, transform, lightingConstants.pointLights[pointLightCount++]);
+                        }
+                        break;
+                    case SceneNodeKind::SkyAtmosphere:
+                        lightingConstants.skyZenith[0] = node.light.color[0];
+                        lightingConstants.skyZenith[1] = node.light.color[1];
+                        lightingConstants.skyZenith[2] = node.light.color[2];
+                        lightingConstants.skyZenith[3] = std::max(node.light.intensity, 0.0f);
+                        lightingConstants.skyHorizon[0] = node.sky.horizonColor[0];
+                        lightingConstants.skyHorizon[1] = node.sky.horizonColor[1];
+                        lightingConstants.skyHorizon[2] = node.sky.horizonColor[2];
+                        lightingConstants.skyHorizon[3] = 1.0f;
+                        lightingConstants.skyGround[0] = node.sky.groundColor[0];
+                        lightingConstants.skyGround[1] = node.sky.groundColor[1];
+                        lightingConstants.skyGround[2] = node.sky.groundColor[2];
+                        lightingConstants.skyGround[3] = 1.0f;
+                        lightingConstants.atmosphereParams[0] = std::max(node.sky.density, 0.01f);
+                        lightingConstants.atmosphereParams[1] = std::max(node.sky.haze, 0.0f);
+                        lightingConstants.atmosphereParams[2] = std::max(node.sky.sunsetStrength, 0.0f);
+                        lightingConstants.atmosphereParams[3] = std::max(node.sky.nightStrength, 0.0f);
+                        lightingConstants.atmosphereBlendParams[0] = std::max(node.sky.twilightRange, 0.01f);
+                        lightingConstants.atmosphereBlendParams[1] = std::max(node.sky.nightRange, 0.01f);
+                        lightingConstants.atmosphereBlendParams[2] = std::max(node.sky.sunTintStrength, 0.0f);
+                        lightingConstants.atmosphereBlendParams[3] = 0.0f;
+                        hasSkyAtmosphere = lightingConstants.skyZenith[3] > 0.0f;
+                        break;
+                    case SceneNodeKind::SkyLight:
+                        lightingConstants.skyLight[0] = node.skyLight.color[0];
+                        lightingConstants.skyLight[1] = node.skyLight.color[1];
+                        lightingConstants.skyLight[2] = node.skyLight.color[2];
+                        lightingConstants.skyLight[3] = std::max(node.skyLight.intensity, 0.0f);
+                        lightingConstants.skyLightGround[0] = node.skyLight.groundColor[0];
+                        lightingConstants.skyLightGround[1] = node.skyLight.groundColor[1];
+                        lightingConstants.skyLightGround[2] = node.skyLight.groundColor[2];
+                        lightingConstants.skyLightGround[3] = 1.0f;
+                        hasSkyLight = hasSkyLight || lightingConstants.skyLight[3] > 0.0f;
+                        break;
+                    case SceneNodeKind::PostProcessVolume:
+                    {
+                        PostProcessVolumeGpu volumeGpu{};
+                        buildPostProcessVolume(node, transform, volumeGpu);
+                        postProcessVolumeData.push_back(volumeGpu);
+                        break;
+                    }
+                    default:
+                        break;
+                    }
                 }
             }
 
@@ -722,86 +834,55 @@
                 ++postProcessVolumeDataVersion_;
             }
 
-            for (std::size_t i = 0; i < sceneEntities.size(); ++i)
+            if (!lineScratchValid && showEditorOverlays)
             {
-                const SceneNodeState& node = nodeAt(i);
-                const bool selected = i < selectedSceneNodes.size() ? selectedSceneNodes[i] : false;
-                TransformState renderTransform{};
-                Mat4f modelMatrix{};
-                bool renderTransformReady = false;
-                bool modelMatrixReady = false;
-                auto getRenderTransform = [&]() -> const TransformState&
-                    {
-                        if (!renderTransformReady)
-                        {
-                            renderTransform = nodeDisplayTransform(i, node);
-                            renderTransformReady = true;
-                        }
-                        return renderTransform;
-                    };
-                auto getModelMatrix = [&]() -> const Mat4f&
-                    {
-                        if (!modelMatrixReady)
-                        {
-                            modelMatrix = ComposeTransform(getRenderTransform());
-                            modelMatrixReady = true;
-                        }
-                        return modelMatrix;
-                    };
-
-                switch (node.kind)
+                for (std::size_t i = 0; i < sceneEntities.size(); ++i)
                 {
-                case SceneNodeKind::PhysicsFloor:
-                    break;
+                    const SceneNodeState& node = nodeAt(i);
+                    const bool selected = i < selectedSceneNodes.size() ? selectedSceneNodes[i] : false;
+                    TransformState renderTransform{};
+                    Mat4f modelMatrix{};
+                    bool renderTransformReady = false;
+                    bool modelMatrixReady = false;
+                    auto getRenderTransform = [&]() -> const TransformState&
+                        {
+                            if (!renderTransformReady)
+                            {
+                                renderTransform = nodeDisplayTransform(i, node);
+                                renderTransformReady = true;
+                            }
+                            return renderTransform;
+                        };
+                    auto getModelMatrix = [&]() -> const Mat4f&
+                        {
+                            if (!modelMatrixReady)
+                            {
+                                modelMatrix = ComposeTransform(getRenderTransform());
+                                modelMatrixReady = true;
+                            }
+                            return modelMatrix;
+                        };
 
-                case SceneNodeKind::StaticBox:
-                    break;
-
-                case SceneNodeKind::StaticMesh:
-                    break;
-
-                case SceneNodeKind::SceneCamera:
-                    if (showEditorOverlays && !lineScratchValid)
+                    switch (node.kind)
                     {
+                    case SceneNodeKind::SceneCamera:
                         AppendCameraGlyph(sceneLineScratch_, getRenderTransform(), viewProj, selected ? selectionColor : cameraColor);
-                    }
-                    break;
-
-                case SceneNodeKind::DirectionalLight:
-                    if (showEditorOverlays && !lineScratchValid)
-                    {
+                        break;
+                    case SceneNodeKind::DirectionalLight:
                         AppendDirectionalLightGlyph(sceneLineScratch_, getRenderTransform(), viewProj, selected ? selectionColor : directionalLightColor);
-                    }
-                    break;
-
-                case SceneNodeKind::PointLight:
-                    if (showEditorOverlays && !lineScratchValid)
-                    {
+                        break;
+                    case SceneNodeKind::PointLight:
                         AppendPointLightGlyph(sceneLineScratch_, getRenderTransform(), node.light.range, viewProj, selected ? selectionColor : pointLightColor);
-                    }
-                    break;
-
-                case SceneNodeKind::SkyAtmosphere:
-                    if (showEditorOverlays && !lineScratchValid)
-                    {
+                        break;
+                    case SceneNodeKind::SkyAtmosphere:
                         AppendDirectionalLightGlyph(sceneLineScratch_, getRenderTransform(), viewProj, selected ? selectionColor : MakeColor(0.40f, 0.66f, 1.0f, 1.0f));
-                    }
-                    break;
-
-                case SceneNodeKind::SkyLight:
-                    break;
-
-                case SceneNodeKind::PostProcessVolume:
-                {
-                    if (showEditorOverlays && !lineScratchValid)
-                    {
+                        break;
+                    case SceneNodeKind::PostProcessVolume:
                         AppendWireBounds(sceneLineScratch_, cubeMeshBounds_, getModelMatrix(), viewProj, selected ? selectionColor : postProcessVolumeColor);
+                        break;
+                    default:
+                        break;
                     }
-                    break;
-                }
-
-                default:
-                    break;
                 }
             }
 
@@ -826,18 +907,11 @@
 
             if (drawItemsValid && objectConstantsDirty)
             {
-                const std::vector<TransformState>& resolvedTransforms = resolveNodeDisplayTransforms();
-                RunRendererParallelFor(cachedGeometryDrawItems_.size(), 128, [&](std::size_t drawIndex)
+                if (viewportMode != ViewportMode::Play)
                 {
-                    GeometryDrawItem& drawItem = cachedGeometryDrawItems_[drawIndex];
-                    if (drawItem.sceneNodeIndex >= sceneEntities.size())
-                    {
-                        return;
-                    }
-
-                    updateInstanceTransformData(drawItem.instanceData, resolvedTransforms[drawItem.sceneNodeIndex]);
-                });
-                UpdateCachedGeometryNodeTransforms(sceneNodeSnapshot_, resolvedTransforms);
+                    const std::vector<TransformState>& resolvedTransforms = resolveNodeDisplayTransforms();
+                    UpdateCachedGeometryNodeTransforms(sceneNodeSnapshot_, resolvedTransforms);
+                }
                 geometryInstanceDataDirty = true;
             }
 
@@ -982,10 +1056,17 @@
             }
             else if (geometryInstanceDataDirty)
             {
-                for (std::size_t instanceIndex = 0; instanceIndex < geometryDrawOrder.size(); ++instanceIndex)
+                const std::vector<TransformState>& resolvedTransforms = resolveNodeDisplayTransforms();
+                geometryInstances.resize(geometryDrawOrder.size());
+                RunRendererParallelFor(geometryDrawOrder.size(), 128, [&](std::size_t instanceIndex)
                 {
-                    geometryInstances[instanceIndex] = geometryDrawItems[geometryDrawOrder[instanceIndex]].instanceData;
-                }
+                    const std::size_t drawIndex = geometryDrawOrder[instanceIndex];
+                    const std::size_t nodeIndex = geometryDrawItems[drawIndex].sceneNodeIndex;
+                    if (nodeIndex < resolvedTransforms.size())
+                    {
+                        updateInstanceTransformData(geometryInstances[instanceIndex], resolvedTransforms[nodeIndex]);
+                    }
+                });
                 ++geometryInstanceDataVersion_;
             }
 
@@ -1038,7 +1119,16 @@
                 {
                     const GeometryDrawItem& drawItem = geometryDrawItems[selectedDrawOrder[sortedIndex]];
                     const UINT firstInstance = CheckedSizeToUInt(selectedGeometryInstances.size(), "Selected geometry instance index overflow.");
-                    selectedGeometryInstances.push_back(drawItem.instanceData);
+                    GeometryInstanceData instanceData{};
+                    if (drawItem.sceneNodeIndex < resolvedNodeDisplayTransforms.size())
+                    {
+                        updateInstanceTransformData(instanceData, resolvedNodeDisplayTransforms[drawItem.sceneNodeIndex]);
+                    }
+                    else
+                    {
+                        instanceData = drawItem.instanceData;
+                    }
+                    selectedGeometryInstances.push_back(instanceData);
 
                     if (!selectedGeometryBatches.empty())
                     {
@@ -1067,9 +1157,15 @@
             }
             else if (geometryInstanceDataDirty)
             {
+                const std::vector<TransformState>& resolvedTransforms = resolveNodeDisplayTransforms();
                 for (std::size_t instanceIndex = 0; instanceIndex < selectedDrawOrder.size(); ++instanceIndex)
                 {
-                    selectedGeometryInstances[instanceIndex] = geometryDrawItems[selectedDrawOrder[instanceIndex]].instanceData;
+                    const std::size_t drawIndex = selectedDrawOrder[instanceIndex];
+                    const std::size_t targetNodeIndex = geometryDrawItems[drawIndex].sceneNodeIndex;
+                    if (targetNodeIndex < resolvedTransforms.size())
+                    {
+                        updateInstanceTransformData(selectedGeometryInstances[instanceIndex], resolvedTransforms[targetNodeIndex]);
+                    }
                 }
                 ++selectedGeometryInstanceDataVersion_;
             }
@@ -1528,12 +1624,14 @@
 
             if (uploadedGeometryInstanceVersions_[frameUploadSlot] != geometryInstanceDataVersion_)
             {
-                if (!geometryInstances.empty())
+                if (!geometryInstances.empty() && sceneGeometryInstanceBufferMapped_ != nullptr)
                 {
-                    std::memcpy(
-                        sceneGeometryInstanceBufferMapped_ + geometryInstanceFrameOffset,
-                        geometryInstances.data(),
-                        geometryInstances.size() * sizeof(GeometryInstanceData));
+                    GeometryInstanceData* dst = reinterpret_cast<GeometryInstanceData*>(sceneGeometryInstanceBufferMapped_ + geometryInstanceFrameOffset);
+                    const GeometryInstanceData* src = geometryInstances.data();
+                    RunRendererParallelFor(geometryInstances.size(), 512, [dst, src](std::size_t i)
+                    {
+                        dst[i] = src[i];
+                    });
                 }
                 else if (sceneGeometryInstanceBufferMapped_ != nullptr)
                 {

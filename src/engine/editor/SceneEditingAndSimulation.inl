@@ -751,6 +751,12 @@
             ss << "| **Frame Rate** | `" << fps << " FPS` (`" << smoothedFrameMs_ << " ms`) |\n";
             ss << "| **Simulation State** | `" << SimulationStatusLabel() << "` |\n";
             ss << "| **Physics Step** | `" << physicsStats.stepMilliseconds << " ms` (" << physicsStats.substeps << " substeps, " << physicsStats.bodyCount << " bodies) |\n";
+            ss << "| **CPU Total** | `" << statsSnapshot_.cpuTotalMs << " ms` |\n";
+            ss << "| **CPU Physics** | `" << statsSnapshot_.cpuPhysicsMs << " ms` |\n";
+            ss << "| **CPU Scene & Tasks** | `" << statsSnapshot_.cpuTasksMs << " ms` |\n";
+            ss << "| **CPU UI & Draw Prep** | `" << statsSnapshot_.cpuUiMs << " ms` |\n";
+            ss << "| **CPU Render Submit** | `" << statsSnapshot_.cpuRenderSubmitMs << " ms` |\n";
+            ss << "| **CPU Wait / Present** | `" << statsSnapshot_.cpuWaitMs << " ms` |\n";
             ss << "| **Total Scene Entities** | `" << SceneNodeCount(sceneRegistry_) << "` |\n";
             ss << "| **GPU Render Span** | `" << (gpuTimings.valid ? gpuTimings.frameMilliseconds : 0.0f) << " ms` |\n";
             ss << "| **GPU Culling Mode** | `" << (instancingStats.gpuCullingActive ? (instancingStats.occlusionCullingActive ? "Frustum + Current-Frame Hi-Z Occlusion" : "Frustum Only") : "Disabled") << "` |\n";
@@ -782,6 +788,14 @@
             ss << "{\n";
             ss << "  \"fps\": " << fps << ",\n";
             ss << "  \"frameMs\": " << smoothedFrameMs_ << ",\n";
+            ss << "  \"cpu\": {\n";
+            ss << "    \"totalMs\": " << statsSnapshot_.cpuTotalMs << ",\n";
+            ss << "    \"physicsMs\": " << statsSnapshot_.cpuPhysicsMs << ",\n";
+            ss << "    \"tasksMs\": " << statsSnapshot_.cpuTasksMs << ",\n";
+            ss << "    \"uiMs\": " << statsSnapshot_.cpuUiMs << ",\n";
+            ss << "    \"submitMs\": " << statsSnapshot_.cpuRenderSubmitMs << ",\n";
+            ss << "    \"waitMs\": " << statsSnapshot_.cpuWaitMs << "\n";
+            ss << "  },\n";
             ss << "  \"simulation\": {\n";
             ss << "    \"status\": \"" << SimulationStatusLabel() << "\",\n";
             ss << "    \"active\": " << (physicsStats.active ? "true" : "false") << ",\n";

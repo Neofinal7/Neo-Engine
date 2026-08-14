@@ -1,3 +1,10 @@
+#ifdef min
+#undef min
+#endif
+#ifdef max
+#undef max
+#endif
+
     class ObjectLayerPairFilterImpl final : public ObjectLayerPairFilter
     {
     public:
@@ -418,6 +425,22 @@
             // default while making stacked/contacting objects settle more decisively.
             PhysicsSettings physicsSettings = physicsSystem_.GetPhysicsSettings();
             physicsSettings.mNumPositionSteps = std::max<uint>(physicsSettings.mNumPositionSteps, 4u);
+            if (engineJobSystem_ != nullptr && engineJobSystem_->WorkerCount() > 0)
+            {
+                sharedJobSystem_ = std::make_unique<EngineJoltJobSystem>();
+                sharedJobSystem_->Initialize(*engineJobSystem_, cMaxPhysicsBarriers);
+                physicsJobSystem_ = sharedJobSystem_.get();
+            }
+            else
+            {
+                NEO_LOG_INFOF("Physics", "Using Jolt's fallback thread pool with %u thread(s).", GetPhysicsThreadCount());
+                fallbackJobSystem_ = std::make_unique<JobSystemThreadPool>(
+                    cMaxPhysicsJobs,
+                    cMaxPhysicsBarriers,
+                    static_cast<int>(GetPhysicsThreadCount()));
+                physicsJobSystem_ = fallbackJobSystem_.get();
+            }
+
             physicsSystem_.SetPhysicsSettings(physicsSettings);
 
             physicsSystem_.OptimizeBroadPhase();
@@ -432,13 +455,13 @@
 
         void Shutdown()
         {
-            const bool needsCleanup = initialized_ || factoryCreated_ || typesRegistered_ || !sceneBodies_.empty();
+            const bool needsCleanup = initialized_ || factoryCreated_ || typesRegistered_ || !sceneBodyRecords_.empty();
             if (!needsCleanup)
             {
                 return;
             }
 
-            NEO_LOG_INFOF("Physics", "Shutting down physics world. SceneBodies=%zu.", sceneBodies_.size());
+            NEO_LOG_INFOF("Physics", "Shutting down physics world. SceneBodies=%zu.", sceneBodyRecords_.size());
 
             ClearSceneBodies();
 
@@ -475,21 +498,21 @@
             {
                 NEO_LOG_WARNINGF("Physics", "Ignoring invalid physics delta time: %f.", deltaSeconds);
                 frameStats_.stepMilliseconds = 0.0;
-                frameStats_.bodyCount = static_cast<std::uint32_t>(sceneBodies_.size());
+                frameStats_.bodyCount = static_cast<std::uint32_t>(sceneBodyRecords_.size());
                 frameStats_.substeps = 0;
                 frameStats_.active = false;
                 return;
             }
 
             const auto stepStart = std::chrono::steady_clock::now();
-            accumulator_ = std::min(
-                accumulator_ + std::min(deltaSeconds, 0.25f),
-                kPhysicsFixedDelta * static_cast<float>(kPhysicsMaxSubsteps));
+            const float maxAcc = kPhysicsFixedDelta * static_cast<float>(kPhysicsMaxSubsteps);
+            const float clampedDelta = std::min(deltaSeconds, 0.25f);
+            accumulator_ = std::min(accumulator_ + clampedDelta, maxAcc);
             substepsThisFrame_ = 0;
 
             while (accumulator_ >= kPhysicsFixedDelta && substepsThisFrame_ < kPhysicsMaxSubsteps)
             {
-                previousSceneBodyPoses_ = currentSceneBodyPoses_;
+                std::swap(previousSceneBodyPoses_, currentSceneBodyPoses_);
                 physicsSystem_.Update(kPhysicsFixedDelta, 1, tempAllocator_.get(), physicsJobSystem_);
                 CaptureSceneBodyPoses(currentSceneBodyPoses_);
                 accumulator_ -= kPhysicsFixedDelta;
@@ -503,14 +526,14 @@
                 frameStats_.stepMilliseconds = durationMs;
                 frameStats_.substeps = static_cast<std::uint32_t>(substepsThisFrame_);
             }
-            frameStats_.bodyCount = static_cast<std::uint32_t>(sceneBodies_.size());
+            frameStats_.bodyCount = static_cast<std::uint32_t>(sceneBodyRecords_.size());
             frameStats_.active = true;
         }
 
         void MarkFrameInactive()
         {
             frameStats_.stepMilliseconds = 0.0;
-            frameStats_.bodyCount = static_cast<std::uint32_t>(sceneBodies_.size());
+            frameStats_.bodyCount = static_cast<std::uint32_t>(sceneBodyRecords_.size());
             frameStats_.substeps = 0;
             frameStats_.active = false;
         }
@@ -614,8 +637,6 @@
                 }
                 catch (...)
                 {
-                    // A malformed or unusually large collision mesh must not
-                    // take down the editor while rebuilding the scene.
                     return;
                 }
                 if (bodyShape == nullptr)
@@ -634,6 +655,11 @@
             });
 
             BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
+            sceneBodyRecords_.clear();
+            sceneBodyRecords_.reserve(preparedBodies.size());
+            sceneBodyLookup_.clear();
+            sceneBodyLookup_.reserve(preparedBodies.size());
+
             for (std::size_t preparedIndex = 0; preparedIndex < preparedBodies.size(); ++preparedIndex)
             {
                 const PreparedSceneBody& prepared = preparedBodies[preparedIndex];
@@ -645,9 +671,6 @@
                 std::array<float, 3> initialRotation = prepared.transform.rotation;
                 if (prepared.dynamicBody && prepared.physics.keepUpright)
                 {
-                    // Keep Upright is a world-space stability option. Do not let an
-                    // old tilted editor pose become the starting orientation of a
-                    // constrained body.
                     initialRotation[0] = 0.0f;
                     initialRotation[2] = 0.0f;
                 }
@@ -696,8 +719,14 @@
                     bodyInterface.SetLinearAndAngularVelocity(bodyId, Vec3::sZero(), Vec3::sZero());
                 }
                 const entt::id_type bodyKey = entt::to_integral(prepared.entity);
-                sceneBodies_.emplace(bodyKey, bodyId);
-                sceneBodyKeepUpright_[bodyKey] = prepared.dynamicBody && prepared.physics.keepUpright;
+                const std::uint32_t bodyIndex = static_cast<std::uint32_t>(sceneBodyRecords_.size());
+                PhysicsBodyRecord record{};
+                record.entityId = bodyKey;
+                record.entity = prepared.entity;
+                record.bodyId = bodyId;
+                record.keepUpright = prepared.dynamicBody && prepared.physics.keepUpright;
+                sceneBodyRecords_.push_back(record);
+                sceneBodyLookup_[bodyKey] = bodyIndex;
             }
 
             physicsSystem_.OptimizeBroadPhase();
@@ -705,23 +734,23 @@
             previousSceneBodyPoses_ = currentSceneBodyPoses_;
             accumulator_ = 0.0f;
             substepsThisFrame_ = 0;
-            frameStats_.bodyCount = static_cast<std::uint32_t>(sceneBodies_.size());
+            frameStats_.bodyCount = static_cast<std::uint32_t>(sceneBodyRecords_.size());
             frameStats_.substeps = 0;
-            NEO_LOG_INFOF("Physics", "Scene physics rebuild complete. Candidates=%zu Bodies=%zu CollisionMeshes=%zu.", candidateEntities.size(), sceneBodies_.size(), uniqueCollisionMeshPaths.size());
+            NEO_LOG_INFOF("Physics", "Scene physics rebuild complete. Candidates=%zu Bodies=%zu CollisionMeshes=%zu.", candidateEntities.size(), sceneBodyRecords_.size(), uniqueCollisionMeshPaths.size());
         }
 
         void ClearSceneBodies()
         {
-            if (!sceneBodies_.empty())
+            if (!sceneBodyRecords_.empty())
             {
-                NEO_LOG_DEBUGF("Physics", "Clearing %zu scene physics body(ies).", sceneBodies_.size());
+                NEO_LOG_DEBUGF("Physics", "Clearing %zu scene physics body(ies).", sceneBodyRecords_.size());
             }
-            if (!initialized_ || sceneBodies_.empty())
+            if (!initialized_ || sceneBodyRecords_.empty())
             {
-                sceneBodies_.clear();
+                sceneBodyRecords_.clear();
+                sceneBodyLookup_.clear();
                 currentSceneBodyPoses_.clear();
                 previousSceneBodyPoses_.clear();
-                sceneBodyKeepUpright_.clear();
                 accumulator_ = 0.0f;
                 substepsThisFrame_ = 0;
                 frameStats_.bodyCount = 0;
@@ -730,15 +759,15 @@
             }
 
             BodyInterface& bodyInterface = physicsSystem_.GetBodyInterface();
-            for (const auto& pair : sceneBodies_)
+            for (const PhysicsBodyRecord& record : sceneBodyRecords_)
             {
-                bodyInterface.RemoveBody(pair.second);
-                bodyInterface.DestroyBody(pair.second);
+                bodyInterface.RemoveBody(record.bodyId);
+                bodyInterface.DestroyBody(record.bodyId);
             }
-            sceneBodies_.clear();
+            sceneBodyRecords_.clear();
+            sceneBodyLookup_.clear();
             currentSceneBodyPoses_.clear();
             previousSceneBodyPoses_.clear();
-            sceneBodyKeepUpright_.clear();
             accumulator_ = 0.0f;
             substepsThisFrame_ = 0;
             frameStats_.bodyCount = 0;
@@ -747,44 +776,49 @@
 
         bool TryGetSceneBodyTransform(entt::entity entity, TransformState& outTransform) const
         {
-            if (!initialized_)
+            if (!initialized_ || entity == entt::null)
             {
                 return false;
             }
 
-            const BodyID* bodyId = FindBodyId(entity);
-            if (bodyId == nullptr)
+            const auto it = sceneBodyLookup_.find(entt::to_integral(entity));
+            if (it == sceneBodyLookup_.end())
             {
                 return false;
             }
 
-            const entt::id_type bodyKey = entt::to_integral(entity);
-            const auto currentPose = currentSceneBodyPoses_.find(bodyKey);
-            if (currentPose != currentSceneBodyPoses_.end() && currentPose->second.valid)
+            const std::uint32_t bodyIndex = it->second;
+            if (bodyIndex >= currentSceneBodyPoses_.size())
             {
-                PhysicsPose renderPose = currentPose->second;
-                const auto previousPose = previousSceneBodyPoses_.find(bodyKey);
-                if (previousPose != previousSceneBodyPoses_.end() && previousPose->second.valid)
+                return false;
+            }
+
+            const PhysicsPose& currentPose = currentSceneBodyPoses_[bodyIndex];
+            if (currentPose.valid)
+            {
+                PhysicsPose renderPose = currentPose;
+                if (bodyIndex < previousSceneBodyPoses_.size() && previousSceneBodyPoses_[bodyIndex].valid)
                 {
                     const float alpha = std::clamp(accumulator_ / kPhysicsFixedDelta, 0.0f, 1.0f);
+                    const PhysicsPose& previousPose = previousSceneBodyPoses_[bodyIndex];
                     renderPose.position = RVec3(
-                        previousPose->second.position.GetX()
-                            + (renderPose.position.GetX() - previousPose->second.position.GetX()) * alpha,
-                        previousPose->second.position.GetY()
-                            + (renderPose.position.GetY() - previousPose->second.position.GetY()) * alpha,
-                        previousPose->second.position.GetZ()
-                            + (renderPose.position.GetZ() - previousPose->second.position.GetZ()) * alpha);
-                    renderPose.rotation = previousPose->second.rotation.SLERP(renderPose.rotation, alpha);
+                        previousPose.position.GetX()
+                            + (renderPose.position.GetX() - previousPose.position.GetX()) * alpha,
+                        previousPose.position.GetY()
+                            + (renderPose.position.GetY() - previousPose.position.GetY()) * alpha,
+                        previousPose.position.GetZ()
+                            + (renderPose.position.GetZ() - previousPose.position.GetZ()) * alpha);
+                    renderPose.rotation = previousPose.rotation.SLERP(renderPose.rotation, alpha);
                 }
                 return TryConvertBodyPose(renderPose, outTransform);
             }
 
             PhysicsPose pose;
-            if (!TryReadBodyPose(*bodyId, pose))
+            if (!TryReadBodyPose(sceneBodyRecords_[bodyIndex].bodyId, pose))
             {
                 return false;
             }
-            pose.keepUpright = SceneBodyKeepsUpright(bodyKey);
+            pose.keepUpright = sceneBodyRecords_[bodyIndex].keepUpright;
             return TryConvertBodyPose(pose, outTransform);
         }
 
@@ -796,14 +830,53 @@
             outTransforms.resize(entities.size());
             outValid.resize(entities.size());
             std::fill(outValid.begin(), outValid.end(), 0u);
-            if (!initialized_ || entities.empty())
+            if (!initialized_ || entities.empty() || sceneBodyRecords_.empty())
             {
                 return;
             }
 
-            RunPhysicsParallelFor(entities.size(), 64, [&](std::size_t index)
+            const float alpha = std::clamp(accumulator_ / kPhysicsFixedDelta, 0.0f, 1.0f);
+            RunPhysicsParallelFor(entities.size(), 128, [&](std::size_t index)
             {
-                if (TryGetSceneBodyTransform(entities[index], outTransforms[index]))
+                const entt::entity entity = entities[index];
+                if (entity == entt::null)
+                {
+                    return;
+                }
+
+                const auto it = sceneBodyLookup_.find(entt::to_integral(entity));
+                if (it == sceneBodyLookup_.end())
+                {
+                    return;
+                }
+
+                const std::uint32_t bodyIndex = it->second;
+                if (bodyIndex >= currentSceneBodyPoses_.size())
+                {
+                    return;
+                }
+
+                const PhysicsPose& currentPose = currentSceneBodyPoses_[bodyIndex];
+                if (!currentPose.valid)
+                {
+                    return;
+                }
+
+                PhysicsPose renderPose = currentPose;
+                if (bodyIndex < previousSceneBodyPoses_.size() && previousSceneBodyPoses_[bodyIndex].valid)
+                {
+                    const PhysicsPose& previousPose = previousSceneBodyPoses_[bodyIndex];
+                    renderPose.position = RVec3(
+                        previousPose.position.GetX()
+                            + (renderPose.position.GetX() - previousPose.position.GetX()) * alpha,
+                        previousPose.position.GetY()
+                            + (renderPose.position.GetY() - previousPose.position.GetY()) * alpha,
+                        previousPose.position.GetZ()
+                            + (renderPose.position.GetZ() - previousPose.position.GetZ()) * alpha);
+                    renderPose.rotation = previousPose.rotation.SLERP(renderPose.rotation, alpha);
+                }
+
+                if (TryConvertBodyPose(renderPose, outTransforms[index]))
                 {
                     outValid[index] = 1u;
                 }
@@ -812,7 +885,7 @@
 
         Vec3 GetSceneBodyVelocity(entt::entity entity) const
         {
-            if (!initialized_)
+            if (!initialized_ || entity == entt::null)
             {
                 return Vec3::sZero();
             }
@@ -823,7 +896,7 @@
 
         void SetSceneBodyTransform(entt::entity entity, const TransformState& transform)
         {
-            if (!initialized_)
+            if (!initialized_ || entity == entt::null)
             {
                 return;
             }
@@ -873,9 +946,19 @@
             pose.rotation = ToPhysicsRotation(physicsRotation);
             pose.keepUpright = SceneBodyKeepsUpright(entt::to_integral(entity));
             pose.valid = true;
-            const entt::id_type bodyKey = entt::to_integral(entity);
-            currentSceneBodyPoses_[bodyKey] = pose;
-            previousSceneBodyPoses_[bodyKey] = pose;
+            const auto it = sceneBodyLookup_.find(entt::to_integral(entity));
+            if (it != sceneBodyLookup_.end())
+            {
+                const std::uint32_t bodyIndex = it->second;
+                if (bodyIndex < currentSceneBodyPoses_.size())
+                {
+                    currentSceneBodyPoses_[bodyIndex] = pose;
+                }
+                if (bodyIndex < previousSceneBodyPoses_.size())
+                {
+                    previousSceneBodyPoses_[bodyIndex] = pose;
+                }
+            }
         }
 
         void SetSceneBodyVelocity(entt::entity entity, const Vec3& linearVelocity, const Vec3& angularVelocity)
@@ -1015,8 +1098,12 @@
 
         const BodyID* FindBodyId(entt::entity entity) const
         {
-            const auto it = sceneBodies_.find(entt::to_integral(entity));
-            return it != sceneBodies_.end() ? &it->second : nullptr;
+            if (entity == entt::null)
+            {
+                return nullptr;
+            }
+            const auto it = sceneBodyLookup_.find(entt::to_integral(entity));
+            return it != sceneBodyLookup_.end() ? &sceneBodyRecords_[it->second].bodyId : nullptr;
         }
 
         template <typename Fn>
@@ -1051,19 +1138,23 @@
             engineJobSystem_->ParallelFor(0, itemCount, grainSize, std::forward<Fn>(fn));
         }
 
-        void CaptureSceneBodyPoses(std::unordered_map<entt::id_type, PhysicsPose>& outPoses) const
+        void CaptureSceneBodyPoses(std::vector<PhysicsPose>& outPoses) const
         {
-            outPoses.clear();
-            outPoses.reserve(sceneBodies_.size());
-            for (const auto& pair : sceneBodies_)
+            outPoses.resize(sceneBodyRecords_.size());
+            RunPhysicsParallelFor(sceneBodyRecords_.size(), 128, [&](std::size_t index)
             {
+                const PhysicsBodyRecord& record = sceneBodyRecords_[index];
                 PhysicsPose pose;
-                if (TryReadBodyPose(pair.second, pose))
+                if (TryReadBodyPose(record.bodyId, pose))
                 {
-                    pose.keepUpright = SceneBodyKeepsUpright(pair.first);
-                    outPoses.emplace(pair.first, pose);
+                    pose.keepUpright = record.keepUpright;
+                    outPoses[index] = pose;
                 }
-            }
+                else
+                {
+                    outPoses[index] = {};
+                }
+            });
         }
 
         bool TryReadBodyPose(const BodyID& bodyId, PhysicsPose& outPose) const
@@ -1130,8 +1221,8 @@
 
         bool SceneBodyKeepsUpright(entt::id_type bodyKey) const
         {
-            const auto it = sceneBodyKeepUpright_.find(bodyKey);
-            return it != sceneBodyKeepUpright_.end() && it->second;
+            const auto it = sceneBodyLookup_.find(bodyKey);
+            return it != sceneBodyLookup_.end() && sceneBodyRecords_[it->second].keepUpright;
         }
 
         static std::string MeshCollisionKey(const std::string& assetPath)
@@ -1553,7 +1644,7 @@
                 std::max(0.025f, std::abs(node.transform.scale[2]) * 0.5f)));
         }
 
-        BPLayerInterfaceImpl broadPhaseLayerInterface_;
+            BPLayerInterfaceImpl broadPhaseLayerInterface_;
         ObjectVsBroadPhaseLayerFilterImpl objectVsBroadPhaseLayerFilter_;
         ObjectLayerPairFilterImpl objectLayerPairFilter_;
         PhysicsSystem physicsSystem_;
@@ -1565,13 +1656,20 @@
         bool initialized_ = false;
         bool factoryCreated_ = false;
         bool typesRegistered_ = false;
-        std::unordered_map<entt::id_type, BodyID> sceneBodies_{};
-        std::unordered_map<entt::id_type, PhysicsPose> currentSceneBodyPoses_{};
-        std::unordered_map<entt::id_type, PhysicsPose> previousSceneBodyPoses_{};
-        std::unordered_map<entt::id_type, bool> sceneBodyKeepUpright_{};
+        struct PhysicsBodyRecord
+        {
+            entt::id_type entityId = 0;
+            entt::entity entity = entt::null;
+            BodyID bodyId{};
+            bool keepUpright = false;
+        };
+
+        std::vector<PhysicsBodyRecord> sceneBodyRecords_{};
+        std::unordered_map<entt::id_type, std::uint32_t> sceneBodyLookup_{};
+        std::vector<PhysicsPose> currentSceneBodyPoses_{};
+        std::vector<PhysicsPose> previousSceneBodyPoses_{};
         std::unordered_map<std::string, CollisionMeshCacheEntry> collisionMeshCache_{};
         float accumulator_ = 0.0f;
         int substepsThisFrame_ = 0;
         FrameStats frameStats_{};
     };
-

@@ -5697,34 +5697,45 @@
 
             if (ImGui::BeginChild("##OutlinerList", ImVec2(0.0f, 0.0f), false))
             {
-                BuildSceneNodeViewSnapshot(sceneRegistry_, outlinerSceneNodeSnapshot_);
-                outlinerVisibleSceneNodeSnapshot_.clear();
-                outlinerVisibleSceneNodeSnapshot_.reserve(outlinerSceneNodeSnapshot_.size());
-                for (const SceneNodeViewSnapshotEntry& snapshot : outlinerSceneNodeSnapshot_)
-                {
-                    const entt::entity entity = snapshot.entity;
-                    const SceneNodeState* node = snapshot.state;
-                    if (entity == entt::null
-                        || node == nullptr
-                        || node->kind == SceneNodeKind::EditorCamera
-                        || sceneRegistry_.all_of<RuntimeOnlySceneNodeTag>(entity))
-                    {
-                        continue;
-                    }
+                const std::size_t currentRegistrySize = sceneRegistry_.view<const SceneNodeState>().size();
+                const bool outlinerNeedsRebuild = (outlinerCacheEpoch_ != editorUndoSequence_)
+                    || (outlinerCacheQuery_ != outlinerQuery)
+                    || (outlinerCacheRegistrySize_ != currentRegistrySize);
 
-                    if (!outlinerQuery.empty())
+                if (outlinerNeedsRebuild)
+                {
+                    BuildSceneNodeViewSnapshot(sceneRegistry_, outlinerSceneNodeSnapshot_);
+                    outlinerVisibleSceneNodeSnapshot_.clear();
+                    outlinerVisibleSceneNodeSnapshot_.reserve(outlinerSceneNodeSnapshot_.size());
+                    for (const SceneNodeViewSnapshotEntry& snapshot : outlinerSceneNodeSnapshot_)
                     {
-                        const std::string searchKey = ToLowerAsciiCopy(
-                            node->name + "\n"
-                            + SceneNodeKindLabel(node->kind) + "\n"
-                            + node->assetPath);
-                        if (searchKey.find(outlinerQuery) == std::string::npos)
+                        const entt::entity entity = snapshot.entity;
+                        const SceneNodeState* node = snapshot.state;
+                        if (entity == entt::null
+                            || node == nullptr
+                            || node->kind == SceneNodeKind::EditorCamera
+                            || sceneRegistry_.all_of<RuntimeOnlySceneNodeTag>(entity))
                         {
                             continue;
                         }
-                    }
 
-                    outlinerVisibleSceneNodeSnapshot_.push_back(snapshot);
+                        if (!outlinerQuery.empty())
+                        {
+                            const std::string searchKey = ToLowerAsciiCopy(
+                                node->name + "\n"
+                                + SceneNodeKindLabel(node->kind) + "\n"
+                                + node->assetPath);
+                            if (searchKey.find(outlinerQuery) == std::string::npos)
+                            {
+                                continue;
+                            }
+                        }
+
+                        outlinerVisibleSceneNodeSnapshot_.push_back(snapshot);
+                    }
+                    outlinerCacheEpoch_ = editorUndoSequence_;
+                    outlinerCacheQuery_ = outlinerQuery;
+                    outlinerCacheRegistrySize_ = currentRegistrySize;
                 }
 
                 ImGuiListClipper outlinerClipper;
