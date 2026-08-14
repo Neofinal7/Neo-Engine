@@ -2112,25 +2112,6 @@
         StatsDisplayMode statsDisplayMode_ = StatsDisplayMode::FpsAndMs;
 
         float smoothedFrameMs_ = 0.0f;
-        float smoothedCpuPhysicsMs_ = 0.0f;
-        float smoothedCpuTasksMs_ = 0.0f;
-        float smoothedCpuUiMs_ = 0.0f;
-        float smoothedCpuRenderSubmitMs_ = 0.0f;
-        float smoothedCpuWaitMs_ = 0.0f;
-
-        float smoothedGpuTotalMs_ = 0.0f;
-        float smoothedGpuCullingMs_ = 0.0f;
-        float smoothedGpuGeometryMs_ = 0.0f;
-        float smoothedGpuLightingMs_ = 0.0f;
-        float smoothedGpuSmaaMs_ = 0.0f;
-        float smoothedGpuPostMs_ = 0.0f;
-        float smoothedGpuSelectionMs_ = 0.0f;
-        float smoothedGpuLinesMs_ = 0.0f;
-        float smoothedGpuUiMs_ = 0.0f;
-        float smoothedGpuSetupMs_ = 0.0f;
-        float smoothedGpuOtherMs_ = 0.0f;
-        float smoothedGpuOverheadMs_ = 0.0f;
-        std::unordered_map<std::string, float> smoothedGpuPasses_{};
 
         struct GpuPassTimingSnapshot
         {
@@ -2176,8 +2157,36 @@
             bool gpuValid = false;
         };
 
+        struct StatsAccumulator
+        {
+            float elapsedSeconds = 0.0f;
+            uint32_t frameCount = 0;
+
+            float accumulatedCpuPhysicsMs = 0.0f;
+            float accumulatedCpuTasksMs = 0.0f;
+            float accumulatedCpuUiMs = 0.0f;
+            float accumulatedCpuRenderSubmitMs = 0.0f;
+            float accumulatedCpuWaitMs = 0.0f;
+
+            uint32_t gpuSampleCount = 0;
+            float accumulatedGpuTotalMs = 0.0f;
+            float accumulatedGpuCullingMs = 0.0f;
+            float accumulatedGpuGeometryMs = 0.0f;
+            float accumulatedGpuLightingMs = 0.0f;
+            float accumulatedGpuSmaaMs = 0.0f;
+            float accumulatedGpuPostMs = 0.0f;
+            float accumulatedGpuSelectionMs = 0.0f;
+            float accumulatedGpuLinesMs = 0.0f;
+            float accumulatedGpuUiMs = 0.0f;
+            float accumulatedGpuSetupMs = 0.0f;
+            float accumulatedGpuOtherMs = 0.0f;
+            float accumulatedGpuOverheadMs = 0.0f;
+            std::unordered_map<std::string, std::pair<float, uint32_t>> accumulatedGpuPasses{};
+        };
+
         StatsDisplaySnapshot statsSnapshot_{};
-        float statsSnapshotTimer_ = 0.0f;
+        StatsAccumulator statsAccumulator_{};
+        float statsRefreshInterval_ = 0.10f;
 
         bool dockLayoutInitialized_ = false;
 

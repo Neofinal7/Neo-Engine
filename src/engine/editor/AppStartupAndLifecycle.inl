@@ -193,6 +193,7 @@
 
                             const auto uiStart = std::chrono::steady_clock::now();
                             renderer_.BeginFrame();
+                            UpdateStatsSnapshot(frameContext->deltaSeconds);
                             BuildUi(frameContext->deltaSeconds);
                             const auto uiEnd = std::chrono::steady_clock::now();
                             stageUiMs = std::chrono::duration<float, std::milli>(uiEnd - uiStart).count();
@@ -210,27 +211,14 @@
                     const auto pacingEnd = std::chrono::steady_clock::now();
                     const float pacingDurationMs = std::chrono::duration<float, std::milli>(pacingEnd - pacingStart).count();
 
-                    const float statsSmoothing = std::clamp(frameContext->deltaSeconds * 12.0f, 0.0f, 1.0f);
                     const float physicsStepMs = static_cast<float>(physics_.GetFrameStats().stepMilliseconds);
                     const float nonPhysicsTasksMs = std::max(0.0f, frameTasksDurationMs - physicsStepMs);
 
-                    auto smoothTiming = [statsSmoothing](float& smoothed, float instant)
-                    {
-                        if (smoothed <= 0.0f)
-                        {
-                            smoothed = instant;
-                        }
-                        else
-                        {
-                            smoothed += (instant - smoothed) * statsSmoothing;
-                        }
-                    };
-
-                    smoothTiming(smoothedCpuPhysicsMs_, physicsStepMs);
-                    smoothTiming(smoothedCpuTasksMs_, nonPhysicsTasksMs);
-                    smoothTiming(smoothedCpuUiMs_, stageUiMs);
-                    smoothTiming(smoothedCpuRenderSubmitMs_, stageSubmitMs);
-                    smoothTiming(smoothedCpuWaitMs_, pacingDurationMs);
+                    statsAccumulator_.accumulatedCpuPhysicsMs += physicsStepMs;
+                    statsAccumulator_.accumulatedCpuTasksMs += nonPhysicsTasksMs;
+                    statsAccumulator_.accumulatedCpuUiMs += stageUiMs;
+                    statsAccumulator_.accumulatedCpuRenderSubmitMs += stageSubmitMs;
+                    statsAccumulator_.accumulatedCpuWaitMs += pacingDurationMs;
 
                     if (launchOptions_.testStatsFrames > 0 && !projectLoadActive_ && currentProject_.IsValid())
                     {

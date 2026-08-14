@@ -2,6 +2,7 @@
 #include "neo/core/Log.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace Neo::Core
 {
@@ -29,8 +30,15 @@ namespace Neo::Core
 
         if (deltaSeconds > 0.0)
         {
-            constexpr double kSmoothing = 0.10;
-            smoothedDeltaSeconds_ = smoothedDeltaSeconds_ * (1.0 - kSmoothing) + deltaSeconds * kSmoothing;
+            if (smoothedDeltaSeconds_ <= 0.0)
+            {
+                smoothedDeltaSeconds_ = deltaSeconds;
+            }
+            else
+            {
+                const double smoothing = std::clamp(1.0 - std::exp(-deltaSeconds * 20.0), 0.0, 1.0);
+                smoothedDeltaSeconds_ = smoothedDeltaSeconds_ * (1.0 - smoothing) + deltaSeconds * smoothing;
+            }
         }
 
         ++frameIndex_;

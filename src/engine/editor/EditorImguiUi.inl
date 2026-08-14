@@ -4636,8 +4636,6 @@
         void UpdateStatsSnapshot(float deltaSeconds)
         {
             const auto& gpuTimings = renderer_.GpuTimings();
-            const auto& instancingStats = renderer_.CurrentInstancingStats();
-            const auto& physicsStats = physics_.GetFrameStats();
 
             auto sumGpuTimings = [&](std::initializer_list<std::string_view> passNames) -> double
             {
@@ -4655,21 +4653,12 @@
                 return total;
             };
 
-            const float statsSmoothing = std::clamp(deltaSeconds * 6.0f, 0.0f, 1.0f);
-            auto smoothVal = [statsSmoothing](float& smoothed, float instant)
-            {
-                if (smoothed <= 0.0f)
-                {
-                    smoothed = instant;
-                }
-                else
-                {
-                    smoothed += (instant - smoothed) * statsSmoothing;
-                }
-            };
+            statsAccumulator_.elapsedSeconds += std::max(0.0f, deltaSeconds);
+            statsAccumulator_.frameCount++;
 
             if (gpuTimings.valid)
             {
+                statsAccumulator_.gpuSampleCount++;
                 const float instantGpuTotal = static_cast<float>(gpuTimings.frameMilliseconds);
                 const float instantCulling = static_cast<float>(sumGpuTimings({ "GPU Frustum Culling", "Hi-Z Depth Pyramid" }));
                 const float instantGeometry = static_cast<float>(sumGpuTimings({ "Occluder Depth Prepass", "Geometry" }));
@@ -4685,129 +4674,141 @@
                 for (const Dx12Renderer::GpuPassTiming& pass : gpuTimings.passes)
                 {
                     sumAllPasses += pass.milliseconds;
-                    float& passSmoothed = smoothedGpuPasses_[pass.name];
-                    smoothVal(passSmoothed, static_cast<float>(pass.milliseconds));
-                }
-
-                // Decay passes that were active previously but did not run this frame
-                for (auto& [name, smoothed] : smoothedGpuPasses_)
-                {
-                    bool found = false;
-                    for (const Dx12Renderer::GpuPassTiming& pass : gpuTimings.passes)
-                    {
-                        if (pass.name == name)
-                        {
-                            found = true;
-                            break;
-                        }
-                    }
-                    if (!found)
-                    {
-                        smoothed += (0.0f - smoothed) * statsSmoothing;
-                        if (smoothed < 0.001f)
-                        {
-                            smoothed = 0.0f;
-                        }
-                    }
+                    auto& passAccum = statsAccumulator_.accumulatedGpuPasses[pass.name];
+                    passAccum.first += static_cast<float>(pass.milliseconds);
+                    passAccum.second++;
                 }
 
                 const float categorized = instantCulling + instantGeometry + instantLighting + instantSmaa + instantPost + instantSelection + instantLines + instantUi + instantSetup;
                 const float instantOther = std::max(0.0f, static_cast<float>(sumAllPasses) - categorized);
                 const float instantOverhead = std::max(0.0f, instantGpuTotal - static_cast<float>(sumAllPasses));
 
-                smoothVal(smoothedGpuTotalMs_, instantGpuTotal);
-                smoothVal(smoothedGpuCullingMs_, instantCulling);
-                smoothVal(smoothedGpuGeometryMs_, instantGeometry);
-                smoothVal(smoothedGpuLightingMs_, instantLighting);
-                smoothVal(smoothedGpuSmaaMs_, instantSmaa);
-                smoothVal(smoothedGpuPostMs_, instantPost);
-                smoothVal(smoothedGpuSelectionMs_, instantSelection);
-                smoothVal(smoothedGpuLinesMs_, instantLines);
-                smoothVal(smoothedGpuUiMs_, instantUi);
-                smoothVal(smoothedGpuSetupMs_, instantSetup);
-                smoothVal(smoothedGpuOtherMs_, instantOther);
-                smoothVal(smoothedGpuOverheadMs_, instantOverhead);
+                statsAccumulator_.accumulatedGpuTotalMs += instantGpuTotal;
+                statsAccumulator_.accumulatedGpuCullingMs += instantCulling;
+                statsAccumulator_.accumulatedGpuGeometryMs += instantGeometry;
+                statsAccumulator_.accumulatedGpuLightingMs += instantLighting;
+                statsAccumulator_.accumulatedGpuSmaaMs += instantSmaa;
+                statsAccumulator_.accumulatedGpuPostMs += instantPost;
+                statsAccumulator_.accumulatedGpuSelectionMs += instantSelection;
+                statsAccumulator_.accumulatedGpuLinesMs += instantLines;
+                statsAccumulator_.accumulatedGpuUiMs += instantUi;
+                statsAccumulator_.accumulatedGpuSetupMs += instantSetup;
+                statsAccumulator_.accumulatedGpuOtherMs += instantOther;
+                statsAccumulator_.accumulatedGpuOverheadMs += instantOverhead;
             }
 
-            statsSnapshotTimer_ += deltaSeconds;
-            if (statsSnapshotTimer_ >= 0.16f || statsSnapshot_.frameMs <= 0.0f)
+            if (statsAccumulator_.elapsedSeconds >= statsRefreshInterval_ || statsSnapshot_.frameMs <= 0.0f)
             {
-                statsSnapshotTimer_ = 0.0f;
+                const float dt = std::max(0.000001f, statsAccumulator_.elapsedSeconds);
+                const float frames = static_cast<float>(std::max(1u, statsAccumulator_.frameCount));
 
-                statsSnapshot_.frameMs = smoothedFrameMs_;
-                statsSnapshot_.fps = smoothedFrameMs_ > 0.0001f ? (1000.0f / smoothedFrameMs_) : 0.0f;
+                statsSnapshot_.frameMs = (dt / frames) * 1000.0f;
+                statsSnapshot_.fps = frames / dt;
+                smoothedFrameMs_ = statsSnapshot_.frameMs;
 
-                statsSnapshot_.cpuPhysicsMs = smoothedCpuPhysicsMs_;
-                statsSnapshot_.cpuTasksMs = smoothedCpuTasksMs_;
-                statsSnapshot_.cpuUiMs = smoothedCpuUiMs_;
-                statsSnapshot_.cpuRenderSubmitMs = smoothedCpuRenderSubmitMs_;
-                statsSnapshot_.cpuWaitMs = smoothedCpuWaitMs_;
-                statsSnapshot_.cpuTotalMs = smoothedCpuPhysicsMs_ + smoothedCpuTasksMs_ + smoothedCpuUiMs_ + smoothedCpuRenderSubmitMs_ + smoothedCpuWaitMs_;
+                statsSnapshot_.cpuPhysicsMs = statsAccumulator_.accumulatedCpuPhysicsMs / frames;
+                statsSnapshot_.cpuTasksMs = statsAccumulator_.accumulatedCpuTasksMs / frames;
+                statsSnapshot_.cpuUiMs = statsAccumulator_.accumulatedCpuUiMs / frames;
+                statsSnapshot_.cpuRenderSubmitMs = statsAccumulator_.accumulatedCpuRenderSubmitMs / frames;
+                statsSnapshot_.cpuWaitMs = statsAccumulator_.accumulatedCpuWaitMs / frames;
+                statsSnapshot_.cpuTotalMs = statsSnapshot_.cpuPhysicsMs + statsSnapshot_.cpuTasksMs + statsSnapshot_.cpuUiMs + statsSnapshot_.cpuRenderSubmitMs + statsSnapshot_.cpuWaitMs;
 
-                statsSnapshot_.gpuValid = gpuTimings.valid;
-                statsSnapshot_.gpuTotalMs = smoothedGpuTotalMs_;
-                statsSnapshot_.gpuCullingMs = smoothedGpuCullingMs_;
-                statsSnapshot_.gpuGeometryMs = smoothedGpuGeometryMs_;
-                statsSnapshot_.gpuLightingMs = smoothedGpuLightingMs_;
-                statsSnapshot_.gpuSmaaMs = smoothedGpuSmaaMs_;
-                statsSnapshot_.gpuPostMs = smoothedGpuPostMs_;
-                statsSnapshot_.gpuSelectionMs = smoothedGpuSelectionMs_;
-                statsSnapshot_.gpuLinesMs = smoothedGpuLinesMs_;
-                statsSnapshot_.gpuUiMs = smoothedGpuUiMs_;
-                statsSnapshot_.gpuSetupMs = smoothedGpuSetupMs_;
-                statsSnapshot_.gpuOtherMs = smoothedGpuOtherMs_;
-                statsSnapshot_.gpuOverheadMs = smoothedGpuOverheadMs_;
-
-                statsSnapshot_.gpuPasses.clear();
-                static constexpr std::string_view kCanonicalPassOrder[] =
+                if (statsAccumulator_.gpuSampleCount > 0)
                 {
-                    "Frame Setup / Clear",
-                    "Occluder Depth Prepass",
-                    "Hi-Z Depth Pyramid",
-                    "GPU Frustum Culling",
-                    "Geometry",
-                    "Selection Stencil",
-                    "Lighting",
-                    "SMAA Edge Detection",
-                    "SMAA Blend Weights",
-                    "SMAA Neighborhood Blend",
-                    "Tonemap",
-                    "Presentation Copy",
-                    "Selection Outline",
-                    "Scene Lines",
-                    "Overlay Lines",
-                    "Editor UI",
-                    "Render Graph Barriers",
-                    "Present Transition"
-                };
+                    const float gpuSamples = static_cast<float>(statsAccumulator_.gpuSampleCount);
+                    statsSnapshot_.gpuValid = true;
+                    statsSnapshot_.gpuTotalMs = statsAccumulator_.accumulatedGpuTotalMs / gpuSamples;
+                    statsSnapshot_.gpuCullingMs = statsAccumulator_.accumulatedGpuCullingMs / gpuSamples;
+                    statsSnapshot_.gpuGeometryMs = statsAccumulator_.accumulatedGpuGeometryMs / gpuSamples;
+                    statsSnapshot_.gpuLightingMs = statsAccumulator_.accumulatedGpuLightingMs / gpuSamples;
+                    statsSnapshot_.gpuSmaaMs = statsAccumulator_.accumulatedGpuSmaaMs / gpuSamples;
+                    statsSnapshot_.gpuPostMs = statsAccumulator_.accumulatedGpuPostMs / gpuSamples;
+                    statsSnapshot_.gpuSelectionMs = statsAccumulator_.accumulatedGpuSelectionMs / gpuSamples;
+                    statsSnapshot_.gpuLinesMs = statsAccumulator_.accumulatedGpuLinesMs / gpuSamples;
+                    statsSnapshot_.gpuUiMs = statsAccumulator_.accumulatedGpuUiMs / gpuSamples;
+                    statsSnapshot_.gpuSetupMs = statsAccumulator_.accumulatedGpuSetupMs / gpuSamples;
+                    statsSnapshot_.gpuOtherMs = statsAccumulator_.accumulatedGpuOtherMs / gpuSamples;
+                    statsSnapshot_.gpuOverheadMs = statsAccumulator_.accumulatedGpuOverheadMs / gpuSamples;
 
-                for (const std::string_view canonicalName : kCanonicalPassOrder)
-                {
-                    auto it = smoothedGpuPasses_.find(std::string(canonicalName));
-                    if (it != smoothedGpuPasses_.end() && it->second >= 0.005f)
+                    statsSnapshot_.gpuPasses.clear();
+                    static constexpr std::string_view kCanonicalPassOrder[] =
                     {
-                        statsSnapshot_.gpuPasses.push_back({ it->first, it->second });
-                    }
-                }
-                for (const auto& [name, ms] : smoothedGpuPasses_)
-                {
-                    if (ms >= 0.005f)
+                        "Frame Setup / Clear",
+                        "Occluder Depth Prepass",
+                        "Hi-Z Depth Pyramid",
+                        "GPU Frustum Culling",
+                        "Geometry",
+                        "Selection Stencil",
+                        "Lighting",
+                        "SMAA Edge Detection",
+                        "SMAA Blend Weights",
+                        "SMAA Neighborhood Blend",
+                        "Tonemap",
+                        "Presentation Copy",
+                        "Selection Outline",
+                        "Scene Lines",
+                        "Overlay Lines",
+                        "Editor UI",
+                        "Render Graph Barriers",
+                        "Present Transition"
+                    };
+
+                    for (const std::string_view canonicalName : kCanonicalPassOrder)
                     {
-                        bool inCanonical = false;
-                        for (const std::string_view canonicalName : kCanonicalPassOrder)
+                        auto it = statsAccumulator_.accumulatedGpuPasses.find(std::string(canonicalName));
+                        if (it != statsAccumulator_.accumulatedGpuPasses.end() && it->second.second > 0)
                         {
-                            if (name == canonicalName)
+                            const float avgMs = it->second.first / static_cast<float>(it->second.second);
+                            if (avgMs >= 0.005f)
                             {
-                                inCanonical = true;
-                                break;
+                                statsSnapshot_.gpuPasses.push_back({ it->first, avgMs });
                             }
                         }
-                        if (!inCanonical)
+                    }
+                    for (const auto& [name, passAccum] : statsAccumulator_.accumulatedGpuPasses)
+                    {
+                        if (passAccum.second > 0)
                         {
-                            statsSnapshot_.gpuPasses.push_back({ name, ms });
+                            const float avgMs = passAccum.first / static_cast<float>(passAccum.second);
+                            if (avgMs >= 0.005f)
+                            {
+                                bool inCanonical = false;
+                                for (const std::string_view canonicalName : kCanonicalPassOrder)
+                                {
+                                    if (name == canonicalName)
+                                    {
+                                        inCanonical = true;
+                                        break;
+                                    }
+                                }
+                                if (!inCanonical)
+                                {
+                                    statsSnapshot_.gpuPasses.push_back({ name, avgMs });
+                                }
+                            }
                         }
                     }
                 }
+                else
+                {
+                    statsSnapshot_.gpuValid = false;
+                    statsSnapshot_.gpuTotalMs = 0.0f;
+                    statsSnapshot_.gpuCullingMs = 0.0f;
+                    statsSnapshot_.gpuGeometryMs = 0.0f;
+                    statsSnapshot_.gpuLightingMs = 0.0f;
+                    statsSnapshot_.gpuSmaaMs = 0.0f;
+                    statsSnapshot_.gpuPostMs = 0.0f;
+                    statsSnapshot_.gpuSelectionMs = 0.0f;
+                    statsSnapshot_.gpuLinesMs = 0.0f;
+                    statsSnapshot_.gpuUiMs = 0.0f;
+                    statsSnapshot_.gpuSetupMs = 0.0f;
+                    statsSnapshot_.gpuOtherMs = 0.0f;
+                    statsSnapshot_.gpuOverheadMs = 0.0f;
+                    statsSnapshot_.gpuPasses.clear();
+                }
+
+                const auto& instancingStats = renderer_.CurrentInstancingStats();
+                const auto& physicsStats = physics_.GetFrameStats();
 
                 statsSnapshot_.instances = instancingStats.sourceInstances;
                 statsSnapshot_.batches = instancingStats.batches;
@@ -4818,12 +4819,12 @@
                 statsSnapshot_.cullingActive = instancingStats.gpuCullingActive;
                 statsSnapshot_.occlusionActive = instancingStats.occlusionCullingActive;
 
-                statsSnapshot_.physicsStepMs = physicsStats.active
-                    ? (smoothedCpuPhysicsMs_ > 0.0f ? smoothedCpuPhysicsMs_ : static_cast<float>(physicsStats.stepMilliseconds))
-                    : 0.0f;
+                statsSnapshot_.physicsStepMs = physicsStats.active ? statsSnapshot_.cpuPhysicsMs : 0.0f;
                 statsSnapshot_.physicsBodies = physicsStats.bodyCount;
                 statsSnapshot_.physicsSubsteps = physicsStats.active ? std::max(1u, physicsStats.substeps) : 0;
                 statsSnapshot_.physicsActive = physicsStats.active;
+
+                statsAccumulator_ = {};
             }
         }
 
@@ -5096,17 +5097,6 @@
         void DrawViewportWindow(float deltaSeconds)
         {
             const ImGuiViewport* viewport = ImGui::GetMainViewport();
-
-            const float instantFrameMs = deltaSeconds * 1000.0f;
-            const float statsSmoothing = std::clamp(deltaSeconds * 12.0f, 0.0f, 1.0f);
-            if (smoothedFrameMs_ <= 0.0f)
-            {
-                smoothedFrameMs_ = instantFrameMs;
-            }
-            else
-            {
-                smoothedFrameMs_ += (instantFrameMs - smoothedFrameMs_) * statsSmoothing;
-            }
 
             constexpr ImGuiWindowFlags fullscreenFlags =
                 ImGuiWindowFlags_NoTitleBar |
@@ -5554,8 +5544,6 @@
                 }
                 drawList->AddText(ImVec2(canvasPos.x + 16.0f, canvasMax.y - 24.0f), subtle, footerText.c_str());
             }
-
-            UpdateStatsSnapshot(deltaSeconds);
 
             struct StatsBadgeSegment
             {
