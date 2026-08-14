@@ -497,9 +497,13 @@
             }
 
             const auto stepEnd = std::chrono::steady_clock::now();
-            frameStats_.stepMilliseconds = std::chrono::duration<double, std::milli>(stepEnd - stepStart).count();
+            const double durationMs = std::chrono::duration<double, std::milli>(stepEnd - stepStart).count();
+            if (substepsThisFrame_ > 0)
+            {
+                frameStats_.stepMilliseconds = durationMs;
+                frameStats_.substeps = static_cast<std::uint32_t>(substepsThisFrame_);
+            }
             frameStats_.bodyCount = static_cast<std::uint32_t>(sceneBodies_.size());
-            frameStats_.substeps = static_cast<std::uint32_t>(substepsThisFrame_);
             frameStats_.active = true;
         }
 

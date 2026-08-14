@@ -4727,9 +4727,11 @@
                 statsSnapshot_.cullingActive = instancingStats.gpuCullingActive;
                 statsSnapshot_.occlusionActive = instancingStats.occlusionCullingActive;
 
-                statsSnapshot_.physicsStepMs = static_cast<float>(physicsStats.stepMilliseconds);
+                statsSnapshot_.physicsStepMs = physicsStats.active
+                    ? (smoothedCpuPhysicsMs_ > 0.0f ? smoothedCpuPhysicsMs_ : static_cast<float>(physicsStats.stepMilliseconds))
+                    : 0.0f;
                 statsSnapshot_.physicsBodies = physicsStats.bodyCount;
-                statsSnapshot_.physicsSubsteps = physicsStats.substeps;
+                statsSnapshot_.physicsSubsteps = physicsStats.active ? std::max(1u, physicsStats.substeps) : 0;
                 statsSnapshot_.physicsActive = physicsStats.active;
             }
         }
@@ -4742,7 +4744,7 @@
                 return;
             }
 
-            ImGui::SetNextWindowSize(ImVec2(280.0f, 440.0f), ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowSize(ImVec2(290.0f, 440.0f), ImGuiCond_FirstUseEver);
             ImGui::SetNextWindowBgAlpha(0.85f);
 
             bool open = statsWindowOpen_;
@@ -4852,7 +4854,7 @@
             if (ImGui::BeginTable("##FrameBreakdownTable", 2, ImGuiTableFlags_None))
             {
                 ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+                ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, 80.0f);
 
                 drawTableRowMs("CPU Total", statsSnapshot_.cpuTotalMs);
                 drawTableRowMs("Physics", statsSnapshot_.cpuPhysicsMs, 1);
@@ -4873,7 +4875,7 @@
             if (ImGui::BeginTable("##GpuPassesTable", 2, ImGuiTableFlags_None))
             {
                 ImGui::TableSetupColumn("Pass", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+                ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 80.0f);
 
                 drawTableRowMs("Culling / Hi-Z", statsSnapshot_.gpuCullingMs);
                 drawTableRowMs("Geometry", statsSnapshot_.gpuGeometryMs);
@@ -4897,7 +4899,7 @@
             if (ImGui::BeginTable("##InstancingTable", 2, ImGuiTableFlags_None))
             {
                 ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("Count", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+                ImGui::TableSetupColumn("Count", ImGuiTableColumnFlags_WidthFixed, 85.0f);
 
                 drawTableRowUint("Instances", statsSnapshot_.instances);
                 drawTableRowUint("Batches", statsSnapshot_.batches);
@@ -4929,7 +4931,7 @@
             if (ImGui::BeginTable("##PhysicsTable", 2, ImGuiTableFlags_None))
             {
                 ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+                ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, 80.0f);
 
                 drawTableRowMs("Step Time", statsSnapshot_.physicsStepMs);
                 drawTableRowUint("Bodies", statsSnapshot_.physicsBodies);
@@ -4945,7 +4947,7 @@
                 if (ImGui::BeginTable("##DetailsTable", 2, ImGuiTableFlags_None))
                 {
                     ImGui::TableSetupColumn("Pass", ImGuiTableColumnFlags_WidthStretch);
-                    ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+                    ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 80.0f);
 
                     drawTableRowMs("Depth Prepass + Hi-Z", statsSnapshot_.gpuCullingMs);
                     drawTableRowMs("Geometry Pass", statsSnapshot_.gpuGeometryMs);
