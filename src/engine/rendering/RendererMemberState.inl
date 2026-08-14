@@ -42,6 +42,7 @@
             PointLightGpu pointLight{};
             bool hasPostProcessVolume = false;
             PostProcessVolumeGpu postProcessVolume{};
+            PostProcessVolumeItem postProcessVolumeItem{};
             bool hasSkyAtmosphere = false;
             std::array<float, 4> skyZenith{};
             std::array<float, 4> skyHorizon{};
@@ -367,6 +368,7 @@
 
         std::vector<PostProcessVolumeGpu> postProcessVolumeData_{};
         std::vector<PostProcessVolumeGpu> cachedPostProcessVolumeData_{};
+        std::vector<PostProcessVolumeItem> postProcessVolumeItems_{};
         std::uint64_t geometryObjectConstantsVersion_ = 1;
         std::uint64_t geometryInstanceDataVersion_ = 1;
         std::uint64_t geometryCullingDataVersion_ = 1;

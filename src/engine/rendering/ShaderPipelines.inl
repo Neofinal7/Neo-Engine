@@ -183,6 +183,7 @@
             lightingSampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
             lightingSampler.MinLOD = 0.0f;
             lightingSampler.MaxLOD = D3D12_FLOAT32_MAX;
+
             D3D12_ROOT_SIGNATURE_DESC lightingRootSignatureDesc{};
             lightingRootSignatureDesc.NumParameters = static_cast<UINT>(std::size(lightingRootParameters));
             lightingRootSignatureDesc.pParameters = lightingRootParameters;
@@ -198,6 +199,7 @@
             ThrowIfFailed(
                 device_->CreateRootSignature(0, lightingRootSignatureBlob->GetBufferPointer(), lightingRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneLightingRootSignature_)),
                 "Failed to create lighting root signature.");
+
             D3D12_ROOT_PARAMETER lineRootParameter{};
             lineRootParameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
             lineRootParameter.Descriptor.ShaderRegister = 0;
@@ -222,7 +224,7 @@
             tonemapRootParameters[0].Descriptor.ShaderRegister = 0;
             tonemapRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
             tonemapRootParameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-            tonemapRootParameters[1].Constants.Num32BitValues = 8;
+            tonemapRootParameters[1].Constants.Num32BitValues = 16;
             tonemapRootParameters[1].Constants.ShaderRegister = 1;
             tonemapRootParameters[1].Constants.RegisterSpace = 0;
             tonemapRootParameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
@@ -264,6 +266,7 @@
             ValidateShaderRootSignature(lightingVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, tonemapRootSignatureDesc, "tonemap vertex root signature");
             ValidateShaderRootSignature(tonemapPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, tonemapRootSignatureDesc, "tonemap pixel root signature");
             ValidateShaderRootSignature(copyColorPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, tonemapRootSignatureDesc, "copy color pixel root signature");
+
             ComPtr<ID3DBlob> lineRootSignatureBlob;
             ComPtr<ID3DBlob> lineRootSignatureError;
             ThrowIfFailed(

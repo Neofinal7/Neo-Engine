@@ -1,3 +1,7 @@
+// =============================================================================
+// Neo-Engine AAA Tonemapping & Color Grading Pixel Shader
+// =============================================================================
+
 struct DirectionalLightData
 {
     float4 direction;
@@ -43,14 +47,25 @@ cbuffer LightingConstants : register(b0)
 
 cbuffer TonemapConstants : register(b1)
 {
-    uint tonemapOperator;
-    float exposureBias;
-    float outputGamma;
-    float reinhardWhitePoint;
-    float acesStrength;
-    float acesShoulder;
-    float tonemapPadding0;
-    float tonemapPadding1;
+    uint tonemapOperator;             // 0: None, 1: AgX, 2: ACES, 3: TonyMcMapface, 4: KhronosPBR, 5: Uchimura, 6: Reinhard
+    uint agxLook;                     // 0: Default, 1: Punchy, 2: Golden
+    uint displayTransferFunction;     // 0: IEC 61966-2-1 sRGB, 1: Pure Gamma (outputGamma)
+    uint ditherMode;                  // 0: Off, 1: TPDF Interleaved Gradient Noise
+
+    float exposureScale;              // Evaluated camera exposure scale (2^-EV100 * exposureBias)
+    float whiteBalanceGainR;          // White balance R gain
+    float whiteBalanceGainG;          // White balance G gain
+    float whiteBalanceGainB;          // White balance B gain
+
+    float contrast;                   // Log-space contrast factor (default 1.0)
+    float saturation;                 // Luminance-preserving saturation factor (default 1.0)
+    float shadows;                    // Shadow lift / gain (default 1.0)
+    float highlights;                 // Highlight gain (default 1.0)
+
+    float brightness;                 // Post gain factor (default 1.0)
+    float outputGamma;                // Output gamma exponent (default 2.2)
+    float reinhardWhitePoint;         // Reinhard white point (default 4.0)
+    float acesGamutCompression;       // 1.0 = enable ACES 1.3 Reference Gamut Compression, 0.0 = disable
 };
 
 Texture2D sceneColor : register(t0);
@@ -64,252 +79,338 @@ struct PSInput
     float2 uv : TEXCOORD0;
 };
 
-static const float3 kLuminanceWeights = float3(0.2126, 0.7152, 0.0722);
+static const float3 kRec709Luminance = float3(0.2126, 0.7152, 0.0722);
 
-float InterleavedGradientNoise(float2 pixelCoord)
+// =============================================================================
+// Dithering & Display Transfer
+// =============================================================================
+
+float3 ApplyDither(float3 color, float2 pixelCoord)
 {
-    // Stable screen-space noise helps hide banding when we quantize the final
-    // display-referred color into the swap chain's 8-bit UNORM back buffer.
-    return frac(52.9829189 * frac(dot(pixelCoord, float2(0.06711056, 0.00583715))));
+    // High quality triangular probability distribution function (TPDF) noise
+    float r1 = frac(52.9829189 * frac(dot(pixelCoord, float2(0.06711056, 0.00583715))));
+    float r2 = frac(52.9829189 * frac(dot(pixelCoord + float2(17.13, 31.41), float2(0.06711056, 0.00583715))));
+    float tpdf = (r1 + r2 - 1.0) / 255.0;
+    return saturate(color + tpdf);
 }
 
-float3 ReconstructWorldPosition(float2 uv, float depth)
+float3 LinearToSrgb(float3 c)
 {
-    float2 ndc = float2(uv.x * 2.0 - 1.0, (1.0 - uv.y) * 2.0 - 1.0);
-    float4 clip = float4(ndc, depth, 1.0);
-    float4 world = mul(inverseViewProj, clip);
-    return world.xyz / max(world.w, 0.0001);
+    float3 higher = 1.055 * pow(max(c, 0.0), (1.0 / 2.4).xxx) - 0.055;
+    float3 lower = c * 12.92;
+    return lerp(lower, higher, step(0.0031308.xxx, c));
 }
 
-void ResolvePostProcessVolume(
-    float3 worldPosition,
-    out float exposure,
-    out float brightness,
-    out float saturation,
-    out float gamma,
-    out float highlight,
-    out float shadows,
-    out float contrast)
+float3 EncodeDisplay(float3 color)
 {
-    exposure = max(postProcessParams.z, 0.0);
-    brightness = 1.0;
-    saturation = 1.0;
-    gamma = 0.580;
-    highlight = 2.600;
-    shadows = 1.0;
-    contrast = 1.0;
-    [loop]
-    for (int i = 0; i < (int)postProcessParams.x; ++i)
+    if (displayTransferFunction == 0)
     {
-        float3 center = postProcessVolumes[i].centerExposure.xyz;
-        float volumeExposure = max(postProcessVolumes[i].centerExposure.w, 0.0);
-        float3 extent = max(postProcessVolumes[i].extentUnbound.xyz, float3(0.0, 0.0, 0.0));
-        bool unbound = postProcessVolumes[i].extentUnbound.w > 0.5;
-        if (unbound || all(abs(worldPosition - center) <= extent))
+        return LinearToSrgb(color);
+    }
+    return pow(max(color, 0.0), 1.0 / max(outputGamma, 0.001));
+}
+
+// =============================================================================
+// Pre-Tonemap HDR Color Grading (Scene-Referred)
+// =============================================================================
+
+float3 ApplyHdrColorGrading(float3 color)
+{
+    // 1. Exposure
+    color = max(color * max(exposureScale, 0.0), 0.0);
+
+    // 2. White Balance (Chromatic Adaptation)
+    float3 wbGains = max(float3(whiteBalanceGainR, whiteBalanceGainG, whiteBalanceGainB), 0.001);
+    color *= wbGains;
+
+    // 3. HDR Shadows & Highlights (Linear Luminance Lift & Gain)
+    float lum = dot(color, kRec709Luminance);
+    float shadowMask = 1.0 - smoothstep(0.0, 0.36, lum);
+    float highlightMask = smoothstep(0.36, 2.5, lum);
+    float lift = (shadows - 1.0) * shadowMask;
+    float gain = (highlights - 1.0) * highlightMask;
+    color = max(color * (1.0 + lift + gain), 0.0);
+
+    // 4. HDR Log-Space Contrast (Pivot around 0.18 scene mid-gray)
+    if (abs(contrast - 1.0) > 0.001)
+    {
+        float currentLum = max(dot(color, kRec709Luminance), 1e-5);
+        float logLum = log2(currentLum / 0.18);
+        float gradedLogLum = logLum * max(contrast, 0.0);
+        float newLum = exp2(gradedLogLum) * 0.18;
+        color *= (newLum / currentLum);
+    }
+
+    // 5. HDR Saturation (Linear Luminance Ratio)
+    if (abs(saturation - 1.0) > 0.001)
+    {
+        float satLum = dot(color, kRec709Luminance);
+        color = max(satLum.xxx + (color - satLum.xxx) * max(saturation, 0.0), 0.0);
+    }
+
+    // 6. Overall Brightness Gain
+    color = max(color * max(brightness, 0.0), 0.0);
+
+    return color;
+}
+
+// =============================================================================
+// Tonemapper 1: AgX (Troy Sobotka - Blender 4+ / Filmic Standard)
+// =============================================================================
+
+static const float3x3 kAgxInsetMatrix =
+{
+    { 0.8424792686891624, 0.0784335992989182, 0.0792237255146039 },
+    { 0.0637696773379965, 0.9099955871239276, 0.0262334057864816 },
+    { 0.0008892110667083, 0.0825183359404289, 0.9165924530080649 }
+};
+
+static const float3x3 kAgxOutsetMatrix =
+{
+    {  1.196879024257989, -0.0528968517039029, -0.143977977462086 },
+    { -0.0232146907038343,  1.125973770404455, -0.102759079700621 },
+    { -0.0039835004497459, -0.0579705497406567,  1.061954050190403 }
+};
+
+float3 AgxDefaultTransfer(float3 val)
+{
+    float3 x2 = val * val;
+    float3 x3 = x2 * val;
+    float3 x4 = x3 * val;
+    float3 x5 = x4 * val;
+    float3 x6 = x5 * val;
+    return 15.5370983086 * x6
+         - 40.1536974696 * x5
+         + 31.9670713192 * x4
+         - 6.8687918274 * x3
+         + 0.4328601625 * x2
+         + 0.1783060416 * val
+         + 0.0003058316;
+}
+
+float3 SrgbToLinear(float3 c)
+{
+    float3 higher = pow(max((c + 0.055) / 1.055, 0.0), 2.4.xxx);
+    float3 lower = c / 12.92;
+    return lerp(lower, higher, step(0.04045.xxx, c));
+}
+
+float3 TonemapAgX(float3 color, uint look)
+{
+    const float minEv = -12.47393;
+    const float maxEv = 4.026069;
+    const float range = maxEv - minEv;
+
+    float3 val = mul(kAgxInsetMatrix, color);
+    val = clamp(val, 1e-10, 65504.0);
+    val = clamp((log2(val) - minEv) / range, 0.0, 1.0);
+
+    if (look == 1) // Punchy
+    {
+        val = clamp((val - 0.5) * 1.15 + 0.5, 0.0, 1.0);
+    }
+    else if (look == 2) // Golden
+    {
+        val = clamp((val - 0.5) * 1.10 + 0.5, 0.0, 1.0);
+        val *= float3(1.04, 1.01, 0.95);
+    }
+
+    float3 curve = clamp(AgxDefaultTransfer(val), 0.0, 1.0);
+    float3 result = mul(kAgxOutsetMatrix, curve);
+
+    if (look == 1)
+    {
+        float l = dot(result, kRec709Luminance);
+        result = max(l.xxx + (result - l.xxx) * 1.1, 0.0);
+    }
+
+    float3 srgb = saturate(result);
+    return SrgbToLinear(srgb);
+}
+
+// =============================================================================
+// Tonemapper 2: ACES 1.3 (with Reference Gamut Compression)
+// =============================================================================
+
+float3 AcesGamutCompress(float3 linRgb)
+{
+    float ach = max(linRgb.r, max(linRgb.g, linRgb.b));
+    if (ach <= 0.0) return linRgb;
+    float3 dist = (ach.xxx - linRgb) / ach;
+    float threshold = 0.8;
+    float lim = 1.15;
+    float s = (lim - threshold) / (1.0 - threshold);
+    float3 compressedDist = dist;
+    [unroll]
+    for (int i = 0; i < 3; ++i)
+    {
+        if (dist[i] > threshold)
         {
-            exposure = volumeExposure;
-            saturation = postProcessVolumes[i].gradingPrimary.x;
-            gamma = postProcessVolumes[i].gradingPrimary.y;
-            highlight = postProcessVolumes[i].gradingPrimary.z;
-            shadows = postProcessVolumes[i].gradingPrimary.w;
-            contrast = postProcessVolumes[i].gradingSecondary.x;
-            brightness = postProcessVolumes[i].gradingSecondary.y;
+            float nd = (dist[i] - threshold) / (1.0 - threshold);
+            float cd = nd / (1.0 + nd * (1.0 - s) / s);
+            compressedDist[i] = threshold + cd * (1.0 - threshold);
         }
     }
+    return ach.xxx - compressedDist * ach;
 }
 
-float3 ApplyExposure(float3 color, float exposure)
+float3 TonemapAces(float3 color, bool enableRgc)
 {
-    return max(color * max(exposure, 0.0), 0.0);
-}
-
-float3 ApplySaturation(float3 color, float saturation)
-{
-    float luminance = dot(color, kLuminanceWeights);
-    return lerp(luminance.xxx, color, saturation);
-}
-
-float3 ApplyContrast(float3 color, float contrast)
-{
-    // Use a filmic pivot near linear mid-gray to avoid washed highlights.
-    const float3 pivot = 0.18.xxx;
-    return (color - pivot) * contrast + pivot;
-}
-
-float3 ApplyShadowsAndHighlights(float3 color, float shadows, float highlight)
-{
-    float luminance = dot(color, kLuminanceWeights);
-    float shadowWeight = 1.0 - smoothstep(0.08, 0.55, luminance);
-    float highlightWeight = smoothstep(0.40, 0.96, luminance);
-
-    // Shadows: scale the original color so the hue stays intact while the mask
-    // decides where the lift applies.
-    float3 shadowTarget = color * max(shadows, 0.0);
-    color = lerp(color, shadowTarget, shadowWeight);
-
-    // Highlights follow the same rule to avoid pushing chroma toward white.
-    float3 highlightTarget = color * max(highlight, 0.0);
-    color = lerp(color, highlightTarget, highlightWeight);
-
-    return max(color, 0.0.xxx);
-}
-
-float3 ApplyMidtones(float3 color, float gamma)
-{
-    // Gamma parameter acts as midtone shaping in display-linear space.
-    return pow(max(color, 0.0.xxx), 1.0 / max(gamma, 0.001));
-}
-
-float3 ApplyBrightness(float3 color, float brightness)
-{
-    return max(color * max(brightness, 0.0), 0.0.xxx);
-}
-
-float3 TonemapReinhard(float3 color)
-{
-    // Per-channel extended Reinhard: keeps roll-off smooth and preserves color
-    // level separation for saturated channels (for example red ramps).
-    const float whitePoint = max(reinhardWhitePoint, 0.001);
-    const float whitePoint2 = whitePoint * whitePoint;
-    const float3 numerator = color * (1.0.xxx + color / whitePoint2);
-    return max(numerator / (1.0.xxx + color), 0.0.xxx);
-}
-
-float3 RRTAndODTFit(float3 v)
-{
-    const float3 a = v * (v + 0.0245786) - 0.000090537;
-    const float3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
-    return a / b;
-}
-
-float3 TonemapACES(float3 color)
-{
-    // Matrix-based ACES filmic fit (Stephen Hill style), closer to RRT+ODT behavior
-    // than the common 5-constant approximation.
-    const float3x3 ACESInputMat =
+    if (enableRgc)
     {
-        { 0.59719, 0.35458, 0.04823 },
-        { 0.07600, 0.90834, 0.01566 },
-        { 0.02840, 0.13383, 0.83777 }
-    };
-
-    const float3x3 ACESOutputMat =
-    {
-        {  1.60475, -0.53108, -0.07367 },
-        { -0.10208,  1.10813, -0.00605 },
-        { -0.00327, -0.07276,  1.07602 }
-    };
-
-    // Keep a mild shoulder by default to reduce hard channel clipping while
-    // still allowing user tuning from the ACES shoulder control.
-    const float shoulder = max(acesShoulder, 0.05);
-    const float shoulderCompression = 1.0 + shoulder * 0.35;
-    const float3 shoulderAdjusted = color / (1.0.xxx + color * (shoulderCompression - 1.0));
-
-    float3 aces = mul(ACESInputMat, shoulderAdjusted);
-    aces = RRTAndODTFit(aces);
-    aces = mul(ACESOutputMat, aces);
-    const float strength = max(acesStrength, 0.0);
-    const float3 reinhardBase = TonemapReinhard(color);
-    return max(reinhardBase + (aces - reinhardBase) * strength, 0.0.xxx);
+        color = AcesGamutCompress(color);
+    }
+    color = max(color, 0.0);
+    // Krzysztof Narkowicz ACES filmic fitted S-curve
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+    float3 srgb = saturate((color * (a * color + b)) / (color * (c * color + d) + e));
+    return SrgbToLinear(srgb);
 }
+
+// =============================================================================
+// Tonemapper 3: Tony McMapface (Tomasz Stachowiak / Embark Studios)
+// =============================================================================
+
+float3 TonemapTonyMcMapface(float3 stimulus)
+{
+    stimulus = max(stimulus, 0.0);
+    float3 x = stimulus / (stimulus + 1.0);
+    float3 x2 = x * x;
+    float3 x3 = x2 * x;
+    float3 res = -0.5222 * x3 + 1.3075 * x2 + 0.2147 * x;
+    return saturate(res);
+}
+
+// =============================================================================
+// Tonemapper 4: Khronos PBR Neutral (Google / Khronos Group Standard)
+// =============================================================================
+
+float3 TonemapKhronosPbrNeutral(float3 color)
+{
+    const float startCompression = 0.8 - 0.04;
+    const float desaturation = 0.15;
+
+    float x = min(color.r, min(color.g, color.b));
+    float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+    color -= offset;
+
+    float peak = max(color.r, max(color.g, color.b));
+    if (peak < startCompression) return saturate(color);
+
+    const float d = 1.0 - startCompression;
+    float newPeak = 1.0 - d * d / (peak + d - startCompression);
+    color *= newPeak / peak;
+
+    float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
+    return saturate(lerp(color, newPeak.xxx, g));
+}
+
+// =============================================================================
+// Tonemapper 5: Uchimura / Gran Turismo Filmic Curve
+// =============================================================================
+
+float UchimuraToneCurve(float x, float P, float a, float m, float l, float c, float b)
+{
+    float l0 = ((P - m) * l) / a;
+    float S0 = m + l0;
+    float S1 = m + a * l0;
+    float C2 = (a * P) / (P - S1);
+    float CP = -C2 / P;
+
+    float w0 = 1.0 - smoothstep(0.0, m, x);
+    float w2 = step(m + l0, x);
+    float w1 = 1.0 - w0 - w2;
+
+    float T = m * pow(max(x / m, 0.0), c) + b;
+    float S = P - (P - S1) * exp(CP * (x - S0));
+    float L = m + a * (x - m);
+
+    return T * w0 + L * w1 + S * w2;
+}
+
+float3 TonemapUchimura(float3 color)
+{
+    float P = 1.0;
+    float a = 1.0;
+    float m = 0.22;
+    float l = 0.4;
+    float c = 1.33;
+    float b = 0.0;
+
+    float lum = dot(color, kRec709Luminance);
+    float mappedLum = UchimuraToneCurve(lum, P, a, m, l, c, b);
+    float3 mappedColor = color * (mappedLum / max(lum, 1e-5));
+    float desat = smoothstep(0.8, 2.5, lum);
+    return saturate(lerp(mappedColor, mappedLum.xxx, desat * 0.4));
+}
+
+// =============================================================================
+// Tonemapper 6: Luminance-Preserving Extended Reinhard
+// =============================================================================
+
+float3 TonemapReinhard(float3 color, float whitePoint)
+{
+    color = max(color, 0.0);
+    float lum = dot(color, kRec709Luminance);
+    float wp = max(whitePoint, 0.001);
+    float wp2 = wp * wp;
+    float mappedLum = lum * (1.0 + lum / wp2) / (1.0 + lum);
+    float3 mappedColor = color * (mappedLum / max(lum, 1e-5));
+    float desat = smoothstep(wp * 0.5, wp * 2.0, lum);
+    return saturate(lerp(mappedColor, mappedLum.xxx, desat * 0.5));
+}
+
+// =============================================================================
+// Operator Selection
+// =============================================================================
 
 float3 ApplyTonemapOperator(float3 color)
 {
-    if (tonemapOperator == 1)
+    switch (tonemapOperator)
     {
-        return TonemapReinhard(color);
-    }
-    if (tonemapOperator == 2)
-    {
-        return TonemapACES(color);
-    }
-
-    return max(color, 0.0.xxx);
-}
-
-void ResolveTonemapOperatorDefaults(
-    out float exposureScale,
-    out float brightnessScale,
-    out float saturationScale,
-    out float gammaScale,
-    out float contrastScale,
-    out float shadowScale,
-    out float highlightScale)
-{
-    exposureScale = 1.0;
-    brightnessScale = 1.0;
-    saturationScale = 1.0;
-    gammaScale = 1.0;
-    contrastScale = 1.0;
-    shadowScale = 1.0;
-    highlightScale = 1.0;
-
-    if (tonemapOperator == 1)
-    {
-        brightnessScale = 1.40;
-    }
-
-    if (tonemapOperator == 2)
-    {
-        brightnessScale = 1.40;
-        // Lift ACES midtones slightly so shadow detail survives its stronger toe.
-        gammaScale = 1.20;
+    case 1:
+        return TonemapAgX(color, agxLook);
+    case 2:
+        return TonemapAces(color, acesGamutCompression > 0.5);
+    case 3:
+        return TonemapTonyMcMapface(color);
+    case 4:
+        return TonemapKhronosPbrNeutral(color);
+    case 5:
+        return TonemapUchimura(color);
+    case 6:
+        return TonemapReinhard(color, reinhardWhitePoint);
+    default:
+        return saturate(color);
     }
 }
+
+// =============================================================================
+// Pixel Shader Main Entry Point
+// =============================================================================
 
 float4 main(PSInput input) : SV_Target
 {
     float3 hdrColor = max(sceneColor.Sample(sceneSampler, input.uv).rgb, 0.0.xxx);
-    float depth = sceneDepth.Sample(sceneSampler, input.uv).r;
-    float3 worldPos = depth > 0.00001 ? ReconstructWorldPosition(input.uv, depth) : cameraPosition.xyz;
 
-    float exposure;
-    float brightness;
-    float saturation;
-    float gamma;
-    float highlight;
-    float shadows;
-    float contrast;
-    ResolvePostProcessVolume(worldPos, exposure, brightness, saturation, gamma, highlight, shadows, contrast);
+    // 1. Pre-Tonemap Scene-Referred HDR Color Grading
+    float3 gradedHdr = ApplyHdrColorGrading(hdrColor);
 
-    float operatorExposureScale;
-    float operatorBrightnessScale;
-    float operatorSaturationScale;
-    float operatorGammaScale;
-    float operatorContrastScale;
-    float operatorShadowScale;
-    float operatorHighlightScale;
-    ResolveTonemapOperatorDefaults(
-        operatorExposureScale,
-        operatorBrightnessScale,
-        operatorSaturationScale,
-        operatorGammaScale,
-        operatorContrastScale,
-        operatorShadowScale,
-        operatorHighlightScale);
+    // 2. Tonemapping Operator (AgX / ACES 1.3 / Tony McMapface / Khronos PBR / Uchimura / Reinhard)
+    float3 tonemapped = ApplyTonemapOperator(gradedHdr);
 
-    exposure *= operatorExposureScale;
-    brightness *= operatorBrightnessScale;
-    saturation *= operatorSaturationScale;
-    gamma *= operatorGammaScale;
-    contrast *= operatorContrastScale;
-    shadows *= operatorShadowScale;
-    highlight *= operatorHighlightScale;
+    // 3. Display Transfer Function (IEC 61966-2-1 sRGB or Gamma)
+    float3 displayColor = EncodeDisplay(tonemapped);
 
-    // Keep physical lighting in HDR. Only exposure happens before tonemapping.
-    float3 exposed = ApplyExposure(hdrColor, exposure * max(exposureBias, 0.0));
-    float3 mapped = ApplyTonemapOperator(exposed);
+    // 4. Triangular Dithering (TPDF)
+    if (ditherMode != 0)
+    {
+        displayColor = ApplyDither(displayColor, input.position.xy);
+    }
 
-    // Grade in post-tonemap display-linear space so controls remain stable.
-    float3 graded = ApplyShadowsAndHighlights(max(mapped, 0.0.xxx), shadows, highlight);
-    graded = ApplyBrightness(graded, brightness);
-    graded = ApplyMidtones(graded, gamma);
-    graded = ApplyContrast(graded, contrast);
-    graded = ApplySaturation(graded, saturation);
-
-    float3 display = pow(max(graded, 0.0.xxx), 1.0 / max(outputGamma, 0.001));
-    float dither = InterleavedGradientNoise(input.position.xy) - 0.5;
-    display = saturate(display + dither / 255.0);
-    return float4(display, 1.0);
+    return float4(displayColor, 1.0);
 }

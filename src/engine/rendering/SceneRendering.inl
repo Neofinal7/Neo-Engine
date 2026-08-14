@@ -371,6 +371,9 @@
             std::vector<PostProcessVolumeGpu>& postProcessVolumeData = postProcessVolumeData_;
             postProcessVolumeData.clear();
             postProcessVolumeData.reserve(sceneEntities.size());
+            std::vector<PostProcessVolumeItem>& postProcessVolumeItems = postProcessVolumeItems_;
+            postProcessVolumeItems.clear();
+            postProcessVolumeItems.reserve(sceneEntities.size());
             const UINT defaultWhiteIndex = SceneSrvDescriptorIndex(defaultWhiteTextureSrv_);
             const UINT defaultBlackIndex = SceneSrvDescriptorIndex(defaultBlackTextureSrv_);
             const UINT defaultNormalIndex = SceneSrvDescriptorIndex(defaultNormalTextureSrv_);
@@ -412,7 +415,7 @@
                     outLight.tuning[3] = std::max(node.light.specularStrength, 0.0f);
                 };
 
-            auto buildPostProcessVolume = [&](const SceneNodeState& node, const TransformState& transform, PostProcessVolumeGpu& outVolume)
+            auto buildPostProcessVolume = [&](const SceneNodeState& node, const TransformState& transform, PostProcessVolumeGpu& outVolume, PostProcessVolumeItem& outItem)
                 {
                     outVolume.centerExposure[0] = transform.position[0];
                     outVolume.centerExposure[1] = transform.position[1];
@@ -423,6 +426,10 @@
                     outVolume.extentUnbound[2] = std::max(std::fabs(transform.scale[2]) * 0.5f, 0.001f);
                     outVolume.extentUnbound[3] = node.postProcessVolume.unbound ? 1.0f : 0.0f;
                     PackPostProcessVolumeGpu(node.postProcessVolume, outVolume);
+
+                    outItem.volume = node.postProcessVolume;
+                    outItem.position = { transform.position[0], transform.position[1], transform.position[2] };
+                    outItem.scale = { transform.scale[0], transform.scale[1], transform.scale[2] };
                 };
 
             auto makeObjectConstants = [&](
@@ -697,7 +704,7 @@
                         break;
 
                     case SceneNodeKind::PostProcessVolume:
-                        buildPostProcessVolume(node, transform, buildResult.postProcessVolume);
+                        buildPostProcessVolume(node, transform, buildResult.postProcessVolume, buildResult.postProcessVolumeItem);
                         buildResult.hasPostProcessVolume = true;
                         break;
 
@@ -744,6 +751,7 @@
                     if (buildResult.hasPostProcessVolume)
                     {
                         postProcessVolumeData.push_back(buildResult.postProcessVolume);
+                        postProcessVolumeItems.push_back(buildResult.postProcessVolumeItem);
                     }
                 }
             }
@@ -805,8 +813,10 @@
                     case SceneNodeKind::PostProcessVolume:
                     {
                         PostProcessVolumeGpu volumeGpu{};
-                        buildPostProcessVolume(node, transform, volumeGpu);
+                        PostProcessVolumeItem volumeItem{};
+                        buildPostProcessVolume(node, transform, volumeGpu, volumeItem);
                         postProcessVolumeData.push_back(volumeGpu);
+                        postProcessVolumeItems.push_back(volumeItem);
                         break;
                     }
                     default:
@@ -2121,18 +2131,40 @@
                         commandList_->SetPipelineState(sceneTonemapPso_.Get());
                         commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBufferAddress);
 
-                        std::array<std::uint32_t, 8> tonemapConstants{};
+                        const std::array<float, 3> camPos{ cameraPosition.x, cameraPosition.y, cameraPosition.z };
+                        const PostProcessVolumeState evaluatedPostProcess = EvaluatePostProcessSettings(camPos, postProcessVolumeItems_);
+                        const float exposureScale = PostProcessExposureScaleFromEv100(evaluatedPostProcess.exposure + projectSettings.tonemapExposureBias);
+                        const std::array<float, 3> whiteBalanceGains = CalculateWhiteBalanceGains(evaluatedPostProcess.temperature, evaluatedPostProcess.tint);
+
+                        std::array<std::uint32_t, 16> tonemapConstants{};
                         tonemapConstants[0] = static_cast<std::uint32_t>(projectSettings.tonemapOperator);
-                        float exposureBias = 1.0f;
-                        std::memcpy(&tonemapConstants[1], &exposureBias, sizeof(float));
-                        float outputGamma = 2.2f;
-                        std::memcpy(&tonemapConstants[2], &outputGamma, sizeof(float));
+                        tonemapConstants[1] = static_cast<std::uint32_t>(projectSettings.tonemapAgxLook);
+                        tonemapConstants[2] = static_cast<std::uint32_t>(projectSettings.tonemapDisplayTransfer);
+                        tonemapConstants[3] = projectSettings.tonemapDither ? 1u : 0u;
+
+                        std::memcpy(&tonemapConstants[4], &exposureScale, sizeof(float));
+                        std::memcpy(&tonemapConstants[5], &whiteBalanceGains[0], sizeof(float));
+                        std::memcpy(&tonemapConstants[6], &whiteBalanceGains[1], sizeof(float));
+                        std::memcpy(&tonemapConstants[7], &whiteBalanceGains[2], sizeof(float));
+
+                        float contrast = evaluatedPostProcess.contrast;
+                        float saturation = evaluatedPostProcess.saturation;
+                        float shadows = evaluatedPostProcess.shadows;
+                        float highlights = evaluatedPostProcess.highlight;
+                        std::memcpy(&tonemapConstants[8], &contrast, sizeof(float));
+                        std::memcpy(&tonemapConstants[9], &saturation, sizeof(float));
+                        std::memcpy(&tonemapConstants[10], &shadows, sizeof(float));
+                        std::memcpy(&tonemapConstants[11], &highlights, sizeof(float));
+
+                        float brightness = evaluatedPostProcess.brightness;
+                        float outputGamma = projectSettings.tonemapOutputGamma;
                         float reinhardWhitePoint = std::clamp(projectSettings.tonemapReinhardWhitePoint, 0.001f, 256.0f);
-                        std::memcpy(&tonemapConstants[3], &reinhardWhitePoint, sizeof(float));
-                        float acesStrength = std::clamp(projectSettings.tonemapAcesStrength, 0.0f, 4.0f);
-                        std::memcpy(&tonemapConstants[4], &acesStrength, sizeof(float));
-                        float acesShoulder = std::clamp(projectSettings.tonemapAcesShoulder, 0.05f, 8.0f);
-                        std::memcpy(&tonemapConstants[5], &acesShoulder, sizeof(float));
+                        float acesGamutCompression = projectSettings.tonemapAcesGamutCompression ? 1.0f : 0.0f;
+                        std::memcpy(&tonemapConstants[12], &brightness, sizeof(float));
+                        std::memcpy(&tonemapConstants[13], &outputGamma, sizeof(float));
+                        std::memcpy(&tonemapConstants[14], &reinhardWhitePoint, sizeof(float));
+                        std::memcpy(&tonemapConstants[15], &acesGamutCompression, sizeof(float));
+
                         commandList_->SetGraphicsRoot32BitConstants(1, static_cast<UINT>(tonemapConstants.size()), tonemapConstants.data(), 0);
                         commandList_->SetGraphicsRootDescriptorTable(2, localGraph.Srv(aaSource));
                         commandList_->SetGraphicsRootDescriptorTable(3, localGraph.Srv(resources.sceneDepth));

@@ -1490,95 +1490,125 @@
 
         std::array<float, 3> ToneMapPreviewColor(const std::array<float, 3>& color) const
         {
-            auto tonemapReinhard = [&](const std::array<float, 3>& value) -> std::array<float, 3>
+            auto clamp01 = [](float v) -> float { return std::clamp(v, 0.0f, 1.0f); };
+
+            auto tonemapReinhard = [&](const std::array<float, 3>& c) -> std::array<float, 3>
                 {
+                    const float luma = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+                    if (luma <= 1e-6f) return { 0.0f, 0.0f, 0.0f };
                     const float whitePoint = std::max(projectSettings_.tonemapReinhardWhitePoint, 0.001f);
                     const float whitePointSq = whitePoint * whitePoint;
-                    return {
-                        std::clamp((value[0] * (1.0f + value[0] / whitePointSq)) / (1.0f + value[0]), 0.0f, 1.0f),
-                        std::clamp((value[1] * (1.0f + value[1] / whitePointSq)) / (1.0f + value[1]), 0.0f, 1.0f),
-                        std::clamp((value[2] * (1.0f + value[2] / whitePointSq)) / (1.0f + value[2]), 0.0f, 1.0f)
-                    };
+                    const float mappedLuma = (luma * (1.0f + luma / whitePointSq)) / (1.0f + luma);
+                    const float scale = mappedLuma / luma;
+                    return { clamp01(c[0] * scale), clamp01(c[1] * scale), clamp01(c[2] * scale) };
                 };
 
-            auto tonemapAces = [&](const std::array<float, 3>& value) -> std::array<float, 3>
+            auto tonemapAces = [&](const std::array<float, 3>& c) -> std::array<float, 3>
                 {
-                    const float shoulder = std::max(projectSettings_.tonemapAcesShoulder, 0.05f);
-                    const float shoulderCompression = 1.0f + shoulder * 0.35f;
-                    const std::array<float, 3> shoulderAdjusted{
-                        value[0] / (1.0f + value[0] * (shoulderCompression - 1.0f)),
-                        value[1] / (1.0f + value[1] * (shoulderCompression - 1.0f)),
-                        value[2] / (1.0f + value[2] * (shoulderCompression - 1.0f))
-                    };
-
-                    auto mul3 = [](const float m[3][3], const std::array<float, 3>& v) -> std::array<float, 3>
+                    auto acesCurve = [](float v) -> float
                         {
-                            return {
-                                m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
-                                m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
-                                m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2]
-                            };
+                            const float a = 2.51f;
+                            const float b = 0.03f;
+                            const float c_ = 2.43f;
+                            const float d = 0.59f;
+                            const float e = 0.14f;
+                            return std::clamp((v * (a * v + b)) / (v * (c_ * v + d) + e), 0.0f, 1.0f);
                         };
-                    auto rrtAndOdtFit = [](const std::array<float, 3>& v) -> std::array<float, 3>
+                    return { acesCurve(c[0]), acesCurve(c[1]), acesCurve(c[2]) };
+                };
+
+            auto tonemapKhronos = [](const std::array<float, 3>& c) -> std::array<float, 3>
+                {
+                    const float startCompression = 0.8f - 0.04f;
+                    const float desaturation = 0.15f;
+                    const float minVal = std::min({ c[0], c[1], c[2] });
+                    const float offset = minVal < 0.08f ? minVal - 6.25f * minVal * minVal : 0.04f;
+                    std::array<float, 3> col{ c[0] - offset, c[1] - offset, c[2] - offset };
+                    const float peak = std::max({ col[0], col[1], col[2] });
+                    if (peak >= startCompression)
+                    {
+                        const float d = 1.0f - startCompression;
+                        const float newPeak = 1.0f - d * d / (peak + d - startCompression);
+                        col[0] *= newPeak / peak;
+                        col[1] *= newPeak / peak;
+                        col[2] *= newPeak / peak;
+                        const float g = 1.0f - 1.0f / (desaturation * (peak - newPeak) + 1.0f);
+                        col[0] = std::lerp(col[0], newPeak, g);
+                        col[1] = std::lerp(col[1], newPeak, g);
+                        col[2] = std::lerp(col[2], newPeak, g);
+                    }
+                    return { std::clamp(col[0], 0.0f, 1.0f), std::clamp(col[1], 0.0f, 1.0f), std::clamp(col[2], 0.0f, 1.0f) };
+                };
+
+            auto tonemapTony = [](const std::array<float, 3>& c) -> std::array<float, 3>
+                {
+                    const float maxVal = std::max({ c[0], c[1], c[2], 0.0f });
+                    const float mappedMax = maxVal / (1.0f + maxVal);
+                    if (maxVal <= 1e-6f) return { 0.0f, 0.0f, 0.0f };
+                    const float scale = mappedMax / maxVal;
+                    return { std::clamp(c[0] * scale, 0.0f, 1.0f), std::clamp(c[1] * scale, 0.0f, 1.0f), std::clamp(c[2] * scale, 0.0f, 1.0f) };
+                };
+
+            auto tonemapAgX = [&](const std::array<float, 3>& c) -> std::array<float, 3>
+                {
+                    const float minEV = -10.0f;
+                    const float maxEV = 6.5f;
+                    const float invRange = 1.0f / (maxEV - minEV);
+                    auto curve = [&](float x) -> float
                         {
-                            const std::array<float, 3> a{
-                                v[0] * (v[0] + 0.0245786f) - 0.000090537f,
-                                v[1] * (v[1] + 0.0245786f) - 0.000090537f,
-                                v[2] * (v[2] + 0.0245786f) - 0.000090537f
-                            };
-                            const std::array<float, 3> b{
-                                v[0] * (0.983729f * v[0] + 0.4329510f) + 0.238081f,
-                                v[1] * (0.983729f * v[1] + 0.4329510f) + 0.238081f,
-                                v[2] * (0.983729f * v[2] + 0.4329510f) + 0.238081f
-                            };
-                            return {
-                                a[0] / b[0],
-                                a[1] / b[1],
-                                a[2] / b[2]
-                            };
+                            if (x <= 1e-6f) return 0.0f;
+                            const float log2Val = std::log2(x);
+                            const float norm = std::clamp((log2Val - minEV) * invRange, 0.0f, 1.0f);
+                            return norm * norm * (3.0f - 2.0f * norm);
                         };
+                    return { clamp01(curve(c[0])), clamp01(curve(c[1])), clamp01(curve(c[2])) };
+                };
 
-                    constexpr float ACESInputMat[3][3] =
+            auto tonemapUchimura = [](const std::array<float, 3>& c) -> std::array<float, 3>
+                {
+                    auto smoothstep = [](float edge0, float edge1, float x) -> float
                     {
-                        { 0.59719f, 0.35458f, 0.04823f },
-                        { 0.07600f, 0.90834f, 0.01566f },
-                        { 0.02840f, 0.13383f, 0.83777f }
-                    };
-                    constexpr float ACESOutputMat[3][3] =
-                    {
-                        { 1.60475f, -0.53108f, -0.07367f },
-                        { -0.10208f, 1.10813f, -0.00605f },
-                        { -0.00327f, -0.07276f, 1.07602f }
+                        const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+                        return t * t * (3.0f - 2.0f * t);
                     };
 
-                    const std::array<float, 3> fitted = mul3(ACESInputMat, shoulderAdjusted);
-                    const std::array<float, 3> mapped = rrtAndOdtFit(fitted);
-                    const std::array<float, 3> displayLinear = mul3(ACESOutputMat, mapped);
-                    return {
-                        std::clamp(displayLinear[0], 0.0f, 1.0f),
-                        std::clamp(displayLinear[1], 0.0f, 1.0f),
-                        std::clamp(displayLinear[2], 0.0f, 1.0f)
-                    };
+                    const float P = 1.0f, a = 1.0f, m = 0.22f, l = 0.4f, c_val = 1.33f, b = 0.0f;
+                    auto curve = [&](float x) -> float
+                        {
+                            const float l0 = ((P - m) * l) / a;
+                            const float S0 = m + l0;
+                            const float S1 = m + a * l0;
+                            const float C2 = (a * P) / (P - S1);
+                            const float CP = -C2 / P;
+                            const float w0 = 1.0f - smoothstep(0.0f, m, x);
+                            const float w2 = (x < m + l ? 0.0f : 1.0f);
+                            const float w1 = 1.0f - w0 - w2;
+                            const float T = m * std::pow(x / m, c_val) + b;
+                            const float L = m + a * (x - m);
+                            const float S = P - (P - S1) * std::exp(CP * (x - S0));
+                            return std::clamp(T * w0 + L * w1 + S * w2, 0.0f, 1.0f);
+                        };
+                    return { curve(c[0]), curve(c[1]), curve(c[2]) };
                 };
 
             switch (projectSettings_.tonemapOperator)
             {
             case ProjectSettingsState::TonemapOperator::None:
-                return {
-                    std::clamp(color[0], 0.0f, 1.0f),
-                    std::clamp(color[1], 0.0f, 1.0f),
-                    std::clamp(color[2], 0.0f, 1.0f)
-                };
-            case ProjectSettingsState::TonemapOperator::Reinhard:
-                return tonemapReinhard(color);
+                return { clamp01(color[0]), clamp01(color[1]), clamp01(color[2]) };
+            case ProjectSettingsState::TonemapOperator::AgX:
+                return tonemapAgX(color);
             case ProjectSettingsState::TonemapOperator::Aces:
                 return tonemapAces(color);
+            case ProjectSettingsState::TonemapOperator::TonyMcMapface:
+                return tonemapTony(color);
+            case ProjectSettingsState::TonemapOperator::KhronosPbrNeutral:
+                return tonemapKhronos(color);
+            case ProjectSettingsState::TonemapOperator::Uchimura:
+                return tonemapUchimura(color);
+            case ProjectSettingsState::TonemapOperator::Reinhard:
+                return tonemapReinhard(color);
             default:
-                return {
-                    std::clamp(color[0], 0.0f, 1.0f),
-                    std::clamp(color[1], 0.0f, 1.0f),
-                    std::clamp(color[2], 0.0f, 1.0f)
-                };
+                return { clamp01(color[0]), clamp01(color[1]), clamp01(color[2]) };
             }
         }
 
@@ -1655,22 +1685,20 @@
                 directionalLight.name = "Preview Light";
                 directionalLight.transform.rotation = { -35.0f, 45.0f, 0.0f };
                 directionalLight.directionalLight = DirectionalLightState{};
-                directionalLight.directionalLight.intensity = 4.5f;
+                directionalLight.directionalLight.intensity = 3.5f;
                 CreateSceneNodeEntity(previewRegistry, std::move(directionalLight));
 
                 SceneNodeState skyLight{};
                 skyLight.kind = SceneNodeKind::SkyLight;
                 skyLight.name = "Preview Sky Light";
-                skyLight.skyLight.color = { 0.62f, 0.72f, 0.86f };
-                skyLight.skyLight.intensity = 1.0f;
-                skyLight.skyLight.groundColor = { 0.020f, 0.022f, 0.026f };
+                skyLight.skyLight = SkyLightState{};
                 CreateSceneNodeEntity(previewRegistry, std::move(skyLight));
 
                 SceneNodeState skyAtmosphere{};
                 skyAtmosphere.kind = SceneNodeKind::SkyAtmosphere;
                 skyAtmosphere.name = "Preview Sky";
-                skyAtmosphere.light.color = { 0.18f, 0.39f, 0.92f };
-                skyAtmosphere.light.intensity = 1.0f;
+                skyAtmosphere.light.color = { 0.12f, 0.35f, 0.90f };
+                skyAtmosphere.light.intensity = 1.25f;
                 CreateSceneNodeEntity(previewRegistry, std::move(skyAtmosphere));
                 SortSceneRegistry(previewRegistry);
 
