@@ -41,16 +41,9 @@ VSOutput NeighborhoodVS(uint vertexId : SV_VertexID)
     return output;
 }
 
-float InterleavedGradientNoise(float2 pixelCoord)
-{
-    // Stable screen-space noise helps hide 8-bit banding after the final resolve.
-    return frac(52.9829189 * frac(dot(pixelCoord, float2(0.06711056, 0.00583715))));
-}
-
 float4 NeighborhoodPS(VSOutput input) : SV_Target
 {
-    float4 color = SMAANeighborhoodBlendingPS(input.texcoord, input.offset, colorTex, blendTex);
-    float dither = InterleavedGradientNoise(input.position.xy) - 0.5;
-    color.rgb = max(color.rgb + dither / 255.0, 0.0);
-    return color;
+    // Keep the anti-aliasing resolve scene-referred and linear. Final-output
+    // dithering belongs after tone mapping, where it matches the 10-bit target.
+    return SMAANeighborhoodBlendingPS(input.texcoord, input.offset, colorTex, blendTex);
 }

@@ -80,7 +80,10 @@ namespace Neo::Engine::Internal
             None = 0,
             AgX = 1,
             Aces = 2,
-            TonyMcMapface = 3,
+            // Value 3 used to be labelled Tony McMapface even though the
+            // renderer did not ship Tony's required 3D LUT. Keep the stored
+            // value stable, but expose the curve we actually implement.
+            HableFilmic = 3,
             KhronosPbrNeutral = 4,
             Uchimura = 5,
             Reinhard = 6,
@@ -118,12 +121,19 @@ namespace Neo::Engine::Internal
         AgxLook tonemapAgxLook = AgxLook::Default;
         DisplayTransferFunction tonemapDisplayTransfer = DisplayTransferFunction::SrgbPiecewise;
         bool tonemapDither = true;
-        bool tonemapAcesGamutCompression = true;
+        bool tonemapAutoExposure = true;
+        float tonemapAutoExposureMinEv = -8.0f;
+        float tonemapAutoExposureMaxEv = 8.0f;
+        float tonemapAutoExposureCompensation = 0.0f;
+        float tonemapAutoExposureSpeedToBright = 1.5f;
+        float tonemapAutoExposureSpeedToDark = 3.0f;
         float tonemapReinhardWhitePoint = 4.0f;
         float tonemapExposureBias = 0.0f;
         float tonemapOutputGamma = 2.2f;
 
-        // Legacy compatibility properties
+        // Legacy compatibility properties. They remain readable from existing
+        // project files but are not used by the corrected ACES fitted path.
+        bool tonemapAcesGamutCompression = false;
         float tonemapAcesStrength = 1.0f;
         float tonemapAcesShoulder = 0.5f;
     };

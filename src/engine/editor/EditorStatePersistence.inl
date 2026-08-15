@@ -288,7 +288,13 @@
                 file << "scene." << serializedIndex << ".skyLightIntensity=" << node.skyLight.intensity << '\n';
                 file << "scene." << serializedIndex << ".skyLightGround=" << node.skyLight.groundColor[0] << ',' << node.skyLight.groundColor[1] << ',' << node.skyLight.groundColor[2] << '\n';
                 file << "scene." << serializedIndex << ".postProcessUnbound=" << (node.postProcessVolume.unbound ? 1 : 0) << '\n';
+                file << "scene." << serializedIndex << ".postProcessExposureMode=" << static_cast<int>(node.postProcessVolume.exposureMode) << '\n';
                 file << "scene." << serializedIndex << ".postProcessExposureEV100=" << node.postProcessVolume.exposure << '\n';
+                file << "scene." << serializedIndex << ".postProcessAutoExposureMinEv=" << node.postProcessVolume.autoExposureMinEv << '\n';
+                file << "scene." << serializedIndex << ".postProcessAutoExposureMaxEv=" << node.postProcessVolume.autoExposureMaxEv << '\n';
+                file << "scene." << serializedIndex << ".postProcessAutoExposureCompensation=" << node.postProcessVolume.autoExposureCompensation << '\n';
+                file << "scene." << serializedIndex << ".postProcessAutoExposureSpeedToBright=" << node.postProcessVolume.autoExposureSpeedToBright << '\n';
+                file << "scene." << serializedIndex << ".postProcessAutoExposureSpeedToDark=" << node.postProcessVolume.autoExposureSpeedToDark << '\n';
                 file << "scene." << serializedIndex << ".postProcessTemperature=" << node.postProcessVolume.temperature << '\n';
                 file << "scene." << serializedIndex << ".postProcessTint=" << node.postProcessVolume.tint << '\n';
                 file << "scene." << serializedIndex << ".postProcessBlendRadius=" << node.postProcessVolume.blendRadius << '\n';
@@ -622,14 +628,54 @@
             {
                 node.postProcessVolume.unbound = std::stoi(value) != 0;
             }
+            else if (field == "postProcessExposureMode")
+            {
+                const int exposureMode = std::clamp(
+                    std::stoi(value),
+                    static_cast<int>(PostProcessExposureMode::Auto),
+                    static_cast<int>(PostProcessExposureMode::Manual));
+                node.postProcessVolume.exposureMode = static_cast<PostProcessExposureMode>(exposureMode);
+            }
             else if (field == "postProcessExposure")
             {
                 const float legacyExposureScale = std::max(std::stof(value), 0.00001f);
                 node.postProcessVolume.exposure = -std::log2(legacyExposureScale);
+                if (std::abs(node.postProcessVolume.exposure) > 0.0001f)
+                {
+                    node.postProcessVolume.exposureMode = PostProcessExposureMode::Manual;
+                }
             }
             else if (field == "postProcessExposureEV100")
             {
                 node.postProcessVolume.exposure = std::stof(value);
+                // Older levels only had a fixed EV field. A later
+                // postProcessExposureMode entry in a new level overrides
+                // this migration because persistence fields are read in key
+                // order.
+                if (std::abs(node.postProcessVolume.exposure) > 0.0001f)
+                {
+                    node.postProcessVolume.exposureMode = PostProcessExposureMode::Manual;
+                }
+            }
+            else if (field == "postProcessAutoExposureMinEv")
+            {
+                node.postProcessVolume.autoExposureMinEv = std::stof(value);
+            }
+            else if (field == "postProcessAutoExposureMaxEv")
+            {
+                node.postProcessVolume.autoExposureMaxEv = std::stof(value);
+            }
+            else if (field == "postProcessAutoExposureCompensation")
+            {
+                node.postProcessVolume.autoExposureCompensation = std::stof(value);
+            }
+            else if (field == "postProcessAutoExposureSpeedToBright")
+            {
+                node.postProcessVolume.autoExposureSpeedToBright = std::stof(value);
+            }
+            else if (field == "postProcessAutoExposureSpeedToDark")
+            {
+                node.postProcessVolume.autoExposureSpeedToDark = std::stof(value);
             }
             else if (field == "postProcessBrightness")
             {
@@ -914,6 +960,12 @@
             file << "projectTonemapAgxLook=" << static_cast<int>(projectSettings_.tonemapAgxLook) << '\n';
             file << "projectTonemapDisplayTransfer=" << static_cast<int>(projectSettings_.tonemapDisplayTransfer) << '\n';
             file << "projectTonemapDither=" << (projectSettings_.tonemapDither ? 1 : 0) << '\n';
+            file << "projectTonemapAutoExposure=" << (projectSettings_.tonemapAutoExposure ? 1 : 0) << '\n';
+            file << "projectTonemapAutoExposureMinEv=" << projectSettings_.tonemapAutoExposureMinEv << '\n';
+            file << "projectTonemapAutoExposureMaxEv=" << projectSettings_.tonemapAutoExposureMaxEv << '\n';
+            file << "projectTonemapAutoExposureCompensation=" << projectSettings_.tonemapAutoExposureCompensation << '\n';
+            file << "projectTonemapAutoExposureSpeedToBright=" << projectSettings_.tonemapAutoExposureSpeedToBright << '\n';
+            file << "projectTonemapAutoExposureSpeedToDark=" << projectSettings_.tonemapAutoExposureSpeedToDark << '\n';
             file << "projectTonemapAcesGamutCompression=" << (projectSettings_.tonemapAcesGamutCompression ? 1 : 0) << '\n';
             file << "projectTonemapReinhardWhitePoint=" << projectSettings_.tonemapReinhardWhitePoint << '\n';
             file << "projectTonemapExposureBias=" << projectSettings_.tonemapExposureBias << '\n';
@@ -1149,6 +1201,30 @@
                     else if (key == "projectTonemapDither")
                     {
                         projectSettings_.tonemapDither = std::stoi(value) != 0;
+                    }
+                    else if (key == "projectTonemapAutoExposure")
+                    {
+                        projectSettings_.tonemapAutoExposure = std::stoi(value) != 0;
+                    }
+                    else if (key == "projectTonemapAutoExposureMinEv")
+                    {
+                        projectSettings_.tonemapAutoExposureMinEv = std::stof(value);
+                    }
+                    else if (key == "projectTonemapAutoExposureMaxEv")
+                    {
+                        projectSettings_.tonemapAutoExposureMaxEv = std::stof(value);
+                    }
+                    else if (key == "projectTonemapAutoExposureCompensation")
+                    {
+                        projectSettings_.tonemapAutoExposureCompensation = std::stof(value);
+                    }
+                    else if (key == "projectTonemapAutoExposureSpeedToBright")
+                    {
+                        projectSettings_.tonemapAutoExposureSpeedToBright = std::stof(value);
+                    }
+                    else if (key == "projectTonemapAutoExposureSpeedToDark")
+                    {
+                        projectSettings_.tonemapAutoExposureSpeedToDark = std::stof(value);
                     }
                     else if (key == "projectTonemapAcesGamutCompression")
                     {

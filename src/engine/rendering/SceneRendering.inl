@@ -140,6 +140,15 @@
             static const auto sceneStartTime = std::chrono::steady_clock::now();
             const float sceneTimeSeconds = static_cast<float>(
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - sceneStartTime).count());
+            float autoExposureDeltaSeconds = 1.0f / 60.0f;
+            if (!previewRender)
+            {
+                if (autoExposureLastTimeSeconds_ > 0.0f)
+                {
+                    autoExposureDeltaSeconds = std::clamp(sceneTimeSeconds - autoExposureLastTimeSeconds_, 1.0f / 240.0f, 0.25f);
+                }
+                autoExposureLastTimeSeconds_ = sceneTimeSeconds;
+            }
             const Vec3f cameraForward = GetCameraForward(cameraYawDegrees, cameraPitchDegrees);
             const Vec3f cameraTarget = cameraPosition + cameraForward;
             const Mat4f viewMatrix = LookAtLH(cameraPosition, cameraTarget, Vec3f{ 0.0f, 1.0f, 0.0f });
@@ -420,7 +429,9 @@
                     outVolume.centerExposure[0] = transform.position[0];
                     outVolume.centerExposure[1] = transform.position[1];
                     outVolume.centerExposure[2] = transform.position[2];
-                    outVolume.centerExposure[3] = PostProcessExposureScaleFromEv100(node.postProcessVolume.exposure);
+                    outVolume.centerExposure[3] = node.postProcessVolume.exposureMode == PostProcessExposureMode::Manual
+                        ? PostProcessExposureScaleFromEv100(node.postProcessVolume.exposure)
+                        : 1.0f;
                     outVolume.extentUnbound[0] = std::max(std::fabs(transform.scale[0]) * 0.5f, 0.001f);
                     outVolume.extentUnbound[1] = std::max(std::fabs(transform.scale[1]) * 0.5f, 0.001f);
                     outVolume.extentUnbound[2] = std::max(std::fabs(transform.scale[2]) * 0.5f, 0.001f);
@@ -1265,8 +1276,9 @@
             lightingConstants.lightCounts[3] = hasSkyLight ? 1.0f : 0.0f;
             const UINT postProcessElementCount = CheckedSizeToUInt(postProcessVolumeData.size(), "Post-process volume count overflow.");
             lightingConstants.postProcessParams[0] = static_cast<float>(postProcessElementCount);
-            const bool tonemapEnabled = projectSettings.tonemapOperator != ProjectSettingsState::TonemapOperator::None;
-            lightingConstants.postProcessParams[1] = tonemapEnabled ? 1.0f : 0.0f;
+            // Even the "Linear Clip" operator goes through display encoding;
+            // never copy scene-referred HDR directly into the 10-bit target.
+            lightingConstants.postProcessParams[1] = 1.0f;
             lightingConstants.postProcessParams[2] = 1.0f;
             lightingConstants.postProcessParams[3] = 0.0f;
 
@@ -1996,6 +2008,120 @@
             graph.ReadDepth(lightingPass, resources.sceneDepth);
             graph.WriteRenderTarget(lightingPass, resources.sceneColor);
 
+            bool hasActivePostProcessVolume = false;
+            const std::array<float, 3> postProcessCameraPosition{ cameraPosition.x, cameraPosition.y, cameraPosition.z };
+            const PostProcessVolumeState evaluatedPostProcess = EvaluatePostProcessSettings(
+                postProcessCameraPosition,
+                postProcessVolumeItems_,
+                &hasActivePostProcessVolume);
+            // Keep the project-level settings as a useful fallback for levels
+            // without an influencing volume. Once a volume affects the camera,
+            // it owns both the exposure mode and the adaptive-exposure tuning.
+            const bool volumeRequestsAutoExposure = evaluatedPostProcess.exposureMode == PostProcessExposureMode::Auto;
+            const bool autoExposureRequested = !previewRender
+                && (hasActivePostProcessVolume ? volumeRequestsAutoExposure : projectSettings.tonemapAutoExposure);
+            const float autoExposureMinimumEv = hasActivePostProcessVolume
+                ? evaluatedPostProcess.autoExposureMinEv
+                : projectSettings.tonemapAutoExposureMinEv;
+            const float autoExposureMaximumEv = hasActivePostProcessVolume
+                ? evaluatedPostProcess.autoExposureMaxEv
+                : projectSettings.tonemapAutoExposureMaxEv;
+            const float autoExposureCompensation = hasActivePostProcessVolume
+                ? evaluatedPostProcess.autoExposureCompensation
+                : projectSettings.tonemapAutoExposureCompensation;
+            const float autoExposureSpeedToBright = hasActivePostProcessVolume
+                ? evaluatedPostProcess.autoExposureSpeedToBright
+                : projectSettings.tonemapAutoExposureSpeedToBright;
+            const float autoExposureSpeedToDark = hasActivePostProcessVolume
+                ? evaluatedPostProcess.autoExposureSpeedToDark
+                : projectSettings.tonemapAutoExposureSpeedToDark;
+            const float manualExposureEv = (hasActivePostProcessVolume
+                && evaluatedPostProcess.exposureMode == PostProcessExposureMode::Manual
+                    ? evaluatedPostProcess.exposure
+                    : 0.0f)
+                + projectSettings.tonemapExposureBias;
+            const std::array<float, 12> whiteBalanceMatrix = CalculateWhiteBalanceMatrix(
+                evaluatedPostProcess.temperature,
+                evaluatedPostProcess.tint);
+            const bool autoExposurePassActive = autoExposureRequested
+                && sceneAutoExposureRootSignature_ != nullptr
+                && sceneAutoExposurePso_ != nullptr;
+            if (!autoExposureRequested && !previewRender)
+            {
+                autoExposureHistoryValid_ = false;
+                autoExposureLastTimeSeconds_ = 0.0f;
+            }
+
+            RenderGraphTextureDesc autoExposureDesc{};
+            autoExposureDesc.width = 1;
+            autoExposureDesc.height = 1;
+            autoExposureDesc.format = DXGI_FORMAT_R16_FLOAT;
+            autoExposureDesc.flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+            autoExposureDesc.initialState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+
+            RenderGraphTextureHandle autoExposureResult{};
+            RenderGraphTextureHandle autoExposureTextureForTonemap{};
+            if (autoExposurePassActive)
+            {
+                const UINT previousExposureIndex = autoExposureHistoryIndex_ & 1u;
+                const UINT currentExposureIndex = 1u - previousExposureIndex;
+                const RenderGraphTextureHandle previousExposure = graph.CreateTransientTexture(
+                    previousExposureIndex == 0 ? "AutoExposureHistory0" : "AutoExposureHistory1",
+                    autoExposureDesc);
+                autoExposureResult = graph.CreateTransientTexture(
+                    currentExposureIndex == 0 ? "AutoExposureHistory0" : "AutoExposureHistory1",
+                    autoExposureDesc);
+                autoExposureTextureForTonemap = autoExposureResult;
+
+                const float minimumEv = autoExposureMinimumEv;
+                const float maximumEv = autoExposureMaximumEv;
+                const float exposureCompensation = autoExposureCompensation;
+                const float speedToBright = autoExposureSpeedToBright;
+                const float speedToDark = autoExposureSpeedToDark;
+                const float historyValid = autoExposureHistoryValid_ ? 1.0f : 0.0f;
+                const float frameJitter = static_cast<float>(textureStreamingFrame_ & 0x00FFFFFFull);
+
+                UINT autoExposurePass = graph.AddPass("Auto Exposure", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
+                    {
+                        std::array<std::uint32_t, 8> autoExposureConstants{};
+                        std::memcpy(&autoExposureConstants[0], &minimumEv, sizeof(float));
+                        std::memcpy(&autoExposureConstants[1], &maximumEv, sizeof(float));
+                        std::memcpy(&autoExposureConstants[2], &exposureCompensation, sizeof(float));
+                        std::memcpy(&autoExposureConstants[3], &speedToBright, sizeof(float));
+                        std::memcpy(&autoExposureConstants[4], &speedToDark, sizeof(float));
+                        std::memcpy(&autoExposureConstants[5], &autoExposureDeltaSeconds, sizeof(float));
+                        std::memcpy(&autoExposureConstants[6], &historyValid, sizeof(float));
+                        std::memcpy(&autoExposureConstants[7], &frameJitter, sizeof(float));
+
+                        const D3D12_VIEWPORT exposureViewport{ 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f };
+                        const D3D12_RECT exposureScissor{ 0, 0, 1, 1 };
+                        SetTrackedViewport(exposureViewport);
+                        SetTrackedScissor(exposureScissor);
+                        SetTrackedDescriptorHeap(sceneSrvHeap_.Get());
+                        const D3D12_CPU_DESCRIPTOR_HANDLE exposureRtv = localGraph.Rtv(autoExposureResult);
+                        commandList_->OMSetRenderTargets(1, &exposureRtv, FALSE, nullptr);
+                        commandList_->SetGraphicsRootSignature(sceneAutoExposureRootSignature_.Get());
+                        commandList_->SetPipelineState(sceneAutoExposurePso_.Get());
+                        commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                        commandList_->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(autoExposureConstants.size()), autoExposureConstants.data(), 0);
+                        commandList_->SetGraphicsRootDescriptorTable(1, localGraph.Srv(resources.sceneColor));
+                        commandList_->SetGraphicsRootDescriptorTable(2, localGraph.Srv(previousExposure));
+                        GpuTimingScope exposureScope(*this, "Auto Exposure");
+                        commandList_->DrawInstanced(3, 1, 0, 0);
+                    });
+                graph.ReadTexture(autoExposurePass, resources.sceneColor);
+                graph.ReadTexture(autoExposurePass, previousExposure);
+                graph.WriteRenderTarget(autoExposurePass, autoExposureResult);
+            }
+            else
+            {
+                // The shader's t1 declaration is Texture2D<float>. Bind an
+                // R16_FLOAT descriptor even when auto exposure is disabled or
+                // a preview render intentionally bypasses history, rather than
+                // binding the RGBA scene-color SRV to a scalar resource slot.
+                autoExposureTextureForTonemap = graph.CreateTransientTexture("AutoExposureDisabled", autoExposureDesc);
+            }
+
             sceneAaResolvedThisFrame_ = false;
             sceneAaResolvedSrvGpu_ = {};
 
@@ -2116,7 +2242,7 @@
                     aaSource = smaaOutput;
                 }
             }
-            UINT presentationPass = graph.AddPass(tonemapEnabled ? "Tonemap" : "Presentation Copy", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
+            UINT presentationPass = graph.AddPass("Display Transform", RenderGraphPassType::Graphics, [&](FrameRenderGraph& localGraph)
                 {
                     SetTrackedViewport(viewport);
                     SetTrackedScissor(scissor);
@@ -2124,67 +2250,50 @@
                     const D3D12_CPU_DESCRIPTOR_HANDLE scenePresentationRtv = localGraph.Rtv(resources.scenePresentation);
                     commandList_->OMSetRenderTargets(1, &scenePresentationRtv, FALSE, nullptr);
                     commandList_->SetGraphicsRootSignature(sceneTonemapRootSignature_.Get());
+                    commandList_->SetPipelineState(sceneTonemapPso_.Get());
+                    commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBufferAddress);
                     commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
-                    if (tonemapEnabled)
-                    {
-                        commandList_->SetPipelineState(sceneTonemapPso_.Get());
-                        commandList_->SetGraphicsRootConstantBufferView(0, sceneLightingConstantBufferAddress);
+                    std::array<std::uint32_t, 28> tonemapConstants{};
+                    tonemapConstants[0] = static_cast<std::uint32_t>(projectSettings.tonemapOperator);
+                    tonemapConstants[1] = static_cast<std::uint32_t>(projectSettings.tonemapAgxLook);
+                    tonemapConstants[2] = static_cast<std::uint32_t>(projectSettings.tonemapDisplayTransfer);
+                    tonemapConstants[3] = projectSettings.tonemapDither ? 1u : 0u;
+                    const float autoExposureEnabled = autoExposurePassActive ? 1.0f : 0.0f;
+                    const float outputGamma = projectSettings.tonemapOutputGamma;
+                    tonemapConstants[7] = static_cast<std::uint32_t>(textureStreamingFrame_ & 0xFFFFFFFFull);
+                    std::memcpy(&tonemapConstants[4], &manualExposureEv, sizeof(float));
+                    std::memcpy(&tonemapConstants[5], &autoExposureEnabled, sizeof(float));
+                    std::memcpy(&tonemapConstants[6], &outputGamma, sizeof(float));
+                    std::memcpy(&tonemapConstants[8], whiteBalanceMatrix.data(), sizeof(float) * whiteBalanceMatrix.size());
 
-                        const std::array<float, 3> camPos{ cameraPosition.x, cameraPosition.y, cameraPosition.z };
-                        const PostProcessVolumeState evaluatedPostProcess = EvaluatePostProcessSettings(camPos, postProcessVolumeItems_);
-                        const float exposureScale = PostProcessExposureScaleFromEv100(evaluatedPostProcess.exposure + projectSettings.tonemapExposureBias);
-                        const std::array<float, 3> whiteBalanceGains = CalculateWhiteBalanceGains(evaluatedPostProcess.temperature, evaluatedPostProcess.tint);
+                    const float contrast = evaluatedPostProcess.contrast;
+                    const float saturation = evaluatedPostProcess.saturation;
+                    const float shadows = evaluatedPostProcess.shadows;
+                    const float highlights = evaluatedPostProcess.highlight;
+                    const float brightness = evaluatedPostProcess.brightness;
+                    const float midtoneGamma = evaluatedPostProcess.gamma;
+                    const float reinhardWhitePoint = std::clamp(projectSettings.tonemapReinhardWhitePoint, 0.001f, 256.0f);
+                    std::memcpy(&tonemapConstants[20], &contrast, sizeof(float));
+                    std::memcpy(&tonemapConstants[21], &saturation, sizeof(float));
+                    std::memcpy(&tonemapConstants[22], &shadows, sizeof(float));
+                    std::memcpy(&tonemapConstants[23], &highlights, sizeof(float));
+                    std::memcpy(&tonemapConstants[24], &brightness, sizeof(float));
+                    std::memcpy(&tonemapConstants[25], &midtoneGamma, sizeof(float));
+                    std::memcpy(&tonemapConstants[26], &reinhardWhitePoint, sizeof(float));
 
-                        std::array<std::uint32_t, 16> tonemapConstants{};
-                        tonemapConstants[0] = static_cast<std::uint32_t>(projectSettings.tonemapOperator);
-                        tonemapConstants[1] = static_cast<std::uint32_t>(projectSettings.tonemapAgxLook);
-                        tonemapConstants[2] = static_cast<std::uint32_t>(projectSettings.tonemapDisplayTransfer);
-                        tonemapConstants[3] = projectSettings.tonemapDither ? 1u : 0u;
-
-                        std::memcpy(&tonemapConstants[4], &exposureScale, sizeof(float));
-                        std::memcpy(&tonemapConstants[5], &whiteBalanceGains[0], sizeof(float));
-                        std::memcpy(&tonemapConstants[6], &whiteBalanceGains[1], sizeof(float));
-                        std::memcpy(&tonemapConstants[7], &whiteBalanceGains[2], sizeof(float));
-
-                        float contrast = evaluatedPostProcess.contrast;
-                        float saturation = evaluatedPostProcess.saturation;
-                        float shadows = evaluatedPostProcess.shadows;
-                        float highlights = evaluatedPostProcess.highlight;
-                        std::memcpy(&tonemapConstants[8], &contrast, sizeof(float));
-                        std::memcpy(&tonemapConstants[9], &saturation, sizeof(float));
-                        std::memcpy(&tonemapConstants[10], &shadows, sizeof(float));
-                        std::memcpy(&tonemapConstants[11], &highlights, sizeof(float));
-
-                        float brightness = evaluatedPostProcess.brightness;
-                        float outputGamma = projectSettings.tonemapOutputGamma;
-                        float reinhardWhitePoint = std::clamp(projectSettings.tonemapReinhardWhitePoint, 0.001f, 256.0f);
-                        float acesGamutCompression = projectSettings.tonemapAcesGamutCompression ? 1.0f : 0.0f;
-                        std::memcpy(&tonemapConstants[12], &brightness, sizeof(float));
-                        std::memcpy(&tonemapConstants[13], &outputGamma, sizeof(float));
-                        std::memcpy(&tonemapConstants[14], &reinhardWhitePoint, sizeof(float));
-                        std::memcpy(&tonemapConstants[15], &acesGamutCompression, sizeof(float));
-
-                        commandList_->SetGraphicsRoot32BitConstants(1, static_cast<UINT>(tonemapConstants.size()), tonemapConstants.data(), 0);
-                        commandList_->SetGraphicsRootDescriptorTable(2, localGraph.Srv(aaSource));
-                        commandList_->SetGraphicsRootDescriptorTable(3, localGraph.Srv(resources.sceneDepth));
-                        commandList_->SetGraphicsRootDescriptorTable(4, postProcessVolumeSrvGpu);
-                        GpuTimingScope tonemapScope(*this, "Tonemap");
-                        commandList_->DrawInstanced(3, 1, 0, 0);
-                    }
-                    else
-                    {
-                        commandList_->SetPipelineState(sceneCopyColorPso_.Get());
-                        commandList_->SetGraphicsRootDescriptorTable(2, localGraph.Srv(aaSource));
-                        GpuTimingScope copyScope(*this, "Presentation Copy");
-                        commandList_->DrawInstanced(3, 1, 0, 0);
-                    }
+                    commandList_->SetGraphicsRoot32BitConstants(1, static_cast<UINT>(tonemapConstants.size()), tonemapConstants.data(), 0);
+                    commandList_->SetGraphicsRootDescriptorTable(2, localGraph.Srv(aaSource));
+                    commandList_->SetGraphicsRootDescriptorTable(3, localGraph.Srv(autoExposureTextureForTonemap));
+                    // t2 is kept in the root layout for compatibility with the
+                    // fullscreen shader family; this pass no longer evaluates
+                    // the volume buffer on the GPU.
+                    commandList_->SetGraphicsRootDescriptorTable(4, postProcessVolumeSrvGpu);
+                    GpuTimingScope tonemapScope(*this, "Display Transform");
+                    commandList_->DrawInstanced(3, 1, 0, 0);
                 });
             graph.ReadTexture(presentationPass, aaSource);
-            if (tonemapEnabled)
-            {
-                graph.ReadDepth(presentationPass, resources.sceneDepth);
-            }
+            graph.ReadTexture(presentationPass, autoExposureTextureForTonemap);
             graph.WriteRenderTarget(presentationPass, resources.scenePresentation);
 
             if (hasSelectedMeshGeometry && sceneSelectionOutlinePso_ != nullptr)
@@ -2265,6 +2374,11 @@
 
             graph.SetFinalState(resources.scenePresentation, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             graph.Execute();
+            if (autoExposurePassActive)
+            {
+                autoExposureHistoryIndex_ = 1u - (autoExposureHistoryIndex_ & 1u);
+                autoExposureHistoryValid_ = true;
+            }
             scenePresentationTextureId_ = static_cast<ImTextureID>(scenePresentationSrvGpu_.ptr);
 
             constexpr std::uint64_t kTextureBudgetEnforcementIntervalMs = 250u;

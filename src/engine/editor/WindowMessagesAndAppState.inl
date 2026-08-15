@@ -1540,13 +1540,26 @@
                     return { std::clamp(col[0], 0.0f, 1.0f), std::clamp(col[1], 0.0f, 1.0f), std::clamp(col[2], 0.0f, 1.0f) };
                 };
 
-            auto tonemapTony = [](const std::array<float, 3>& c) -> std::array<float, 3>
+            auto tonemapHable = [](const std::array<float, 3>& c) -> std::array<float, 3>
                 {
-                    const float maxVal = std::max({ c[0], c[1], c[2], 0.0f });
-                    const float mappedMax = maxVal / (1.0f + maxVal);
-                    if (maxVal <= 1e-6f) return { 0.0f, 0.0f, 0.0f };
-                    const float scale = mappedMax / maxVal;
-                    return { std::clamp(c[0] * scale, 0.0f, 1.0f), std::clamp(c[1] * scale, 0.0f, 1.0f), std::clamp(c[2] * scale, 0.0f, 1.0f) };
+                    auto curve = [](float value) -> float
+                    {
+                        constexpr float a = 0.15f;
+                        constexpr float b = 0.50f;
+                        constexpr float c_ = 0.10f;
+                        constexpr float d = 0.20f;
+                        constexpr float e = 0.02f;
+                        constexpr float f = 0.30f;
+                        const float clamped = std::max(value, 0.0f);
+                        return ((clamped * (a * clamped + c_ * b) + d * e) / (clamped * (a * clamped + b) + d * f)) - e / f;
+                    };
+                    const float whiteScale = 1.0f / std::max(curve(11.2f), 1e-6f);
+                    return
+                    {
+                        std::clamp(curve(c[0]) * whiteScale, 0.0f, 1.0f),
+                        std::clamp(curve(c[1]) * whiteScale, 0.0f, 1.0f),
+                        std::clamp(curve(c[2]) * whiteScale, 0.0f, 1.0f)
+                    };
                 };
 
             auto tonemapAgX = [&](const std::array<float, 3>& c) -> std::array<float, 3>
@@ -1599,8 +1612,8 @@
                 return tonemapAgX(color);
             case ProjectSettingsState::TonemapOperator::Aces:
                 return tonemapAces(color);
-            case ProjectSettingsState::TonemapOperator::TonyMcMapface:
-                return tonemapTony(color);
+            case ProjectSettingsState::TonemapOperator::HableFilmic:
+                return tonemapHable(color);
             case ProjectSettingsState::TonemapOperator::KhronosPbrNeutral:
                 return tonemapKhronos(color);
             case ProjectSettingsState::TonemapOperator::Uchimura:

@@ -636,6 +636,9 @@
                 }
             }
             renderGraphTransientTextures_.clear();
+            autoExposureHistoryValid_ = false;
+            autoExposureHistoryIndex_ = 0;
+            autoExposureLastTimeSeconds_ = 0.0f;
         }
 
         RenderGraphTextureCacheEntry& AcquireRenderGraphTransientTexture(std::string_view name, const RenderGraphTextureDesc& desc)
