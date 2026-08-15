@@ -121,6 +121,8 @@ namespace Neo::Engine::Internal
         AgxLook tonemapAgxLook = AgxLook::Default;
         DisplayTransferFunction tonemapDisplayTransfer = DisplayTransferFunction::SrgbPiecewise;
         bool tonemapDither = true;
+        // Retained only to deserialize existing project files. Exposure is
+        // configured exclusively by Post Process Volumes.
         bool tonemapAutoExposure = true;
         float tonemapAutoExposureMinEv = -8.0f;
         float tonemapAutoExposureMaxEv = 8.0f;

@@ -247,11 +247,9 @@ namespace Neo::Engine::Internal
 
     PostProcessVolumeState EvaluatePostProcessSettings(
         const std::array<float, 3>& cameraPosition,
-        const std::vector<PostProcessVolumeItem>& volumes,
-        bool* hasActiveVolume)
+        const std::vector<PostProcessVolumeItem>& volumes)
     {
         PostProcessVolumeState result = DefaultPostProcessVolumeState();
-        bool hasBaselineVolume = false;
 
         // 1. Gather baseline unbound volume if any
         int basePriority = -1000;
@@ -263,7 +261,6 @@ namespace Neo::Engine::Internal
                 {
                     result = item.volume;
                     basePriority = item.volume.priority;
-                    hasBaselineVolume = true;
                 }
             }
         }
@@ -350,10 +347,6 @@ namespace Neo::Engine::Internal
         }
 
         ClampPostProcessVolumeState(result);
-        if (hasActiveVolume != nullptr)
-        {
-            *hasActiveVolume = hasBaselineVolume || !activeVolumes.empty();
-        }
         return result;
     }
 

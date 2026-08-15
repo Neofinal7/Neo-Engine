@@ -92,8 +92,7 @@ namespace Neo::Engine::Internal
     std::array<float, 12> CalculateWhiteBalanceMatrix(float temperatureKelvin, float tint);
     PostProcessVolumeState EvaluatePostProcessSettings(
         const std::array<float, 3>& cameraPosition,
-        const std::vector<PostProcessVolumeItem>& volumes,
-        bool* hasActiveVolume = nullptr);
+        const std::vector<PostProcessVolumeItem>& volumes);
     const char* SmaaPresetLabel(SmaaPreset preset);
     const char* PostProcessExposureModeLabel(PostProcessExposureMode mode);
     const char* PostProcessVolumeLabel();
