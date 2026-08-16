@@ -143,38 +143,44 @@
             std::uint8_t*& mappedBytes,
             UINT& capacityBytes,
             UINT requiredBytes,
-            UINT allocationAlignmentBytes = 1u)
+            UINT allocationAlignmentBytes = 256u)
         {
-            const UINT alignment = std::max(1u, allocationAlignmentBytes);
-            // Only reallocate if truly necessary (capacity insufficient or not initialized)
+            const UINT alignment = std::max(256u, allocationAlignmentBytes);
+            // Only reallocate if truly necessary (capacity insufficient or resource unmapped)
             if (requiredBytes <= capacityBytes
                 && resource != nullptr
                 && mappedBytes != nullptr
-                && (capacityBytes % alignment) == 0)
+                && (capacityBytes % 256u) == 0)
             {
                 return false;
             }
 
-            // Grow capacity with exponential strategy, but never shrink
-            // This prevents per-frame reallocation when object count fluctuates
-            const UINT doubledCapacity = capacityBytes == 0
-                ? 256u
-                : (capacityBytes > std::numeric_limits<UINT>::max() / 2u
-                    ? std::numeric_limits<UINT>::max()
-                    : capacityBytes * 2u);
-            const UINT newCapacity = AlignCapacity(
-                std::max(requiredBytes, doubledCapacity),
+            const UINT targetBytes = AlignCapacity(
+                requiredBytes,
                 alignment,
                 "Constant buffer capacity alignment overflow.");
+
+            if (targetBytes <= capacityBytes && resource != nullptr && mappedBytes != nullptr)
+            {
+                return false;
+            }
+
+            // Grow capacity with exponential strategy (capped growth), but never shrink
+            UINT newCapacity = targetBytes;
+            if (capacityBytes > 0)
+            {
+                const UINT doubledCapacity = capacityBytes > std::numeric_limits<UINT>::max() / 2u
+                    ? std::numeric_limits<UINT>::max()
+                    : capacityBytes * 2u;
+                newCapacity = AlignCapacity(
+                    std::max(targetBytes, doubledCapacity),
+                    alignment,
+                    "Constant buffer capacity alignment overflow.");
+            }
+
             if (newCapacity < requiredBytes)
             {
                 throw std::overflow_error("Constant buffer capacity overflow.");
-            }
-
-            // Only recreate if we actually need more capacity
-            if (newCapacity <= capacityBytes && resource != nullptr && mappedBytes != nullptr)
-            {
-                return false;
             }
 
             if (resource != nullptr)
@@ -223,28 +229,36 @@
             const UINT alignment = std::max(1u, allocationAlignmentBytes);
             if (requiredBytes <= capacityBytes
                 && resource != nullptr
-                && mappedBytes != nullptr
-                && (capacityBytes % alignment) == 0)
+                && mappedBytes != nullptr)
             {
                 return false;
             }
 
-            const UINT doubledCapacity = capacityBytes == 0
-                ? 256u
-                : (capacityBytes > std::numeric_limits<UINT>::max() / 2u
-                    ? std::numeric_limits<UINT>::max()
-                    : capacityBytes * 2u);
-            const UINT newCapacity = AlignCapacity(
-                std::max(requiredBytes, doubledCapacity),
+            const UINT targetBytes = AlignCapacity(
+                requiredBytes,
                 alignment,
                 "Upload buffer capacity alignment overflow.");
+
+            if (targetBytes <= capacityBytes && resource != nullptr && mappedBytes != nullptr)
+            {
+                return false;
+            }
+
+            UINT newCapacity = targetBytes;
+            if (capacityBytes > 0)
+            {
+                const UINT doubledCapacity = capacityBytes > std::numeric_limits<UINT>::max() / 2u
+                    ? std::numeric_limits<UINT>::max()
+                    : capacityBytes * 2u;
+                newCapacity = AlignCapacity(
+                    std::max(targetBytes, doubledCapacity),
+                    alignment,
+                    "Upload buffer capacity alignment overflow.");
+            }
+
             if (newCapacity < requiredBytes)
             {
                 throw std::overflow_error("Upload buffer capacity overflow.");
-            }
-            if (newCapacity <= capacityBytes && resource != nullptr && mappedBytes != nullptr)
-            {
-                return false;
             }
 
             if (resource != nullptr)

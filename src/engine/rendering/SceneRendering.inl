@@ -1319,36 +1319,37 @@
                 instanceStride,
                 "Selection instance buffer stride overflow.");
 
+            const UINT slotCount = static_cast<UINT>(kSceneRenderSlotCount);
             EnsureConstantBufferCapacity(
                 sceneFrameConstantBuffer_,
                 sceneFrameConstantBufferMapped_,
                 sceneFrameConstantBufferCapacity_,
-                CheckedUIntProduct(sceneFrameConstantStride, static_cast<UINT>(kSceneRenderSlotCount), "Scene frame constant buffer capacity overflow."),
-                CheckedUIntProduct(sceneFrameConstantStride, static_cast<UINT>(kSceneRenderSlotCount), "Scene frame constant buffer alignment overflow."));
+                CheckedUIntProduct(sceneFrameConstantStride, slotCount, "Scene frame constant buffer capacity overflow."),
+                sceneFrameConstantStride);
             EnsureConstantBufferCapacity(
                 sceneLightingConstantBuffer_,
                 sceneLightingConstantBufferMapped_,
                 sceneLightingConstantBufferCapacity_,
-                CheckedUIntProduct(sceneLightingConstantStride, static_cast<UINT>(kSceneRenderSlotCount), "Scene lighting constant buffer capacity overflow."),
-                CheckedUIntProduct(sceneLightingConstantStride, static_cast<UINT>(kSceneRenderSlotCount), "Scene lighting constant buffer alignment overflow."));
+                CheckedUIntProduct(sceneLightingConstantStride, slotCount, "Scene lighting constant buffer capacity overflow."),
+                sceneLightingConstantStride);
             const bool sceneObjectBufferGrew = EnsureConstantBufferCapacity(
                 sceneObjectConstantBuffer_,
                 sceneObjectConstantBufferMapped_,
                 sceneObjectConstantBufferCapacity_,
-                CheckedUIntProduct(requiredObjectFrameStride, static_cast<UINT>(kSceneRenderSlotCount), "Object constant buffer capacity overflow."),
-                CheckedUIntProduct(requiredObjectFrameStride, static_cast<UINT>(kSceneRenderSlotCount), "Object constant buffer alignment overflow."));
+                CheckedUIntProduct(requiredObjectFrameStride, slotCount, "Object constant buffer capacity overflow."),
+                CheckedUIntProduct(objectStride, slotCount, "Object constant buffer alignment overflow."));
             const bool sceneGeometryInstanceBufferGrew = EnsureUploadBufferCapacity(
                 sceneGeometryInstanceBuffer_,
                 sceneGeometryInstanceBufferMapped_,
                 sceneGeometryInstanceBufferCapacity_,
-                CheckedUIntProduct(requiredGeometryInstanceFrameStride, static_cast<UINT>(kSceneRenderSlotCount), "Geometry instance buffer capacity overflow."),
-                CheckedUIntProduct(requiredGeometryInstanceFrameStride, static_cast<UINT>(kSceneRenderSlotCount), "Geometry instance buffer alignment overflow."));
+                CheckedUIntProduct(requiredGeometryInstanceFrameStride, slotCount, "Geometry instance buffer capacity overflow."),
+                CheckedUIntProduct(instanceStride, slotCount, "Geometry instance buffer alignment overflow."));
             const bool sceneSelectionInstanceBufferGrew = EnsureUploadBufferCapacity(
                 sceneSelectionInstanceBuffer_,
                 sceneSelectionInstanceBufferMapped_,
                 sceneSelectionInstanceBufferCapacity_,
-                CheckedUIntProduct(requiredSelectionInstanceFrameStride, static_cast<UINT>(kSceneRenderSlotCount), "Selection instance buffer capacity overflow."),
-                CheckedUIntProduct(requiredSelectionInstanceFrameStride, static_cast<UINT>(kSceneRenderSlotCount), "Selection instance buffer alignment overflow."));
+                CheckedUIntProduct(requiredSelectionInstanceFrameStride, slotCount, "Selection instance buffer capacity overflow."),
+                CheckedUIntProduct(instanceStride, slotCount, "Selection instance buffer alignment overflow."));
 
             // Capacity can grow beyond the exact requested byte count. Derive a
             // stable, aligned slice stride from the allocated capacity so frame
@@ -1392,7 +1393,7 @@
                 scenePostProcessVolumeBufferMapped_,
                 scenePostProcessVolumeBufferCapacity_,
                 postProcessVolumeCapacityBytes,
-                postProcessVolumeCapacityBytes);
+                256u);
 
             if (sceneObjectBufferGrew)
             {
