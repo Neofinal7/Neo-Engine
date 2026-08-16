@@ -139,8 +139,12 @@ set(NEO_ENGINE_FRONTEND_SOURCES
     src/engine/common/ProjectSettings.cpp
     src/engine/rendering/MaterialShaderAssembly.cpp
     src/engine/rendering/PostProcessVolume.cpp
+    src/engine/rendering/ProceduralMesh.cpp
     src/engine/rendering/RendererAssetPaths.cpp
     src/engine/rendering/SmaaShaderConfig.cpp
+    src/engine/physics/KinematicCharacterController.cpp
+    src/engine/voxel/VoxelWorld.cpp
+    src/engine/voxel/VoxelGameModule.cpp
     src/core/Platform.cpp
     src/core/Log.cpp
     src/core/Memory.cpp
@@ -256,7 +260,48 @@ target_link_libraries(NeoProjectHost PRIVATE
     shell32
 )
 
-add_dependencies(NeoEngine NeoLauncher NeoProjectHost)
+add_executable(NeoVoxelTests
+    src/tests/VoxelEngineTests.cpp
+    src/engine/rendering/ProceduralMesh.cpp
+    src/engine/physics/KinematicCharacterController.cpp
+    src/engine/voxel/VoxelWorld.cpp
+    src/core/Log.cpp
+    src/core/Platform.cpp
+    src/core/JobSystem.cpp
+    src/core/Memory.cpp
+)
+
+target_include_directories(NeoVoxelTests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+
+target_compile_definitions(NeoVoxelTests PRIVATE
+    UNICODE
+    _UNICODE
+    NOMINMAX
+    WIN32_LEAN_AND_MEAN
+)
+
+if (MSVC)
+    target_compile_options(NeoVoxelTests PRIVATE
+        /MP
+        /W4
+        /permissive-
+        /Zc:preprocessor
+        /EHsc
+        /utf-8
+    )
+endif()
+
+target_link_libraries(NeoVoxelTests PRIVATE
+    Jolt
+    d3d12
+    dxgi
+    user32
+    shell32
+)
+
+add_dependencies(NeoEngine NeoLauncher NeoProjectHost NeoVoxelTests)
 add_dependencies(NeoLauncher NeoProjectHost)
 
 set_source_files_properties(
@@ -264,6 +309,11 @@ set_source_files_properties(
     src/launcher_main.cpp
     src/project_main.cpp
     src/assets/MeshImporter.cpp
+    src/engine/rendering/ProceduralMesh.cpp
+    src/engine/physics/KinematicCharacterController.cpp
+    src/engine/voxel/VoxelWorld.cpp
+    src/engine/voxel/VoxelGameModule.cpp
+    src/tests/VoxelEngineTests.cpp
     src/core/Platform.cpp
     src/core/Log.cpp
     src/core/Memory.cpp
