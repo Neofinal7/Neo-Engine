@@ -154,15 +154,6 @@ namespace Neo::Engine::Internal
         state.tonemapAgxLook = static_cast<ProjectSettingsState::AgxLook>(agxLookIndex);
         const int transferIndex = std::clamp(static_cast<int>(state.tonemapDisplayTransfer), 0, static_cast<int>(ProjectSettingsState::DisplayTransferFunction::Count) - 1);
         state.tonemapDisplayTransfer = static_cast<ProjectSettingsState::DisplayTransferFunction>(transferIndex);
-        state.tonemapAutoExposureMinEv = ClampFinite(state.tonemapAutoExposureMinEv, -8.0f, -16.0f, 0.0f);
-        state.tonemapAutoExposureMaxEv = ClampFinite(state.tonemapAutoExposureMaxEv, 8.0f, 0.0f, 16.0f);
-        if (state.tonemapAutoExposureMinEv > state.tonemapAutoExposureMaxEv)
-        {
-            std::swap(state.tonemapAutoExposureMinEv, state.tonemapAutoExposureMaxEv);
-        }
-        state.tonemapAutoExposureCompensation = ClampFinite(state.tonemapAutoExposureCompensation, 0.0f, -8.0f, 8.0f);
-        state.tonemapAutoExposureSpeedToBright = ClampFinite(state.tonemapAutoExposureSpeedToBright, 1.5f, 0.01f, 20.0f);
-        state.tonemapAutoExposureSpeedToDark = ClampFinite(state.tonemapAutoExposureSpeedToDark, 3.0f, 0.01f, 20.0f);
         state.tonemapReinhardWhitePoint = ClampFinite(state.tonemapReinhardWhitePoint, 4.0f, 0.001f, 256.0f);
         state.tonemapExposureBias = ClampFinite(state.tonemapExposureBias, 0.0f, -16.0f, 16.0f);
         state.tonemapOutputGamma = ClampFinite(state.tonemapOutputGamma, 2.2f, 0.1f, 5.0f);
@@ -175,13 +166,13 @@ namespace Neo::Engine::Internal
         switch (op)
         {
         case ProjectSettingsState::TonemapOperator::None:
-            return "Linear Clip (No Tone Curve)";
+            return "None (Pass-Through)";
         case ProjectSettingsState::TonemapOperator::AgX:
             return "AgX (Modern Filmic)";
         case ProjectSettingsState::TonemapOperator::Aces:
-            return "ACES Fitted (AP1 RRT/ODT)";
-        case ProjectSettingsState::TonemapOperator::HableFilmic:
-            return "Hable Filmic (Uncharted 2)";
+            return "ACES 1.3 Filmic";
+        case ProjectSettingsState::TonemapOperator::TonyMcMapface:
+            return "Tony McMapface (Embark)";
         case ProjectSettingsState::TonemapOperator::KhronosPbrNeutral:
             return "Khronos PBR Neutral";
         case ProjectSettingsState::TonemapOperator::Uchimura:

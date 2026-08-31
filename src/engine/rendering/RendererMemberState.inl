@@ -102,7 +102,6 @@
         ComPtr<ID3D12RootSignature> sceneLightingRootSignature_;
         ComPtr<ID3D12RootSignature> sceneLineRootSignature_;
         ComPtr<ID3D12RootSignature> sceneSmaaRootSignature_;
-        ComPtr<ID3D12RootSignature> sceneAutoExposureRootSignature_;
         ComPtr<ID3D12RootSignature> sceneTonemapRootSignature_;
         ComPtr<ID3D12PipelineState> defaultGeometryPso_;
         ComPtr<ID3D12PipelineState> sceneOccluderDepthPso_;
@@ -115,7 +114,6 @@
         ComPtr<ID3D12PipelineState> sceneSmaaEdgeDetectionPso_;
         ComPtr<ID3D12PipelineState> sceneSmaaBlendWeightsPso_;
         ComPtr<ID3D12PipelineState> sceneSmaaNeighborhoodBlendPso_;
-        ComPtr<ID3D12PipelineState> sceneAutoExposurePso_;
         ComPtr<ID3D12PipelineState> sceneCopyColorPso_;
         ComPtr<ID3D12PipelineState> sceneTonemapPso_;
         ComPtr<ID3D12PipelineState> sceneSelectionStencilPso_;
@@ -237,9 +235,6 @@
         bool scenePostProcessVolumeDisplaySrvAllocated_ = false;
         bool sceneAaResolvedThisFrame_ = false;
         D3D12_GPU_DESCRIPTOR_HANDLE sceneAaResolvedSrvGpu_{};
-        bool autoExposureHistoryValid_ = false;
-        UINT autoExposureHistoryIndex_ = 0;
-        float autoExposureLastTimeSeconds_ = 0.0f;
         ImTextureID scenePresentationTextureId_ = 0;
         ComPtr<ID3D12Resource> materialPreviewTexture_{};
         D3D12_CPU_DESCRIPTOR_HANDLE materialPreviewTextureSrvCpu_{};

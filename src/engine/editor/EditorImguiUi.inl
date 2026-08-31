@@ -3811,7 +3811,7 @@
                     ImGui::BulletText("Streaming Budget: %.0f%% scale", TextureQualityBudgetMultiplier(projectSettings_.textureQuality) * 100.0f);
                 });
 
-            drawCategory("Post Processing", "post processing tonemap tonemapper agx aces hable filmic pbr neutral uchimura gran turismo reinhard auto exposure gamma dither transfer", [&]
+            drawCategory("Post Processing", "post processing tonemap tonemapper agx aces tony mcmapface pbr neutral uchimura gran turismo reinhard exposure gamma dither transfer", [&]
                 {
                     ImGui::TextDisabled("Final fullscreen post pass controls.");
 
@@ -3822,7 +3822,7 @@
                         [&] { projectSettings_.tonemapOperator = defaultSettings.tonemapOperator; });
                     ImGui::Text("Current: %s", TonemapOperatorLabel(projectSettings_.tonemapOperator));
                     int tonemapIndex = static_cast<int>(projectSettings_.tonemapOperator);
-                    if (ImGui::Combo("##ProjectTonemapOperator", &tonemapIndex, "Linear Clip (No Tone Curve)\0AgX (Troy Sobotka)\0ACES Fitted (AP1 RRT/ODT)\0Hable Filmic (Uncharted 2)\0Khronos PBR Neutral\0Uchimura (Gran Turismo)\0Extended Reinhard\0"))
+                    if (ImGui::Combo("##ProjectTonemapOperator", &tonemapIndex, "None\0AgX (Troy Sobotka)\0ACES 1.3 Filmic\0Tony McMapface (Embark)\0Khronos PBR Neutral\0Uchimura (Gran Turismo)\0Extended Reinhard\0"))
                     {
                         projectSettings_.tonemapOperator = static_cast<ProjectSettingsState::TonemapOperator>(
                             std::clamp(
@@ -3834,6 +3834,7 @@
                     }
 
                     const bool agxSelected = projectSettings_.tonemapOperator == ProjectSettingsState::TonemapOperator::AgX;
+                    const bool acesSelected = projectSettings_.tonemapOperator == ProjectSettingsState::TonemapOperator::Aces;
                     const bool reinhardSelected = projectSettings_.tonemapOperator == ProjectSettingsState::TonemapOperator::Reinhard;
 
                     if (agxSelected)
@@ -3862,10 +3863,28 @@
                         }
                     }
 
-                    if (projectSettings_.tonemapOperator == ProjectSettingsState::TonemapOperator::Aces)
+                    if (acesSelected)
                     {
                         ImGui::Spacing();
-                        ImGui::TextDisabled("ACES fitted uses the AP1 RRT/ODT approximation. It is intentionally labelled as fitted, not as a full ACES 1.3 reference implementation.");
+                        ImGui::TextDisabled("ACES 1.3 Settings");
+                        ImGui::TextUnformatted("Gamut Compression (RGC)");
+                        resetProjectProperty(
+                            "ProjectTonemapAcesGamutCompression",
+                            projectSettings_.tonemapAcesGamutCompression == defaultSettings.tonemapAcesGamutCompression,
+                            [&]
+                            {
+                                projectSettings_.tonemapAcesGamutCompression = defaultSettings.tonemapAcesGamutCompression;
+                                ClampProjectSettings(projectSettings_);
+                            });
+                        if (ImGui::Checkbox("Enable Reference Gamut Compression##ProjectTonemapAcesGamutCompression", &projectSettings_.tonemapAcesGamutCompression))
+                        {
+                            ClampProjectSettings(projectSettings_);
+                            MarkProjectDirty();
+                        }
+                        if (ImGui::IsItemHovered())
+                        {
+                            ImGui::SetTooltip("Compresses out-of-gamut laser and saturated light sources into the AP1/Rec.709 rendering volume before tonemapping.");
+                        }
                     }
 
                     if (reinhardSelected)
@@ -3947,116 +3966,11 @@
                     }
                     if (ImGui::IsItemHovered())
                     {
-                        ImGui::SetTooltip("Applies one-LSB triangular dither after display encoding, matched to the R10G10B10A2 presentation target.");
+                        ImGui::SetTooltip("Eliminates 8-bit color banding in low-contrast gradients and dark scenes using Triangular Probability Density Function dither noise.");
                     }
 
                     ImGui::Spacing();
-                    ImGui::TextDisabled("Fallback Auto Exposure (No Active Post Process Volume)");
-                    ImGui::TextWrapped("An active Post Process Volume selects its own Auto or Manual exposure mode and controls.");
-                    ImGui::TextUnformatted("Enable Fallback Auto Exposure");
-                    resetProjectProperty(
-                        "ProjectTonemapAutoExposure",
-                        projectSettings_.tonemapAutoExposure == defaultSettings.tonemapAutoExposure,
-                        [&]
-                        {
-                            projectSettings_.tonemapAutoExposure = defaultSettings.tonemapAutoExposure;
-                            ClampProjectSettings(projectSettings_);
-                        });
-                    if (ImGui::Checkbox("Adapt exposure from HDR scene luminance##ProjectTonemapAutoExposure", &projectSettings_.tonemapAutoExposure))
-                    {
-                        ClampProjectSettings(projectSettings_);
-                        MarkProjectDirty();
-                    }
-                    if (ImGui::IsItemHovered())
-                    {
-                        ImGui::SetTooltip("Uses a temporally adapted, center-weighted log-luminance meter before anti-aliasing and tone mapping.");
-                    }
-
-                    if (projectSettings_.tonemapAutoExposure)
-                    {
-                        ImGui::TextUnformatted("Minimum EV");
-                        resetProjectProperty(
-                            "ProjectTonemapAutoExposureMinEv",
-                            InspectorFloatIsDefault(projectSettings_.tonemapAutoExposureMinEv, defaultSettings.tonemapAutoExposureMinEv),
-                            [&]
-                            {
-                                projectSettings_.tonemapAutoExposureMinEv = defaultSettings.tonemapAutoExposureMinEv;
-                                ClampProjectSettings(projectSettings_);
-                            });
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::DragFloat("##ProjectTonemapAutoExposureMinEv", &projectSettings_.tonemapAutoExposureMinEv, 0.05f, -16.0f, 0.0f, "%.2f EV"))
-                        {
-                            ClampProjectSettings(projectSettings_);
-                            MarkProjectDirty();
-                        }
-
-                        ImGui::TextUnformatted("Maximum EV");
-                        resetProjectProperty(
-                            "ProjectTonemapAutoExposureMaxEv",
-                            InspectorFloatIsDefault(projectSettings_.tonemapAutoExposureMaxEv, defaultSettings.tonemapAutoExposureMaxEv),
-                            [&]
-                            {
-                                projectSettings_.tonemapAutoExposureMaxEv = defaultSettings.tonemapAutoExposureMaxEv;
-                                ClampProjectSettings(projectSettings_);
-                            });
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::DragFloat("##ProjectTonemapAutoExposureMaxEv", &projectSettings_.tonemapAutoExposureMaxEv, 0.05f, 0.0f, 16.0f, "%.2f EV"))
-                        {
-                            ClampProjectSettings(projectSettings_);
-                            MarkProjectDirty();
-                        }
-
-                        ImGui::TextUnformatted("Exposure Compensation");
-                        resetProjectProperty(
-                            "ProjectTonemapAutoExposureCompensation",
-                            InspectorFloatIsDefault(projectSettings_.tonemapAutoExposureCompensation, defaultSettings.tonemapAutoExposureCompensation),
-                            [&]
-                            {
-                                projectSettings_.tonemapAutoExposureCompensation = defaultSettings.tonemapAutoExposureCompensation;
-                                ClampProjectSettings(projectSettings_);
-                            });
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::DragFloat("##ProjectTonemapAutoExposureCompensation", &projectSettings_.tonemapAutoExposureCompensation, 0.05f, -8.0f, 8.0f, "%.2f EV"))
-                        {
-                            ClampProjectSettings(projectSettings_);
-                            MarkProjectDirty();
-                        }
-
-                        ImGui::TextUnformatted("Adaptation Speed to Brighten");
-                        resetProjectProperty(
-                            "ProjectTonemapAutoExposureSpeedToBright",
-                            InspectorFloatIsDefault(projectSettings_.tonemapAutoExposureSpeedToBright, defaultSettings.tonemapAutoExposureSpeedToBright),
-                            [&]
-                            {
-                                projectSettings_.tonemapAutoExposureSpeedToBright = defaultSettings.tonemapAutoExposureSpeedToBright;
-                                ClampProjectSettings(projectSettings_);
-                            });
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::DragFloat("##ProjectTonemapAutoExposureSpeedToBright", &projectSettings_.tonemapAutoExposureSpeedToBright, 0.05f, 0.01f, 20.0f, "%.2f / sec"))
-                        {
-                            ClampProjectSettings(projectSettings_);
-                            MarkProjectDirty();
-                        }
-
-                        ImGui::TextUnformatted("Adaptation Speed to Darken");
-                        resetProjectProperty(
-                            "ProjectTonemapAutoExposureSpeedToDark",
-                            InspectorFloatIsDefault(projectSettings_.tonemapAutoExposureSpeedToDark, defaultSettings.tonemapAutoExposureSpeedToDark),
-                            [&]
-                            {
-                                projectSettings_.tonemapAutoExposureSpeedToDark = defaultSettings.tonemapAutoExposureSpeedToDark;
-                                ClampProjectSettings(projectSettings_);
-                            });
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::DragFloat("##ProjectTonemapAutoExposureSpeedToDark", &projectSettings_.tonemapAutoExposureSpeedToDark, 0.05f, 0.01f, 20.0f, "%.2f / sec"))
-                        {
-                            ClampProjectSettings(projectSettings_);
-                            MarkProjectDirty();
-                        }
-                    }
-
-                    ImGui::Spacing();
-                    ImGui::TextUnformatted("Global Exposure Bias (Manual)");
+                    ImGui::TextUnformatted("Global Exposure Bias");
                     resetProjectProperty(
                         "ProjectTonemapExposureBias",
                         InspectorFloatIsDefault(projectSettings_.tonemapExposureBias, defaultSettings.tonemapExposureBias),
@@ -4072,7 +3986,7 @@
                         MarkProjectDirty();
                     }
 
-                    ImGui::TextDisabled("Scene lighting remains HDR; grading and exposure happen scene-referred, then one display transform and 10-bit dither produce the final SDR image.");
+                    ImGui::TextDisabled("Scene lighting is fully HDR; this pipeline applies pre-tonemap color grading, the selected AAA tone curve, and exact display encoding.");
                 });
 
             if (!anySectionVisible)
@@ -4765,112 +4679,17 @@
                     }
 
                     ImGui::Spacing();
-                    ImGui::TextDisabled("Exposure");
-                    ImGui::TextUnformatted("Exposure Mode");
-                    resetNodeProperty(
-                        "PostProcessVolumeExposureMode",
-                        node.postProcessVolume.exposureMode == defaultVolume.exposureMode,
-                        [&] { node.postProcessVolume.exposureMode = defaultVolume.exposureMode; });
+                    ImGui::TextDisabled("Exposure & White Balance");
+                    ImGui::TextUnformatted("Exposure (EV100)");
+                    resetNodeProperty("PostProcessVolumeExposure", InspectorFloatIsDefault(node.postProcessVolume.exposure, defaultVolume.exposure), [&] { node.postProcessVolume.exposure = defaultVolume.exposure; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::BeginCombo(
-                        "##PostProcessVolumeExposureMode",
-                        PostProcessExposureModeLabel(node.postProcessVolume.exposureMode)))
+                    if (ImGui::DragFloat("##PostProcessVolumeExposure", &node.postProcessVolume.exposure, 0.05f, -16.0f, 16.0f, "%.2f EV"))
                     {
-                        constexpr PostProcessExposureMode exposureModes[]
-                        {
-                            PostProcessExposureMode::Auto,
-                            PostProcessExposureMode::Manual
-                        };
-                        for (const PostProcessExposureMode mode : exposureModes)
-                        {
-                            const bool selected = node.postProcessVolume.exposureMode == mode;
-                            if (ImGui::Selectable(PostProcessExposureModeLabel(mode), selected))
-                            {
-                                BeginSceneEditTransaction();
-                                node.postProcessVolume.exposureMode = mode;
-                                ClampPostProcessVolumeState(node.postProcessVolume);
-                                MarkProjectDirty();
-                            }
-                            if (selected)
-                            {
-                                ImGui::SetItemDefaultFocus();
-                            }
-                        }
-                        ImGui::EndCombo();
+                        BeginSceneEditTransaction();
+                        ClampPostProcessVolumeState(node.postProcessVolume);
+                        MarkProjectDirty();
                     }
 
-                    if (node.postProcessVolume.exposureMode == PostProcessExposureMode::Auto)
-                    {
-                        ImGui::TextDisabled("Auto Exposure Controls");
-                        ImGui::TextWrapped("Adapts from scene-referred average luminance while this volume affects the camera.");
-
-                        ImGui::TextUnformatted("Minimum EV");
-                        resetNodeProperty("PostProcessVolumeAutoExposureMinEv", InspectorFloatIsDefault(node.postProcessVolume.autoExposureMinEv, defaultVolume.autoExposureMinEv), [&] { node.postProcessVolume.autoExposureMinEv = defaultVolume.autoExposureMinEv; });
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::DragFloat("##PostProcessVolumeAutoExposureMinEv", &node.postProcessVolume.autoExposureMinEv, 0.05f, -16.0f, 0.0f, "%.2f EV"))
-                        {
-                            BeginSceneEditTransaction();
-                            ClampPostProcessVolumeState(node.postProcessVolume);
-                            MarkProjectDirty();
-                        }
-
-                        ImGui::TextUnformatted("Maximum EV");
-                        resetNodeProperty("PostProcessVolumeAutoExposureMaxEv", InspectorFloatIsDefault(node.postProcessVolume.autoExposureMaxEv, defaultVolume.autoExposureMaxEv), [&] { node.postProcessVolume.autoExposureMaxEv = defaultVolume.autoExposureMaxEv; });
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::DragFloat("##PostProcessVolumeAutoExposureMaxEv", &node.postProcessVolume.autoExposureMaxEv, 0.05f, 0.0f, 16.0f, "%.2f EV"))
-                        {
-                            BeginSceneEditTransaction();
-                            ClampPostProcessVolumeState(node.postProcessVolume);
-                            MarkProjectDirty();
-                        }
-
-                        ImGui::TextUnformatted("Exposure Compensation");
-                        resetNodeProperty("PostProcessVolumeAutoExposureCompensation", InspectorFloatIsDefault(node.postProcessVolume.autoExposureCompensation, defaultVolume.autoExposureCompensation), [&] { node.postProcessVolume.autoExposureCompensation = defaultVolume.autoExposureCompensation; });
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::DragFloat("##PostProcessVolumeAutoExposureCompensation", &node.postProcessVolume.autoExposureCompensation, 0.05f, -8.0f, 8.0f, "%.2f EV"))
-                        {
-                            BeginSceneEditTransaction();
-                            ClampPostProcessVolumeState(node.postProcessVolume);
-                            MarkProjectDirty();
-                        }
-
-                        ImGui::TextUnformatted("Adapt to Bright (Speed)");
-                        resetNodeProperty("PostProcessVolumeAutoExposureSpeedToBright", InspectorFloatIsDefault(node.postProcessVolume.autoExposureSpeedToBright, defaultVolume.autoExposureSpeedToBright), [&] { node.postProcessVolume.autoExposureSpeedToBright = defaultVolume.autoExposureSpeedToBright; });
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::DragFloat("##PostProcessVolumeAutoExposureSpeedToBright", &node.postProcessVolume.autoExposureSpeedToBright, 0.05f, 0.01f, 20.0f, "%.2f / sec"))
-                        {
-                            BeginSceneEditTransaction();
-                            ClampPostProcessVolumeState(node.postProcessVolume);
-                            MarkProjectDirty();
-                        }
-
-                        ImGui::TextUnformatted("Adapt to Dark (Speed)");
-                        resetNodeProperty("PostProcessVolumeAutoExposureSpeedToDark", InspectorFloatIsDefault(node.postProcessVolume.autoExposureSpeedToDark, defaultVolume.autoExposureSpeedToDark), [&] { node.postProcessVolume.autoExposureSpeedToDark = defaultVolume.autoExposureSpeedToDark; });
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::DragFloat("##PostProcessVolumeAutoExposureSpeedToDark", &node.postProcessVolume.autoExposureSpeedToDark, 0.05f, 0.01f, 20.0f, "%.2f / sec"))
-                        {
-                            BeginSceneEditTransaction();
-                            ClampPostProcessVolumeState(node.postProcessVolume);
-                            MarkProjectDirty();
-                        }
-                    }
-                    else
-                    {
-                        ImGui::TextDisabled("Manual Exposure Controls");
-                        ImGui::TextWrapped("Uses a fixed scene-referred EV and bypasses adaptive exposure for this volume.");
-                        ImGui::TextUnformatted("Exposure (EV100)");
-                        resetNodeProperty("PostProcessVolumeExposure", InspectorFloatIsDefault(node.postProcessVolume.exposure, defaultVolume.exposure), [&] { node.postProcessVolume.exposure = defaultVolume.exposure; });
-                        ImGui::SetNextItemWidth(-1.0f);
-                        if (ImGui::DragFloat("##PostProcessVolumeExposure", &node.postProcessVolume.exposure, 0.05f, -16.0f, 16.0f, "%.2f EV"))
-                        {
-                            BeginSceneEditTransaction();
-                            ClampPostProcessVolumeState(node.postProcessVolume);
-                            MarkProjectDirty();
-                        }
-                    }
-
-                    ImGui::Spacing();
-                    ImGui::TextDisabled("White Balance");
                     ImGui::TextUnformatted("Color Temperature (Kelvin)");
                     resetNodeProperty("PostProcessVolumeTemperature", InspectorFloatIsDefault(node.postProcessVolume.temperature, defaultVolume.temperature), [&] { node.postProcessVolume.temperature = defaultVolume.temperature; });
                     ImGui::SetNextItemWidth(-1.0f);
@@ -4884,15 +4703,11 @@
                     ImGui::TextUnformatted("Tint (Green / Magenta)");
                     resetNodeProperty("PostProcessVolumeTint", InspectorFloatIsDefault(node.postProcessVolume.tint, defaultVolume.tint), [&] { node.postProcessVolume.tint = defaultVolume.tint; });
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeTint", &node.postProcessVolume.tint, 0.25f, -100.0f, 100.0f, "%.1f"))
+                    if (ImGui::DragFloat("##PostProcessVolumeTint", &node.postProcessVolume.tint, 0.01f, -1.0f, 1.0f, "%.2f"))
                     {
                         BeginSceneEditTransaction();
                         ClampPostProcessVolumeState(node.postProcessVolume);
                         MarkProjectDirty();
-                    }
-                    if (ImGui::IsItemHovered())
-                    {
-                        ImGui::SetTooltip("Positive and negative values move the selected illuminant along the green/magenta axis. The valid range is -100 to +100.");
                     }
 
                     ImGui::Spacing();
@@ -4901,16 +4716,6 @@
                     resetNodeProperty("PostProcessVolumeContrast", InspectorFloatIsDefault(node.postProcessVolume.contrast, defaultVolume.contrast), [&] { node.postProcessVolume.contrast = defaultVolume.contrast; });
                     ImGui::SetNextItemWidth(-1.0f);
                     if (ImGui::DragFloat("##PostProcessVolumeContrast", &node.postProcessVolume.contrast, 0.01f, 0.0f, 3.0f, "%.2f"))
-                    {
-                        BeginSceneEditTransaction();
-                        ClampPostProcessVolumeState(node.postProcessVolume);
-                        MarkProjectDirty();
-                    }
-
-                    ImGui::TextUnformatted("Midtone Gamma (0.18 Pivot)");
-                    resetNodeProperty("PostProcessVolumeGamma", InspectorFloatIsDefault(node.postProcessVolume.gamma, defaultVolume.gamma), [&] { node.postProcessVolume.gamma = defaultVolume.gamma; });
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::DragFloat("##PostProcessVolumeGamma", &node.postProcessVolume.gamma, 0.01f, 0.1f, 4.0f, "%.2f"))
                     {
                         BeginSceneEditTransaction();
                         ClampPostProcessVolumeState(node.postProcessVolume);
@@ -5008,7 +4813,7 @@
                 const float instantGeometry = static_cast<float>(sumGpuTimings({ "Occluder Depth Prepass", "Geometry" }));
                 const float instantLighting = static_cast<float>(sumGpuTimings({ "Lighting" }));
                 const float instantSmaa = static_cast<float>(sumGpuTimings({ "SMAA Edge Detection", "SMAA Blend Weights", "SMAA Neighborhood Blend" }));
-                const float instantPost = static_cast<float>(sumGpuTimings({ "Auto Exposure", "Display Transform", "Tonemap", "Presentation Copy" }));
+                const float instantPost = static_cast<float>(sumGpuTimings({ "Tonemap", "Presentation Copy" }));
                 const float instantSelection = static_cast<float>(sumGpuTimings({ "Selection Stencil", "Selection Outline" }));
                 const float instantLines = static_cast<float>(sumGpuTimings({ "Scene Lines", "Overlay Lines" }));
                 const float instantUi = static_cast<float>(sumGpuTimings({ "Editor UI" }));

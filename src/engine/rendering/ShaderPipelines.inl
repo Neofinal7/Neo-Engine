@@ -67,9 +67,6 @@
             const std::string kTonemapPixelShaderSource =
                 loadRendererShaderSource("TonemapPixel.hlsl");
 
-            const std::string kAutoExposurePixelShaderSource =
-                loadRendererShaderSource("AutoExposurePixel.hlsl");
-
             const std::string kCopyColorPixelShaderSource =
                 loadRendererShaderSource("CopyColorPixel.hlsl");
 
@@ -105,7 +102,6 @@
             const CompiledShader lightingVertexShader = compileShader(kLightingVertexShaderSource, "EmbeddedLightingVS", "main", "vs_6_6");
             const CompiledShader lightingPixelShader = compileShader(kLightingPixelShaderSource, "EmbeddedLightingPS", "main", "ps_6_6");
             const CompiledShader tonemapPixelShader = compileShader(kTonemapPixelShaderSource, "EmbeddedTonemapPS", "main", "ps_6_6");
-            const CompiledShader autoExposurePixelShader = compileShader(kAutoExposurePixelShaderSource, "EmbeddedAutoExposurePS", "main", "ps_6_6");
             const CompiledShader copyColorPixelShader = compileShader(kCopyColorPixelShaderSource, "EmbeddedCopyColorPS", "main", "ps_6_6");
             D3D12_DESCRIPTOR_RANGE geometryTextureRange{};
             geometryTextureRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -214,48 +210,6 @@
             lineRootSignatureDesc.pParameters = &lineRootParameter;
             lineRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 
-            D3D12_DESCRIPTOR_RANGE autoExposureRanges[2]{};
-            for (UINT index = 0; index < 2; ++index)
-            {
-                autoExposureRanges[index].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-                autoExposureRanges[index].NumDescriptors = 1;
-                autoExposureRanges[index].BaseShaderRegister = index;
-                autoExposureRanges[index].OffsetInDescriptorsFromTableStart = 0;
-            }
-
-            D3D12_ROOT_PARAMETER autoExposureRootParameters[3]{};
-            autoExposureRootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-            autoExposureRootParameters[0].Constants.Num32BitValues = 8;
-            autoExposureRootParameters[0].Constants.ShaderRegister = 0;
-            autoExposureRootParameters[0].Constants.RegisterSpace = 0;
-            autoExposureRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-            for (UINT index = 0; index < 2; ++index)
-            {
-                autoExposureRootParameters[index + 1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-                autoExposureRootParameters[index + 1].DescriptorTable.NumDescriptorRanges = 1;
-                autoExposureRootParameters[index + 1].DescriptorTable.pDescriptorRanges = &autoExposureRanges[index];
-                autoExposureRootParameters[index + 1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-            }
-
-            D3D12_STATIC_SAMPLER_DESC autoExposureSampler{};
-            autoExposureSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
-            autoExposureSampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            autoExposureSampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            autoExposureSampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            autoExposureSampler.ShaderRegister = 0;
-            autoExposureSampler.RegisterSpace = 0;
-            autoExposureSampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-            autoExposureSampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-            autoExposureSampler.MinLOD = 0.0f;
-            autoExposureSampler.MaxLOD = D3D12_FLOAT32_MAX;
-
-            D3D12_ROOT_SIGNATURE_DESC autoExposureRootSignatureDesc{};
-            autoExposureRootSignatureDesc.NumParameters = static_cast<UINT>(std::size(autoExposureRootParameters));
-            autoExposureRootSignatureDesc.pParameters = autoExposureRootParameters;
-            autoExposureRootSignatureDesc.NumStaticSamplers = 1;
-            autoExposureRootSignatureDesc.pStaticSamplers = &autoExposureSampler;
-            autoExposureRootSignatureDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
-
             D3D12_DESCRIPTOR_RANGE tonemapRanges[3]{};
             for (UINT index = 0; index < 3; ++index)
             {
@@ -270,7 +224,7 @@
             tonemapRootParameters[0].Descriptor.ShaderRegister = 0;
             tonemapRootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
             tonemapRootParameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-            tonemapRootParameters[1].Constants.Num32BitValues = 28;
+            tonemapRootParameters[1].Constants.Num32BitValues = 16;
             tonemapRootParameters[1].Constants.ShaderRegister = 1;
             tonemapRootParameters[1].Constants.RegisterSpace = 0;
             tonemapRootParameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
@@ -309,8 +263,6 @@
             ValidateShaderRootSignature(linePixelShader, D3D12_SHADER_VISIBILITY_PIXEL, lineRootSignatureDesc, "line pixel root signature");
             ValidateShaderRootSignature(lightingVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, lightingRootSignatureDesc, "lighting vertex root signature");
             ValidateShaderRootSignature(lightingPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, lightingRootSignatureDesc, "lighting pixel root signature");
-            ValidateShaderRootSignature(lightingVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, autoExposureRootSignatureDesc, "auto exposure vertex root signature");
-            ValidateShaderRootSignature(autoExposurePixelShader, D3D12_SHADER_VISIBILITY_PIXEL, autoExposureRootSignatureDesc, "auto exposure pixel root signature");
             ValidateShaderRootSignature(lightingVertexShader, D3D12_SHADER_VISIBILITY_VERTEX, tonemapRootSignatureDesc, "tonemap vertex root signature");
             ValidateShaderRootSignature(tonemapPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, tonemapRootSignatureDesc, "tonemap pixel root signature");
             ValidateShaderRootSignature(copyColorPixelShader, D3D12_SHADER_VISIBILITY_PIXEL, tonemapRootSignatureDesc, "copy color pixel root signature");
@@ -323,15 +275,6 @@
             ThrowIfFailed(
                 device_->CreateRootSignature(0, lineRootSignatureBlob->GetBufferPointer(), lineRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneLineRootSignature_)),
                 "Failed to create line root signature.");
-
-            ComPtr<ID3DBlob> autoExposureRootSignatureBlob;
-            ComPtr<ID3DBlob> autoExposureRootSignatureError;
-            ThrowIfFailed(
-                D3D12SerializeRootSignature(&autoExposureRootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &autoExposureRootSignatureBlob, &autoExposureRootSignatureError),
-                "Failed to serialize auto exposure root signature.");
-            ThrowIfFailed(
-                device_->CreateRootSignature(0, autoExposureRootSignatureBlob->GetBufferPointer(), autoExposureRootSignatureBlob->GetBufferSize(), IID_PPV_ARGS(&sceneAutoExposureRootSignature_)),
-                "Failed to create auto exposure root signature.");
 
             ComPtr<ID3DBlob> tonemapRootSignatureBlob;
             ComPtr<ID3DBlob> tonemapRootSignatureError;
@@ -471,31 +414,6 @@
                 lightingPsoDesc.SampleDesc.Count = 1;
                 ThrowIfFailed(device_->CreateGraphicsPipelineState(&lightingPsoDesc, IID_PPV_ARGS(&sceneLightingPso_)),
                     "Failed to create lighting pipeline state.");
-            }
-
-            {
-                D3D12_GRAPHICS_PIPELINE_STATE_DESC autoExposurePsoDesc{};
-                autoExposurePsoDesc.pRootSignature = sceneAutoExposureRootSignature_.Get();
-                autoExposurePsoDesc.VS = { lightingVertexShader.bytecode->GetBufferPointer(), lightingVertexShader.bytecode->GetBufferSize() };
-                autoExposurePsoDesc.PS = { autoExposurePixelShader.bytecode->GetBufferPointer(), autoExposurePixelShader.bytecode->GetBufferSize() };
-                autoExposurePsoDesc.BlendState = {};
-                autoExposurePsoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-                autoExposurePsoDesc.SampleMask = UINT_MAX;
-                autoExposurePsoDesc.RasterizerState = {};
-                autoExposurePsoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-                autoExposurePsoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-                autoExposurePsoDesc.RasterizerState.DepthClipEnable = TRUE;
-                autoExposurePsoDesc.DepthStencilState = {};
-                autoExposurePsoDesc.DepthStencilState.DepthEnable = FALSE;
-                autoExposurePsoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-                autoExposurePsoDesc.DepthStencilState.StencilEnable = FALSE;
-                autoExposurePsoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-                autoExposurePsoDesc.NumRenderTargets = 1;
-                autoExposurePsoDesc.RTVFormats[0] = DXGI_FORMAT_R16_FLOAT;
-                autoExposurePsoDesc.SampleDesc.Count = 1;
-                ThrowIfFailed(
-                    device_->CreateGraphicsPipelineState(&autoExposurePsoDesc, IID_PPV_ARGS(&sceneAutoExposurePso_)),
-                    "Failed to create auto exposure pipeline state.");
             }
 
             {

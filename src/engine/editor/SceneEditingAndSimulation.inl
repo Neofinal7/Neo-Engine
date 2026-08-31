@@ -1187,12 +1187,6 @@
             else if (pathLower == "tonemapexposurebias" || pathLower == "exposurebias") { projectSettings_.tonemapExposureBias = std::clamp(parseFloat(valStr, 0.0f), -16.0f, 16.0f); changed = true; }
             else if (pathLower == "tonemapoutputgamma" || pathLower == "outputgamma") { projectSettings_.tonemapOutputGamma = std::clamp(parseFloat(valStr, 2.2f), 0.1f, 5.0f); changed = true; }
             else if (pathLower == "tonemapdither" || pathLower == "dither") { projectSettings_.tonemapDither = parseBool(valStr); changed = true; }
-            else if (pathLower == "tonemapautoexposure" || pathLower == "autoexposure") { projectSettings_.tonemapAutoExposure = parseBool(valStr); changed = true; }
-            else if (pathLower == "tonemapautoexposureminev" || pathLower == "autoexposureminev") { projectSettings_.tonemapAutoExposureMinEv = std::clamp(parseFloat(valStr, -8.0f), -16.0f, 0.0f); changed = true; }
-            else if (pathLower == "tonemapautoexposuremaxev" || pathLower == "autoexposuremaxev") { projectSettings_.tonemapAutoExposureMaxEv = std::clamp(parseFloat(valStr, 8.0f), 0.0f, 16.0f); changed = true; }
-            else if (pathLower == "tonemapautoexposurecompensation" || pathLower == "autoexposurecompensation") { projectSettings_.tonemapAutoExposureCompensation = std::clamp(parseFloat(valStr, 0.0f), -8.0f, 8.0f); changed = true; }
-            else if (pathLower == "tonemapautoexposurespeedtobright" || pathLower == "autoexposurespeedtobright") { projectSettings_.tonemapAutoExposureSpeedToBright = std::clamp(parseFloat(valStr, 1.5f), 0.01f, 20.0f); changed = true; }
-            else if (pathLower == "tonemapautoexposurespeedtodark" || pathLower == "autoexposurespeedtodark") { projectSettings_.tonemapAutoExposureSpeedToDark = std::clamp(parseFloat(valStr, 3.0f), 0.01f, 20.0f); changed = true; }
             else if (pathLower == "tonemapacesgamutcompression" || pathLower == "acesgamutcompression") { projectSettings_.tonemapAcesGamutCompression = parseBool(valStr); changed = true; }
             else if (pathLower == "tonemapacesstrength") { projectSettings_.tonemapAcesStrength = std::clamp(parseFloat(valStr, 1.0f), 0.0f, 4.0f); changed = true; }
             else if (pathLower == "tonemapacesshoulder") { projectSettings_.tonemapAcesShoulder = std::clamp(parseFloat(valStr, 0.5f), 0.05f, 8.0f); changed = true; }

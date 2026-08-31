@@ -16,86 +16,12 @@ namespace Neo::Engine::Internal
         {
             return std::clamp(value, minimum, maximum);
         }
-
-        using Matrix3 = std::array<float, 9>;
-
-        std::array<float, 3> Multiply(const Matrix3& matrix, const std::array<float, 3>& value)
-        {
-            return
-            {
-                matrix[0] * value[0] + matrix[1] * value[1] + matrix[2] * value[2],
-                matrix[3] * value[0] + matrix[4] * value[1] + matrix[5] * value[2],
-                matrix[6] * value[0] + matrix[7] * value[1] + matrix[8] * value[2]
-            };
-        }
-
-        Matrix3 Multiply(const Matrix3& left, const Matrix3& right)
-        {
-            Matrix3 result{};
-            for (std::size_t row = 0; row < 3; ++row)
-            {
-                for (std::size_t column = 0; column < 3; ++column)
-                {
-                    result[row * 3 + column] = left[row * 3 + 0] * right[0 * 3 + column]
-                        + left[row * 3 + 1] * right[1 * 3 + column]
-                        + left[row * 3 + 2] * right[2 * 3 + column];
-                }
-            }
-            return result;
-        }
-
-        std::array<float, 2> PlanckianChromaticity(float temperatureKelvin)
-        {
-            const float temperature = std::clamp(temperatureKelvin, 1000.0f, 15000.0f);
-            const float temperature2 = temperature * temperature;
-            const float temperature3 = temperature2 * temperature;
-
-            float x = 0.0f;
-            if (temperature <= 4000.0f)
-            {
-                x = -0.2661239e9f / temperature3 - 0.2343580e6f / temperature2
-                    + 0.8776956e3f / temperature + 0.179910f;
-            }
-            else
-            {
-                x = -3.0258469e9f / temperature3 + 2.1070379e6f / temperature2
-                    + 0.2226347e3f / temperature + 0.240390f;
-            }
-
-            float y = 0.0f;
-            if (temperature <= 2222.0f)
-            {
-                y = -1.1063814f * x * x * x - 1.34811020f * x * x + 2.18555832f * x - 0.20219683f;
-            }
-            else if (temperature <= 4000.0f)
-            {
-                y = -0.9549476f * x * x * x - 1.37418593f * x * x + 2.09137015f * x - 0.16748867f;
-            }
-            else
-            {
-                y = 3.0817580f * x * x * x - 5.87338670f * x * x + 3.75112997f * x - 0.37001483f;
-            }
-
-            return { std::clamp(x, 0.05f, 0.75f), std::clamp(y, 0.05f, 0.90f) };
-        }
-
-        std::array<float, 3> XyToXyz(const std::array<float, 2>& chromaticity)
-        {
-            const float y = std::max(chromaticity[1], 1e-4f);
-            return { chromaticity[0] / y, 1.0f, (1.0f - chromaticity[0] - chromaticity[1]) / y };
-        }
     }
 
     PostProcessVolumeState DefaultPostProcessVolumeState()
     {
         PostProcessVolumeState state{};
-        state.exposureMode = kDefaultPostProcessExposureMode;
         state.exposure = kDefaultPostProcessExposure;
-        state.autoExposureMinEv = kDefaultPostProcessAutoExposureMinEv;
-        state.autoExposureMaxEv = kDefaultPostProcessAutoExposureMaxEv;
-        state.autoExposureCompensation = kDefaultPostProcessAutoExposureCompensation;
-        state.autoExposureSpeedToBright = kDefaultPostProcessAutoExposureSpeedToBright;
-        state.autoExposureSpeedToDark = kDefaultPostProcessAutoExposureSpeedToDark;
         state.temperature = kDefaultPostProcessTemperature;
         state.tint = kDefaultPostProcessTint;
         state.contrast = kDefaultPostProcessContrast;
@@ -112,21 +38,7 @@ namespace Neo::Engine::Internal
 
     void ClampPostProcessVolumeState(PostProcessVolumeState& state)
     {
-        const int exposureModeIndex = std::clamp(
-            static_cast<int>(state.exposureMode),
-            static_cast<int>(PostProcessExposureMode::Auto),
-            static_cast<int>(PostProcessExposureMode::Manual));
-        state.exposureMode = static_cast<PostProcessExposureMode>(exposureModeIndex);
         state.exposure = ClampFinite(state.exposure, kDefaultPostProcessExposure, -64.0f, 64.0f);
-        state.autoExposureMinEv = ClampFinite(state.autoExposureMinEv, kDefaultPostProcessAutoExposureMinEv, -16.0f, 0.0f);
-        state.autoExposureMaxEv = ClampFinite(state.autoExposureMaxEv, kDefaultPostProcessAutoExposureMaxEv, 0.0f, 16.0f);
-        if (state.autoExposureMinEv > state.autoExposureMaxEv)
-        {
-            std::swap(state.autoExposureMinEv, state.autoExposureMaxEv);
-        }
-        state.autoExposureCompensation = ClampFinite(state.autoExposureCompensation, kDefaultPostProcessAutoExposureCompensation, -8.0f, 8.0f);
-        state.autoExposureSpeedToBright = ClampFinite(state.autoExposureSpeedToBright, kDefaultPostProcessAutoExposureSpeedToBright, 0.01f, 20.0f);
-        state.autoExposureSpeedToDark = ClampFinite(state.autoExposureSpeedToDark, kDefaultPostProcessAutoExposureSpeedToDark, 0.01f, 20.0f);
         state.temperature = ClampFinite(state.temperature, kDefaultPostProcessTemperature, 1000.0f, 15000.0f);
         state.tint = ClampFinite(state.tint, kDefaultPostProcessTint, -100.0f, 100.0f);
         state.contrast = ClampFinite(state.contrast, kDefaultPostProcessContrast, 0.0f, 4.0f);
@@ -156,12 +68,12 @@ namespace Neo::Engine::Internal
         volume.blendingParams[1] = sanitized.weight;
         volume.blendingParams[2] = static_cast<float>(sanitized.priority);
         volume.blendingParams[3] = 0.0f;
-        volume.reserved1[0] = static_cast<float>(static_cast<int>(sanitized.exposureMode));
-        volume.reserved1[1] = sanitized.autoExposureMinEv;
-        volume.reserved1[2] = sanitized.autoExposureMaxEv;
-        volume.reserved1[3] = sanitized.autoExposureCompensation;
-        volume.reserved2[0] = sanitized.autoExposureSpeedToBright;
-        volume.reserved2[1] = sanitized.autoExposureSpeedToDark;
+        volume.reserved1[0] = 0.0f;
+        volume.reserved1[1] = 0.0f;
+        volume.reserved1[2] = 0.0f;
+        volume.reserved1[3] = 0.0f;
+        volume.reserved2[0] = 0.0f;
+        volume.reserved2[1] = 0.0f;
         volume.reserved2[2] = 0.0f;
         volume.reserved2[3] = 0.0f;
     }
@@ -171,87 +83,80 @@ namespace Neo::Engine::Internal
         return std::exp2(-ev100);
     }
 
-    std::array<float, 12> CalculateWhiteBalanceMatrix(float temperatureKelvin, float tint)
+    std::array<float, 3> CalculateWhiteBalanceGains(float temperatureKelvin, float tint)
     {
-        constexpr Matrix3 kIdentity
-        {
-            1.0f, 0.0f, 0.0f,
-            0.0f, 1.0f, 0.0f,
-            0.0f, 0.0f, 1.0f
-        };
-        auto pack = [](const Matrix3& matrix)
-        {
-            return std::array<float, 12>
-            {
-                matrix[0], matrix[1], matrix[2], 0.0f,
-                matrix[3], matrix[4], matrix[5], 0.0f,
-                matrix[6], matrix[7], matrix[8], 0.0f
-            };
-        };
+        const float temp = std::clamp(temperatureKelvin, 1000.0f, 15000.0f) / 100.0f;
+        float r = 0.0f;
+        float g = 0.0f;
+        float b = 0.0f;
 
-        const float sanitizedTemperature = ClampFinite(temperatureKelvin, kDefaultPostProcessTemperature, 1000.0f, 15000.0f);
-        const float sanitizedTint = ClampFinite(tint, kDefaultPostProcessTint, -100.0f, 100.0f);
-        if (std::abs(sanitizedTemperature - kDefaultPostProcessTemperature) < 0.001f
-            && std::abs(sanitizedTint) < 0.001f)
+        // Red
+        if (temp <= 66.0f)
         {
-            return pack(kIdentity);
+            r = 1.0f;
+        }
+        else
+        {
+            r = std::clamp(329.698727446f * std::pow(temp - 60.0f, -0.1332047592f) / 255.0f, 0.0f, 1.0f);
         }
 
-        // Linear Rec.709 / sRGB D65 matrices. Bradford is used instead of
-        // RGB channel gains so neutral colors remain neutral after adaptation.
-        constexpr Matrix3 kRgbToXyz
+        // Green
+        if (temp <= 66.0f)
         {
-            0.4123908f, 0.3575843f, 0.1804808f,
-            0.2126390f, 0.7151687f, 0.0721923f,
-            0.0193308f, 0.1191948f, 0.9505322f
-        };
-        constexpr Matrix3 kXyzToRgb
+            g = std::clamp((99.4708025861f * std::log(temp) - 161.1195681661f) / 255.0f, 0.0f, 1.0f);
+        }
+        else
         {
-             3.2409699f, -1.5373832f, -0.4986108f,
-            -0.9692436f,  1.8759675f,  0.0415551f,
-             0.0556301f, -0.2039770f,  1.0569715f
-        };
-        constexpr Matrix3 kBradford
+            g = std::clamp(288.1221695283f * std::pow(temp - 60.0f, -0.0755148492f) / 255.0f, 0.0f, 1.0f);
+        }
+
+        // Blue
+        if (temp >= 66.0f)
         {
-             0.8951f,  0.2664f, -0.1614f,
-            -0.7502f,  1.7135f,  0.0367f,
-             0.0389f, -0.0685f,  1.0296f
-        };
-        constexpr Matrix3 kBradfordInverse
+            b = 1.0f;
+        }
+        else if (temp <= 19.0f)
         {
-             0.986993f, -0.147054f,  0.159963f,
-             0.432305f,  0.518360f,  0.049291f,
-            -0.008529f,  0.040043f,  0.968487f
+            b = 0.0f;
+        }
+        else
+        {
+            b = std::clamp((138.5177312231f * std::log(temp - 10.0f) - 305.0447927307f) / 255.0f, 0.0f, 1.0f);
+        }
+
+        auto srgbToLinear = [](float c) {
+            return (c <= 0.04045f) ? (c / 12.92f) : std::pow((c + 0.055f) / 1.055f, 2.4f);
         };
 
-        std::array<float, 2> targetXy = PlanckianChromaticity(sanitizedTemperature);
-        // A bounded shift along the Planckian y axis provides a predictable
-        // green/magenta artist control while retaining a physically sensible
-        // chromatic adaptation transform.
-        targetXy[1] = std::clamp(targetXy[1] + sanitizedTint * 0.00035f, 0.05f, 0.90f);
+        const float linR = std::max(srgbToLinear(r), 1e-4f);
+        const float linG = std::max(srgbToLinear(g), 1e-4f);
+        const float linB = std::max(srgbToLinear(b), 1e-4f);
 
-        // A white-balance setting describes the illuminant the camera should
-        // neutralize, so adapt from that selected white into the D65 working
-        // white rather than tinting D65 toward the selected illuminant.
-        const std::array<float, 3> sourceLms = Multiply(kBradford, XyToXyz(targetXy));
-        const std::array<float, 3> targetLms = Multiply(kBradford, XyToXyz({ 0.3127f, 0.3290f }));
-        Matrix3 lmsScale{};
-        lmsScale[0] = std::clamp(targetLms[0] / std::max(std::abs(sourceLms[0]), 1e-4f), 0.0f, 16.0f);
-        lmsScale[4] = std::clamp(targetLms[1] / std::max(std::abs(sourceLms[1]), 1e-4f), 0.0f, 16.0f);
-        lmsScale[8] = std::clamp(targetLms[2] / std::max(std::abs(sourceLms[2]), 1e-4f), 0.0f, 16.0f);
+        float gainR = 1.0f / linR;
+        float gainG = 1.0f / linG;
+        float gainB = 1.0f / linB;
 
-        const Matrix3 adaptation = Multiply(kBradfordInverse, Multiply(lmsScale, kBradford));
-        const Matrix3 matrix = Multiply(kXyzToRgb, Multiply(adaptation, kRgbToXyz));
-        return pack(matrix);
+        // Apply green/magenta tint (-100 to +100)
+        const float tintFactor = std::exp2(-std::clamp(tint, -100.0f, 100.0f) / 50.0f);
+        gainG *= tintFactor;
+
+        // Normalize so Rec.709 luminance gain around 6500K is 1.0
+        const float lum = gainR * 0.2126f + gainG * 0.7152f + gainB * 0.0722f;
+        if (lum > 1e-5f)
+        {
+            gainR /= lum;
+            gainG /= lum;
+            gainB /= lum;
+        }
+
+        return { gainR, gainG, gainB };
     }
 
     PostProcessVolumeState EvaluatePostProcessSettings(
         const std::array<float, 3>& cameraPosition,
-        const std::vector<PostProcessVolumeItem>& volumes,
-        bool* hasActiveVolume)
+        const std::vector<PostProcessVolumeItem>& volumes)
     {
         PostProcessVolumeState result = DefaultPostProcessVolumeState();
-        bool hasBaselineVolume = false;
 
         // 1. Gather baseline unbound volume if any
         int basePriority = -1000;
@@ -263,7 +168,6 @@ namespace Neo::Engine::Internal
                 {
                     result = item.volume;
                     basePriority = item.volume.priority;
-                    hasBaselineVolume = true;
                 }
             }
         }
@@ -326,19 +230,7 @@ namespace Neo::Engine::Internal
         for (const auto& av : activeVolumes)
         {
             const float w = av.weight;
-            // Exposure mode is discrete. Let a volume take ownership once it
-            // has the majority of the blend while its numeric settings still
-            // interpolate smoothly through the feathered boundary.
-            if (w >= 0.5f)
-            {
-                result.exposureMode = av.volume.exposureMode;
-            }
             result.exposure = std::lerp(result.exposure, av.volume.exposure, w);
-            result.autoExposureMinEv = std::lerp(result.autoExposureMinEv, av.volume.autoExposureMinEv, w);
-            result.autoExposureMaxEv = std::lerp(result.autoExposureMaxEv, av.volume.autoExposureMaxEv, w);
-            result.autoExposureCompensation = std::lerp(result.autoExposureCompensation, av.volume.autoExposureCompensation, w);
-            result.autoExposureSpeedToBright = std::lerp(result.autoExposureSpeedToBright, av.volume.autoExposureSpeedToBright, w);
-            result.autoExposureSpeedToDark = std::lerp(result.autoExposureSpeedToDark, av.volume.autoExposureSpeedToDark, w);
             result.temperature = std::lerp(result.temperature, av.volume.temperature, w);
             result.tint = std::lerp(result.tint, av.volume.tint, w);
             result.contrast = std::lerp(result.contrast, av.volume.contrast, w);
@@ -350,10 +242,6 @@ namespace Neo::Engine::Internal
         }
 
         ClampPostProcessVolumeState(result);
-        if (hasActiveVolume != nullptr)
-        {
-            *hasActiveVolume = hasBaselineVolume || !activeVolumes.empty();
-        }
         return result;
     }
 
@@ -373,19 +261,6 @@ namespace Neo::Engine::Internal
             return "Custom";
         default:
             return "High";
-        }
-    }
-
-    const char* PostProcessExposureModeLabel(PostProcessExposureMode mode)
-    {
-        switch (mode)
-        {
-        case PostProcessExposureMode::Auto:
-            return "Auto (Adaptive)";
-        case PostProcessExposureMode::Manual:
-            return "Manual (Fixed EV)";
-        default:
-            return "Auto (Adaptive)";
         }
     }
 
