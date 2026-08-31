@@ -2009,23 +2009,38 @@
             graph.ReadDepth(lightingPass, resources.sceneDepth);
             graph.WriteRenderTarget(lightingPass, resources.sceneColor);
 
+            bool hasActivePostProcessVolume = false;
             const std::array<float, 3> postProcessCameraPosition{ cameraPosition.x, cameraPosition.y, cameraPosition.z };
             const PostProcessVolumeState evaluatedPostProcess = EvaluatePostProcessSettings(
                 postProcessCameraPosition,
-                postProcessVolumeItems_);
-            // Exposure has exactly one owner: the evaluated Post Process
-            // Volume. Auto contributes an adaptive EV; Manual contributes the
-            // fixed EV slider. The inactive mode cannot affect the other.
+                postProcessVolumeItems_,
+                &hasActivePostProcessVolume);
+            // Keep the project-level settings as a useful fallback for levels
+            // without an influencing volume. Once a volume affects the camera,
+            // it owns both the exposure mode and the adaptive-exposure tuning.
+            const bool volumeRequestsAutoExposure = evaluatedPostProcess.exposureMode == PostProcessExposureMode::Auto;
             const bool autoExposureRequested = !previewRender
-                && evaluatedPostProcess.exposureMode == PostProcessExposureMode::Auto;
-            const float autoExposureMinimumEv = evaluatedPostProcess.autoExposureMinEv;
-            const float autoExposureMaximumEv = evaluatedPostProcess.autoExposureMaxEv;
-            const float autoExposureCompensation = evaluatedPostProcess.autoExposureCompensation;
-            const float autoExposureSpeedToBright = evaluatedPostProcess.autoExposureSpeedToBright;
-            const float autoExposureSpeedToDark = evaluatedPostProcess.autoExposureSpeedToDark;
-            const float manualExposureEv = evaluatedPostProcess.exposureMode == PostProcessExposureMode::Manual
-                ? evaluatedPostProcess.exposure
-                : 0.0f;
+                && (hasActivePostProcessVolume ? volumeRequestsAutoExposure : projectSettings.tonemapAutoExposure);
+            const float autoExposureMinimumEv = hasActivePostProcessVolume
+                ? evaluatedPostProcess.autoExposureMinEv
+                : projectSettings.tonemapAutoExposureMinEv;
+            const float autoExposureMaximumEv = hasActivePostProcessVolume
+                ? evaluatedPostProcess.autoExposureMaxEv
+                : projectSettings.tonemapAutoExposureMaxEv;
+            const float autoExposureCompensation = hasActivePostProcessVolume
+                ? evaluatedPostProcess.autoExposureCompensation
+                : projectSettings.tonemapAutoExposureCompensation;
+            const float autoExposureSpeedToBright = hasActivePostProcessVolume
+                ? evaluatedPostProcess.autoExposureSpeedToBright
+                : projectSettings.tonemapAutoExposureSpeedToBright;
+            const float autoExposureSpeedToDark = hasActivePostProcessVolume
+                ? evaluatedPostProcess.autoExposureSpeedToDark
+                : projectSettings.tonemapAutoExposureSpeedToDark;
+            const float manualExposureEv = (hasActivePostProcessVolume
+                && evaluatedPostProcess.exposureMode == PostProcessExposureMode::Manual
+                    ? evaluatedPostProcess.exposure
+                    : 0.0f)
+                + projectSettings.tonemapExposureBias;
             const std::array<float, 12> whiteBalanceMatrix = CalculateWhiteBalanceMatrix(
                 evaluatedPostProcess.temperature,
                 evaluatedPostProcess.tint);

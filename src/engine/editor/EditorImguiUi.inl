@@ -3811,7 +3811,7 @@
                     ImGui::BulletText("Streaming Budget: %.0f%% scale", TextureQualityBudgetMultiplier(projectSettings_.textureQuality) * 100.0f);
                 });
 
-            drawCategory("Post Processing", "post processing tonemap tonemapper agx aces hable filmic pbr neutral uchimura gran turismo reinhard gamma dither transfer", [&]
+            drawCategory("Post Processing", "post processing tonemap tonemapper agx aces hable filmic pbr neutral uchimura gran turismo reinhard auto exposure gamma dither transfer", [&]
                 {
                     ImGui::TextDisabled("Final fullscreen post pass controls.");
 
@@ -3951,7 +3951,127 @@
                     }
 
                     ImGui::Spacing();
-                    ImGui::TextDisabled("Exposure mode and controls are configured per Post Process Volume.");
+                    ImGui::TextDisabled("Fallback Auto Exposure (No Active Post Process Volume)");
+                    ImGui::TextWrapped("An active Post Process Volume selects its own Auto or Manual exposure mode and controls.");
+                    ImGui::TextUnformatted("Enable Fallback Auto Exposure");
+                    resetProjectProperty(
+                        "ProjectTonemapAutoExposure",
+                        projectSettings_.tonemapAutoExposure == defaultSettings.tonemapAutoExposure,
+                        [&]
+                        {
+                            projectSettings_.tonemapAutoExposure = defaultSettings.tonemapAutoExposure;
+                            ClampProjectSettings(projectSettings_);
+                        });
+                    if (ImGui::Checkbox("Adapt exposure from HDR scene luminance##ProjectTonemapAutoExposure", &projectSettings_.tonemapAutoExposure))
+                    {
+                        ClampProjectSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+                    if (ImGui::IsItemHovered())
+                    {
+                        ImGui::SetTooltip("Uses a temporally adapted, center-weighted log-luminance meter before anti-aliasing and tone mapping.");
+                    }
+
+                    if (projectSettings_.tonemapAutoExposure)
+                    {
+                        ImGui::TextUnformatted("Minimum EV");
+                        resetProjectProperty(
+                            "ProjectTonemapAutoExposureMinEv",
+                            InspectorFloatIsDefault(projectSettings_.tonemapAutoExposureMinEv, defaultSettings.tonemapAutoExposureMinEv),
+                            [&]
+                            {
+                                projectSettings_.tonemapAutoExposureMinEv = defaultSettings.tonemapAutoExposureMinEv;
+                                ClampProjectSettings(projectSettings_);
+                            });
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::DragFloat("##ProjectTonemapAutoExposureMinEv", &projectSettings_.tonemapAutoExposureMinEv, 0.05f, -16.0f, 0.0f, "%.2f EV"))
+                        {
+                            ClampProjectSettings(projectSettings_);
+                            MarkProjectDirty();
+                        }
+
+                        ImGui::TextUnformatted("Maximum EV");
+                        resetProjectProperty(
+                            "ProjectTonemapAutoExposureMaxEv",
+                            InspectorFloatIsDefault(projectSettings_.tonemapAutoExposureMaxEv, defaultSettings.tonemapAutoExposureMaxEv),
+                            [&]
+                            {
+                                projectSettings_.tonemapAutoExposureMaxEv = defaultSettings.tonemapAutoExposureMaxEv;
+                                ClampProjectSettings(projectSettings_);
+                            });
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::DragFloat("##ProjectTonemapAutoExposureMaxEv", &projectSettings_.tonemapAutoExposureMaxEv, 0.05f, 0.0f, 16.0f, "%.2f EV"))
+                        {
+                            ClampProjectSettings(projectSettings_);
+                            MarkProjectDirty();
+                        }
+
+                        ImGui::TextUnformatted("Exposure Compensation");
+                        resetProjectProperty(
+                            "ProjectTonemapAutoExposureCompensation",
+                            InspectorFloatIsDefault(projectSettings_.tonemapAutoExposureCompensation, defaultSettings.tonemapAutoExposureCompensation),
+                            [&]
+                            {
+                                projectSettings_.tonemapAutoExposureCompensation = defaultSettings.tonemapAutoExposureCompensation;
+                                ClampProjectSettings(projectSettings_);
+                            });
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::DragFloat("##ProjectTonemapAutoExposureCompensation", &projectSettings_.tonemapAutoExposureCompensation, 0.05f, -8.0f, 8.0f, "%.2f EV"))
+                        {
+                            ClampProjectSettings(projectSettings_);
+                            MarkProjectDirty();
+                        }
+
+                        ImGui::TextUnformatted("Adaptation Speed to Brighten");
+                        resetProjectProperty(
+                            "ProjectTonemapAutoExposureSpeedToBright",
+                            InspectorFloatIsDefault(projectSettings_.tonemapAutoExposureSpeedToBright, defaultSettings.tonemapAutoExposureSpeedToBright),
+                            [&]
+                            {
+                                projectSettings_.tonemapAutoExposureSpeedToBright = defaultSettings.tonemapAutoExposureSpeedToBright;
+                                ClampProjectSettings(projectSettings_);
+                            });
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::DragFloat("##ProjectTonemapAutoExposureSpeedToBright", &projectSettings_.tonemapAutoExposureSpeedToBright, 0.05f, 0.01f, 20.0f, "%.2f / sec"))
+                        {
+                            ClampProjectSettings(projectSettings_);
+                            MarkProjectDirty();
+                        }
+
+                        ImGui::TextUnformatted("Adaptation Speed to Darken");
+                        resetProjectProperty(
+                            "ProjectTonemapAutoExposureSpeedToDark",
+                            InspectorFloatIsDefault(projectSettings_.tonemapAutoExposureSpeedToDark, defaultSettings.tonemapAutoExposureSpeedToDark),
+                            [&]
+                            {
+                                projectSettings_.tonemapAutoExposureSpeedToDark = defaultSettings.tonemapAutoExposureSpeedToDark;
+                                ClampProjectSettings(projectSettings_);
+                            });
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::DragFloat("##ProjectTonemapAutoExposureSpeedToDark", &projectSettings_.tonemapAutoExposureSpeedToDark, 0.05f, 0.01f, 20.0f, "%.2f / sec"))
+                        {
+                            ClampProjectSettings(projectSettings_);
+                            MarkProjectDirty();
+                        }
+                    }
+
+                    ImGui::Spacing();
+                    ImGui::TextUnformatted("Global Exposure Bias (Manual)");
+                    resetProjectProperty(
+                        "ProjectTonemapExposureBias",
+                        InspectorFloatIsDefault(projectSettings_.tonemapExposureBias, defaultSettings.tonemapExposureBias),
+                        [&]
+                        {
+                            projectSettings_.tonemapExposureBias = defaultSettings.tonemapExposureBias;
+                            ClampProjectSettings(projectSettings_);
+                        });
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::DragFloat("##ProjectTonemapExposureBias", &projectSettings_.tonemapExposureBias, 0.05f, -16.0f, 16.0f, "%.2f EV"))
+                    {
+                        ClampProjectSettings(projectSettings_);
+                        MarkProjectDirty();
+                    }
+
                     ImGui::TextDisabled("Scene lighting remains HDR; grading and exposure happen scene-referred, then one display transform and 10-bit dither produce the final SDR image.");
                 });
 
