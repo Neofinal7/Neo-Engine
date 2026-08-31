@@ -99,43 +99,33 @@ float3 GetSunDirection()
 float3 EvaluateSkyBase(float3 viewDirection)
 {
     float sunHeight = GetSunElevation();
-    float3 sunDirection = GetSunDirection();
 
     float altitude = viewDirection.y;
     float upMask = saturate(altitude);
     float downMask = saturate(-altitude);
-
-    // Directional Rayleigh scattering phase: sky is naturally brighter & warmer towards the sun
-    float cosTheta = clamp(dot(viewDirection, sunDirection), -1.0, 1.0);
-    float rayleighPhase = 0.75 * (1.0 + cosTheta * cosTheta);
-
-    float horizonDensity = lerp(2.5, 10.0, saturate(atmosphereParams.y));
-    float horizonMask = exp(-abs(altitude) * horizonDensity);
-    float zenithBlend = pow(upMask, max(atmosphereParams.x * 0.85, 0.01));
+    float horizonMask = exp2(-abs(altitude) * lerp(2.0, 12.0, saturate(atmosphereParams.y)));
+    float zenithBlend = pow(upMask, max(atmosphereParams.x, 0.01));
     float sunsetStrength = max(atmosphereParams.z, 0.0);
     float nightStrength = max(atmosphereParams.w, 0.0);
     float twilightRange = max(atmosphereBlendParams.x, 0.01);
     float nightRange = max(atmosphereBlendParams.y, 0.01);
 
-    float dayBlend = smoothstep(-nightRange, twilightRange * 0.5, sunHeight);
-    float twilightCore = 1.0 - smoothstep(0.01, twilightRange, abs(sunHeight));
+    float dayBlend = smoothstep(-nightRange, twilightRange * 0.45, sunHeight);
+    float twilightCore = 1.0 - smoothstep(0.02, twilightRange, abs(sunHeight));
     float sunsetBlend = saturate(twilightCore * sunsetStrength);
     float nightBlend = saturate(smoothstep(-nightRange, 0.00, -sunHeight) * nightStrength);
 
-    // Natural HDR day sky colors (zenith is rich, horizon is warm bright Rayleigh scatter)
     float3 dayZenith = skyZenith.rgb;
-    float3 dayHorizon = skyHorizon.rgb * (1.0 + saturate(cosTheta) * 0.35);
+    float3 dayHorizon = skyHorizon.rgb;
     float3 dayGround = skyGround.rgb;
 
-    // Sunset colors: deep twilight blue at zenith, fiery amber-gold at horizon
-    float3 sunsetZenith = float3(0.12, 0.16, 0.38);
-    float3 sunsetHorizon = float3(1.20, 0.55, 0.15) * (1.0 + saturate(cosTheta) * 0.8);
-    float3 sunsetGround = float3(0.15, 0.06, 0.03);
+    float3 sunsetZenith = float3(0.92, 0.35, 0.12);
+    float3 sunsetHorizon = float3(1.00, 0.58, 0.20);
+    float3 sunsetGround = float3(0.28, 0.11, 0.06);
 
-    // Night colors: rich deep navy/indigo starlight
-    float3 nightZenith = float3(0.003, 0.006, 0.016);
-    float3 nightHorizon = float3(0.008, 0.014, 0.032);
-    float3 nightGround = float3(0.001, 0.002, 0.005);
+    float3 nightZenith = float3(0.005, 0.010, 0.028);
+    float3 nightHorizon = float3(0.010, 0.018, 0.045);
+    float3 nightGround = float3(0.002, 0.004, 0.010);
 
     float3 zenithColor = lerp(nightZenith, dayZenith, dayBlend);
     float3 horizonColor = lerp(nightHorizon, dayHorizon, dayBlend);
@@ -150,9 +140,7 @@ float3 EvaluateSkyBase(float3 viewDirection)
     groundColor = lerp(groundColor, nightGround, nightBlend);
 
     float3 sky = lerp(horizonColor, zenithColor, zenithBlend);
-    sky = lerp(sky, horizonColor, saturate(horizonMask * 0.75));
-    // Gentle directional Rayleigh modulation (subtle, never overpowering sky blue)
-    sky *= lerp(0.96, 1.08, rayleighPhase * 0.5);
+    sky = lerp(sky, horizonColor, saturate(horizonMask * 0.65));
     sky = lerp(sky, groundColor, downMask * downMask);
 
     return sky;
@@ -167,51 +155,61 @@ float3 EvaluateSunDisk(float3 viewDirection, float3 skyColor)
 
     float sunHeight = GetSunElevation();
     float3 sunDirection = GetSunDirection();
-    float userSunIntensity = max(directionalLights[0].sun.x, 0.0);
-    float sunSize = clamp(directionalLights[0].sun.y, 0.001, 1.5);
+    float sunIntensity = max(directionalLights[0].sun.x, 0.0) * SunDiskHdrScale();
+    float sunSize = clamp(directionalLights[0].sun.y, 0.0001, 2.0);
     float sharpnessControl = max(directionalLights[0].sun.z, 0.0);
     float sharpness = sharpnessControl / (1.0 + sharpnessControl);
 
-    // Compute angular separation
-    float cosTheta = clamp(dot(viewDirection, sunDirection), -1.0, 1.0);
-    float angle = acos(cosTheta);
-    float sunRadius = sunSize;
+    // Project both directions onto the camera's tangent plane. A large
+    // stylized sun size is otherwise a perspective-distorted cone: its
+    // apparent diameter and circularity change as the sun moves toward the
+    // horizon. The inverse view-projection's first two columns contain the
+    // camera right/up axes, including the vertical projection scale.
+    float3 cameraRight = normalize(float3(
+        inverseViewProj[0][0],
+        inverseViewProj[1][0],
+        inverseViewProj[2][0]));
+    float3 cameraUp = normalize(float3(
+        inverseViewProj[0][1],
+        inverseViewProj[1][1],
+        inverseViewProj[2][1]));
+    float3 cameraForward = normalize(cross(cameraRight, cameraUp));
+    float verticalProjectionScale = max(length(float3(
+        inverseViewProj[0][1],
+        inverseViewProj[1][1],
+        inverseViewProj[2][1])), 0.0001);
 
-    // Sub-pixel anti-aliased edge feathering
-    float pixelAngle = max(length(float2(ddx(angle), ddy(angle))), 0.0004);
-    float edgeFeather = max(pixelAngle * 1.5, sunRadius * lerp(0.30, 0.015, sharpness));
-    float diskMask = 1.0 - smoothstep(sunRadius - edgeFeather, sunRadius + edgeFeather, angle);
+    float viewForward = dot(viewDirection, cameraForward);
+    float sunForward = dot(sunDirection, cameraForward);
+    if (viewForward <= 0.0001 || sunForward <= 0.0001)
+    {
+        return float3(0.0, 0.0, 0.0);
+    }
 
-    // Solar limb darkening (luminous center with rich warm amber edge)
-    float rNorm = saturate(angle / max(sunRadius, 0.0001));
-    float limb = sqrt(max(1.0 - rNorm * rNorm, 0.0));
-    float limbDarkening = 0.65 + 0.35 * limb;
+    float2 viewTangent = float2(dot(viewDirection, cameraRight), dot(viewDirection, cameraUp)) / viewForward;
+    float2 sunTangent = float2(dot(sunDirection, cameraRight), dot(sunDirection, cameraUp)) / sunForward;
+    float2 screenDelta = (viewTangent - sunTangent) / verticalProjectionScale;
+    float screenDistance = length(screenDelta);
+    float sunRadius = tan(clamp(sunSize, 0.0001, 1.45)) / verticalProjectionScale;
+    float pixelFeather = max(fwidth(screenDistance) * 1.5, 0.00035);
+    float diskFeather = max(pixelFeather, sunRadius * lerp(0.32, 0.015, sharpness));
+    float sunDisk = 1.0 - smoothstep(sunRadius - diskFeather, sunRadius + diskFeather, screenDistance);
 
-    // Tightly-bound solar corona (halo) that decays rapidly so it never washes out the surrounding blue sky
-    float normAngle = angle / max(sunRadius, 0.0001);
-    float innerCorona = exp(-max(normAngle - 1.0, 0.0) * 3.8);
-    float outerHaze = exp(-angle * 10.0);
-    float aureole = (innerCorona * 0.70 + outerHaze * 0.25) * (1.0 - diskMask);
+    // Do not fade the whole disc as its centre approaches the horizon. That
+    // changes the radiance of pixels that are still above the horizon and can
+    // even make the disc darker than the sky behind it. Clip only the part of
+    // the angular disc below the geometric horizon instead.
+    float horizonFeather = max(fwidth(viewDirection.y) * 1.5, 0.00035);
+    float aboveHorizon = smoothstep(-horizonFeather, horizonFeather, viewDirection.y);
+    sunDisk *= aboveHorizon;
 
-    // Atmospheric sunset wavelength extinction: natural warm golden sun color
-    float airMass = 1.0 / max(sunHeight + 0.05, 0.02);
-    float3 extinction = exp(-airMass * float3(0.02, 0.12, 0.38) * 0.5);
-
-    // Rich golden-yellow daylight sun chromaticity (tuned to look magnificent in Reinhard, Tony, ACES, and AgX)
-    float3 baseSunColor = directionalLights[0].colorIntensity.rgb * float3(1.0, 0.88, 0.45) * extinction;
-    float3 glowColor = directionalLights[0].colorIntensity.rgb * float3(1.0, 0.78, 0.32) * extinction;
-
-    // Geometric horizon occlusion mask
-    float horizonFeather = max(fwidth(viewDirection.y) * 1.5, 0.0005);
-    float aboveHorizon = smoothstep(-horizonFeather, horizonFeather + 0.008, viewDirection.y);
-    diskMask *= aboveHorizon;
-    aureole *= aboveHorizon;
-
-    // Calibrated radiance: core is luminous (~4.8) with deep golden rim, halo is rich (~1.6)
-    float3 diskRadiance = baseSunColor * (userSunIntensity * 4.8 * limbDarkening);
-    float3 aureoleRadiance = glowColor * (userSunIntensity * aureole * 1.6);
-
-    return (diskRadiance * diskMask) + aureoleRadiance;
+    float twilightRange = max(atmosphereBlendParams.x, 0.01);
+    float sunTintStrength = saturate(atmosphereBlendParams.z);
+    float sunsetBlend = saturate((1.0 - smoothstep(0.04, twilightRange, sunHeight)) * sunTintStrength);
+    float3 sunColor = lerp(float3(1.0, 0.985, 0.92), float3(1.0, 0.74, 0.34), sunsetBlend);
+    float3 diskColor = sunColor * sunIntensity;
+    float3 diskOverSky = (diskColor - skyColor) * sunDisk;
+    return diskOverSky;
 }
 
 float PerceptualRoughnessToAlpha(float roughness)
@@ -302,11 +300,13 @@ float3 ComputeSkyIrradianceApprox(float3 normal)
 {
     float3 n = normalize(normal);
     float hemisphere = saturate(n.y * 0.5 + 0.5);
+    float horizonMask = saturate(1.0 - abs(n.y));
     float3 zenith = skyZenith.rgb * skyZenith.w * SkyHdrScale();
     float3 horizon = skyHorizon.rgb * skyZenith.w * SkyHdrScale();
     float3 ground = skyGround.rgb * skyZenith.w * SkyHdrScale();
-    float3 sky = lerp(horizon, zenith, pow(hemisphere, 0.75));
+    float3 sky = lerp(horizon, zenith, pow(hemisphere, 0.65));
     sky = lerp(sky, ground, pow(1.0 - hemisphere, 1.35));
+    sky += EvaluateSunDisk(n, sky) * (0.10 + horizonMask * 0.06);
     return max(sky, 0.0.xxx);
 }
 

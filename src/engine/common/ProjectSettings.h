@@ -78,27 +78,8 @@ namespace Neo::Engine::Internal
         enum class TonemapOperator : int
         {
             None = 0,
-            AgX = 1,
-            Aces = 2,
-            TonyMcMapface = 3,
-            KhronosPbrNeutral = 4,
-            Uchimura = 5,
-            Reinhard = 6,
-            Count
-        };
-
-        enum class AgxLook : int
-        {
-            Default = 0,
-            Punchy = 1,
-            Golden = 2,
-            Count
-        };
-
-        enum class DisplayTransferFunction : int
-        {
-            SrgbPiecewise = 0,
-            PureGamma = 1,
+            Reinhard,
+            Aces,
             Count
         };
 
@@ -112,18 +93,8 @@ namespace Neo::Engine::Internal
         int smaaMaxSearchSteps = 16;
         int smaaMaxSearchStepsDiag = 8;
         int smaaCornerRounding = 25;
-
-        // Tonemapping & Color Pipeline
-        TonemapOperator tonemapOperator = TonemapOperator::AgX;
-        AgxLook tonemapAgxLook = AgxLook::Default;
-        DisplayTransferFunction tonemapDisplayTransfer = DisplayTransferFunction::SrgbPiecewise;
-        bool tonemapDither = true;
-        bool tonemapAcesGamutCompression = true;
+        TonemapOperator tonemapOperator = TonemapOperator::Aces;
         float tonemapReinhardWhitePoint = 4.0f;
-        float tonemapExposureBias = 0.0f;
-        float tonemapOutputGamma = 2.2f;
-
-        // Legacy compatibility properties
         float tonemapAcesStrength = 1.0f;
         float tonemapAcesShoulder = 0.5f;
     };
@@ -140,8 +111,6 @@ namespace Neo::Engine::Internal
     void ClampSmaaSettings(ProjectSettingsState& state);
     void ClampProjectSettings(ProjectSettingsState& state);
     const char* TonemapOperatorLabel(ProjectSettingsState::TonemapOperator op);
-    const char* AgxLookLabel(ProjectSettingsState::AgxLook look);
-    const char* DisplayTransferFunctionLabel(ProjectSettingsState::DisplayTransferFunction transfer);
     const char* AntiAliasingModeLabel(AntiAliasingMode mode);
     const char* ProjectSettingsLabel();
 }

@@ -150,13 +150,7 @@ namespace Neo::Engine::Internal
         state.frameLimit = static_cast<FrameLimitMode>(frameLimitIndex);
         const int tonemapIndex = std::clamp(static_cast<int>(state.tonemapOperator), 0, static_cast<int>(ProjectSettingsState::TonemapOperator::Count) - 1);
         state.tonemapOperator = static_cast<ProjectSettingsState::TonemapOperator>(tonemapIndex);
-        const int agxLookIndex = std::clamp(static_cast<int>(state.tonemapAgxLook), 0, static_cast<int>(ProjectSettingsState::AgxLook::Count) - 1);
-        state.tonemapAgxLook = static_cast<ProjectSettingsState::AgxLook>(agxLookIndex);
-        const int transferIndex = std::clamp(static_cast<int>(state.tonemapDisplayTransfer), 0, static_cast<int>(ProjectSettingsState::DisplayTransferFunction::Count) - 1);
-        state.tonemapDisplayTransfer = static_cast<ProjectSettingsState::DisplayTransferFunction>(transferIndex);
         state.tonemapReinhardWhitePoint = ClampFinite(state.tonemapReinhardWhitePoint, 4.0f, 0.001f, 256.0f);
-        state.tonemapExposureBias = ClampFinite(state.tonemapExposureBias, 0.0f, -16.0f, 16.0f);
-        state.tonemapOutputGamma = ClampFinite(state.tonemapOutputGamma, 2.2f, 0.1f, 5.0f);
         state.tonemapAcesStrength = ClampFinite(state.tonemapAcesStrength, 1.0f, 0.0f, 4.0f);
         state.tonemapAcesShoulder = ClampFinite(state.tonemapAcesShoulder, 0.5f, 0.05f, 8.0f);
     }
@@ -166,49 +160,13 @@ namespace Neo::Engine::Internal
         switch (op)
         {
         case ProjectSettingsState::TonemapOperator::None:
-            return "None (Pass-Through)";
-        case ProjectSettingsState::TonemapOperator::AgX:
-            return "AgX (Modern Filmic)";
-        case ProjectSettingsState::TonemapOperator::Aces:
-            return "ACES 1.3 Filmic";
-        case ProjectSettingsState::TonemapOperator::TonyMcMapface:
-            return "Tony McMapface (Embark)";
-        case ProjectSettingsState::TonemapOperator::KhronosPbrNeutral:
-            return "Khronos PBR Neutral";
-        case ProjectSettingsState::TonemapOperator::Uchimura:
-            return "Uchimura (Gran Turismo)";
+            return "None";
         case ProjectSettingsState::TonemapOperator::Reinhard:
-            return "Reinhard Extended (Luminance)";
+            return "Reinhard";
+        case ProjectSettingsState::TonemapOperator::Aces:
+            return "ACES";
         default:
-            return "AgX (Modern Filmic)";
-        }
-    }
-
-    const char* AgxLookLabel(ProjectSettingsState::AgxLook look)
-    {
-        switch (look)
-        {
-        case ProjectSettingsState::AgxLook::Default:
-            return "Default";
-        case ProjectSettingsState::AgxLook::Punchy:
-            return "Punchy";
-        case ProjectSettingsState::AgxLook::Golden:
-            return "Golden";
-        default:
-            return "Default";
-        }
-    }
-
-    const char* DisplayTransferFunctionLabel(ProjectSettingsState::DisplayTransferFunction transfer)
-    {
-        switch (transfer)
-        {
-        case ProjectSettingsState::DisplayTransferFunction::SrgbPiecewise:
-            return "sRGB (IEC 61966-2-1)";
-        case ProjectSettingsState::DisplayTransferFunction::PureGamma:
-            return "Pure Gamma Curve";
-        default:
-            return "sRGB (IEC 61966-2-1)";
+            return "ACES";
         }
     }
 
@@ -217,7 +175,7 @@ namespace Neo::Engine::Internal
         switch (mode)
         {
         case AntiAliasingMode::None:
-            return "Off";
+            return "None";
         case AntiAliasingMode::Smaa:
             return "SMAA";
         default:

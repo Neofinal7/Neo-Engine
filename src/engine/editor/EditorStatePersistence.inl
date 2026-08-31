@@ -289,11 +289,6 @@
                 file << "scene." << serializedIndex << ".skyLightGround=" << node.skyLight.groundColor[0] << ',' << node.skyLight.groundColor[1] << ',' << node.skyLight.groundColor[2] << '\n';
                 file << "scene." << serializedIndex << ".postProcessUnbound=" << (node.postProcessVolume.unbound ? 1 : 0) << '\n';
                 file << "scene." << serializedIndex << ".postProcessExposureEV100=" << node.postProcessVolume.exposure << '\n';
-                file << "scene." << serializedIndex << ".postProcessTemperature=" << node.postProcessVolume.temperature << '\n';
-                file << "scene." << serializedIndex << ".postProcessTint=" << node.postProcessVolume.tint << '\n';
-                file << "scene." << serializedIndex << ".postProcessBlendRadius=" << node.postProcessVolume.blendRadius << '\n';
-                file << "scene." << serializedIndex << ".postProcessWeight=" << node.postProcessVolume.weight << '\n';
-                file << "scene." << serializedIndex << ".postProcessPriority=" << node.postProcessVolume.priority << '\n';
                 file << "scene." << serializedIndex << ".postProcessBrightness=" << node.postProcessVolume.brightness << '\n';
                 file << "scene." << serializedIndex << ".postProcessSaturation=" << node.postProcessVolume.saturation << '\n';
                 file << "scene." << serializedIndex << ".postProcessGamma=" << node.postProcessVolume.gamma << '\n';
@@ -655,26 +650,6 @@
             {
                 node.postProcessVolume.contrast = std::stof(value);
             }
-            else if (field == "postProcessTemperature")
-            {
-                node.postProcessVolume.temperature = std::stof(value);
-            }
-            else if (field == "postProcessTint")
-            {
-                node.postProcessVolume.tint = std::stof(value);
-            }
-            else if (field == "postProcessBlendRadius")
-            {
-                node.postProcessVolume.blendRadius = std::stof(value);
-            }
-            else if (field == "postProcessWeight")
-            {
-                node.postProcessVolume.weight = std::stof(value);
-            }
-            else if (field == "postProcessPriority")
-            {
-                node.postProcessVolume.priority = std::stoi(value);
-            }
         }
 
 
@@ -911,13 +886,7 @@
             file << "projectSmaaMaxSearchStepsDiag=" << projectSettings_.smaaMaxSearchStepsDiag << '\n';
             file << "projectSmaaCornerRounding=" << projectSettings_.smaaCornerRounding << '\n';
             file << "projectTonemapOperator=" << static_cast<int>(projectSettings_.tonemapOperator) << '\n';
-            file << "projectTonemapAgxLook=" << static_cast<int>(projectSettings_.tonemapAgxLook) << '\n';
-            file << "projectTonemapDisplayTransfer=" << static_cast<int>(projectSettings_.tonemapDisplayTransfer) << '\n';
-            file << "projectTonemapDither=" << (projectSettings_.tonemapDither ? 1 : 0) << '\n';
-            file << "projectTonemapAcesGamutCompression=" << (projectSettings_.tonemapAcesGamutCompression ? 1 : 0) << '\n';
             file << "projectTonemapReinhardWhitePoint=" << projectSettings_.tonemapReinhardWhitePoint << '\n';
-            file << "projectTonemapExposureBias=" << projectSettings_.tonemapExposureBias << '\n';
-            file << "projectTonemapOutputGamma=" << projectSettings_.tonemapOutputGamma << '\n';
             file << "projectTonemapAcesStrength=" << projectSettings_.tonemapAcesStrength << '\n';
             file << "projectTonemapAcesShoulder=" << projectSettings_.tonemapAcesShoulder << '\n';
 
@@ -1130,41 +1099,9 @@
                                 0,
                                 static_cast<int>(ProjectSettingsState::TonemapOperator::Count) - 1));
                     }
-                    else if (key == "projectTonemapAgxLook")
-                    {
-                        projectSettings_.tonemapAgxLook = static_cast<ProjectSettingsState::AgxLook>(
-                            std::clamp(
-                                std::stoi(value),
-                                0,
-                                static_cast<int>(ProjectSettingsState::AgxLook::Count) - 1));
-                    }
-                    else if (key == "projectTonemapDisplayTransfer")
-                    {
-                        projectSettings_.tonemapDisplayTransfer = static_cast<ProjectSettingsState::DisplayTransferFunction>(
-                            std::clamp(
-                                std::stoi(value),
-                                0,
-                                static_cast<int>(ProjectSettingsState::DisplayTransferFunction::Count) - 1));
-                    }
-                    else if (key == "projectTonemapDither")
-                    {
-                        projectSettings_.tonemapDither = std::stoi(value) != 0;
-                    }
-                    else if (key == "projectTonemapAcesGamutCompression")
-                    {
-                        projectSettings_.tonemapAcesGamutCompression = std::stoi(value) != 0;
-                    }
                     else if (key == "projectTonemapReinhardWhitePoint")
                     {
                         projectSettings_.tonemapReinhardWhitePoint = std::stof(value);
-                    }
-                    else if (key == "projectTonemapExposureBias")
-                    {
-                        projectSettings_.tonemapExposureBias = std::stof(value);
-                    }
-                    else if (key == "projectTonemapOutputGamma")
-                    {
-                        projectSettings_.tonemapOutputGamma = std::stof(value);
                     }
                     else if (key == "projectTonemapAcesStrength")
                     {

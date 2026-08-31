@@ -432,10 +432,10 @@
 
     struct SkyState
     {
-        std::array<float, 3> horizonColor{ 0.68f, 0.82f, 0.98f };
-        std::array<float, 3> groundColor{ 0.05f, 0.055f, 0.065f };
-        float density = 1.0f;
-        float haze = 0.25f;
+        std::array<float, 3> horizonColor{ 0.70f, 0.84f, 1.0f };
+        std::array<float, 3> groundColor{ 0.015f, 0.018f, 0.022f };
+        float density = 1.25f;
+        float haze = 0.35f;
         float sunsetStrength = 1.85f;
         float nightStrength = 1.40f;
         float twilightRange = 0.518f;
@@ -445,21 +445,21 @@
 
     struct SkyLightState
     {
-        std::array<float, 3> color{ 0.45f, 0.65f, 1.0f };
-        float intensity = 0.85f;
-        std::array<float, 3> groundColor{ 0.06f, 0.07f, 0.08f };
+        std::array<float, 3> color{ 0.85f, 0.90f, 1.0f };
+        float intensity = 0.50f;
+        std::array<float, 3> groundColor{ 0.15f, 0.15f, 0.18f };
     };
 
     struct DirectionalLightState
     {
-        std::array<float, 3> color{ 1.0f, 0.985f, 0.94f };
-        float intensity = 3.5f;
+        std::array<float, 3> color{ 1.0f, 0.98f, 0.92f };
+        float intensity = 3.6f;
         float specularSoftness = 0.55f;
         float diffuseStrength = 1.0f;
         float specularStrength = 1.0f;
         float sunIntensity = 1.0f;
-        float sunSize = 0.045f;
-        float sunDiskSharpness = 0.75f;
+        float sunSize = 0.085f;
+        float sunDiskSharpness = 0.0f;
     };
 
 
@@ -625,8 +625,8 @@
 
         sanitizeArray(node.sky.horizonColor, 1.0f, 0.0f, 64.0f);
         sanitizeArray(node.sky.groundColor, 0.0f, 0.0f, 64.0f);
-        node.sky.density = sanitize(node.sky.density, 1.0f, 0.0f, 64.0f);
-        node.sky.haze = sanitize(node.sky.haze, 0.25f, 0.0f, 64.0f);
+        node.sky.density = sanitize(node.sky.density, 1.25f, 0.0f, 64.0f);
+        node.sky.haze = sanitize(node.sky.haze, 0.35f, 0.0f, 64.0f);
         node.sky.sunsetStrength = sanitize(node.sky.sunsetStrength, 1.85f, 0.0f, 64.0f);
         node.sky.nightStrength = sanitize(node.sky.nightStrength, 1.40f, 0.0f, 64.0f);
         node.sky.twilightRange = sanitize(node.sky.twilightRange, 0.518f, 0.0f, 1.0f);
@@ -634,17 +634,17 @@
         node.sky.sunTintStrength = sanitize(node.sky.sunTintStrength, 0.72f, 0.0f, 1.0f);
 
         sanitizeArray(node.skyLight.color, 1.0f, 0.0f, 64.0f);
-        sanitizeArray(node.skyLight.groundColor, 0.06f, 0.0f, 64.0f);
-        node.skyLight.intensity = sanitize(node.skyLight.intensity, 0.85f, 0.0f, 1000000.0f);
+        sanitizeArray(node.skyLight.groundColor, 0.15f, 0.0f, 64.0f);
+        node.skyLight.intensity = sanitize(node.skyLight.intensity, 0.50f, 0.0f, 1000000.0f);
 
         sanitizeArray(node.directionalLight.color, 1.0f, 0.0f, 64.0f);
-        node.directionalLight.intensity = sanitize(node.directionalLight.intensity, 3.5f, 0.0f, 1000000.0f);
+        node.directionalLight.intensity = sanitize(node.directionalLight.intensity, 3.6f, 0.0f, 1000000.0f);
         node.directionalLight.specularSoftness = sanitize(node.directionalLight.specularSoftness, 0.55f, 0.0f, 1.0f);
         node.directionalLight.diffuseStrength = sanitize(node.directionalLight.diffuseStrength, 1.0f, 0.0f, 16.0f);
         node.directionalLight.specularStrength = sanitize(node.directionalLight.specularStrength, 1.0f, 0.0f, 16.0f);
         node.directionalLight.sunIntensity = sanitize(node.directionalLight.sunIntensity, 1.0f, 0.0f, 1000000.0f);
-        node.directionalLight.sunSize = sanitize(node.directionalLight.sunSize, 0.045f, 0.0f, 1.0f);
-        node.directionalLight.sunDiskSharpness = sanitize(node.directionalLight.sunDiskSharpness, 0.75f, 0.0f, 1.0f);
+        node.directionalLight.sunSize = sanitize(node.directionalLight.sunSize, 0.085f, 0.0f, 1.0f);
+        node.directionalLight.sunDiskSharpness = sanitize(node.directionalLight.sunDiskSharpness, 0.0f, 0.0f, 1.0f);
 
         node.physics.mass = sanitize(node.physics.mass, 1.0f, 0.001f, 1000000.0f);
         node.physics.friction = sanitize(node.physics.friction, 0.45f, 0.0f, 4.0f);

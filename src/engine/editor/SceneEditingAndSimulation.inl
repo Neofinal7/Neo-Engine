@@ -59,8 +59,8 @@
             }
             else if (kind == SceneNodeKind::SkyAtmosphere)
             {
-                light.color = { 0.12f, 0.35f, 0.90f };
-                light.intensity = 1.25f;
+                light.color = { 0.18f, 0.39f, 0.92f };
+                light.intensity = 1.0f;
                 light.range = 0.0f;
             }
             return light;
@@ -411,17 +411,13 @@
             {
                 ss << ",\n  \"postProcess\": {\n";
                 ss << "    \"unbound\": " << (node.postProcessVolume.unbound ? "true" : "false") << ",\n";
-                ss << "    \"priority\": " << node.postProcessVolume.priority << ",\n";
-                ss << "    \"blendRadius\": " << node.postProcessVolume.blendRadius << ",\n";
-                ss << "    \"weight\": " << node.postProcessVolume.weight << ",\n";
                 ss << "    \"exposure\": " << node.postProcessVolume.exposure << ",\n";
-                ss << "    \"temperature\": " << node.postProcessVolume.temperature << ",\n";
-                ss << "    \"tint\": " << node.postProcessVolume.tint << ",\n";
-                ss << "    \"contrast\": " << node.postProcessVolume.contrast << ",\n";
+                ss << "    \"brightness\": " << node.postProcessVolume.brightness << ",\n";
                 ss << "    \"saturation\": " << node.postProcessVolume.saturation << ",\n";
-                ss << "    \"shadows\": " << node.postProcessVolume.shadows << ",\n";
+                ss << "    \"gamma\": " << node.postProcessVolume.gamma << ",\n";
                 ss << "    \"highlight\": " << node.postProcessVolume.highlight << ",\n";
-                ss << "    \"brightness\": " << node.postProcessVolume.brightness << "\n";
+                ss << "    \"shadows\": " << node.postProcessVolume.shadows << ",\n";
+                ss << "    \"contrast\": " << node.postProcessVolume.contrast << "\n";
                 ss << "  }";
             }
 
@@ -1001,16 +997,12 @@
             }
 
             if (pathLower == "postprocess.exposure" || pathLower == "exposure") { std::snprintf(buffer, sizeof(buffer), "%.4f", node.postProcessVolume.exposure); return buffer; }
-            if (pathLower == "postprocess.temperature" || pathLower == "temperature") { std::snprintf(buffer, sizeof(buffer), "%.1f", node.postProcessVolume.temperature); return buffer; }
-            if (pathLower == "postprocess.tint" || pathLower == "tint") { std::snprintf(buffer, sizeof(buffer), "%.4f", node.postProcessVolume.tint); return buffer; }
-            if (pathLower == "postprocess.contrast" || pathLower == "contrast") { std::snprintf(buffer, sizeof(buffer), "%.4f", node.postProcessVolume.contrast); return buffer; }
-            if (pathLower == "postprocess.saturation" || pathLower == "saturation") { std::snprintf(buffer, sizeof(buffer), "%.4f", node.postProcessVolume.saturation); return buffer; }
-            if (pathLower == "postprocess.shadows" || pathLower == "shadows") { std::snprintf(buffer, sizeof(buffer), "%.4f", node.postProcessVolume.shadows); return buffer; }
-            if (pathLower == "postprocess.highlight" || pathLower == "highlight") { std::snprintf(buffer, sizeof(buffer), "%.4f", node.postProcessVolume.highlight); return buffer; }
             if (pathLower == "postprocess.brightness") { std::snprintf(buffer, sizeof(buffer), "%.4f", node.postProcessVolume.brightness); return buffer; }
-            if (pathLower == "postprocess.blendradius" || pathLower == "blendradius") { std::snprintf(buffer, sizeof(buffer), "%.4f", node.postProcessVolume.blendRadius); return buffer; }
-            if (pathLower == "postprocess.weight" || pathLower == "weight") { std::snprintf(buffer, sizeof(buffer), "%.4f", node.postProcessVolume.weight); return buffer; }
-            if (pathLower == "postprocess.priority" || pathLower == "priority") { std::snprintf(buffer, sizeof(buffer), "%d", node.postProcessVolume.priority); return buffer; }
+            if (pathLower == "postprocess.saturation") { std::snprintf(buffer, sizeof(buffer), "%.4f", node.postProcessVolume.saturation); return buffer; }
+            if (pathLower == "postprocess.gamma" || pathLower == "gamma") { std::snprintf(buffer, sizeof(buffer), "%.4f", node.postProcessVolume.gamma); return buffer; }
+            if (pathLower == "postprocess.highlight" || pathLower == "highlight") { std::snprintf(buffer, sizeof(buffer), "%.4f", node.postProcessVolume.highlight); return buffer; }
+            if (pathLower == "postprocess.shadows" || pathLower == "shadows") { std::snprintf(buffer, sizeof(buffer), "%.4f", node.postProcessVolume.shadows); return buffer; }
+            if (pathLower == "postprocess.contrast" || pathLower == "contrast") { std::snprintf(buffer, sizeof(buffer), "%.4f", node.postProcessVolume.contrast); return buffer; }
 
             return "";
         }
@@ -1137,17 +1129,13 @@
                 ParseEditorStateScalars(valStr, "%f,%f,%f", &node.skyLight.groundColor[0], &node.skyLight.groundColor[1], &node.skyLight.groundColor[2]);
                 changed = true;
             }
-            else if (pathLower == "postprocess.exposure" || pathLower == "exposure") { node.postProcessVolume.exposure = parseFloat(valStr, 0.0f); changed = true; }
-            else if (pathLower == "postprocess.temperature" || pathLower == "temperature") { node.postProcessVolume.temperature = parseFloat(valStr, 6500.0f); changed = true; }
-            else if (pathLower == "postprocess.tint" || pathLower == "tint") { node.postProcessVolume.tint = parseFloat(valStr, 0.0f); changed = true; }
-            else if (pathLower == "postprocess.contrast" || pathLower == "contrast") { node.postProcessVolume.contrast = parseFloat(valStr, 1.0f); changed = true; }
-            else if (pathLower == "postprocess.saturation" || pathLower == "saturation") { node.postProcessVolume.saturation = parseFloat(valStr, 1.0f); changed = true; }
-            else if (pathLower == "postprocess.shadows" || pathLower == "shadows") { node.postProcessVolume.shadows = parseFloat(valStr, 1.0f); changed = true; }
-            else if (pathLower == "postprocess.highlight" || pathLower == "highlight") { node.postProcessVolume.highlight = parseFloat(valStr, 1.0f); changed = true; }
+            else if (pathLower == "postprocess.exposure" || pathLower == "exposure") { node.postProcessVolume.exposure = parseFloat(valStr, 1.0f); changed = true; }
             else if (pathLower == "postprocess.brightness") { node.postProcessVolume.brightness = parseFloat(valStr, 1.0f); changed = true; }
-            else if (pathLower == "postprocess.blendradius" || pathLower == "blendradius") { node.postProcessVolume.blendRadius = parseFloat(valStr, 1.0f); changed = true; }
-            else if (pathLower == "postprocess.weight" || pathLower == "weight") { node.postProcessVolume.weight = parseFloat(valStr, 1.0f); changed = true; }
-            else if (pathLower == "postprocess.priority" || pathLower == "priority") { try { node.postProcessVolume.priority = std::stoi(valStr); changed = true; } catch (...) {} }
+            else if (pathLower == "postprocess.saturation") { node.postProcessVolume.saturation = parseFloat(valStr, 1.0f); changed = true; }
+            else if (pathLower == "postprocess.gamma" || pathLower == "gamma") { node.postProcessVolume.gamma = parseFloat(valStr, 0.58f); changed = true; }
+            else if (pathLower == "postprocess.highlight" || pathLower == "highlight") { node.postProcessVolume.highlight = parseFloat(valStr, 2.60f); changed = true; }
+            else if (pathLower == "postprocess.shadows" || pathLower == "shadows") { node.postProcessVolume.shadows = parseFloat(valStr, 1.0f); changed = true; }
+            else if (pathLower == "postprocess.contrast" || pathLower == "contrast") { node.postProcessVolume.contrast = parseFloat(valStr, 1.0f); changed = true; }
             else if (pathLower == "postprocess.unbound") { node.postProcessVolume.unbound = parseBool(valStr); changed = true; }
 
             if (changed)
@@ -1183,13 +1171,9 @@
             if (pathLower == "vsync" || pathLower == "vsyncenabled") { projectSettings_.vsyncEnabled = parseBool(valStr); changed = true; }
             else if (pathLower == "editorscale" || pathLower == "scale") { projectSettings_.editorScale = std::clamp(parseFloat(valStr, 0.9f), 0.5f, 3.0f); changed = true; }
             else if (pathLower == "smathreshold" || pathLower == "antialiasingthreshold") { projectSettings_.smaaThreshold = std::clamp(parseFloat(valStr, 0.1f), 0.01f, 0.5f); changed = true; }
-            else if (pathLower == "tonemapreinhardwhitepoint") { projectSettings_.tonemapReinhardWhitePoint = std::clamp(parseFloat(valStr, 4.0f), 0.001f, 256.0f); changed = true; }
-            else if (pathLower == "tonemapexposurebias" || pathLower == "exposurebias") { projectSettings_.tonemapExposureBias = std::clamp(parseFloat(valStr, 0.0f), -16.0f, 16.0f); changed = true; }
-            else if (pathLower == "tonemapoutputgamma" || pathLower == "outputgamma") { projectSettings_.tonemapOutputGamma = std::clamp(parseFloat(valStr, 2.2f), 0.1f, 5.0f); changed = true; }
-            else if (pathLower == "tonemapdither" || pathLower == "dither") { projectSettings_.tonemapDither = parseBool(valStr); changed = true; }
-            else if (pathLower == "tonemapacesgamutcompression" || pathLower == "acesgamutcompression") { projectSettings_.tonemapAcesGamutCompression = parseBool(valStr); changed = true; }
-            else if (pathLower == "tonemapacesstrength") { projectSettings_.tonemapAcesStrength = std::clamp(parseFloat(valStr, 1.0f), 0.0f, 4.0f); changed = true; }
-            else if (pathLower == "tonemapacesshoulder") { projectSettings_.tonemapAcesShoulder = std::clamp(parseFloat(valStr, 0.5f), 0.05f, 8.0f); changed = true; }
+            else if (pathLower == "tonemapreinhardwhitepoint") { projectSettings_.tonemapReinhardWhitePoint = std::clamp(parseFloat(valStr, 4.0f), 0.1f, 32.0f); changed = true; }
+            else if (pathLower == "tonemapacesstrength") { projectSettings_.tonemapAcesStrength = std::clamp(parseFloat(valStr, 1.0f), 0.1f, 8.0f); changed = true; }
+            else if (pathLower == "tonemapacesshoulder") { projectSettings_.tonemapAcesShoulder = std::clamp(parseFloat(valStr, 0.5f), 0.01f, 4.0f); changed = true; }
 
             if (changed)
             {
