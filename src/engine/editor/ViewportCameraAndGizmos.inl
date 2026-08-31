@@ -370,7 +370,43 @@
         }
 
 
+        bool IsSimulationPaused() const
+        {
+            return viewportMode_ == ViewportMode::Play && simulationPaused_;
+        }
 
+
+        void PauseSimulation()
+        {
+            if (viewportMode_ != ViewportMode::Play)
+            {
+                return;
+            }
+
+            simulationPaused_ = true;
+            MarkProjectDirty();
+        }
+
+
+        void StopSimulation()
+        {
+            if (viewportMode_ != ViewportMode::Play)
+            {
+                return;
+            }
+
+            viewportMode_ = ViewportMode::Edit;
+            simulationPaused_ = false;
+            ResetPhysicsBallTest();
+            sceneRegistry_.view<SceneNodeState, PlaySessionTransformBackupComponent>().each(
+                [&](const entt::entity, SceneNodeState& node, const PlaySessionTransformBackupComponent& backup)
+                {
+                    node.transform = backup.transform;
+                });
+            sceneRegistry_.clear<PlaySessionTransformBackupComponent>();
+            physics_.ClearSceneBodies();
+            MarkProjectDirty();
+        }
 
 
         void UpdateViewportCamera(float deltaSeconds, bool viewportHovered)
