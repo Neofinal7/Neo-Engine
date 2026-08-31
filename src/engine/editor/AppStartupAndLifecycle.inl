@@ -165,24 +165,18 @@
                     frameTaskGraph_.AddDependency(frameContext->frameDataReadyTask, frameContext->editorPrepTask);
                     frameTaskGraph_.AddDependency(frameContext->frameDataReadyTask, frameContext->physicsTask);
 
-                    float stageUiMs = 0.0f;
-                    float stageSubmitMs = 0.0f;
-
-                    const auto frameTasksStart = std::chrono::steady_clock::now();
                     framePipeline_.RunStage("FrameTasks", [this]()
                         {
                             frameTaskGraph_.Dispatch(engineJobSystem_);
                             frameTaskGraph_.Wait();
                         });
-                    const auto frameTasksEnd = std::chrono::steady_clock::now();
-                    const float frameTasksDurationMs = std::chrono::duration<float, std::milli>(frameTasksEnd - frameTasksStart).count();
 
                     if (!frameContext->frameDataReady)
                     {
                         throw std::runtime_error("Frame task graph completed without publishing frame data.");
                     }
 
-                    framePipeline_.RunStage("Editor", [this, frameContext, &stageUiMs, &stageSubmitMs]()
+                    framePipeline_.RunStage("Editor", [this, frameContext]()
                         {
                             PumpMaterialEditorPreviewReload();
                             if (frameContext->editorPrepFailed)
@@ -190,47 +184,13 @@
                                 materialEditorStatus_ = frameContext->editorPrepError.data();
                             }
                             UpdatePhysicsBallTest(frameContext->deltaSeconds);
-
-                            const auto uiStart = std::chrono::steady_clock::now();
                             renderer_.BeginFrame();
-                            UpdateStatsSnapshot(frameContext->deltaSeconds);
                             BuildUi(frameContext->deltaSeconds);
-                            const auto uiEnd = std::chrono::steady_clock::now();
-                            stageUiMs = std::chrono::duration<float, std::milli>(uiEnd - uiStart).count();
-
-                            const auto submitStart = std::chrono::steady_clock::now();
                             renderer_.EndFrame(projectSettings_.vsyncEnabled);
-                            const auto submitEnd = std::chrono::steady_clock::now();
-                            stageSubmitMs = std::chrono::duration<float, std::milli>(submitEnd - submitStart).count();
                         });
 
                     framePipeline_.EndFrame();
-
-                    const auto pacingStart = std::chrono::steady_clock::now();
                     WaitForFramePacing();
-                    const auto pacingEnd = std::chrono::steady_clock::now();
-                    const float pacingDurationMs = std::chrono::duration<float, std::milli>(pacingEnd - pacingStart).count();
-
-                    const float physicsStepMs = static_cast<float>(physics_.GetFrameStats().stepMilliseconds);
-                    const float nonPhysicsTasksMs = std::max(0.0f, frameTasksDurationMs - physicsStepMs);
-
-                    statsAccumulator_.accumulatedCpuPhysicsMs += physicsStepMs;
-                    statsAccumulator_.accumulatedCpuTasksMs += nonPhysicsTasksMs;
-                    statsAccumulator_.accumulatedCpuUiMs += stageUiMs;
-                    statsAccumulator_.accumulatedCpuRenderSubmitMs += stageSubmitMs;
-                    statsAccumulator_.accumulatedCpuWaitMs += pacingDurationMs;
-
-                    if (launchOptions_.testStatsFrames > 0 && !projectLoadActive_ && currentProject_.IsValid())
-                    {
-                        if (++testStatsFrameCounter_ >= launchOptions_.testStatsFrames)
-                        {
-                            std::fprintf(stderr, "\n=== ENGINE REALTIME STATS DUMP ===\n%s\n=== JSON STATS DUMP ===\n%s\n",
-                                DumpEngineStatsMarkdown().c_str(),
-                                DumpEngineStatsJson().c_str());
-                            std::fflush(stderr);
-                            quitRequested_ = true;
-                        }
-                    }
                 }
 
                 Shutdown();
